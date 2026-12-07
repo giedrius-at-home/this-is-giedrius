@@ -1,7 +1,8 @@
 //! Move → Food & drink: what was eaten and drunk on a day, in the owner's
 //! own words. Nothing is counted: each entry is sorted into kinds of food
 //! (by Mistral, on the server), and the kinds show as the trend of the last
-//! weeks. Alcohol is counted in standard drinks.
+//! weeks. Alcohol is counted in standard drinks. How it all compares with
+//! what the owner needs for their goal is [`super::nutrition`]'s card.
 
 use leptos::prelude::*;
 use move_types::{FOOD_GROUPS, FOOD_KINDS, Food, FoodDay, food_kind_label, number};
@@ -405,6 +406,7 @@ pub fn FoodPage() -> impl IntoView {
                 }}
                 <Refusal error=list_error />
             </Card>
+            <super::nutrition::ForYourGoal date />
             <Card>
                 <CardHeader>
                     <div>

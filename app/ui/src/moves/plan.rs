@@ -5,7 +5,7 @@
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use move_types::{ImportReport, Settings, Watch, number};
+use move_types::{BodyGoal, ImportReport, Settings, Sex, Watch, number};
 use serde_json::json;
 
 use super::today::Unavailable;
@@ -13,8 +13,9 @@ use super::{Refusal, day_label, js, send, state};
 use crate::api::{in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Skeleton,
-    StepState, Switch, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, step_class,
+    Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select,
+    Skeleton, StepState, Switch, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW,
+    step_class,
 };
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -31,6 +32,30 @@ fn PlanForm(settings: Settings) -> impl IntoView {
     let zone = RwSignal::new(settings.timezone.clone());
     let model = RwSignal::new(settings.scan_model.clone());
     let text_model = RwSignal::new(settings.text_model.clone());
+    let goal = RwSignal::new(settings.goal.id().to_owned());
+    let sex = RwSignal::new(settings.sex.map(Sex::id).unwrap_or_default().to_owned());
+    let born = RwSignal::new(
+        settings
+            .birth_year
+            .map(|y| y.to_string())
+            .unwrap_or_default(),
+    );
+    let height = text(settings.height_cm);
+    let goals = Signal::derive(|| {
+        BodyGoal::ALL
+            .iter()
+            .map(|g| (g.id().to_owned(), g.label().to_owned()))
+            .collect::<Vec<_>>()
+    });
+    let sexes = Signal::derive(|| {
+        std::iter::once((String::new(), "Not said".to_owned()))
+            .chain(
+                Sex::ALL
+                    .iter()
+                    .map(|s| (s.id().to_owned(), s.label().to_owned())),
+            )
+            .collect::<Vec<_>>()
+    });
     let error = RwSignal::new(None::<String>);
     let saved = RwSignal::new(false);
     let save = move |_| {
@@ -52,6 +77,13 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                 reminder_hour: u8::try_from(whole(hour, "The hour")?).unwrap_or(u8::MAX),
                 scan_model: model.get_untracked(),
                 text_model: text_model.get_untracked(),
+                sex: Sex::from_id(&sex.get_untracked()),
+                birth_year: match born.get_untracked().trim() {
+                    "" => None,
+                    _ => Some(whole(born, "The year of birth")?),
+                },
+                height_cm: super::number(&height.get_untracked())?,
+                goal: BodyGoal::from_id(&goal.get_untracked()).unwrap_or_default(),
             })
         })();
         match built {
@@ -96,6 +128,26 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                 <Field label="Drinks a week, at most" id="plan-drinks" class="max-w-sm basis-40 flex-1" hint="Standard drinks of alcohol; one is about 10 g of alcohol.">
                     <Input value=drinks id="plan-drinks" kind="number" min="0" placeholder="No limit" />
                 </Field>
+            </div>
+            <div class="grid gap-3 border-t border-line pt-5">
+                <span class="text-sm font-medium">"What you are after, and you"</span>
+                <div class=FIELD_ROW>
+                    <Field label="Goal" id="plan-goal" class="basis-44 flex-1" hint="Decides how much energy and protein you need, and how strict the treats are.">
+                        <Select value=goal options=goals id="plan-goal" />
+                    </Field>
+                    <Field label="Sex" id="plan-sex" class="basis-32 flex-1" hint="For the resting energy equation, which differs between the sexes.">
+                        <Select value=sex options=sexes id="plan-sex" />
+                    </Field>
+                    <Field label="Born in" id="plan-born" class="basis-28 flex-1">
+                        <Input value=born id="plan-born" kind="number" min="1900" max="2100" placeholder="1990" />
+                    </Field>
+                    <Field label="Height, cm" id="plan-height" class="basis-28 flex-1">
+                        <Input value=height id="plan-height" kind="number" min="100" max="250" placeholder="180" />
+                    </Field>
+                </div>
+                <p class=HINT>
+                    "With your weight (Body), your gym sessions and the watch, these set what you need to eat: Food & drink → For your goal. A body scan's fat-free mass is used instead of sex, age and height when there is one."
+                </p>
             </div>
             <div class="grid gap-3 border-t border-line pt-5">
                 <label class="flex items-center gap-3 text-sm font-medium">

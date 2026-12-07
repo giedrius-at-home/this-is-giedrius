@@ -6,6 +6,7 @@
 
 pub mod food;
 pub mod health;
+pub mod nutrition;
 pub mod scan;
 pub mod session;
 
@@ -18,8 +19,9 @@ use jiff::civil::Date;
 use jiff::{ToSpan, Unit};
 use move_types::{
     Body, Exercise, ExerciseDay, ExerciseDraft, FOOD_KINDS, Food, FoodDay, FoodHistoryDay,
-    FoodTrend, KINDS, KnownExercise, Load, Measurement, MeasurementsDraft, Photo, Picture, Scan,
-    SessionAnswers, Set, Settings, Today, Watch, WatchDay, WatchSession, Week, Workout,
+    FoodTrend, KINDS, KnownExercise, Load, Measurement, MeasurementsDraft, Nutrition, Photo,
+    Picture, Scan, SessionAnswers, Set, Settings, Today, Watch, WatchDay, WatchSession, Week,
+    Workout,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -174,6 +176,18 @@ impl Service {
         }
         settings.scan_model = named(&settings.scan_model, "The scan model")?;
         settings.text_model = named(&settings.text_model, "The text model")?;
+        if settings
+            .birth_year
+            .is_some_and(|y| !(1900..=2100).contains(&y))
+        {
+            return Err("Enter the year you were born in, like 1990.".into());
+        }
+        if settings
+            .height_cm
+            .is_some_and(|h| !h.is_finite() || !(100.0..=250.0).contains(&h))
+        {
+            return Err("Your height must be between 100 and 250 cm.".into());
+        }
         let stored = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
         Self::set_kv(&self.conn(), "settings", &stored)?;
         Ok(settings)
@@ -738,6 +752,134 @@ impl Service {
             .conn()
             .execute("DELETE FROM foods WHERE id = ?1", [row_id(id)?]))
         .map(|_| ())
+    }
+
+    // ---- what to eat ---------------------------------------------------
+
+    /// What the owner should eat for their goal, and how the food of the
+    /// 14 days up to `date` compares. See [`nutrition`] for the method.
+    pub fn nutrition(&self, date: &str) -> Res<Nutrition> {
+        let today = day(date)?;
+        let conn = self.conn();
+        let settings = Self::settings_in(&conn)?;
+        let until = today.to_string();
+        let month = today.saturating_sub(27.days());
+        let weights: Vec<Measurement> = Self::measurements_in(&conn)?
+            .into_iter()
+            .filter(|m| m.kind.eq_ignore_ascii_case("weight") && m.date <= until)
+            .collect();
+        // The fat-free mass of the newest scan of the last year that has
+        // it, or its weight less its fat.
+        let year_ago = today.saturating_sub(365.days()).to_string();
+        let mut statement = db(conn.prepare(
+            "SELECT figures FROM scans WHERE date BETWEEN ?1 AND ?2 ORDER BY date DESC, id DESC",
+        ))?;
+        let scans: Vec<String> =
+            db(db(statement.query_map([&year_ago, &until], |r| r.get(0)))?.collect())?;
+        let fat_free_kg = scans.iter().find_map(|figures| {
+            let figures: BTreeMap<String, f64> = serde_json::from_str(figures).ok()?;
+            let of = |key: &str| figures.get(key).copied().filter(|v| *v > 0.0);
+            of("fat_free")
+                .or_else(|| Some(of("weight")? * (1.0 - of("fat_percent")? / 100.0)))
+                .filter(|kg| (20.0..=150.0).contains(kg))
+        });
+        let gym = Self::gym_dates(&conn)?;
+        let logged_gym = gym.iter().any(|d| *d <= today);
+        let recent_gym = gym.iter().filter(|d| (month..=today).contains(d)).count();
+        let window = today.saturating_sub(i64::from(nutrition::WINDOW_DAYS - 1).days());
+        let mut statement = db(
+            conn.prepare("SELECT steps, active_kcal FROM watch_days WHERE date BETWEEN ?1 AND ?2")
+        )?;
+        let watched: Vec<(Option<f64>, Option<f64>)> = db(db(statement
+            .query_map([&window.to_string(), &until], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            }))?
+        .collect())?;
+        // An average of the watch needs five days to mean anything.
+        let mean = |values: Vec<f64>| {
+            (values.len() >= 5).then(|| {
+                (
+                    values.iter().sum::<f64>() / values.len() as f64,
+                    values.len() as u32,
+                )
+            })
+        };
+        let profile = nutrition::Profile {
+            goal: settings.goal,
+            weight: weights.first().map(|m| (m.value, m.date.clone())),
+            fat_free_kg,
+            sex: settings.sex,
+            age: settings
+                .birth_year
+                .and_then(|born| u32::try_from(i64::from(today.year()) - i64::from(born)).ok()),
+            height_cm: settings.height_cm,
+            sessions: if logged_gym {
+                recent_gym as f64 / 4.0
+            } else {
+                f64::from(settings.sessions_per_week)
+            },
+            sessions_logged: logged_gym,
+            active_kcal: mean(watched.iter().filter_map(|(_, kcal)| *kcal).collect()),
+            steps: mean(watched.iter().filter_map(|(steps, _)| *steps).collect()).map(|m| m.0),
+        };
+        let sorted = Self::foods_where(
+            &conn,
+            "WHERE date BETWEEN ?1 AND ?2 AND kinds IS NOT NULL ORDER BY date",
+            &[&window.to_string(), &until],
+        )?;
+        let mut days: Vec<&str> = sorted.iter().map(|f| f.date.as_str()).collect();
+        days.dedup();
+        let logged_days = days.len() as u32;
+        let enough = logged_days >= nutrition::NEEDED_DAYS;
+        let (energy, missing) = match nutrition::energy(&profile) {
+            Ok(energy) => (Some(energy), Vec::new()),
+            Err(missing) => (None, missing),
+        };
+        let mut nutrients = energy
+            .as_ref()
+            .map(|e| nutrition::nutrients(&profile, e))
+            .unwrap_or_default();
+        let kinds = if enough {
+            nutrition::compare(&mut nutrients, &nutrition::eaten(&sorted));
+            nutrition::kinds(
+                settings.goal,
+                logged_days,
+                |kind| {
+                    days.iter()
+                        .filter(|day| {
+                            sorted.iter().any(|f| {
+                                f.date == **day && f.kinds.iter().flatten().any(|k| k == kind)
+                            })
+                        })
+                        .count() as u32
+                },
+                nutrition::drinks(&sorted),
+                settings.drinks_limit,
+            )
+        } else {
+            Vec::new()
+        };
+        let weighings: Vec<(f64, f64)> = weights
+            .iter()
+            .filter_map(|m| {
+                let on = day(&m.date).ok().filter(|d| *d >= month)?;
+                Some((days_between(month, on) as f64, m.value))
+            })
+            .collect();
+        let weight = nutrition::weight(settings.goal, &weighings);
+        Ok(Nutrition {
+            date: until,
+            goal: settings.goal,
+            missing,
+            advice: nutrition::advice(settings.goal, weight.as_ref(), &nutrients, &kinds),
+            energy,
+            nutrients,
+            logged_days,
+            needed_days: nutrition::NEEDED_DAYS,
+            score: nutrition::score(&kinds),
+            kinds,
+            weight,
+        })
     }
 
     // ---- body -----------------------------------------------------------
