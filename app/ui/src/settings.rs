@@ -133,6 +133,10 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
     let newsletter = RwSignal::new(settings.newsletter);
     let newsletter_day = RwSignal::new(settings.newsletter_day.to_string());
     let newsletter_hour = RwSignal::new(settings.newsletter_hour.to_string());
+    let measure = RwSignal::new(settings.measure_reminder);
+    let measure_day = RwSignal::new(settings.measure_day.to_string());
+    let measure_hour = RwSignal::new(settings.measure_hour.to_string());
+    let scan_weeks = RwSignal::new(settings.scan_every_weeks.to_string());
     let sent = RwSignal::new(None::<String>);
     let send_error = RwSignal::new(None::<String>);
     let sending = RwSignal::new(false);
@@ -183,6 +187,12 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
                 newsletter_day: u8::try_from(whole(newsletter_day, "The day")?).unwrap_or(u8::MAX),
                 newsletter_hour: u8::try_from(whole(newsletter_hour, "The hour")?)
                     .unwrap_or(u8::MAX),
+                measure_reminder: measure.get_untracked(),
+                measure_day: u8::try_from(whole(measure_day, "The measuring day")?)
+                    .unwrap_or(u8::MAX),
+                measure_hour: u8::try_from(whole(measure_hour, "The measuring hour")?)
+                    .unwrap_or(u8::MAX),
+                scan_every_weeks: whole(scan_weeks, "The weeks between scans")?,
                 ..kept.get_value()
             })
         })();
@@ -230,6 +240,34 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
                 </div>
                 <p class=HINT>
                     "At most one a day, also on a planned day you have not been yet. It arrives on every phone with notifications on: General → Phone notifications."
+                </p>
+            </div>
+        </Card>
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"Measuring reminder"</CardTitle>
+                    <CardDescription>"Once a week, in the morning: what is due to be measured."</CardDescription>
+                </div>
+            </CardHeader>
+            <div class="grid gap-3">
+                <label class="flex items-center gap-3 text-sm font-medium">
+                    <Switch checked=measure.into() on_change=Callback::new(move |on| measure.set(on)) label="Measuring reminder" />
+                    "Remind me to measure"
+                </label>
+                <div class=FIELD_ROW>
+                    <Field label="On" id="move-measure-day" class="basis-40">
+                        <Select value=measure_day options=week_days id="move-measure-day" />
+                    </Field>
+                    <Field label="At hour (0–23)" id="move-measure-hour" class="basis-36">
+                        <Input value=measure_hour id="move-measure-hour" kind="number" min="0" max="23" />
+                    </Field>
+                    <Field label="Body scan every (weeks)" id="move-scan-weeks" class="basis-44">
+                        <Input value=scan_weeks id="move-scan-weeks" kind="number" min="1" max="52" />
+                    </Field>
+                </div>
+                <p class=HINT>
+                    "It names only what is due: weight and body composition on the watch (before you eat, the same way every week) and the waist when the last is a week old, a body scan when the last is that many weeks old. Nothing due, nothing sent."
                 </p>
             </div>
         </Card>

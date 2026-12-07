@@ -70,9 +70,10 @@ const TEXT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The persona's opening and closing of the week's overview: lively, not
 /// the same every week.
 const NEWSLETTER_TEMPERATURE: f64 = 0.7;
-/// The phone's Health Connect export, uploaded as one file.
-const HEALTH_IMPORT: &str = "/move/health-import";
-const MAX_HEALTH_IMPORT: usize = 96 << 20;
+/// Where the phone's health app posts the watch's data by itself. The
+/// app keeps at most 16 MB waiting, so no delivery is larger.
+const HEALTH_HOOK: &str = "/move/health-hook";
+const MAX_HEALTH_HOOK: usize = 16 << 20;
 
 #[derive(Debug)]
 struct App {
@@ -173,13 +174,18 @@ const LOGIN_PAGE: &str = r#"<!doctype html>
 
 fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
     let limit = |route: &str| match route {
-        HEALTH_IMPORT => MAX_HEALTH_IMPORT,
+        HEALTH_HOOK => MAX_HEALTH_HOOK,
         _ => http::MAX_BODY,
     };
     let Some(request) = http::read_within(stream, limit)? else {
         return respond(stream, "413 Content Too Large", "text/plain", b"too large");
     };
     let route = request.route();
+    // The phone's health app is not a browser and has no login: its door
+    // is this one route, opened by its own token and nothing else.
+    if route == HEALTH_HOOK {
+        return health_hook(stream, app, &request);
+    }
     // Through the Cloudflare tunnel the Access login decides, alone: a
     // request that carries its header gets in on that or not at all, and is
     // never offered the token page.
@@ -238,27 +244,6 @@ fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
             _ => respond(stream, "404 Not Found", "text/plain", b"no audio"),
         };
     }
-    if request.method == "POST" && route == HEALTH_IMPORT {
-        if !auth::same_origin(&request) {
-            return respond(stream, "403 Forbidden", "text/plain", b"forbidden");
-        }
-        let report =
-            moves(app).and_then(|m| m.import_health(&request.body, jiff::Timestamp::now()));
-        return match ok(report) {
-            Ok(v) => respond(
-                stream,
-                "200 OK",
-                "application/json",
-                v.to_string().as_bytes(),
-            ),
-            Err(e) => respond(
-                stream,
-                "400 Bad Request",
-                "application/json",
-                Value::String(e).to_string().as_bytes(),
-            ),
-        };
-    }
     if request.method == "POST"
         && let Some(cmd) = route.strip_prefix("/invoke/")
     {
@@ -282,6 +267,71 @@ fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
         };
     }
     http::serve_file(stream, &app.dist, route)
+}
+
+/// A delivery from the phone's health app (`move_core::hook`): kept when
+/// it carries the hook token as `Authorization: Bearer …`. The server
+/// token is not accepted here, and the hook token nowhere else.
+fn health_hook(stream: &mut TcpStream, app: &App, request: &Request) -> Result<()> {
+    let json = |stream: &mut TcpStream, status: &str, body: Value| {
+        respond(
+            stream,
+            status,
+            "application/json",
+            body.to_string().as_bytes(),
+        )
+    };
+    if request.method != "POST" {
+        return json(
+            stream,
+            "405 Method Not Allowed",
+            Value::String("POST only".into()),
+        );
+    }
+    let token = this_is_giedrius_secrets::get(Item::HealthHookToken)
+        .ok()
+        .flatten();
+    let allowed = token.as_ref().is_some_and(|t| {
+        auth::valid_token(t.expose()) && auth::bearer_matches(request, t.expose())
+    });
+    if !allowed {
+        eprintln!("health hook refused: no or wrong token");
+        std::thread::sleep(WRONG_LOGIN);
+        return json(
+            stream,
+            "401 Unauthorized",
+            Value::String("wrong token".into()),
+        );
+    }
+    let report = moves(app).and_then(|m| m.receive_health(&request.body, jiff::Timestamp::now()));
+    match ok(report) {
+        Ok(v) => json(stream, "200 OK", v),
+        Err(e) => {
+            eprintln!("health hook: {e}");
+            json(stream, "400 Bad Request", Value::String(e))
+        }
+    }
+}
+
+/// Whether the phone's token exists; with `renew`, a new one (the old one
+/// stops working), shown this once.
+fn hook_access(renew: bool) -> Result<move_types::HookAccess, String> {
+    if renew {
+        let mut bytes = [0u8; 32];
+        aws_lc_rs::rand::fill(&mut bytes).map_err(|_| "No token could be made.".to_owned())?;
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        this_is_giedrius_secrets::set(Item::HealthHookToken, &Secret::new(token.clone()))
+            .map_err(|e| e.to_string())?;
+        return Ok(move_types::HookAccess {
+            token_set: true,
+            token: Some(token),
+        });
+    }
+    let stored = this_is_giedrius_secrets::get(Item::HealthHookToken).map_err(|e| e.to_string())?;
+    Ok(move_types::HookAccess {
+        token_set: stored.is_some(),
+        token: None,
+    })
 }
 
 /// The login page, and its form: the right token gets the session cookie.
@@ -522,6 +572,12 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
     }
     if cmd == "move_log_session" {
         return arg(args, "answers").and_then(|a| ok(log_session(app, &a)));
+    }
+    if cmd == "move_hook_access" {
+        return ok(hook_access(false));
+    }
+    if cmd == "move_hook_new_token" {
+        return ok(hook_access(true));
     }
     if cmd == "move_newsletter_now" {
         return ok(newsletter_now(app));
@@ -1136,6 +1192,37 @@ fn gym_reminder(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// "Measuring day": what is due to be measured, to every phone with
+/// notifications on, on the morning of the measuring day (Settings → Move).
+fn measure_reminder(app: &App) -> Result<(), String> {
+    let (Some(moves), Some(pusher)) = (&app.moves, &app.pusher) else {
+        return Ok(());
+    };
+    let now = jiff::Timestamp::now();
+    let Some((title, body)) = moves.measure_reminder_due(now)? else {
+        return Ok(());
+    };
+    let devices = app.service.push_subscriptions()?;
+    if devices.is_empty() {
+        return Ok(());
+    }
+    let message = PushMessage {
+        title,
+        body,
+        url: "/#move".into(),
+        tag: "measure-reminder".into(),
+        urgent: false,
+    };
+    let outcome = pusher.push_all(&devices, &message, now.as_second(), &|s| {
+        forget_gone(app, s)
+    });
+    if outcome == this_is_giedrius_core::alerts::Outcome::Delivered {
+        moves.measure_reminder_sent(now)?;
+        eprintln!("measuring reminder sent");
+    }
+    Ok(())
+}
+
 /// Give the service the forecast model when its weights are on the server.
 fn install_model(app: &'static App) {
     if !this_is_giedrius_timesfm::is_complete(&app.model_dir) {
@@ -1225,6 +1312,9 @@ fn schedule(app: &'static App) {
         loop {
             if let Err(e) = gym_reminder(app) {
                 eprintln!("gym reminder failed: {e}");
+            }
+            if let Err(e) = measure_reminder(app) {
+                eprintln!("measuring reminder failed: {e}");
             }
             if let Err(e) = newsletter_tick(app) {
                 eprintln!("move newsletter failed: {e}");

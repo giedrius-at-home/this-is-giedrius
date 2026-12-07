@@ -526,70 +526,6 @@ fn settings_are_checked() {
 }
 
 #[test]
-fn a_health_connect_export_fills_the_watch_days() {
-    let (s, dir) = service();
-    let export = dir.join("export.db");
-    let conn = rusqlite::Connection::open(&export).unwrap();
-    // 2026-12-01T08:00Z and 2026-12-01T20:00Z, in milliseconds.
-    let (morning, evening) = (1_796_112_000_000_i64, 1_796_155_200_000_i64);
-    conn.execute_batch(&format!(
-        "CREATE TABLE steps_record_table (start_time INTEGER, end_time INTEGER, count INTEGER, app_info_id INTEGER);
-         INSERT INTO steps_record_table VALUES ({morning}, {morning} + 60000, 4000, 1), ({evening}, {evening} + 60000, 3000, 1),
-                                               ({morning}, {morning} + 60000, 2500, 2);
-         CREATE TABLE weight_record_table (time INTEGER, weight REAL, app_info_id INTEGER);
-         INSERT INTO weight_record_table VALUES ({morning}, 104500.0, 1), ({evening}, 103900.0, 1);
-         CREATE TABLE exercise_session_record_table (start_time INTEGER, end_time INTEGER, title TEXT, exercise_type INTEGER);
-         INSERT INTO exercise_session_record_table VALUES ({evening}, {evening} + 3600000, NULL, 70);
-         CREATE TABLE sleep_session_record_table (start_time INTEGER, end_time INTEGER, app_info_id INTEGER);
-         INSERT INTO sleep_session_record_table VALUES ({morning} - 28800000, {morning} - 3600000, 1);"
-    ))
-    .unwrap();
-    drop(conn);
-    let bytes = std::fs::read(&export).unwrap();
-    let report = s.import_health(&bytes, at("2026-12-02T10:00:00Z")).unwrap();
-    assert_eq!(report.days, 1);
-    assert_eq!(report.sessions, 1);
-    assert_eq!(report.weights, 1);
-    assert!(report.missing.contains(&"Resting heart rate".to_owned()));
-
-    let watch = s.watch(30).unwrap();
-    // The larger app's total, not both added.
-    assert_eq!(watch.days[0].steps, Some(7000));
-    assert_eq!(watch.days[0].sleep_minutes, Some(420));
-    assert_eq!(watch.sessions[0].minutes, 60);
-    assert_eq!(watch.sessions[0].kind, "Exercise (type 70)");
-    assert_eq!(watch.imported_at.as_deref(), Some("2026-12-02 11:00"));
-    let weight = s.today("2026-12-01").unwrap().weight.unwrap();
-    assert_eq!((weight.value, weight.source.as_str()), (103.9, "watch"));
-    // Importing the same file again changes nothing.
-    s.import_health(&bytes, at("2026-12-02T10:00:00Z")).unwrap();
-    assert_eq!(s.watch(30).unwrap().sessions.len(), 1);
-    assert!(
-        s.import_health(b"hello", at("2026-12-02T10:00:00Z"))
-            .is_err()
-    );
-
-    // The phone sends the database inside a ZIP.
-    let mut packed = std::io::Cursor::new(Vec::new());
-    {
-        use std::io::Write as _;
-        let mut writer = zip::ZipWriter::new(&mut packed);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        writer
-            .start_file("health_connect_export.db", options)
-            .unwrap();
-        writer.write_all(&bytes).unwrap();
-        writer.finish().unwrap();
-    }
-    let report = s
-        .import_health(packed.get_ref(), at("2026-12-02T10:00:00Z"))
-        .unwrap();
-    assert_eq!(report.days, 1);
-    std::fs::remove_dir_all(dir).ok();
-}
-
-#[test]
 fn the_food_of_two_weeks_is_judged_against_the_goal() {
     use move_types::{BodyGoal, Sex, Verdict};
     let (s, dir) = service();
@@ -676,5 +612,317 @@ fn the_food_of_two_weeks_is_judged_against_the_goal() {
     s.delete_food(&s.food_day("2026-12-01").unwrap().entries[0].id)
         .unwrap();
     assert!(s.nutrition("2026-12-07").unwrap().kinds.is_empty());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+fn measured(s: &Service, date: &str, kind: &str) -> Option<Measurement> {
+    s.body()
+        .unwrap()
+        .measurements
+        .into_iter()
+        .find(|m| m.date == date && m.kind == kind)
+}
+
+#[test]
+fn each_source_keeps_its_own_value_and_the_most_trusted_shows() {
+    let (s, dir) = service();
+    let scan = s
+        .save_scan(
+            Scan {
+                date: "2026-12-07".into(),
+                values: [
+                    ("weight".to_owned(), 103.9),
+                    ("fat_percent".to_owned(), 24.7),
+                ]
+                .into(),
+                ..Scan::default()
+            },
+            None,
+        )
+        .unwrap();
+    // The watch measures the same morning; it used to replace the scan.
+    let delivery = br#"{"weight": [{"kilograms": 104.4, "time": "2026-12-07T07:20:00+01:00"}],
+        "body_fat": [{"percentage": 27.3, "time": "2026-12-07T07:20:00+01:00"}]}"#;
+    s.receive_health(delivery, at("2026-12-07T08:00:00Z"))
+        .unwrap();
+    let fat = measured(&s, "2026-12-07", "Body fat").unwrap();
+    assert_eq!((fat.value, fat.source.as_str()), (24.7, "scan"));
+    assert_eq!(
+        fat.also,
+        [OtherSource {
+            source: "watch".into(),
+            value: 27.3
+        }]
+    );
+    // One weight a day on Today, the scan's.
+    let today = s.today("2026-12-07").unwrap();
+    assert_eq!(today.weight.unwrap().value, 103.9);
+
+    // By hand beats both, and all three are kept.
+    s.save_measurements(MeasurementsDraft {
+        date: "2026-12-07".into(),
+        values: vec![("Weight".into(), "kg".into(), 104.0)],
+    })
+    .unwrap();
+    let weight = measured(&s, "2026-12-07", "Weight").unwrap();
+    assert_eq!((weight.value, weight.source.as_str()), (104.0, "manual"));
+    assert_eq!(weight.also.len(), 2);
+    assert_eq!(weight.also[0].source, "scan");
+
+    // Removing the one by hand shows the scan again; removing the scan
+    // takes its figures along and leaves the watch's.
+    s.delete_measurement(&weight.id).unwrap();
+    assert_eq!(measured(&s, "2026-12-07", "Weight").unwrap().source, "scan");
+    s.delete_scan(&scan.id).unwrap();
+    let weight = measured(&s, "2026-12-07", "Weight").unwrap();
+    assert_eq!((weight.value, weight.source.as_str()), (104.4, "watch"));
+    assert!(weight.also.is_empty());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_phone_sends_in_pieces_and_nothing_counts_twice() {
+    let (s, dir) = service();
+    let now = at("2026-12-07T12:00:00Z");
+    let morning = br#"{"steps": [
+        {"count": 1000, "start_time": "2026-12-07T08:00:00+01:00", "end_time": "2026-12-07T08:30:00+01:00",
+         "metadata": {"data_origin": "com.sec.android.app.shealth", "id": "s1"}},
+        {"count": 600, "start_time": "2026-12-07T08:00:00+01:00", "end_time": "2026-12-07T08:30:00+01:00",
+         "metadata": {"data_origin": "com.google.android.apps.fitness", "id": "g1"}}],
+      "sleep": [{"session_end_time": "2026-12-07T07:00:00+01:00", "duration_seconds": 27000,
+                 "metadata": {"data_origin": "com.sec.android.app.shealth", "id": "n1"}}],
+      "resting_heart_rate": [{"bpm": 58, "time": "2026-12-07T07:00:00+01:00"}],
+      "weight": [{"kilograms": 104.4, "time": "2026-12-07T07:20:00+01:00", "metadata": {"id": "w1"}}],
+      "exercise": [{"type": "EXERCISE_TYPE_WALKING", "start_time": "2026-12-07T08:00:00+01:00",
+                    "end_time": "2026-12-07T08:30:00+01:00", "duration_seconds": 1800}]}"#;
+    let report = s.receive_health(morning, now).unwrap();
+    assert_eq!((report.records, report.sessions, report.days), (5, 1, 1));
+    // The same delivery again (a retry) changes nothing.
+    s.receive_health(morning, now).unwrap();
+    let day = |s: &Service| s.watch(30).unwrap().days[0].clone();
+    // Two apps counted the same walk: the larger, not the sum.
+    assert_eq!(day(&s).steps, Some(1000));
+    assert_eq!(day(&s).sleep_minutes, Some(450));
+    assert_eq!(day(&s).resting_hr, Some(58));
+    assert_eq!(s.watch(30).unwrap().sessions.len(), 1);
+
+    // Later the same day: more steps, a second weighing, and the first
+    // step record corrected.
+    let noon = br#"{"steps": [
+        {"count": 2500, "start_time": "2026-12-07T11:00:00+01:00", "end_time": "2026-12-07T11:40:00+01:00",
+         "metadata": {"data_origin": "com.sec.android.app.shealth", "id": "s2"}},
+        {"count": 1100, "start_time": "2026-12-07T08:00:00+01:00", "end_time": "2026-12-07T08:30:00+01:00",
+         "metadata": {"data_origin": "com.sec.android.app.shealth", "id": "s1"}}],
+      "weight": [{"kilograms": 103.8, "time": "2026-12-07T12:10:00+01:00", "metadata": {"id": "w2"}}]}"#;
+    s.receive_health(noon, now).unwrap();
+    assert_eq!(day(&s).steps, Some(3600));
+    // The day's weight is the last one taken.
+    assert_eq!(measured(&s, "2026-12-07", "Weight").unwrap().value, 103.8);
+
+    // Deleted on the phone: gone here, and the day is worked out again.
+    let gone = br#"{"deleted": [{"type": "steps", "id": "s2"}, {"type": "weight", "id": "w2"},
+                                {"type": "weight", "id": "w1"}]}"#;
+    assert_eq!(s.receive_health(gone, now).unwrap().deleted, 3);
+    assert_eq!(day(&s).steps, Some(1100));
+    assert!(measured(&s, "2026-12-07", "Weight").is_none());
+    let watch = s.watch(30).unwrap();
+    assert_eq!(watch.received_at.as_deref(), Some("2026-12-07 13:00"));
+    assert!(s.receive_health(b"not json", now).is_err());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn data_from_before_keeps_its_days_and_scans_get_their_figures_back() {
+    let dir = std::env::temp_dir().join(format!("move-core-test-{}-v2", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("move.sqlite3");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "{} ALTER TABLE foods ADD COLUMN kinds TEXT; PRAGMA user_version = 2;
+         INSERT INTO watch_days VALUES ('2026-12-01', 7000, 410.0, 420, 57);
+         INSERT INTO scans (date, device, figures) VALUES ('2026-12-01', 'InBody580', '{{\"weight\": 103.9, \"fat_percent\": 24.7}}');
+         -- The watch import after the scan took the scan's place.
+         INSERT INTO measurements (date, kind, value, unit, source) VALUES
+           ('2026-12-01', 'Weight', 104.5, 'kg', 'watch'), ('2026-12-01', 'Body fat', 24.7, '%', 'scan'),
+           ('2026-11-20', 'Waist', 98.0, 'cm', 'manual');",
+        include_str!("schema.sql")
+    ))
+    .unwrap();
+    drop(conn);
+    let s = Service::open(&path).unwrap();
+    let weight = measured(&s, "2026-12-01", "Weight").unwrap();
+    assert_eq!((weight.value, weight.source.as_str()), (103.9, "scan"));
+    assert_eq!(weight.also[0].value, 104.5);
+    assert_eq!(measured(&s, "2026-11-20", "Waist").unwrap().value, 98.0);
+    // The phone then sends part of that day: the total from before stays
+    // (the larger), and nothing else of the day is lost.
+    s.receive_health(
+        br#"{"steps": [{"count": 900, "start_time": "2026-12-01T20:00:00+01:00", "end_time": "2026-12-01T20:10:00+01:00"}]}"#,
+        at("2026-12-02T10:00:00Z"),
+    )
+    .unwrap();
+    let day = s.watch(30).unwrap().days[0].clone();
+    assert_eq!(
+        (day.steps, day.sleep_minutes, day.resting_hr),
+        (Some(7000), Some(420), Some(57))
+    );
+    assert_eq!(measured(&s, "2026-12-01", "Weight").unwrap().also.len(), 1);
+    // Opening it again changes nothing.
+    drop(s);
+    let s = Service::open(&path).unwrap();
+    assert_eq!(s.watch(30).unwrap().days.len(), 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_measuring_reminder_goes_on_its_morning_for_what_is_due() {
+    let (s, dir) = service();
+    s.save_settings(Settings {
+        measure_reminder: true,
+        measure_day: 6,
+        measure_hour: 8,
+        scan_every_weeks: 6,
+        ..Settings::default()
+    })
+    .unwrap();
+    // Saturday 2026-12-05, Amsterdam: 06:30 is too early, 08:30 is time.
+    assert_eq!(s.measure_reminder_due(at("2026-12-05T05:30:00Z")), Ok(None));
+    let (title, body) = s
+        .measure_reminder_due(at("2026-12-05T07:30:00Z"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(title, "Measuring day");
+    assert!(body.contains("weight and body composition") && body.contains("waist"));
+    assert!(body.contains("a body scan"));
+    // Not on a Friday, not in the afternoon, and once a day.
+    assert_eq!(s.measure_reminder_due(at("2026-12-04T07:30:00Z")), Ok(None));
+    assert_eq!(s.measure_reminder_due(at("2026-12-05T13:30:00Z")), Ok(None));
+    s.measure_reminder_sent(at("2026-12-05T07:30:00Z")).unwrap();
+    assert_eq!(s.measure_reminder_due(at("2026-12-05T08:30:00Z")), Ok(None));
+
+    // A week on, with everything measured: only what is due again.
+    s.save_measurements(MeasurementsDraft {
+        date: "2026-12-10".into(),
+        values: vec![("Waist".into(), "cm".into(), 97.0)],
+    })
+    .unwrap();
+    s.save_scan(
+        Scan {
+            date: "2026-11-20".into(),
+            values: [("weight".to_owned(), 103.9)].into(),
+            ..Scan::default()
+        },
+        None,
+    )
+    .unwrap();
+    let (_, body) = s
+        .measure_reminder_due(at("2026-12-12T07:30:00Z"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        body,
+        "Due today: weight and body composition on the watch, before you eat."
+    );
+    assert_eq!(s.today("2026-12-12").unwrap().measure_due.len(), 1);
+    // The watch weighed this morning: nothing is due, nothing is sent.
+    s.receive_health(
+        br#"{"weight": [{"kilograms": 103.2, "time": "2026-12-12T07:00:00+01:00"}]}"#,
+        at("2026-12-12T07:00:00Z"),
+    )
+    .unwrap();
+    assert_eq!(s.measure_reminder_due(at("2026-12-12T07:30:00Z")), Ok(None));
+    // Six weeks after the scan it is due again, with its date.
+    let due = s.today("2027-01-02").unwrap().measure_due;
+    assert!(due.contains(&"A body scan (the last was on 2026-11-20)".to_owned()));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_days_pace_is_measured_against_a_usual_day() {
+    let (s, dir) = service();
+    let eat = |date: &str, name: &str, kinds: &[&str], at: Option<&str>| {
+        let food = s
+            .save_food(Food {
+                date: date.into(),
+                name: name.into(),
+                kinds: Some(kinds.iter().map(|k| (*k).to_owned()).collect()),
+                ..Food::default()
+            })
+            .unwrap();
+        // Written down at `at` (UTC), or before entries had a time.
+        s.conn()
+            .execute(
+                "UPDATE foods SET logged_at = ?2 WHERE id = ?1",
+                params![food.id, at],
+            )
+            .unwrap();
+    };
+    // Four usual days, logged as they went: oats in the morning, chicken
+    // and rice at 19:00 Amsterdam time.
+    for day in 1..=4 {
+        let date = format!("2026-12-0{day}");
+        eat(
+            &date,
+            "oats",
+            &["whole_grains"],
+            Some(&format!("{date}T07:00:00Z")),
+        );
+        eat(
+            &date,
+            "chicken and rice",
+            &["poultry", "refined_grains"],
+            Some(&format!("{date}T18:00:00Z")),
+        );
+    }
+    // Nothing yet today: no entries, and nothing to change.
+    let empty = s.day_pace("2026-12-05", 9).unwrap();
+    assert_eq!((empty.entries, empty.so_far), (0, Some(0.0)));
+    assert!(empty.changes.is_empty());
+
+    // The same breakfast and a doughnut by noon: more than usual so far,
+    // and dinner is still to come.
+    eat(
+        "2026-12-05",
+        "oats",
+        &["whole_grains"],
+        Some("2026-12-05T07:00:00Z"),
+    );
+    eat(
+        "2026-12-05",
+        "doughnut",
+        &["sweets", "fried"],
+        Some("2026-12-05T10:00:00Z"),
+    );
+    let noon = s.day_pace("2026-12-05", 12).unwrap();
+    assert_eq!(noon.entries, 2);
+    assert!(
+        noon.so_far.unwrap() > 40.0 && noon.ends.unwrap() > 110.0,
+        "{noon:?}"
+    );
+    // No weight course yet: no kilocalories, no verdict.
+    assert_eq!((noon.ends_kcal, noon.verdict), (None, None));
+    assert_eq!(
+        noon.changes,
+        [
+            "Swap the fried food for something baked or grilled (doughnut).",
+            "Swap the sweets for fruit or yoghurt (doughnut).",
+            "Add vegetables to a meal.",
+            "Add a protein: fish, poultry, eggs, dairy or beans.",
+        ]
+    );
+    // Once the day is over nothing more is expected.
+    let done = s.day_pace("2026-12-05", 24).unwrap();
+    assert_eq!(done.ends, done.so_far);
+
+    // A day filled in afterwards has no pace to learn from, but still
+    // counts as a usual day.
+    eat(
+        "2026-12-06",
+        "pizza",
+        &["refined_grains", "dairy", "fried"],
+        Some("2026-12-08T09:00:00Z"),
+    );
+    assert!(s.day_pace("2026-12-07", 12).unwrap().ends.is_some());
     std::fs::remove_dir_all(dir).ok();
 }

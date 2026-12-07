@@ -1,5 +1,5 @@
 //! The browser's side of Move: today's date, pictures picked from the
-//! phone (shrunk before they are sent) and the Health Connect upload.
+//! phone (shrunk before they are sent).
 
 use wasm_bindgen::prelude::*;
 
@@ -39,27 +39,10 @@ export function picked_picture(input, max) {
     reader.readAsDataURL(file);
   });
 }
+export function local_hour() { return new Date().getHours(); }
 export function clear_input(input) { input.value = ''; }
-// The file chosen in `input`, sent whole to `path`. Resolves to the
-// server's JSON answer as text.
-export async function upload_picked(input, path) {
-  const file = input.files && input.files[0];
-  if (!file) throw 'Choose the export file first.';
-  let r;
-  try {
-    r = await fetch(path, { method: 'POST', body: file });
-  } catch (_) {
-    throw 'The upload did not reach the server.';
-  }
-  if (r.status === 413) throw 'The export is too large to upload (96 MB at most).';
-  const body = await r.text();
-  if (!r.ok) {
-    let why = body;
-    try { why = JSON.parse(body); } catch (_) {}
-    throw typeof why === 'string' && why ? why : 'The server refused the upload.';
-  }
-  return body;
-}
+// Where this page is served from: the address the phone's health app posts to.
+export function origin() { return location.origin; }
 export function set_accent(name) { document.documentElement.dataset.accent = name; }
 export function set_title(title) { document.title = title; }
 export function host_name() { return location.hostname; }
@@ -72,17 +55,15 @@ export function set_hash(value) {
 extern "C" {
     /// Today on this device, `YYYY-MM-DD`.
     pub fn local_today() -> String;
+    /// The hour on this device's clock, 0 to 23.
+    pub fn local_hour() -> u8;
     #[wasm_bindgen(catch)]
     pub async fn picked_picture(
         input: &web_sys::HtmlInputElement,
         max: u32,
     ) -> Result<JsValue, JsValue>;
     pub fn clear_input(input: &web_sys::HtmlInputElement);
-    #[wasm_bindgen(catch)]
-    pub async fn upload_picked(
-        input: &web_sys::HtmlInputElement,
-        path: &str,
-    ) -> Result<JsValue, JsValue>;
+    pub fn origin() -> String;
     pub fn set_accent(name: &str);
     pub fn set_title(title: &str);
     pub fn host_name() -> String;

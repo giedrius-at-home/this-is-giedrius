@@ -97,7 +97,11 @@ fn metrics(t: Report) -> impl IntoView + use<> {
         )]
     };
     let watch = t.watch.clone();
+    let due = t.measure_due.clone();
     view! {
+        {(!due.is_empty()).then(|| view! {
+            <p class="text-sm text-fg-muted">{format!("Due to measure: {}.", due.join("; ").to_lowercase())}</p>
+        })}
         <div class=METRIC_STRIP>
             <Metric label="Off the gym" facts=off_facts>{off}</Metric>
             <Metric label="This week" facts=week_facts>

@@ -5,8 +5,8 @@
 
 use leptos::prelude::*;
 use move_types::{
-    BodyGoal, Energy, KindCheck, NutrientCheck, Nutrition, Verdict, WeightCheck, food_kind_label,
-    number,
+    BodyGoal, DayPace, Energy, EnergyBalance, KindCheck, NutrientCheck, Nutrition, Verdict,
+    WeightCheck, food_kind_label, number,
 };
 use serde_json::json;
 
@@ -57,8 +57,35 @@ fn figures(
     goal: BodyGoal,
     energy: Energy,
     weight: Option<WeightCheck>,
+    balance: Option<EnergyBalance>,
     score: Option<u32>,
 ) -> impl IntoView {
+    // Over or under the target, as the weight's course says it.
+    let eating = balance.map(|b| {
+        let said = match b.verdict {
+            Verdict::OnTrack => "On target".to_owned(),
+            _ if b.over > 0.0 => format!("{} kcal over", number(b.over)),
+            _ => format!("{} kcal under", number(-b.over)),
+        };
+        view! {
+            <Metric
+                label="You eat, a day"
+                chip=chip(b.verdict)
+                facts=vec![
+                    ("About".to_owned(), format!("{} kcal, give or take {}", number(b.eaten), number(b.margin))),
+                    ("Target".to_owned(), format!("{} kcal", number(b.target))),
+                    ("Read from".to_owned(), "your weight over four weeks, not from the food log".to_owned()),
+                ]
+            >
+                {said}
+            </Metric>
+        }
+    });
+    let waiting = (eating.is_none()).then(|| view! {
+        <p class=format!("{HINT} mt-3")>
+            "Whether you eat over or under the target shows once the weight has a course: three weighings, ten days apart. The watch's weighings count."
+        </p>
+    });
     let change = match goal {
         BodyGoal::LoseFat => "A fifth under what you spend",
         BodyGoal::Maintain => "What you spend",
@@ -102,9 +129,11 @@ fn figures(
             >
                 {format!("{} kcal", number(energy.target))}
             </Metric>
+            {eating}
             {course}
             {scored}
         </div>
+        {waiting}
         <p class=format!("{HINT} mt-3")>
             {format!(
                 "At rest: {}. Activity: {}. Weight: {} kg on {}.",
@@ -229,7 +258,7 @@ fn report(n: Nutrition) -> AnyView {
     let judged = !n.kinds.is_empty();
     view! {
         <div class="grid gap-5">
-            <div>{figures(n.goal, energy, n.weight, n.score)}</div>
+            <div>{figures(n.goal, energy, n.weight, n.balance, n.score)}</div>
             {(!n.advice.is_empty()).then(|| view! {
                 <div class="grid gap-1.5">
                     <span class="text-sm font-medium">"What to change first"</span>
@@ -313,5 +342,101 @@ mod tests {
         assert_eq!(a_week(&check("fish"), 1.0), "1 day");
         assert_eq!(a_week(&check("fish"), 3.5), "3.5 days");
         assert_eq!(a_week(&check("alcohol"), 7.0), "7 drinks");
+    }
+}
+
+/// What the pace says, in a sentence or two.
+fn pace_words(p: &DayPace) -> String {
+    let over = p.hour >= 24;
+    let Some(so_far) = p.so_far else {
+        return "The day's pace shows once four of the last fourteen days are logged and sorted: a day is measured against your own usual day.".to_owned();
+    };
+    let mut said = if over {
+        format!(
+            "The day came to about {}% of a usual day of yours.",
+            number(so_far)
+        )
+    } else {
+        format!("So far about {}% of a usual day of yours.", number(so_far))
+    };
+    match (over, p.ends) {
+        (false, Some(ends)) => said.push_str(&format!(
+            " With what you usually still log after {}:00, it ends near {}%.",
+            p.hour,
+            number(ends)
+        )),
+        (false, None) => said.push_str(
+            " Where it ends shows once three days were logged as they went, not filled in afterwards.",
+        ),
+        _ => {}
+    }
+    if let (Some(kcal), Some(target)) = (p.ends_kcal, p.target) {
+        let by = kcal - target;
+        said.push_str(&format!(
+            " That is about {} kcal against a target of {}: {}.",
+            number(kcal),
+            number(target),
+            match p.verdict {
+                Some(Verdict::OnTrack) => "on target".to_owned(),
+                _ if by > 0.0 => format!("{} over", number(by)),
+                _ => format!("{} under", number(-by)),
+            }
+        ));
+    }
+    said
+}
+
+/// Food & drink: how the day shown is going as it is logged, and what to
+/// skip, add or swap in it.
+#[component]
+pub fn HowTheDayGoes(date: RwSignal<String>) -> impl IntoView {
+    let app = state();
+    let pace = load::<DayPace, _>("move_day_pace", move || {
+        app.revision.track();
+        let date = date.get();
+        // A day that is not today is over (or not begun).
+        let hour = if date == app.today.get_value() {
+            super::js::local_hour()
+        } else {
+            24
+        };
+        json!({ "date": date, "hour": hour })
+    });
+    view! {
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"How the day is going"</CardTitle>
+                    <CardDescription>"What is logged against a usual day of yours, and where the day ends at this pace."</CardDescription>
+                </div>
+            </CardHeader>
+            {move || match pace.data.get() {
+                None => view! { <Skeleton class="h-16 rounded-xl" /> }.into_any(),
+                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+                Some(Ok(p)) if p.entries == 0 => view! { <p class=MUTED>"Nothing sorted on this day yet."</p> }.into_any(),
+                Some(Ok(p)) => {
+                    let words = pace_words(&p);
+                    let verdict = p.verdict;
+                    let changes = p.changes;
+                    view! {
+                        <div class="grid gap-3">
+                            <p class="text-sm">
+                                {verdict.map(|v| view! { <span class="font-medium">{format!("{}. ", v.label())}</span> })}
+                                {words}
+                            </p>
+                            {(!changes.is_empty()).then(|| view! {
+                                <div class="grid gap-1.5">
+                                    <span class="text-sm font-medium">"Skip, add or swap"</span>
+                                    <ul class="m-0 grid list-disc gap-1 pl-5 text-sm">
+                                        {changes.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}
+                                    </ul>
+                                </div>
+                            })}
+                            <p class=HINT>"Counted as one standard portion of each kind in an entry, not weighed: a pace, not a count of calories. The kilocalories come from what your weight says a usual day is."</p>
+                        </div>
+                    }.into_any()
+                }
+            }}
+        </Card>
     }
 }

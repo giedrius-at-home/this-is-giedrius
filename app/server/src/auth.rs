@@ -43,6 +43,15 @@ pub fn token_matches(given: &str, token: &str) -> bool {
     same(given.as_bytes(), token.as_bytes())
 }
 
+/// The request carries `token` as `Authorization: Bearer …` (no cookie:
+/// for a caller that is not a browser).
+pub fn bearer_matches(request: &Request, token: &str) -> bool {
+    request
+        .header("authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|given| token_matches(given.trim(), token))
+}
+
 pub fn authorized(request: &Request, token: &str) -> bool {
     presented(request).is_some_and(|t| token_matches(t, token))
 }

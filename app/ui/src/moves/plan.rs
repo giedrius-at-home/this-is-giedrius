@@ -1,12 +1,11 @@
 //! Move → Plan & watch: how often the owner means to go, the drinks limit,
 //! the goal and the body the food targets are worked out from, and the
-//! watch's data from the phone's Health Connect export. The gym
-//! reminder, the week on Telegram and the models are in the Settings app (`crate::settings`).
+//! watch's data, which the phone sends by itself. The reminders, the week
+//! on Telegram and the models are in the Settings app (`crate::settings`).
 
-use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use move_types::{BodyGoal, ImportReport, Settings, Sex, Watch, number};
+use move_types::{BodyGoal, HookAccess, Settings, Sex, Watch, number};
 use serde_json::json;
 
 use super::today::Unavailable;
@@ -14,8 +13,8 @@ use super::{Refusal, day_label, js, send, state};
 use crate::api::{in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select,
-    Skeleton, StepState, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, step_class,
+    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Skeleton,
+    StepState, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, step_class,
 };
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -139,11 +138,77 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                     "With your weight (Body), your gym sessions and the watch, these set what you need to eat: Food & drink → For your goal. A body scan's fat-free mass is used instead of sex, age and height when there is one."
                 </p>
             </div>
-            <p class=HINT>"The gym reminder, the week on Telegram and the Mistral models are in Settings → Move."</p>
+            <p class=HINT>"The gym and measuring reminders, the week on Telegram and the Mistral models are in Settings → Move."</p>
             <div class=ACTIONS>
                 <Button on_click=Callback::new(save)>"Save the plan"</Button>
                 {move || saved.get().then(|| view! { <span class=HINT role="status">"Saved."</span> })}
             </div>
+            <Refusal error />
+        </div>
+    }
+}
+
+/// The phone's way in: the address and token its health app posts to.
+#[component]
+fn PhoneConnection(received: Option<(String, u32)>) -> impl IntoView {
+    let access = RwSignal::new(None::<HookAccess>);
+    let error = RwSignal::new(None::<String>);
+    let ask = move |cmd: &'static str| {
+        spawn_local(async move {
+            match crate::api::invoke::<HookAccess>(cmd, &json!({})).await {
+                Ok(now) => {
+                    error.set(None);
+                    access.set(Some(now));
+                }
+                Err(why) => error.set(Some(why)),
+            }
+        });
+    };
+    ask("move_hook_access");
+    let address = if in_app() {
+        "<this server's address>/move/health-hook".to_owned()
+    } else {
+        format!("{}/move/health-hook", js::origin())
+    };
+    view! {
+        <div class="grid gap-3">
+            <ol class="m-0 grid list-decimal gap-1 pl-5 text-sm text-fg-muted">
+                <li>"Samsung Health → Settings → Health Connect: allow it to share steps, sleep, heart rate, exercise, weight and body composition."</li>
+                <li>"Install HC Webhook from Google Play and let it read those from Health Connect."</li>
+                <li>"In HC Webhook add a webhook with the address below and one header: Authorization, with the value \"Bearer \" followed by the token."</li>
+                <li>"Let it sync on an interval and take it out of battery saving. It sends only what is new; sending something twice changes nothing here."</li>
+            </ol>
+            <div class="grid gap-1 text-sm">
+                <span class="font-medium">"Address"</span>
+                <code class="break-all rounded-lg border border-line px-3 py-2">{address}</code>
+            </div>
+            {move || access.get().map(|a| match a.token {
+                Some(token) => view! {
+                    <div class="grid gap-1 text-sm" role="status">
+                        <span class="font-medium">"Token (shown this once; copy it into the header now)"</span>
+                        <code class="break-all rounded-lg border border-line px-3 py-2">{format!("Bearer {token}")}</code>
+                    </div>
+                }.into_any(),
+                None => view! {
+                    <p class=HINT>
+                        {if a.token_set { "A token exists. A new one stops the old one working." } else { "No token yet: nothing can be sent until you make one." }}
+                    </p>
+                }.into_any(),
+            })}
+            <div class=ACTIONS>
+                <Button variant=Variant::Secondary on_click=Callback::new(move |_| ask("move_hook_new_token"))>
+                    {move || if access.get().is_some_and(|a| a.token_set) { "Make a new token" } else { "Make a token" }}
+                </Button>
+                <span class=HINT role="status">
+                    {match received {
+                        Some((at, records)) => format!("Last delivery {at}: {records} records."),
+                        None => "Nothing received yet.".to_owned(),
+                    }}
+                </span>
+            </div>
+            <p class=HINT>
+                "The token opens only this address, never the app. Through giedriusathome.com the address must be let past the Cloudflare login (a Bypass rule for /move/health-hook); with Tailscale on the phone, use the server's Tailscale address instead."
+            </p>
             <Refusal error />
         </div>
     }
@@ -156,79 +221,28 @@ fn WatchCard() -> impl IntoView {
         app.revision.track();
         json!({})
     });
-    let input = NodeRef::<html::Input>::new();
-    let error = RwSignal::new(None::<String>);
-    let report = RwSignal::new(None::<ImportReport>);
-    let busy = RwSignal::new(false);
-    let upload = move |_| {
-        let Some(file) = input.get_untracked() else {
-            return;
-        };
-        busy.set(true);
-        report.set(None);
-        spawn_local(async move {
-            match js::upload_picked(&file, "/move/health-import").await {
-                Ok(answer) => {
-                    let read = answer
-                        .as_string()
-                        .and_then(|text| serde_json::from_str::<ImportReport>(&text).ok());
-                    error.set(None);
-                    report.set(read);
-                    js::clear_input(&file);
-                    app.revision.update(|n| *n += 1);
-                }
-                Err(why) => error.set(Some(js::reason(&why))),
-            }
-            busy.set(false);
-        });
-    };
     view! {
         <Card>
             <CardHeader>
                 <div>
                     <CardTitle level=Heading::H2>"Watch data"</CardTitle>
                     <CardDescription>
-                        "Samsung Health and Google Fit have no way in from a server, so the watch's data comes through the phone: Samsung Health syncs to Health Connect, and Health Connect exports a file."
+                        "Samsung Health has no login a server can use, so the phone sends the watch's data itself: Samsung Health syncs to Health Connect, and a small app posts what is new to this server."
                     </CardDescription>
                 </div>
             </CardHeader>
             <div class="grid gap-4">
-                <ol class="m-0 grid list-decimal gap-1 pl-5 text-sm text-fg-muted">
-                    <li>"Samsung Health → Settings → Health Connect: allow it to share steps, sleep, heart rate, exercise and weight."</li>
-                    <li>"Android Settings → Health Connect → Manage data → Export: export now, or on a schedule."</li>
-                    <li>"Open Move in the phone's browser and upload the exported ZIP here. Uploading again only adds what is new."</li>
-                </ol>
-                {if in_app() {
-                    view! { <p class=MUTED>"Upload from the phone's browser; the Mac app cannot send the file."</p> }.into_any()
-                } else {
-                    view! {
-                        <div class=FIELD_ROW>
-                            <Field label="Health Connect export (ZIP)" id="watch-file" class="min-w-0 flex-1 basis-56">
-                                <input node_ref=input id="watch-file" type="file" accept=".zip,.db,application/zip" class=format!("{CONTROL} h-auto py-2") />
-                            </Field>
-                            <Button on_click=Callback::new(upload) disabled=Signal::derive(move || busy.get())>
-                                {move || if busy.get() { "Reading the export…" } else { "Upload" }}
-                            </Button>
-                        </div>
-                    }.into_any()
-                }}
-                <Refusal error />
-                {move || report.get().map(|r| view! {
-                    <p class="text-sm" role="status">
-                        {format!("Read {} days, {} exercise sessions and {} weights ({}).", r.days, r.sessions, r.weights, r.read.join(", "))}
-                        {(!r.missing.is_empty()).then(|| format!(" Not in this export: {}.", r.missing.join(", ")))}
-                    </p>
-                })}
                 {move || match watch.data.get() {
                     None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
                     Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
-                    Some(Ok(w)) if w.days.is_empty() && w.sessions.is_empty() => {
-                        view! { <p class=MUTED>"No watch data yet."</p> }.into_any()
-                    }
                     Some(Ok(w)) => {
                         let dash = || "–".to_owned();
+                        let received = w.received_at.clone().map(|at| (at, w.received_records));
+                        let empty = w.days.is_empty() && w.sessions.is_empty();
                         view! {
-                            {w.imported_at.map(|at| view! { <p class=HINT>{format!("Last upload {at}.")}</p> })}
+                            <PhoneConnection received />
+                            {empty.then(|| view! { <p class=MUTED>"No watch data yet."</p> })}
+                            {(!w.days.is_empty()).then(|| view! {
                             <div class=TABLE_CONTAINER>
                                 <table class=TABLE>
                                     <thead><tr>
@@ -251,6 +265,7 @@ fn WatchCard() -> impl IntoView {
                                     </tbody>
                                 </table>
                             </div>
+                            })}
                             {(!w.sessions.is_empty()).then(|| view! {
                                 <div class="grid gap-1">
                                     <span class="text-sm font-medium">"Sessions the watch recorded"</span>

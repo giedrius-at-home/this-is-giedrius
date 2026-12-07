@@ -8,7 +8,9 @@ use std::sync::Arc;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use move_types::{Body, Measurement, Photo, Picture, SCAN_FIELDS, Scan, number};
+use move_types::{
+    Body, Measurement, Photo, Picture, SCAN_FIELDS, SOURCES, Scan, number, source_label,
+};
 use serde_json::json;
 
 use super::today::Unavailable;
@@ -145,6 +147,42 @@ fn latest(measurements: &[Measurement]) -> Vec<(Measurement, Option<Measurement>
     out
 }
 
+/// One line per source that measured `kind`, over the days any of them
+/// did: (days oldest first, (source, its value each day)). A source's
+/// line holds its last value until it measures again. `None` when fewer
+/// than two sources have the kind: there is nothing to compare.
+fn by_source(measurements: &[Measurement], kind: &str) -> Option<Compared> {
+    // Newest first, as they come.
+    let days: Vec<&Measurement> = measurements
+        .iter()
+        .filter(|m| m.kind.eq_ignore_ascii_case(kind))
+        .collect();
+    let lines: Vec<(String, Vec<Option<f64>>)> = SOURCES
+        .iter()
+        .filter_map(|(source, _)| {
+            let mut last = None;
+            let values: Vec<Option<f64>> = days
+                .iter()
+                .rev()
+                .map(|m| {
+                    let own = (m.source == *source)
+                        .then_some(m.value)
+                        .or_else(|| m.also.iter().find(|o| o.source == *source).map(|o| o.value));
+                    last = own.or(last);
+                    last
+                })
+                .collect();
+            values
+                .iter()
+                .any(Option::is_some)
+                .then(|| ((*source).to_owned(), values))
+        })
+        .collect();
+    (lines.len() > 1).then(|| (days.iter().rev().map(|m| m.date.clone()).collect(), lines))
+}
+
+type Compared = (Vec<String>, Vec<(String, Vec<Option<f64>>)>);
+
 fn trends(body: &Body) -> impl IntoView + use<> {
     let rows = latest(&body.measurements);
     if rows.is_empty() {
@@ -175,8 +213,36 @@ fn trends(body: &Body) -> impl IntoView + use<> {
             />
         }
     });
+    // The watch against the scan (and the hand): the same thing measured
+    // two ways, each as its own line.
+    let compared = by_source(&body.measurements, "Body fat").map(|(days, lines)| {
+        let every = (days.len() / 6).max(1);
+        let categories: Vec<String> = days.iter().map(|d| day_label(d)).collect();
+        let series = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, (source, values))| {
+                Series::new(i, &source, source_label(&source), values).line(Line::Step)
+            })
+            .collect();
+        view! {
+            <div class="grid gap-1">
+                <span class="text-sm font-medium">"Body fat, by who measured it"</span>
+                <LineChart
+                    categories
+                    series
+                    format=Arc::new(|v: f64| format!("{} %", number(v)))
+                    height=180
+                    label_every=every
+                    label="Body fat by source".to_owned()
+                />
+                <p class=HINT>"The watch reads often and roughly, a scan seldom and well: follow each line's own direction, not the gap between them."</p>
+            </div>
+        }
+    });
     view! {
         {chart}
+        {compared}
         <div class=TABLE_CONTAINER>
             <table class=TABLE>
                 <thead><tr>
@@ -200,7 +266,10 @@ fn trends(body: &Body) -> impl IntoView + use<> {
                                 <td class=TCELL_NUM>{change.unwrap_or_else(|| "–".into())}</td>
                                 <td class=TCELL>
                                     {day_label(&now.date)}
-                                    {(now.source != "manual").then(|| format!(" · {}", now.source))}
+                                    {(now.source != "manual").then(|| format!(" · {}", source_label(&now.source)))}
+                                    {now.also.iter().map(|o| format!(
+                                        " · {} {}", source_label(&o.source), number(o.value)
+                                    )).collect::<String>()}
                                 </td>
                                 <td class=TCELL>
                                     <Button variant=Variant::Ghost size=Size::IconSm label=format!("Remove the latest {}", now.kind)
@@ -601,6 +670,30 @@ mod tests {
             value,
             ..Measurement::default()
         }
+    }
+
+    #[test]
+    fn sources_are_compared_only_when_two_measured() {
+        use move_types::OtherSource;
+        // Newest first. The scan is the day's value; the watch is beside it.
+        let mut both = m("2026-12-07", "Body fat", 24.7);
+        both.source = "scan".into();
+        both.also = vec![OtherSource {
+            source: "watch".into(),
+            value: 27.3,
+        }];
+        let mut watch = m("2026-11-30", "Body fat", 27.9);
+        watch.source = "watch".into();
+        let (days, lines) = by_source(&[both, watch.clone()], "body fat").unwrap();
+        assert_eq!(days, ["2026-11-30", "2026-12-07"]);
+        assert_eq!(
+            lines,
+            [
+                ("scan".to_owned(), vec![None, Some(24.7)]),
+                ("watch".to_owned(), vec![Some(27.9), Some(27.3)]),
+            ]
+        );
+        assert!(by_source(&[watch], "Body fat").is_none());
     }
 
     #[test]

@@ -217,6 +217,8 @@ impl Service {
         let earlier = from.saturating_sub(7.days());
         let today = self.today(date)?;
         let settings = self.settings()?;
+        // What the fortnight's food says to skip, add or swap.
+        let changes = crate::nutrition::week_changes(&self.nutrition(date)?.kinds);
         let between = |a: Date, b: Date| [a.to_string(), b.to_string()];
 
         let (workouts, foods, unsorted, measured, watch) = {
@@ -434,6 +436,7 @@ impl Service {
         let mut sections = vec![
             section("🏋️ Gym", gym),
             section("🥗 Food", food_lines(&week, &before, unsorted)),
+            section("🔁 Skip, add or swap", changes),
             section("🍷 Alcohol", alcohol),
             section("⚖️ Body", body),
         ];

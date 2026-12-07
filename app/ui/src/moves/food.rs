@@ -408,6 +408,7 @@ pub fn FoodPage() -> impl IntoView {
                 }}
                 <Refusal error=list_error />
             </Card>
+            <super::nutrition::HowTheDayGoes date />
             <super::nutrition::ForYourGoal date />
             <Card>
                 <CardHeader>
