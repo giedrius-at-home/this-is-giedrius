@@ -19,6 +19,7 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
         "move_delete_exercise" => text("id").and_then(|id| ok(service.delete_exercise(&id))),
         "move_save_workout" => text("date")
             .and_then(|date| ok(service.save_workout(&date, &text("title")?, &text("note")?))),
+        "move_save_session" => arg(args, "session").and_then(|s| ok(service.save_session(s))),
         "move_delete_workout" => text("id").and_then(|id| ok(service.delete_workout(&id))),
         "move_exercises" => ok(service.known_exercises()),
         "move_exercise_history" => {
