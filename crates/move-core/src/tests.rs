@@ -1872,7 +1872,7 @@ fn what_to_have_next_comes_from_the_clock_the_targets_and_the_owners_own_food() 
         carbs: Some(4.0),
         fat: Some(0.2),
         fibre: Some(0.0),
-        serving_g: None,
+        ..move_types::Product::default()
     };
     // Written down at `hour` UTC, an hour behind Amsterdam in winter.
     let eat = |date: &str, hour: u8, meal: &str, name: &str, grams: Option<f64>, kinds: &[&str]| {
