@@ -1,6 +1,7 @@
 //! Gisel's daily brief: once a day at the owner's hour, what is left in
 //! the plan, what is close to its limit, which bills are coming, and how the
-//! habits moved (the last seven days against the four weeks before). Mistral
+//! habits moved (the last seven days against the four weeks before; what an
+//! event spent is the event's, not a habit). Mistral
 //! turns the facts into a short spoken script with one thing to change and a
 //! thought woven in; Voxtral (Esmeralda) speaks it; the phone gets a push that opens the
 //! player.
@@ -28,6 +29,7 @@ use this_is_giedrius_types::report::Currency;
 use this_is_giedrius_types::report::allocation::GroupAllocation;
 use this_is_giedrius_types::report::subscriptions::ScheduledBillPayment;
 
+use crate::events::EventClaim;
 use crate::groups::is_recurring_debit;
 use crate::load::Snapshot;
 use crate::model::Kind;
@@ -50,6 +52,9 @@ const BASELINE_WEEKS: usize = 4;
 const HABITS: usize = 3;
 /// Weeks under this (in the currency's units) are too small to talk about.
 const SMALL: i64 = 10;
+/// A week with fewer days of its own than this (the rest an event's) says
+/// nothing about the habits.
+const OWN_DAYS: usize = 4;
 
 /// The persona and rules for the daily script; `{name}`, `{owner}`,
 /// `{greeting}`, `{tone}`, `{lo}` and `{hi}` are filled from the settings
@@ -333,6 +338,25 @@ pub fn habit(group: &str, weeks: &[Decimal], currency: &Currency) -> Option<Brie
     })
 }
 
+/// The weekly sums the habits compare, newest first, from the spending of
+/// each day (`days[i]` is `i + 1` days ago; `own[i]` is false on an event's
+/// day). When an event took days of the last week, the weeks before are
+/// summed over the same weekdays only, like for like, and a week that lost
+/// one of those to an event is left out. `None` when the last week has too
+/// few days of its own to say anything.
+fn habit_weeks(days: &[Decimal], own: &[bool]) -> Option<Vec<Decimal>> {
+    let kept: Vec<usize> = (0..7).filter(|d| own.get(*d) == Some(&true)).collect();
+    if kept.len() < OWN_DAYS {
+        return None;
+    }
+    Some(
+        (0..days.len() / 7)
+            .filter(|w| kept.iter().all(|d| own.get(7 * w + d) == Some(&true)))
+            .map(|w| kept.iter().map(|d| days[7 * w + d]).sum())
+            .collect(),
+    )
+}
+
 fn weekday(date: Date) -> String {
     date.strftime("%A").to_string()
 }
@@ -347,15 +371,18 @@ fn due_word(today: Date, due: Date) -> String {
 }
 
 /// Today's facts from this month's group `limits` (per currency), the
-/// month's scheduled `bills` and the ledger.
+/// month's scheduled `bills` and the ledger. What the `events` own is left
+/// out of yesterday's spending and of the habits.
 pub fn facts(
     limits: &[(Currency, Vec<GroupAllocation>)],
     bills: &[ScheduledBillPayment],
     snap: &Snapshot,
     now: &Zoned,
     ticks: &HashMap<String, bool>,
+    events: &[EventClaim],
 ) -> BriefFacts {
-    let ctx = Ctx::new(snap, now);
+    let mut ctx = Ctx::new(snap, now);
+    ctx.events = events.to_vec();
     let today = ctx.today();
     let next_month = crate::period::shift_month(ctx.current_month(), 1);
     let days_left = i64::from((next_month - today).get_days()).max(1);
@@ -440,11 +467,14 @@ pub fn facts(
     let first = today
         .checked_sub(jiff::Span::new().days(7 * weeks as i64))
         .unwrap_or(today);
+    // By day back from yesterday.
     let mut by_group: BTreeMap<(String, String), Vec<Decimal>> = BTreeMap::new();
     let mut avoidable: BTreeMap<String, Vec<Decimal>> = BTreeMap::new();
     let mut yesterday: BTreeMap<String, Decimal> = BTreeMap::new();
     let mut currency_of: HashMap<String, Currency> = HashMap::new();
-    let spending = budget::spending_transactions(&ctx, &plans::planned_payment_views(&ctx));
+    let payments = plans::planned_payment_views(&ctx);
+    let spending = budget::spending_transactions(&ctx, &payments);
+    let on_events = budget::event_owned_ids(&ctx, &spending, &payments);
     for t in &spending {
         let day = t.purchased_on.unwrap_or_else(|| t.occurred_at.date());
         if t.kind != Kind::Outflow
@@ -452,14 +482,14 @@ pub fn facts(
             || day < first
             || t.subscription_id.is_some()
             || is_recurring_debit(t.description.as_deref())
+            || on_events.contains(&t.transaction_id)
         {
             continue;
         }
-        let back = (today - day).get_days() - 1;
-        let Ok(week) = usize::try_from(back / 7) else {
+        let Ok(back) = usize::try_from((today - day).get_days() - 1) else {
             continue;
         };
-        if week >= weeks {
+        if back >= 7 * weeks {
             continue;
         }
         let code = t.currency.code.clone();
@@ -477,21 +507,41 @@ pub fn facts(
         if crate::day_summary::is_avoidable(ticks, &group) {
             avoidable
                 .entry(code.clone())
-                .or_insert_with(|| vec![Decimal::ZERO; weeks])[week] += t.amount;
+                .or_insert_with(|| vec![Decimal::ZERO; 7 * weeks])[back] += t.amount;
         }
         by_group
             .entry((code, group))
-            .or_insert_with(|| vec![Decimal::ZERO; weeks])[week] += t.amount;
+            .or_insert_with(|| vec![Decimal::ZERO; 7 * weeks])[back] += t.amount;
     }
     for (code, amount) in &yesterday {
         if let Some(c) = currency_of.get(code) {
             facts.spent_yesterday.push(say_money(*amount, c));
         }
     }
+    // Which of the days back from yesterday are no event's, per currency.
+    let own_days = |code: &str| -> Vec<bool> {
+        (1..=7 * weeks as i64)
+            .map(|back| {
+                today
+                    .checked_sub(jiff::Span::new().days(back))
+                    .is_ok_and(|day| {
+                        !events
+                            .iter()
+                            .any(|e| e.currency.code == code && e.starts <= day && day <= e.ends)
+                    })
+            })
+            .collect()
+    };
     let mut habits: Vec<BriefHabit> = by_group
         .iter()
         .filter(|((_, group), _)| group != "Other")
-        .filter_map(|((code, group), w)| habit(group, w, currency_of.get(code)?))
+        .filter_map(|((code, group), w)| {
+            habit(
+                group,
+                &habit_weeks(w, &own_days(code))?,
+                currency_of.get(code)?,
+            )
+        })
         .filter(|h| h.direction != "steady")
         .collect();
     habits.sort_by_key(|h| std::cmp::Reverse(h.change_percent.abs()));
@@ -504,7 +554,7 @@ pub fn facts(
     facts.avoidable = avoidable.get(&main).and_then(|w| {
         habit(
             "avoidable spending (eating out, coffee, shopping and the like)",
-            w,
+            &habit_weeks(w, &own_days(&main))?,
             currency_of.get(&main)?,
         )
     });
@@ -912,12 +962,14 @@ impl Service {
         self.read_forecast_at(now, |store, snap, zoned, model| {
             let report = crate::dashboard::dashboard(store, snap, zoned, model)?;
             let ticks = crate::day_summary::load_ticks(store.connection())?;
+            let events = crate::wishes::store::load_event_claims(store.connection())?;
             Ok(facts(
                 &crate::day_summary::limits(&report),
                 &report.subscriptions.scheduled_payments,
                 snap,
                 zoned,
                 &ticks,
+                &events,
             ))
         })
     }
