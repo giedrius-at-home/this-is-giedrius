@@ -28,6 +28,7 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
         "move_food_day" => text("date").and_then(|d| ok(service.food_day(&d))),
         "move_save_food" => arg(args, "food").and_then(|f| ok(service.save_food(f))),
         "move_delete_food" => text("id").and_then(|id| ok(service.delete_food(&id))),
+        "move_nutrition" => text("date").and_then(|d| ok(service.nutrition(&d))),
         "move_body" => ok(service.body()),
         "move_save_measurements" => {
             arg(args, "draft").and_then(|d| ok(service.save_measurements(d)))

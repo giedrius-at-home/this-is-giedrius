@@ -6,6 +6,7 @@ mod body;
 mod food;
 mod gym;
 pub mod js;
+mod nutrition;
 mod plan;
 mod today;
 

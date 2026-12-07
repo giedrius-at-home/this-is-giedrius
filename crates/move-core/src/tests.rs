@@ -588,3 +588,93 @@ fn a_health_connect_export_fills_the_watch_days() {
     assert_eq!(report.days, 1);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn the_food_of_two_weeks_is_judged_against_the_goal() {
+    use move_types::{BodyGoal, Sex, Verdict};
+    let (s, dir) = service();
+    // Nothing known yet: the report says what it misses and judges nothing.
+    let bare = s.nutrition("2026-12-07").unwrap();
+    assert_eq!(bare.missing.len(), 4);
+    assert!(bare.energy.is_none() && bare.nutrients.is_empty() && bare.kinds.is_empty());
+    assert_eq!((bare.logged_days, bare.needed_days), (0, 4));
+
+    s.save_settings(Settings {
+        sex: Some(Sex::Male),
+        birth_year: Some(1996),
+        height_cm: Some(180.0),
+        goal: BodyGoal::LoseFat,
+        ..Settings::default()
+    })
+    .unwrap();
+    assert!(
+        s.save_settings(Settings {
+            height_cm: Some(18.0),
+            ..Settings::default()
+        })
+        .is_err()
+    );
+    for (date, kg) in [
+        ("2026-11-12", 81.5),
+        ("2026-11-23", 80.9),
+        ("2026-12-06", 80.0),
+    ] {
+        s.save_measurements(MeasurementsDraft {
+            date: date.into(),
+            values: vec![("Weight".into(), "kg".into(), kg)],
+        })
+        .unwrap();
+    }
+    let known = s.nutrition("2026-12-07").unwrap();
+    assert!(known.missing.is_empty());
+    let energy = known.energy.unwrap();
+    // 10 × 80 + 6.25 × 180 − 5 × 30 + 5, and three planned sessions.
+    assert_eq!((energy.resting, energy.weight_kg), (1780.0, 80.0));
+    assert!(energy.activity_from.contains("as planned"));
+    assert_eq!(known.nutrients[0].grams, 160.0);
+    assert_eq!(known.nutrients[0].eaten, None);
+    let weight = known.weight.unwrap();
+    assert_eq!(weight.verdict, Verdict::OnTrack);
+    assert_eq!(weight.weighings, 3);
+
+    // Five days of food, one of them not sorted and so not counted.
+    for (date, name, kinds) in [
+        (
+            "2026-12-01",
+            "Chicken salad",
+            Some(vec!["poultry", "vegetables"]),
+        ),
+        ("2026-12-02", "Chicken salad", None),
+        ("2026-12-03", "Cake", Some(vec!["sweets"])),
+        ("2026-12-04", "Cake", None),
+        ("2026-12-05", "Mystery stew", None),
+        ("2026-11-20", "Cake", None),
+    ] {
+        s.save_food(Food {
+            date: date.into(),
+            name: name.into(),
+            kinds: kinds.map(|k| k.into_iter().map(str::to_owned).collect()),
+            ..Food::default()
+        })
+        .unwrap();
+    }
+    let judged = s.nutrition("2026-12-07").unwrap();
+    assert_eq!(judged.logged_days, 4);
+    let of = |kind: &str| judged.kinds.iter().find(|k| k.kind == kind).unwrap();
+    // On 2 of 4 logged days: 3.5 days a week.
+    assert_eq!(of("vegetables").per_week, 3.5);
+    // Sweets on 3.5 days a week, between the 1 that is fine when losing
+    // fat and the 6 that score nothing.
+    assert_eq!(
+        (of("sweets").aim, of("sweets").score, of("sweets").verdict),
+        (1.0, 5.0, Verdict::Close)
+    );
+    assert!(judged.score.is_some());
+    assert!(judged.nutrients.iter().all(|n| n.eaten.is_some()));
+    assert_eq!(judged.advice.len(), 5);
+    // A day earlier there are too few days to judge.
+    s.delete_food(&s.food_day("2026-12-01").unwrap().entries[0].id)
+        .unwrap();
+    assert!(s.nutrition("2026-12-07").unwrap().kinds.is_empty());
+    std::fs::remove_dir_all(dir).ok();
+}

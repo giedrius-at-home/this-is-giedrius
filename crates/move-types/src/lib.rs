@@ -421,6 +421,17 @@ pub struct Settings {
     /// Local hour (0–23) it goes out.
     #[serde(default = "default_newsletter_hour")]
     pub newsletter_hour: u8,
+    /// What the food targets are worked out from, with the weight and the
+    /// scans of Body. Each is optional: the targets say what they miss.
+    #[serde(default)]
+    pub sex: Option<Sex>,
+    #[serde(default)]
+    pub birth_year: Option<u32>,
+    #[serde(default)]
+    pub height_cm: Option<f64>,
+    /// What the owner is after; the food targets follow it.
+    #[serde(default)]
+    pub goal: BodyGoal,
 }
 
 fn default_newsletter_day() -> u8 {
@@ -447,11 +458,215 @@ impl Default for Settings {
             reminder_hour: 17,
             scan_model: "mistral-small-latest".into(),
             text_model: default_text_model(),
+            sex: None,
+            birth_year: None,
+            height_cm: None,
+            goal: BodyGoal::default(),
             newsletter: false,
             newsletter_day: default_newsletter_day(),
             newsletter_hour: default_newsletter_hour(),
         }
     }
+}
+
+/// The sex the resting energy equation is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sex {
+    Female,
+    Male,
+}
+
+impl Sex {
+    pub const ALL: [Self; 2] = [Self::Female, Self::Male];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Female => "female",
+            Self::Male => "male",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Female => "Female",
+            Self::Male => "Male",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.id() == id)
+    }
+}
+
+/// What the owner wants of their body. Energy, protein and how strict the
+/// treats are follow from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyGoal {
+    LoseFat,
+    #[default]
+    Maintain,
+    BuildMuscle,
+}
+
+impl BodyGoal {
+    pub const ALL: [Self; 3] = [Self::LoseFat, Self::Maintain, Self::BuildMuscle];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::LoseFat => "lose_fat",
+            Self::Maintain => "maintain",
+            Self::BuildMuscle => "build_muscle",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LoseFat => "Lose fat",
+            Self::Maintain => "Stay as I am",
+            Self::BuildMuscle => "Build muscle",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.id() == id)
+    }
+}
+
+/// How much of something the owner needs, in a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Low,
+    Medium,
+    High,
+}
+
+impl Level {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+}
+
+/// Whether something is where it should be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    OnTrack,
+    Close,
+    Off,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OnTrack => "On track",
+            Self::Close => "Close",
+            Self::Off => "Off track",
+        }
+    }
+}
+
+/// The energy the owner spends in a day and should eat for their goal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Energy {
+    /// The weight the figures are worked out from, and its day.
+    pub weight_kg: f64,
+    pub weight_date: String,
+    /// Kilocalories a day at rest.
+    pub resting: f64,
+    /// The equation, and what it was fed ("Mifflin-St Jeor, from weight,
+    /// height, age and sex").
+    pub resting_from: String,
+    /// Spent over resting (1.2 sitting all day … 2.4).
+    pub activity: f64,
+    pub activity_from: String,
+    /// Kilocalories a day, all told.
+    pub spent: f64,
+    /// Kilocalories a day to eat for the goal.
+    pub target: f64,
+}
+
+/// One nutrient: how much the owner needs, and what their food gives.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NutrientCheck {
+    /// "protein", "carbs", "fat" or "fibre".
+    pub key: String,
+    pub label: String,
+    pub level: Level,
+    /// Grams a day to aim for.
+    pub grams: f64,
+    /// The same per kilogram of body weight.
+    pub per_kg: f64,
+    /// The aim in the unit the food is compared in: percent of the energy,
+    /// or grams per 1000 kcal for fibre.
+    pub aim: f64,
+    /// What the logged food gives in that unit, estimated from a standard
+    /// portion of each kind; `None` with too little logged.
+    pub eaten: Option<f64>,
+    pub verdict: Option<Verdict>,
+    /// Why this much.
+    pub why: String,
+}
+
+/// One kind of food (or alcohol) against how often it should be eaten.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KindCheck {
+    /// A [`FOOD_KINDS`] key.
+    pub kind: String,
+    /// More of it is better (vegetables); otherwise it is one to keep down.
+    pub more: bool,
+    /// Days a week it is eaten on, from the logged days of the last 14.
+    /// For alcohol: standard drinks a week.
+    pub per_week: f64,
+    /// The days (or drinks) a week to reach, or to stay under.
+    pub aim: f64,
+    /// 0 to 10.
+    pub score: f64,
+    pub verdict: Verdict,
+}
+
+/// The weight's course against the goal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeightCheck {
+    /// Kilograms a week over the last four weeks (a fitted line).
+    pub per_week: f64,
+    /// The band to be in for the goal, kilograms a week.
+    pub aim_low: f64,
+    pub aim_high: f64,
+    /// Weighings the line is fitted to.
+    pub weighings: u32,
+    pub verdict: Verdict,
+}
+
+/// What the owner should eat for their goal, and how what they log
+/// compares. Every number is worked out by fixed formulas and tables
+/// (`move_core::nutrition`); no model estimates any of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Nutrition {
+    pub date: String,
+    pub goal: BodyGoal,
+    /// What the targets cannot be worked out without ("your height").
+    pub missing: Vec<String>,
+    pub energy: Option<Energy>,
+    /// Protein, carbohydrates, fat and fibre; empty while `missing` is not.
+    pub nutrients: Vec<NutrientCheck>,
+    /// Days of the last 14 with sorted food.
+    pub logged_days: u32,
+    /// Logged days needed before the food is judged.
+    pub needed_days: u32,
+    /// Empty with fewer than `needed_days` logged.
+    pub kinds: Vec<KindCheck>,
+    /// The kinds' scores together, 0 to 100.
+    pub score: Option<u32>,
+    pub weight: Option<WeightCheck>,
+    /// What to change first, most pressing first: plain sentences.
+    pub advice: Vec<String>,
 }
 
 /// A day of watch data from the phone's Health Connect export.

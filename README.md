@@ -171,6 +171,25 @@ the server (`app/server/README.md`).
   weekly limit. Earlier foods can be logged again with one tap: they show
   as the cards Money uses for suggested categories (`ds/suggest.rs`), whose
   text wraps on a phone, the first four at once and the rest under "N more".
+- **For your goal** (on Food & drink): what the owner needs to eat, and
+  whether they are on track. The goal (lose fat, stay, build muscle), sex,
+  year of birth and height are set in Plan & watch; the weight, the scans,
+  the gym sessions and the watch come from the rest of Move. Every number
+  is worked out by fixed formulas in `crates/move-core/src/nutrition.rs`,
+  none by a model: resting energy by Katch-McArdle (from a scan's fat-free
+  mass) or Mifflin-St Jeor, energy spent from the watch's active calories
+  or an activity factor from steps and sessions, then energy to eat for the
+  goal, protein per kilogram (high, medium or low, with the reason), fat,
+  carbohydrates and fibre. The kinds of food are scored 0 to 10 each by the
+  days a week they are eaten on, the way diet quality indexes do it (the
+  PREDIMED Mediterranean screener, DASH, the `dietaryindex` R package):
+  vegetables and fruit daily, whole grains, beans, nuts and fish weekly;
+  red and processed meat, sweets, fried food, snacks, sugary drinks and
+  alcohol kept down, the treats more strictly when losing fat. Since
+  nothing is weighed, what the food gives is estimated from one standard
+  portion of each kind in an entry and only compared as a share of the
+  energy. The weight's course is a line fitted to four weeks of weighings
+  against the band for the goal. General guidance, not medical advice.
 - **Body**: weight and tape measurements (any kind, any unit), progress
   pictures, and the gym's body composition scans. A picture of the scan
   sheet (InBody and the like) is read by a Mistral vision model (the key
