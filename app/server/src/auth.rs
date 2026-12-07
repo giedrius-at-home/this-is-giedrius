@@ -48,8 +48,18 @@ pub fn token_matches(given: &str, token: &str) -> bool {
 pub fn bearer_matches(request: &Request, token: &str) -> bool {
     request
         .header("authorization")
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|given| token_matches(given.trim(), token))
+        .is_some_and(|v| token_matches(bearer(v), token))
+}
+
+/// The token in an `Authorization` value. It is typed into a phone app by
+/// hand, so "bearer" in any case, spaces around it, or the token alone
+/// are all read as the token.
+fn bearer(value: &str) -> &str {
+    let value = value.trim();
+    match value.split_once(char::is_whitespace) {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("bearer") => rest.trim(),
+        _ => value,
+    }
 }
 
 pub fn authorized(request: &Request, token: &str) -> bool {
@@ -96,6 +106,20 @@ pub fn listen_address(value: &str) -> Result<SocketAddr, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_header_is_read_as_its_token() {
+        for typed in [
+            "Bearer abc",
+            "bearer abc",
+            "BEARER  abc ",
+            " abc ",
+            "Bearer\tabc",
+        ] {
+            assert_eq!(bearer(typed), "abc", "{typed:?}");
+        }
+        assert_eq!(bearer("Basic abc"), "Basic abc");
+    }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 

@@ -13,8 +13,9 @@ use super::{Refusal, day_label, js, send, state};
 use crate::api::{in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Skeleton,
-    StepState, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, step_class,
+    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Size,
+    Skeleton, StepState, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
+    step_class,
 };
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -153,11 +154,13 @@ fn PlanForm(settings: Settings) -> impl IntoView {
 fn PhoneConnection(received: Option<(String, u32)>) -> impl IntoView {
     let access = RwSignal::new(None::<HookAccess>);
     let error = RwSignal::new(None::<String>);
+    let copied = RwSignal::new(false);
     let ask = move |cmd: &'static str| {
         spawn_local(async move {
             match crate::api::invoke::<HookAccess>(cmd, &json!({})).await {
                 Ok(now) => {
                     error.set(None);
+                    copied.set(false);
                     access.set(Some(now));
                 }
                 Err(why) => error.set(Some(why)),
@@ -183,12 +186,24 @@ fn PhoneConnection(received: Option<(String, u32)>) -> impl IntoView {
                 <code class="break-all rounded-lg border border-line px-3 py-2">{address}</code>
             </div>
             {move || access.get().map(|a| match a.token {
-                Some(token) => view! {
-                    <div class="grid gap-1 text-sm" role="status">
-                        <span class="font-medium">"Token (shown this once; copy it into the header now)"</span>
-                        <code class="break-all rounded-lg border border-line px-3 py-2">{format!("Bearer {token}")}</code>
-                    </div>
-                }.into_any(),
+                Some(token) => {
+                    let value = format!("Bearer {token}");
+                    let shown = value.clone();
+                    view! {
+                        <div class="grid gap-1 text-sm" role="status">
+                            <span class="font-medium">"Token (shown this once; copy it into the header now)"</span>
+                            <code class="break-all rounded-lg border border-line px-3 py-2">{shown}</code>
+                            <div class=ACTIONS>
+                                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| {
+                                    js::copy_text(&value);
+                                    copied.set(true);
+                                })>
+                                    {move || if copied.get() { "Copied" } else { "Copy the header value" }}
+                                </Button>
+                            </div>
+                        </div>
+                    }.into_any()
+                }
                 None => view! {
                     <p class=HINT>
                         {if a.token_set { "A token exists. A new one stops the old one working." } else { "No token yet: nothing can be sent until you make one." }}
