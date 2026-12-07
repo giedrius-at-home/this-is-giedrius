@@ -18,8 +18,9 @@ use jiff::civil::Date;
 use jiff::{ToSpan, Unit};
 use move_types::{
     Body, Exercise, ExerciseDay, ExerciseDraft, FOOD_KINDS, Food, FoodDay, FoodHistoryDay,
-    FoodTrend, KINDS, KnownExercise, Load, Measurement, MeasurementsDraft, Photo, Picture, Scan,
-    SessionAnswers, Set, Settings, Today, Watch, WatchDay, WatchSession, Week, Workout,
+    FoodTrend, KINDS, KnownExercise, Load, Measurement, MeasurementsDraft, Photo, Picture,
+    QuickSession, Scan, SessionAnswers, Set, Settings, Today, Watch, WatchDay, WatchSession, Week,
+    Workout,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -27,6 +28,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub const MAX_PICTURE: usize = 6 << 20;
 const MAX_TEXT: usize = 200;
 const MAX_SETS: usize = 30;
+/// Exercises in one ticked session, at most.
+const MAX_SESSION: usize = 40;
 
 type Res<T> = Result<T, String>;
 
@@ -382,14 +385,51 @@ impl Service {
             let answer = ask(&self.settings()?.text_model, &session::prompt(did, &known))?;
             session::parse(&answer, &known)?
         };
-        let exercises = reading
+        self.add_session(&date, &kind, &went, &reading.other, reading.exercises)
+    }
+
+    /// Log a session whose exercises and sets are already known (ticked
+    /// from last time): the same as [`Self::log_session`], with nothing to
+    /// read.
+    pub fn save_session(&self, session: QuickSession) -> Res<Workout> {
+        let date = day(&session.date)?.to_string();
+        let kind = text(&session.kind, "The kind of session")?;
+        let went = text(&session.went, "How it went")?;
+        if session.exercises.is_empty() && kind.is_empty() && went.is_empty() {
+            return Err("Tick what you did.".into());
+        }
+        if session.exercises.len() > MAX_SESSION {
+            return Err("That is too many exercises for one session.".into());
+        }
+        let exercises = session
             .exercises
+            .into_iter()
+            .map(|e| Exercise {
+                id: String::new(),
+                ..e
+            })
+            .collect();
+        self.add_session(&date, &kind, &went, "", exercises)
+    }
+
+    /// Add `exercises` to the day's workout; `kind` names it, and how it
+    /// went (with `other`, what has no sets) joins its note. Nothing is
+    /// saved unless every exercise can be.
+    fn add_session(
+        &self,
+        date: &str,
+        kind: &str,
+        went: &str,
+        other: &str,
+        exercises: Vec<Exercise>,
+    ) -> Res<Workout> {
+        let exercises = exercises
             .into_iter()
             .map(Self::checked_exercise)
             .collect::<Res<Vec<_>>>()?;
         for exercise in exercises {
             self.save_exercise(ExerciseDraft {
-                date: date.clone(),
+                date: date.to_owned(),
                 exercise,
             })?;
         }
@@ -397,7 +437,7 @@ impl Service {
             .into_iter()
             .next()
             .unwrap_or_default();
-        let note: String = [before.note.as_str(), went.as_str(), reading.other.as_str()]
+        let note: String = [before.note.as_str(), went, other]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -405,12 +445,8 @@ impl Service {
             .chars()
             .take(MAX_TEXT)
             .collect();
-        let title = if kind.is_empty() {
-            &before.title
-        } else {
-            &kind
-        };
-        self.save_workout(&date, title, &note)
+        let title = if kind.is_empty() { &before.title } else { kind };
+        self.save_workout(date, title, &note)
     }
 
     pub fn delete_workout(&self, id: &str) -> Res<()> {

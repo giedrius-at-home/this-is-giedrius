@@ -140,6 +140,20 @@ pub struct SessionAnswers {
     pub went: String,
 }
 
+/// A session logged by ticking exercises, each with its sets: nothing is
+/// left to read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuickSession {
+    pub date: String,
+    #[serde(default)]
+    pub kind: String,
+    /// How it went.
+    #[serde(default)]
+    pub went: String,
+    #[serde(default)]
+    pub exercises: Vec<Exercise>,
+}
+
 /// The kinds of session offered before the owner's own.
 pub const SESSION_KINDS: [&str; 7] = [
     "Push",
