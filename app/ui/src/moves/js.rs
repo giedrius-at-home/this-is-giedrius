@@ -4,6 +4,26 @@
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = "
+// Put `text` on the clipboard: the clipboard API where the page may use
+// it, and a selected, hidden text box where it may not.
+export function copy_text(text) {
+  const by_hand = () => {
+    const box = document.createElement('textarea');
+    box.value = text;
+    box.setAttribute('readonly', '');
+    box.style.position = 'fixed';
+    box.style.opacity = '0';
+    document.body.appendChild(box);
+    box.select();
+    try { document.execCommand('copy'); } catch (_) {}
+    box.remove();
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).catch(by_hand);
+  } else {
+    by_hand();
+  }
+}
 export function local_today() {
   const d = new Date();
   const two = (n) => String(n).padStart(2, '0');
@@ -64,6 +84,7 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
     pub fn clear_input(input: &web_sys::HtmlInputElement);
     pub fn origin() -> String;
+    pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
     pub fn set_title(title: &str);
     pub fn host_name() -> String;
