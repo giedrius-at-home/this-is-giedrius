@@ -168,7 +168,9 @@ the server (`app/server/README.md`).
   sent again, and the owner can put the kinds right by hand; without a key
   entries are kept and wait to be sorted. Alcohol is counted in standard
   drinks (about 10 g of alcohol each; estimated when left empty) with a
-  weekly limit. Earlier foods can be logged again with one tap.
+  weekly limit. Earlier foods can be logged again with one tap: they show
+  as the cards Money uses for suggested categories (`ds/suggest.rs`), whose
+  text wraps on a phone, the first four at once and the rest under "N more".
 - **Body**: weight and tape measurements (any kind, any unit), progress
   pictures, and the gym's body composition scans. A picture of the scan
   sheet (InBody and the like) is read by a Mistral vision model (the key
@@ -178,6 +180,16 @@ the server (`app/server/README.md`).
   today?", as a push notification to every phone with notifications on
   (Money → Manage → Settings → Phone notifications): after the chosen number
   of days off, or on a planned gym day, once a day at the chosen hour.
+- **The week on Telegram**: a newsletter of the last seven days, on the
+  chosen day and hour (Move → Plan & watch; off until turned on, with "Send
+  it now"): gym against the plan and new bests, the kinds of food against
+  the week before, alcohol against the limit, weight and measurements, the
+  watch's averages, and next week's gym days. Every figure is the log's
+  own. Gisel or Rafael, whoever speaks Money's daily brief, writes an
+  opening and a closing on Mistral, in words without numbers (an answer
+  with a digit in it is dropped, and the sections go out alone); it comes
+  from that persona's Telegram bot, set up in Money → Manage → Settings →
+  daily brief. Only the newsletter's own lines are sent to Mistral.
 - **Watch data**: Samsung Health and Google Fit offer no way in from a
   server, so the Samsung watch's data comes through the phone. Samsung
   Health syncs to Health Connect; Health Connect → Manage data → Export
