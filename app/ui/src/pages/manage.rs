@@ -1,4 +1,5 @@
-//! The Manage section: banks, month closing, import, status and settings.
+//! The Manage section: banks, month closing, import and status; and the
+//! Money and General pages of the Settings app.
 
 mod ai;
 mod banks;
@@ -45,7 +46,14 @@ pub fn Status() -> impl IntoView {
     status::Status()
 }
 
+/// Settings → Money.
 #[component]
-pub fn Settings() -> impl IntoView {
-    settings::Settings()
+pub fn MoneySettings() -> impl IntoView {
+    view! { <settings::Settings page=settings::PAGE /> }
+}
+
+/// Settings → General: what every app shares.
+#[component]
+pub fn GeneralSettings() -> impl IntoView {
+    view! { <settings::Settings page=settings::GENERAL /> }
 }

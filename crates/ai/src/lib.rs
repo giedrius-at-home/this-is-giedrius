@@ -57,7 +57,7 @@ fn message(error: &BackendError) -> String {
     }
 }
 
-const ADD_MISTRAL_KEY: &str = "Add the Mistral API key in Settings → AI.";
+const ADD_MISTRAL_KEY: &str = "Add the Mistral API key in Settings → General → AI.";
 
 impl Assistant {
     pub fn new(keychain: bool) -> Self {

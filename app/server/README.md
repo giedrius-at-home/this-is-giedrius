@@ -82,7 +82,7 @@ on the server (use the refresh button), and alerts are not shown.
 Open the server's `https://` address in Chrome, sign in with the token once,
 then menu → "Install app" (the UI ships a web app manifest and icons).
 
-Notifications: in the installed app, Manage → Settings → Phone notifications
+Notifications: in the installed app, Settings → General → Phone notifications
 → "Turn on for this device" (on iPhone, Share → Add to Home Screen first;
 iOS 16.4 or later). Budget and goal alerts then arrive as they happen, and on
 a day that went over, the overspend summary at the email hour. The server
@@ -91,9 +91,9 @@ secret store as `web-push-vapid-key`; deleting that file makes every phone
 subscribe again. It sends only to Apple, Google, Mozilla and Microsoft push
 services, outbound over HTTPS.
 
-Gisel's daily brief: save the Mistral key in Manage → Settings → AI (it is
+Gisel's daily brief: save the Mistral key in Settings → General → AI (it is
 stored as `mistral-api-key` in the secret store), then turn the brief on in
-Manage → Settings → Gisel's daily brief; "Make today's brief now" tries it
+Settings → Money → Daily voice brief; "Make today's brief now" tries it
 at once. The audio is kept in the ledger for two weeks and served to the
 signed-in app at `/brief/audio/<date>.mp3`. The server calls
 `api.mistral.ai` outbound over HTTPS.
