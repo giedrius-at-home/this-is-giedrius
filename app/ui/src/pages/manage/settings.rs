@@ -1,4 +1,4 @@
-//! Manage → Settings: owner preferences with preview, apply, history and
+//! Settings → Money and Settings → General: owner preferences with preview, apply, history and
 //! rollback (personal-site `owner-operations.tsx`, "Settings"), plus the app
 //! update panel, the forecast model and the local data facts.
 
@@ -234,8 +234,10 @@ struct RollbackArgs {
     revision: i64,
 }
 
+/// One page of the Settings app: `PAGE` (Money's own) or `GENERAL` (what
+/// every app shares).
 #[component]
-pub fn Settings() -> impl IntoView {
+pub fn Settings(page: &'static str) -> impl IntoView {
     let ops = Ops::new();
     let retry = RwSignal::new(0_u32);
     let workspace = load_workspace(retry);
@@ -257,7 +259,7 @@ pub fn Settings() -> impl IntoView {
         ops,
         workspace,
         retry,
-        view! { <PageView tab="manage" tab_name="Manage" page=PAGE /> },
+        view! { <PageView tab="manage" tab_name="Manage" page=page /> },
     )
 }
 
@@ -270,7 +272,10 @@ struct Page {
     rollback: RwSignal<Option<i64>>,
 }
 
-const PAGE: &str = "manage.settings";
+// Both pages are saved under Money's Manage tab, where they used to live,
+// so the folds the owner chose are kept.
+pub const PAGE: &str = "manage.settings";
+pub const GENERAL: &str = "manage.general";
 
 pub const PANELS: &[PanelDef] = &[
     PanelDef {
@@ -301,9 +306,9 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.settings.push",
+        id: "manage.general.push",
         title: "Phone notifications",
-        page: PAGE,
+        page: GENERAL,
         movable: false,
         initial: Initial::Folded,
         half: false,
@@ -345,20 +350,20 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.settings.ai",
+        id: "manage.general.ai",
         title: "AI (Mistral)",
-        page: PAGE,
+        page: GENERAL,
         movable: false,
-        initial: Initial::Folded,
+        initial: Initial::Open,
         half: false,
         render: || super::ai::AiSuggestions().into_any(),
         summary: None,
         shown: None,
     },
     PanelDef {
-        id: "manage.settings.data",
+        id: "manage.general.data",
         title: "Local data",
-        page: PAGE,
+        page: GENERAL,
         movable: false,
         initial: Initial::Folded,
         half: false,
@@ -378,9 +383,9 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.settings.updates",
+        id: "manage.general.updates",
         title: "Updates",
-        page: PAGE,
+        page: GENERAL,
         movable: false,
         initial: Initial::Folded,
         half: false,

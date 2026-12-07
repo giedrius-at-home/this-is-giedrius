@@ -148,7 +148,7 @@ impl SaveQueue {
 
 /// The page ids of every tab.
 #[cfg(test)]
-pub const PAGES: [&str; 13] = [
+pub const PAGES: [&str; 14] = [
     "overview",
     "transactions",
     "spending.habits",
@@ -162,6 +162,7 @@ pub const PAGES: [&str; 13] = [
     "manage.import",
     "manage.status",
     "manage.settings",
+    "manage.general",
 ];
 
 /// Every page's panels, in registry order.

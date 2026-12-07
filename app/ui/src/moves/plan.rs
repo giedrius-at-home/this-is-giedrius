@@ -1,6 +1,6 @@
 //! Move → Plan & watch: how often the owner means to go, the drinks limit,
-//! the gym reminder, and the watch's data from the phone's Health Connect
-//! export.
+//! and the watch's data from the phone's Health Connect export. The gym
+//! reminder, the week on Telegram and the models are in the Settings app (`crate::settings`).
 
 use leptos::html;
 use leptos::prelude::*;
@@ -13,21 +13,11 @@ use super::{Refusal, day_label, js, send, state};
 use crate::api::{in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select,
-    Skeleton, StepState, Switch, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW,
-    Variant, step_class,
+    Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Skeleton,
+    StepState, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, step_class,
 };
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAYS_LONG: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
 
 #[component]
 fn PlanForm(settings: Settings) -> impl IntoView {
@@ -35,31 +25,6 @@ fn PlanForm(settings: Settings) -> impl IntoView {
     let sessions = RwSignal::new(settings.sessions_per_week.to_string());
     let days = RwSignal::new(settings.gym_days.clone());
     let drinks = text(settings.drinks_limit);
-    let reminder = RwSignal::new(settings.reminder);
-    let after = RwSignal::new(settings.reminder_after_days.to_string());
-    let hour = RwSignal::new(settings.reminder_hour.to_string());
-    let zone = RwSignal::new(settings.timezone.clone());
-    let model = RwSignal::new(settings.scan_model.clone());
-    let text_model = RwSignal::new(settings.text_model.clone());
-    let newsletter = RwSignal::new(settings.newsletter);
-    let newsletter_day = RwSignal::new(settings.newsletter_day.to_string());
-    let newsletter_hour = RwSignal::new(settings.newsletter_hour.to_string());
-    let sent = RwSignal::new(None::<String>);
-    let send_error = RwSignal::new(None::<String>);
-    let sending = RwSignal::new(false);
-    // Sending ends with an answer or a refusal.
-    Effect::new(move |_| {
-        sent.track();
-        send_error.track();
-        sending.set(false);
-    });
-    let week_days = Signal::derive(|| {
-        DAYS_LONG
-            .iter()
-            .enumerate()
-            .map(|(i, name)| ((i + 1).to_string(), (*name).to_owned()))
-            .collect::<Vec<_>>()
-    });
     let error = RwSignal::new(None::<String>);
     let saved = RwSignal::new(false);
     let save = move |_| {
@@ -72,19 +37,11 @@ fn PlanForm(settings: Settings) -> impl IntoView {
         };
         let built = (|| {
             Ok::<_, String>(Settings {
-                timezone: zone.get_untracked(),
                 sessions_per_week: whole(sessions, "Sessions a week")?,
                 gym_days: days.get_untracked(),
                 drinks_limit: super::number(&drinks.get_untracked())?,
-                reminder: reminder.get_untracked(),
-                reminder_after_days: whole(after, "The days off")?,
-                reminder_hour: u8::try_from(whole(hour, "The hour")?).unwrap_or(u8::MAX),
-                scan_model: model.get_untracked(),
-                text_model: text_model.get_untracked(),
-                newsletter: newsletter.get_untracked(),
-                newsletter_day: u8::try_from(whole(newsletter_day, "The day")?).unwrap_or(u8::MAX),
-                newsletter_hour: u8::try_from(whole(newsletter_hour, "The hour")?)
-                    .unwrap_or(u8::MAX),
+                // The rest is kept as it is: it is set in the Settings app.
+                ..settings.clone()
             })
         })();
         match built {
@@ -130,60 +87,7 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                     <Input value=drinks id="plan-drinks" kind="number" min="0" placeholder="No limit" />
                 </Field>
             </div>
-            <div class="grid gap-3 border-t border-line pt-5">
-                <label class="flex items-center gap-3 text-sm font-medium">
-                    <Switch checked=reminder.into() on_change=Callback::new(move |on| reminder.set(on)) label="Gym reminder" />
-                    "Ask me if I want to go to the gym"
-                </label>
-                <div class=FIELD_ROW>
-                    <Field label="After days off" id="plan-after" class="basis-36">
-                        <Input value=after id="plan-after" kind="number" min="1" max="60" />
-                    </Field>
-                    <Field label="At hour (0–23)" id="plan-hour" class="basis-36">
-                        <Input value=hour id="plan-hour" kind="number" min="0" max="23" />
-                    </Field>
-                    <Field label="Time zone" id="plan-zone" class="min-w-0 flex-1 basis-48">
-                        <Input value=zone id="plan-zone" />
-                    </Field>
-                </div>
-                <p class=HINT>
-                    "At most one a day, also on a planned day you have not been yet. It arrives on every phone with notifications on: Money → Manage → Settings → Phone notifications."
-                </p>
-            </div>
-            <div class="grid gap-3 border-t border-line pt-5">
-                <label class="flex items-center gap-3 text-sm font-medium">
-                    <Switch checked=newsletter.into() on_change=Callback::new(move |on| newsletter.set(on)) label="The week on Telegram" />
-                    "Send me the week on Telegram"
-                </label>
-                <div class=FIELD_ROW>
-                    <Field label="On" id="plan-newsletter-day" class="basis-40">
-                        <Select value=newsletter_day options=week_days id="plan-newsletter-day" />
-                    </Field>
-                    <Field label="At hour (0–23)" id="plan-newsletter-hour" class="basis-36">
-                        <Input value=newsletter_hour id="plan-newsletter-hour" kind="number" min="0" max="23" />
-                    </Field>
-                    <Button variant=Variant::Secondary disabled=sending on_click=Callback::new(move |_| {
-                        sending.set(true);
-                        sent.set(None);
-                        send::<String>("move_newsletter_now", json!({}), send_error, move |done| sent.set(Some(done)));
-                    })>
-                        {move || if sending.get() { "Sending…" } else { "Send it now" }}
-                    </Button>
-                </div>
-                {move || sent.get().map(|done| view! { <span class=HINT role="status">{done}</span> })}
-                <Refusal error=send_error />
-                <p class=HINT>
-                    "A newsletter of the last seven days: gym against the plan and new bests, the kinds of food, alcohol, body and watch. Gisel or Rafael writes the opening and the closing, whoever speaks Money's daily brief, from their own Telegram bot: Money → Manage → Settings → daily brief. \"Send it now\" sends the week so far with the plan as saved."
-                </p>
-            </div>
-            <div class=format!("{FIELD_ROW} border-t border-line pt-5")>
-                <Field label="Model that reads scan sheets" id="plan-model" class="min-w-0 flex-1 basis-56" hint="A Mistral model that can read pictures. The key is the one saved in Money → Manage → Settings → AI.">
-                    <Input value=model id="plan-model" />
-                </Field>
-                <Field label="Model that reads what you type" id="plan-text-model" class="min-w-0 flex-1 basis-56" hint="A Mistral model that sorts what you ate into kinds of food, turns a described gym session into exercises and writes the week on Telegram. A small one does.">
-                    <Input value=text_model id="plan-text-model" />
-                </Field>
-            </div>
+            <p class=HINT>"The gym reminder, the week on Telegram and the Mistral models are in Settings → Move."</p>
             <div class=ACTIONS>
                 <Button on_click=Callback::new(save)>"Save the plan"</Button>
                 {move || saved.get().then(|| view! { <span class=HINT role="status">"Saved."</span> })}
@@ -326,7 +230,7 @@ pub fn Plan() -> impl IntoView {
                 <CardHeader>
                     <div>
                         <CardTitle level=Heading::H2>"The plan"</CardTitle>
-                        <CardDescription>"How often you mean to go, and what you aim to eat and drink."</CardDescription>
+                        <CardDescription>"How often you mean to go, and how much you mean to drink at most."</CardDescription>
                     </div>
                 </CardHeader>
                 {move || match settings.data.get() {

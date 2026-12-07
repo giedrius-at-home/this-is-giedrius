@@ -16,7 +16,6 @@ use crate::ds::{
 };
 use crate::format;
 use crate::pages::{f, with_report};
-use crate::{ManageSection, state};
 
 /// Days since 0000-03-01 (proleptic Gregorian), for date differences.
 pub fn day_number(date: &str) -> i64 {
@@ -91,7 +90,6 @@ pub fn summary(report: &Dashboard) -> Option<String> {
 
 #[component]
 pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl IntoView {
-    let app = state();
     let Some(outlook) = report
         .savings_outlooks
         .iter()
@@ -200,7 +198,7 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
                     href="?view=settings"
                     on:click=move |e| {
                         e.prevent_default();
-                        app.go_manage(ManageSection::Settings);
+                        crate::open_settings(crate::settings::Section::Money);
                     }
                 >
                     "Edit salary"
