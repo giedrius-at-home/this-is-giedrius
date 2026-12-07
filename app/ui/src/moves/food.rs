@@ -178,6 +178,9 @@ fn pack_text(product: &Product) -> String {
     if let Some(serving) = product.serving_g {
         parts.push(format!("a portion is {} g", number(serving)));
     }
+    if let Some(pack) = product.pack_g {
+        parts.push(format!("the pack is {} g", number(pack)));
+    }
     parts.join(" · ")
 }
 
@@ -1116,6 +1119,14 @@ mod tests {
         assert_eq!(
             pack_text(&product),
             "Albert Heijn · 643 kcal and 23 g protein in 100 g · a portion is 15 g"
+        );
+        assert_eq!(
+            pack_text(&Product {
+                brand: "Chef Select".into(),
+                pack_g: Some(400.0),
+                ..Product::default()
+            }),
+            "Chef Select · the pack is 400 g"
         );
         assert_eq!(
             pack_text(&Product {

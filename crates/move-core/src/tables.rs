@@ -172,6 +172,8 @@ pub fn nevo(text: &str) -> Res<(String, Vec<NevoFood>)> {
                 fat: number(cell(fat)),
                 fibre: number(cell(fibre)),
                 serving_g: None,
+                pack_g: None,
+                shops: String::new(),
             },
             search: format!("{} {} {}", cell(dutch), cell(english), cell(synonym)).to_lowercase(),
         });

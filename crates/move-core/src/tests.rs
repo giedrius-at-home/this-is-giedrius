@@ -1321,6 +1321,7 @@ fn a_looked_up_product_gives_the_packs_figures() {
         fat: Some(55.0),
         fibre: Some(7.8),
         serving_g: Some(15.0),
+        ..move_types::Product::default()
     };
     // Two portions weigh what the pack calls a serving, twice.
     let first = s
@@ -1383,6 +1384,90 @@ fn a_looked_up_product_gives_the_packs_figures() {
 }
 
 #[test]
+fn a_ready_meal_from_a_shop_is_looked_for_in_that_shop_and_weighs_its_pack() {
+    let (s, dir) = service();
+    s.save_food(Food {
+        date: "2026-12-07".into(),
+        meal: "Lunch".into(),
+        name: "mozzarella salademaaltijd from lidl".into(),
+        ..Food::default()
+    })
+    .unwrap();
+    s.sort_waiting_foods(|_, prompt| {
+        assert!(prompt.contains("\"store\"") && prompt.contains("Albert Heijn, Jumbo, Lidl"));
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Mozzarella meal salad", "amount": 1, "unit": "pack", "grams": 350,
+             "kinds": ["vegetables", "cheese"], "shop": "Maaltijdsalade mozzarella", "store": "lidl"}]}]}"#
+            .to_owned())
+    })
+    .unwrap();
+    assert_eq!(
+        s.unmatched_foods(10).unwrap(),
+        [crate::Unmatched {
+            name: "Mozzarella meal salad".into(),
+            kinds: vec!["vegetables".into(), "cheese".into()],
+            shop: "Maaltijdsalade mozzarella".into(),
+            store: "Lidl".into(),
+        }]
+    );
+    let salad = |code: &str, brand: &str, shops: &str, pack_g: f64| move_types::Product {
+        source: "off".into(),
+        code: code.into(),
+        name: "Maaltijdsalade mozzarella".into(),
+        brand: brand.into(),
+        kcal: Some(120.0),
+        protein: Some(6.0),
+        serving_g: Some(100.0),
+        pack_g: Some(pack_g),
+        shops: shops.into(),
+        ..move_types::Product::default()
+    };
+    let searched = std::cell::RefCell::new(Vec::new());
+    let find = |query: &str| {
+        searched.borrow_mut().push(query.to_owned());
+        Ok(if query.contains("stores:\"Lidl\"") {
+            vec![salad("21", "Chef Select", "Lidl", 400.0)]
+        } else {
+            vec![
+                salad("22", "Jumbo", "Jumbo", 450.0),
+                salad("21", "Chef Select", "Lidl", 400.0),
+            ]
+        })
+    };
+    let matched = s
+        .match_waiting_products(&["Lidl", "Albert Heijn"], find, |_, prompt| {
+            // The shop's own pack first, each product once, and the shops
+            // the owner goes to.
+            assert!(prompt.contains(
+                "1. \"Mozzarella meal salad\" (vegetables, cheese), bought at \"Lidl\"\n   \
+                 1) \"Maaltijdsalade mozzarella\" | a pack of \"Chef Select\", sold at \"Lidl\""
+            ));
+            assert!(prompt.contains("2) \"Maaltijdsalade mozzarella\" | a pack of \"Jumbo\""));
+            assert!(!prompt.contains("3) "));
+            assert!(prompt.contains("shops for food at Lidl, Albert Heijn"));
+            Ok(r#"{"picks": [{"n": 1, "pick": 1}]}"#.to_owned())
+        })
+        .unwrap();
+    assert_eq!(matched, 1);
+    let searched = searched.borrow();
+    assert_eq!(searched.len(), 2);
+    assert!(searched[0].starts_with(
+        "maaltijdsalade mozzarella (stores:\"Lidl\" OR stores:\"lidl\" OR brands:\"xx:lidl\""
+    ));
+    assert_eq!(
+        searched[1],
+        "maaltijdsalade mozzarella countries:\"en:netherlands\""
+    );
+    // The whole pack weighs what its label says, not the guess, and
+    // gives the label's energy.
+    let day = s.food_day("2026-12-07").unwrap();
+    let food = &day.entries[0];
+    assert_eq!(food.product.as_ref().map(|p| p.code.as_str()), Some("21"));
+    assert_eq!((food.grams, food.kcal), (Some(400.0), Some(480.0)));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_cut_food_gets_its_product_by_itself_and_a_correction_stays() {
     let (s, dir) = service();
     let line = |date: &str, name: &str| Food {
@@ -1428,7 +1513,7 @@ fn a_cut_food_gets_its_product_by_itself_and_a_correction_stays() {
     // The soup is no shop's and the bread is not found: only the skyr is
     // put to the model, which takes the plain one.
     let matched = s
-        .match_waiting_products(find, |_, prompt| {
+        .match_waiting_products(&[], find, |_, prompt| {
             assert!(
                 prompt.contains("1. \"Skyr\" (dairy)") && prompt.contains("2) \"Skyr naturel\"")
             );
@@ -1456,7 +1541,11 @@ fn a_cut_food_gets_its_product_by_itself_and_a_correction_stays() {
     // Everything was looked for once; nothing is asked again.
     assert_eq!(s.unmatched_foods(10).unwrap(), []);
     let again = s
-        .match_waiting_products(|_| panic!("searched again"), |_, _| panic!("asked again"))
+        .match_waiting_products(
+            &[],
+            |_| panic!("searched again"),
+            |_, _| panic!("asked again"),
+        )
         .unwrap();
     assert_eq!(again, 0);
     // The owner takes the product off: it stays off, also the next time.
@@ -1480,7 +1569,7 @@ fn a_cut_food_gets_its_product_by_itself_and_a_correction_stays() {
     })
     .unwrap();
     assert!(
-        s.match_waiting_products(|_| Err("down".into()), |_, _| panic!("asked"))
+        s.match_waiting_products(&[], |_| Err("down".into()), |_, _| panic!("asked"))
             .is_err()
     );
     assert_eq!(s.unmatched_foods(10).unwrap().len(), 1);
@@ -1547,6 +1636,7 @@ fn foods_written_in_english_take_the_dutch_tables_figures_and_weights() {
     .unwrap();
     let matched = s
         .match_waiting_products(
+            &[],
             |_| Ok(Vec::new()),
             |_, prompt| {
                 assert!(prompt.contains(

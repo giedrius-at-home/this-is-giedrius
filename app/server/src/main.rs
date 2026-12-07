@@ -558,11 +558,32 @@ fn open_food_facts(query: &str) -> Result<Vec<move_types::Product>, String> {
     move_core::products::parse_off(&String::from_utf8_lossy(&bytes))
 }
 
+/// The payments of this many days say where the owner shops for food.
+const SHOP_DAYS: i64 = 180;
+/// The shops named to the model, at most.
+const SHOPS_NAMED: usize = 4;
+
+/// The food shops the owner goes to, by Money's payments of the last
+/// half year, the most visited first. None when the ledger cannot be
+/// read: the products are then picked without knowing.
+fn food_shops(app: &App) -> Vec<&'static str> {
+    let paid = app.service.payees(SHOP_DAYS).unwrap_or_else(|why| {
+        eprintln!("move: the shops could not be read from Money: {why}");
+        Vec::new()
+    });
+    move_core::products::shops_visited(&paid)
+        .into_iter()
+        .take(SHOPS_NAMED)
+        .map(|shop| shop.name)
+        .collect()
+}
+
 /// Look for the product of the foods that have none yet: a search of Open
 /// Food Facts each, and Mistral picking among what was found. How many
 /// foods got a product.
 fn match_products(app: &App) -> Result<u32, String> {
-    moves(app)?.match_waiting_products(open_food_facts, |model, prompt| {
+    let visited = food_shops(app);
+    moves(app)?.match_waiting_products(&visited, open_food_facts, |model, prompt| {
         ask_mistral(
             app,
             move_core::products::PICK_SYSTEM,
