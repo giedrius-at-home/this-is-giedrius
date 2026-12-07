@@ -238,6 +238,12 @@ the server (`app/server/README.md`).
   a pace, turned into kilocalories only through the weight's course. The
   week's "Skip, add or swap" goes into the Telegram newsletter, where
   Gisel or Rafael speaks to it.
+- **A missed log does not throw things off**: a session the watch
+  recorded (twenty minutes or more, not a walk) counts as trained without
+  being logged, for the week, the reminder and the food targets; the
+  targets use the middle of the week's weighings, not the last one; and
+  the weight's course is the middle of the slopes between weighings
+  (Theil-Sen), so one odd morning does not turn it.
 - **Measuring reminder** (Settings → Move, off until turned on): once a
   week on the chosen morning, a notification naming what is due: weight
   and body composition on the watch and the waist when the last is a week

@@ -623,8 +623,18 @@ impl Service {
         Ok(out)
     }
 
+    /// The days trained on, oldest first: a logged workout, or a session
+    /// the watch recorded of twenty minutes or more that is not a walk. A
+    /// session that was done but never written down still counts, so one
+    /// missed log does not lower the targets or bring the reminder.
     fn gym_dates(conn: &Connection) -> Res<Vec<Date>> {
-        let mut statement = db(conn.prepare("SELECT date FROM workouts ORDER BY date"))?;
+        let mut statement = db(conn.prepare(
+            "SELECT date FROM workouts
+             UNION
+             SELECT date FROM watch_sessions
+              WHERE minutes >= 20 AND kind NOT LIKE '%walk%' AND kind NOT LIKE '%hik%'
+             ORDER BY date",
+        ))?;
         let rows = db(statement.query_map([], |r| r.get::<_, String>(0)))?;
         let mut out = Vec::new();
         for row in rows {
@@ -922,7 +932,19 @@ impl Service {
         };
         let profile = nutrition::Profile {
             goal: settings.goal,
-            weight: weights.first().map(|m| (m.value, m.date.clone())),
+            // The middle of the week's weighings, not the last one: a
+            // single heavy or light morning does not move the targets.
+            weight: weights.first().map(|latest| {
+                let week = day(&latest.date)
+                    .map(|d| d.saturating_sub(6.days()).to_string())
+                    .unwrap_or_default();
+                let mut values: Vec<f64> = weights
+                    .iter()
+                    .filter(|m| m.date >= week)
+                    .map(|m| m.value)
+                    .collect();
+                (nutrition::median(&mut values), latest.date.clone())
+            }),
             fat_free_kg,
             sex: settings.sex,
             age: settings
@@ -1543,6 +1565,7 @@ impl Service {
                 Self::watch_row,
             )
             .optional())?;
+        let has_workout = workout.is_some();
         Ok(Today {
             date: today.to_string(),
             days_since_gym: last.map(|l| u32::try_from(days_between(l, today)).unwrap_or(0)),
@@ -1564,6 +1587,26 @@ impl Service {
             workout,
             watch,
             measure_due: Self::measure_due(&conn, today, settings.scan_every_weeks)?,
+            unlogged: if has_workout {
+                None
+            } else {
+                db(conn
+                    .query_row(
+                        "SELECT date, kind, minutes FROM watch_sessions
+                          WHERE date = ?1 AND minutes >= 20
+                            AND kind NOT LIKE '%walk%' AND kind NOT LIKE '%hik%'
+                          ORDER BY minutes DESC LIMIT 1",
+                        [today.to_string()],
+                        |r| {
+                            Ok(WatchSession {
+                                date: r.get(0)?,
+                                kind: r.get(1)?,
+                                minutes: r.get(2)?,
+                            })
+                        },
+                    )
+                    .optional())?
+            },
         })
     }
 
@@ -1694,7 +1737,8 @@ pub fn measure_text(due: &[String]) -> Option<(String, String)> {
 
 /// What the reminder says for `today`, when it has something to say.
 pub fn reminder_text(today: &Today, after_days: u32) -> Option<(String, String)> {
-    if today.workout.is_some() {
+    // Logged, or seen by the watch: either way the day is done.
+    if today.workout.is_some() || today.days_since_gym == Some(0) {
         return None;
     }
     let week = format!(

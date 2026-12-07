@@ -500,6 +500,17 @@ pub fn score(kinds: &[KindCheck]) -> Option<u32> {
     })
 }
 
+/// The middle value (the mean of the two middle ones); 0 for none.
+pub fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let n = values.len();
+    match n {
+        0 => 0.0,
+        _ if n % 2 == 1 => values[n / 2],
+        _ => (values[n / 2 - 1] + values[n / 2]) / 2.0,
+    }
+}
+
 /// The weight's course: a line fitted to `weighings` (day number,
 /// kilograms) of the last four weeks, against the band for the goal. Needs
 /// three weighings at least ten days apart.
@@ -516,14 +527,18 @@ pub fn weight(goal: BodyGoal, weighings: &[(f64, f64)]) -> Option<WeightCheck> {
     if weighings.len() < 3 || last - first < 10.0 {
         return None;
     }
-    let mean_day = weighings.iter().map(|(d, _)| d).sum::<f64>() / n;
     let mean_kg = weighings.iter().map(|(_, kg)| kg).sum::<f64>() / n;
-    let spread: f64 = weighings.iter().map(|(d, _)| (d - mean_day).powi(2)).sum();
-    let per_day = weighings
+    // Theil-Sen: the middle of the slopes between every two weighings on
+    // different days. One odd morning (a salty dinner, a missed week)
+    // moves a least-squares line; it does not move the middle.
+    let mut slopes: Vec<f64> = weighings
         .iter()
-        .map(|(d, kg)| (d - mean_day) * (kg - mean_kg))
-        .sum::<f64>()
-        / spread;
+        .enumerate()
+        .flat_map(|(i, a)| weighings[i + 1..].iter().map(move |b| (a, b)))
+        .filter(|(a, b)| a.0 != b.0)
+        .map(|(a, b)| (b.1 - a.1) / (b.0 - a.0))
+        .collect();
+    let per_day = median(&mut slopes);
     let per_week = per_day * 7.0;
     // Percent of body weight a week: losing a quarter to one percent keeps
     // muscle; gaining slowly keeps the gain lean.

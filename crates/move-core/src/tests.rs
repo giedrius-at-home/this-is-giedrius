@@ -926,3 +926,89 @@ fn the_days_pace_is_measured_against_a_usual_day() {
     assert!(s.day_pace("2026-12-07", 12).unwrap().ends.is_some());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_session_the_watch_saw_counts_without_a_log() {
+    let (s, dir) = service();
+    s.save_settings(Settings {
+        gym_days: vec![1],
+        ..Settings::default()
+    })
+    .unwrap();
+    s.save_exercise(pull_ups("2026-12-01")).unwrap();
+    // Monday the 7th: trained (the watch recorded it), never written down.
+    // The walk the same week is not training.
+    s.receive_health(
+        br#"{"exercise": [
+            {"type": "EXERCISE_TYPE_STRENGTH_TRAINING", "start_time": "2026-12-07T18:00:00+01:00", "end_time": "2026-12-07T19:05:00+01:00"},
+            {"type": "EXERCISE_TYPE_WALKING", "start_time": "2026-12-06T10:00:00+01:00", "end_time": "2026-12-06T11:00:00+01:00"},
+            {"type": "EXERCISE_TYPE_STRENGTH_TRAINING", "start_time": "2026-12-05T10:00:00+01:00", "end_time": "2026-12-05T10:05:00+01:00"}]}"#,
+        at("2026-12-07T19:00:00Z"),
+    )
+    .unwrap();
+    let today = s.today("2026-12-07").unwrap();
+    assert_eq!(today.days_since_gym, Some(0));
+    assert_eq!(today.week_sessions, 1);
+    assert_eq!(today.unlogged.as_ref().unwrap().kind, "Strength training");
+    // A planned day, but the watch saw the session: no "are you going?".
+    assert_eq!(reminder_text(&today, 2), None);
+    // The day before, only the walk (and five minutes that do not count).
+    let sunday = s.today("2026-12-06").unwrap();
+    assert_eq!((sunday.days_since_gym, sunday.unlogged), (Some(5), None));
+    // Once logged, there is nothing unlogged to point at.
+    s.save_exercise(pull_ups("2026-12-07")).unwrap();
+    let today = s.today("2026-12-07").unwrap();
+    assert_eq!((today.week_sessions, today.unlogged), (1, None));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn one_odd_weighing_does_not_move_the_targets() {
+    use move_types::{BodyGoal, Sex};
+    let (s, dir) = service();
+    s.save_settings(Settings {
+        sex: Some(Sex::Male),
+        birth_year: Some(1990),
+        height_cm: Some(185.0),
+        goal: BodyGoal::LoseFat,
+        ..Settings::default()
+    })
+    .unwrap();
+    let weigh = |date: &str, kg: f64| {
+        s.save_measurements(MeasurementsDraft {
+            date: date.into(),
+            values: vec![("Weight".into(), "kg".into(), kg)],
+        })
+        .unwrap();
+    };
+    // Four weeks of losing 0.4 kg a week, weighed twice a week.
+    for (i, date) in [
+        "2026-11-09",
+        "2026-11-12",
+        "2026-11-16",
+        "2026-11-19",
+        "2026-11-23",
+        "2026-11-26",
+        "2026-11-30",
+        "2026-12-03",
+    ]
+    .iter()
+    .enumerate()
+    {
+        weigh(date, 104.0 - 0.2 * i as f64);
+    }
+    let steady = s.nutrition("2026-12-06").unwrap();
+    // Then a morning after a big salty dinner: two kilograms of water.
+    weigh("2026-12-06", 104.6);
+    let after = s.nutrition("2026-12-06").unwrap();
+    let (before, now) = (steady.energy.unwrap(), after.energy.unwrap());
+    // The weight the targets use is the middle of the week's, so the
+    // energy to eat hardly moves, and the course is still down.
+    assert!((now.weight_kg - before.weight_kg).abs() <= 0.2, "{now:?}");
+    assert!((now.target - before.target).abs() <= 10.0);
+    let (was, is) = (steady.weight.unwrap(), after.weight.unwrap());
+    assert_eq!(was.per_week, -0.4);
+    assert!((is.per_week - was.per_week).abs() <= 0.1, "{is:?}");
+    assert_eq!(is.verdict, was.verdict);
+    std::fs::remove_dir_all(dir).ok();
+}

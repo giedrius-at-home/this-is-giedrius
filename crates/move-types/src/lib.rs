@@ -866,6 +866,10 @@ pub struct Today {
     /// watch"…); empty when all is recent.
     #[serde(default)]
     pub measure_due: Vec<String>,
+    /// A session the watch recorded today that is not logged: it counts
+    /// as trained all the same.
+    #[serde(default)]
+    pub unlogged: Option<WatchSession>,
 }
 
 #[cfg(test)]
