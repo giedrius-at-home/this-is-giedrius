@@ -41,6 +41,9 @@ pub enum Item {
     TelegramRafael,
     /// The GIPHY API key for the reaction GIF after the Telegram brief.
     GiphyApiKey,
+    /// The token the phone's health app sends with the watch's data. It
+    /// opens that one door (`POST /move/health-hook`) and nothing else.
+    HealthHookToken,
 }
 
 /// The banks with a stored consent.
@@ -80,6 +83,7 @@ impl Item {
             Self::TelegramGisel => "telegram-bot-gisel",
             Self::TelegramRafael => "telegram-bot-rafael",
             Self::GiphyApiKey => "giphy-api-key",
+            Self::HealthHookToken => "health-hook-token",
         }
     }
 }

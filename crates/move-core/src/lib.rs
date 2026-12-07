@@ -5,11 +5,12 @@
 //! text the UI shows.
 
 pub mod food;
-pub mod health;
+pub mod hook;
 pub mod newsletter;
 pub mod nutrition;
 pub mod scan;
 pub mod session;
+pub mod watch;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,8 @@ use jiff::civil::Date;
 use jiff::{ToSpan, Unit};
 use move_types::{
     Body, Exercise, ExerciseDay, ExerciseDraft, FOOD_KINDS, Food, FoodDay, FoodHistoryDay,
-    FoodTrend, KINDS, KnownExercise, Load, Measurement, MeasurementsDraft, Nutrition, Photo,
-    Picture, QuickSession, Scan, SessionAnswers, Set, Settings, Today, Watch, WatchDay,
+    FoodTrend, KINDS, KnownExercise, Load, Measurement, MeasurementsDraft, Nutrition, OtherSource,
+    Photo, Picture, QuickSession, Scan, SessionAnswers, Set, Settings, Today, Watch, WatchDay,
     WatchSession, Week, Workout,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -117,6 +118,16 @@ impl Service {
                 "BEGIN; ALTER TABLE foods ADD COLUMN kinds TEXT; PRAGMA user_version = 2; COMMIT;",
             ))?;
         }
+        if version < 3 {
+            Self::keep_every_source(&conn)?;
+        }
+        if version < 4 {
+            // When an entry was written down (UTC), for the day's pace;
+            // NULL for what was logged before.
+            db(conn.execute_batch(
+                "BEGIN; ALTER TABLE foods ADD COLUMN logged_at TEXT; PRAGMA user_version = 4; COMMIT;",
+            ))?;
+        }
         let photos = path
             .parent()
             .unwrap_or_else(|| Path::new("."))
@@ -125,6 +136,60 @@ impl Service {
             conn: Mutex::new(conn),
             photos,
         })
+    }
+
+    /// Version 3. A day's measurement of a kind is kept once per source
+    /// (by hand, a scan, the watch) where the last one written used to
+    /// replace the others, and what the watch recorded is kept record by
+    /// record (`watch`). The day totals and watch weights already here
+    /// become one record each, and every scan fills its day again, since
+    /// a later watch import may have taken its place.
+    fn keep_every_source(conn: &Connection) -> Res<()> {
+        db(conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE measurements_by_source (
+                 id INTEGER PRIMARY KEY,
+                 date TEXT NOT NULL,
+                 kind TEXT NOT NULL COLLATE NOCASE,
+                 value REAL NOT NULL,
+                 unit TEXT NOT NULL,
+                 source TEXT NOT NULL DEFAULT 'manual',
+                 UNIQUE (date, kind, source)
+             );
+             INSERT INTO measurements_by_source SELECT id, date, kind, value, unit, source FROM measurements;
+             DROP TABLE measurements;
+             ALTER TABLE measurements_by_source RENAME TO measurements;
+             CREATE TABLE watch_records (
+                 kind TEXT NOT NULL,
+                 start_ms INTEGER NOT NULL,
+                 origin TEXT NOT NULL,
+                 date TEXT NOT NULL,
+                 value REAL NOT NULL,
+                 hc_id TEXT,
+                 PRIMARY KEY (kind, start_ms, origin)
+             );
+             CREATE INDEX watch_records_by_date ON watch_records(date, kind);
+             CREATE INDEX watch_records_by_id ON watch_records(hc_id);
+             INSERT INTO watch_records (kind, start_ms, origin, date, value)
+               SELECT 'steps', CAST(strftime('%s', date) AS INTEGER) * 1000, 'earlier import', date, steps
+                 FROM watch_days WHERE steps IS NOT NULL
+               UNION ALL SELECT 'active_kcal', CAST(strftime('%s', date) AS INTEGER) * 1000, 'earlier import', date, active_kcal
+                 FROM watch_days WHERE active_kcal IS NOT NULL
+               UNION ALL SELECT 'sleep', CAST(strftime('%s', date) AS INTEGER) * 1000, 'earlier import', date, sleep_minutes
+                 FROM watch_days WHERE sleep_minutes IS NOT NULL
+               UNION ALL SELECT 'resting_hr', CAST(strftime('%s', date) AS INTEGER) * 1000, 'earlier import', date, resting_hr
+                 FROM watch_days WHERE resting_hr IS NOT NULL
+               UNION ALL SELECT 'weight', CAST(strftime('%s', date) AS INTEGER) * 1000, 'earlier import', date, value
+                 FROM measurements WHERE source = 'watch' AND kind = 'Weight';",
+        ))?;
+        let dates: Vec<String> = {
+            let mut statement = db(conn.prepare("SELECT DISTINCT date FROM scans"))?;
+            db(db(statement.query_map([], |r| r.get(0)))?.collect())?
+        };
+        for date in dates {
+            Self::scan_measurements(conn, &date)?;
+        }
+        db(conn.execute_batch("PRAGMA user_version = 3; COMMIT;"))
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -182,6 +247,15 @@ impl Service {
         }
         if settings.newsletter_hour > 23 {
             return Err("The hour of the week's overview is 0 to 23.".into());
+        }
+        if !(1..=7).contains(&settings.measure_day) {
+            return Err("The measuring day is a day from Monday to Sunday.".into());
+        }
+        if settings.measure_hour > 23 {
+            return Err("The measuring hour is 0 to 23.".into());
+        }
+        if !(1..=52).contains(&settings.scan_every_weeks) {
+            return Err("A body scan is due every 1 to 52 weeks.".into());
         }
         settings.scan_model = named(&settings.scan_model, "The scan model")?;
         settings.text_model = named(&settings.text_model, "The text model")?;
@@ -726,8 +800,8 @@ impl Service {
         match id {
             None => {
                 db(conn.execute(
-                    "INSERT INTO foods (date, meal, name, drinks, kinds)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
                     params![food.date, food.meal, food.name, food.drinks, kinds],
                 ))?;
                 food.id = conn.last_insert_rowid().to_string();
@@ -909,11 +983,22 @@ impl Service {
             })
             .collect();
         let weight = nutrition::weight(settings.goal, &weighings);
+        let balance = energy
+            .as_ref()
+            .zip(weight.as_ref())
+            .map(|(e, w)| nutrition::balance(e, w));
         Ok(Nutrition {
             date: until,
             goal: settings.goal,
             missing,
-            advice: nutrition::advice(settings.goal, weight.as_ref(), &nutrients, &kinds),
+            advice: nutrition::advice(
+                settings.goal,
+                weight.as_ref(),
+                balance.as_ref(),
+                &nutrients,
+                &kinds,
+            ),
+            balance,
             energy,
             nutrients,
             logged_days,
@@ -924,11 +1009,117 @@ impl Service {
         })
     }
 
+    /// How the food of `date` is going at local `hour` (24: the day is
+    /// over), against the owner's usual day of the 14 before it.
+    pub fn day_pace(&self, date: &str, hour: u8) -> Res<move_types::DayPace> {
+        let today = day(date)?;
+        let hour = hour.min(24);
+        let balance = self.nutrition(date)?.balance;
+        let conn = self.conn();
+        let zone = jiff::tz::TimeZone::get(&Self::settings_in(&conn)?.timezone)
+            .unwrap_or(jiff::tz::TimeZone::UTC);
+        let from = today.saturating_sub(i64::from(nutrition::WINDOW_DAYS).days());
+        let mut statement = db(conn.prepare(&format!(
+            "SELECT {}, logged_at FROM foods
+             WHERE date BETWEEN ?1 AND ?2 AND kinds IS NOT NULL ORDER BY date, id",
+            Self::FOOD_COLUMNS
+        )))?;
+        // Each sorted entry with the local hour it was written down at,
+        // when that was on its own day (not filled in afterwards).
+        let rows: Vec<(Food, Option<String>)> = db(db(statement
+            .query_map([from.to_string(), today.to_string()], |r| {
+                Ok((Self::food_row(r)?, r.get::<_, Option<String>>(6)?))
+            }))?
+        .collect())?;
+        let rows: Vec<(Food, Option<u8>)> = rows
+            .into_iter()
+            .map(|(food, at)| {
+                let at = at
+                    .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+                    .map(|at| at.to_zoned(zone.clone()))
+                    .filter(|at| at.date().to_string() == food.date)
+                    .map(|at| at.hour() as u8);
+                (food, at)
+            })
+            .collect();
+        let kcal = |entries: &[&Food]| nutrition::eaten(entries.iter().copied()).kcal();
+        let (now, before): (Vec<_>, Vec<_>) = rows.iter().partition(|(f, _)| f.date == date);
+        let todays: Vec<Food> = now.iter().map(|(f, _)| f.clone()).collect();
+        let mut days: Vec<&str> = before.iter().map(|(f, _)| f.date.as_str()).collect();
+        days.dedup();
+        let mean = |values: Vec<f64>, least: usize| {
+            (values.len() >= least).then(|| values.iter().sum::<f64>() / values.len() as f64)
+        };
+        let usual_day = mean(
+            days.iter()
+                .map(|d| {
+                    kcal(
+                        &before
+                            .iter()
+                            .filter(|(f, _)| f.date == *d)
+                            .map(|(f, _)| f)
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect(),
+            nutrition::NEEDED_DAYS as usize,
+        );
+        // What was still logged from this hour on, on the days that were
+        // logged as they went (every entry with its hour). Three at least.
+        let usual_rest = if hour >= 24 {
+            Some(0.0)
+        } else {
+            mean(
+                days.iter()
+                    .filter(|d| {
+                        before
+                            .iter()
+                            .filter(|(f, _)| f.date == **d)
+                            .all(|(_, at)| at.is_some())
+                    })
+                    .map(|d| {
+                        kcal(
+                            &before
+                                .iter()
+                                .filter(|(f, at)| f.date == *d && at.is_some_and(|h| h >= hour))
+                                .map(|(f, _)| f)
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect(),
+                3,
+            )
+        };
+        let so_far_kcal = kcal(&todays.iter().collect::<Vec<_>>());
+        let (so_far, ends, ends_kcal, verdict) =
+            nutrition::pace(so_far_kcal, usual_rest, usual_day, balance.as_ref());
+        let over = ends_kcal
+            .zip(balance.as_ref())
+            .map(|(kcal, b)| kcal > b.target)
+            .or(ends.map(|e| e > 100.0));
+        Ok(move_types::DayPace {
+            date: today.to_string(),
+            hour,
+            entries: todays.len() as u32,
+            so_far,
+            ends,
+            ends_kcal,
+            target: balance.as_ref().map(|b| b.target),
+            verdict,
+            changes: nutrition::day_changes(&todays, over),
+        })
+    }
+
     // ---- body -----------------------------------------------------------
 
+    /// Newest first, one a day and kind: the value of the most trusted
+    /// source that has one ([`SOURCES`]), with the other sources' beside it.
     fn measurements_in(conn: &Connection) -> Res<Vec<Measurement>> {
         let mut statement = db(conn.prepare(
-            "SELECT id, date, kind, value, unit, source FROM measurements ORDER BY date DESC, id DESC",
+            "SELECT id, date, kind, value, unit, source FROM measurements
+             ORDER BY date DESC, kind,
+               CASE source WHEN 'manual' THEN 0 WHEN 'scan' THEN 1 WHEN 'watch' THEN 2 ELSE 3 END,
+               id DESC",
         ))?;
         let rows = db(statement.query_map([], |r| {
             Ok(Measurement {
@@ -938,14 +1129,30 @@ impl Service {
                 value: r.get(3)?,
                 unit: r.get(4)?,
                 source: r.get(5)?,
+                also: Vec::new(),
             })
         }))?;
-        db(rows.collect())
+        let mut out: Vec<Measurement> = Vec::new();
+        for row in rows {
+            let row = db(row)?;
+            match out.last_mut() {
+                Some(first)
+                    if first.date == row.date && first.kind.eq_ignore_ascii_case(&row.kind) =>
+                {
+                    first.also.push(OtherSource {
+                        source: row.source,
+                        value: row.value,
+                    });
+                }
+                _ => out.push(row),
+            }
+        }
+        Ok(out)
     }
 
-    /// `manual` replaces whatever the day has; a scan or the watch only
-    /// fills a day (and kind) the owner has not measured by hand.
-    fn put_measurement(
+    /// Each source keeps its own value of a day and kind; writing it again
+    /// replaces only that source's.
+    pub(crate) fn put_measurement(
         conn: &Connection,
         date: &str,
         kind: &str,
@@ -953,15 +1160,37 @@ impl Service {
         value: f64,
         source: &str,
     ) -> Res<()> {
-        let sql = if source == "manual" {
+        db(conn.execute(
             "INSERT INTO measurements (date, kind, value, unit, source) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (date, kind) DO UPDATE SET value = excluded.value, unit = excluded.unit, source = excluded.source"
-        } else {
-            "INSERT INTO measurements (date, kind, value, unit, source) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (date, kind) DO UPDATE SET value = excluded.value, unit = excluded.unit, source = excluded.source
-             WHERE measurements.source <> 'manual'"
-        };
-        db(conn.execute(sql, params![date, kind, value, unit, source])).map(|_| ())
+             ON CONFLICT (date, kind, source) DO UPDATE SET value = excluded.value, unit = excluded.unit",
+            params![date, kind, value, unit, source],
+        ))
+        .map(|_| ())
+    }
+
+    /// What the scans of `date` say that day's weight and body fat are:
+    /// the newest scan's, or nothing once the day has no scan.
+    fn scan_measurements(conn: &Connection, date: &str) -> Res<()> {
+        db(conn.execute(
+            "DELETE FROM measurements WHERE date = ?1 AND source = 'scan'",
+            [date],
+        ))?;
+        let figures: Option<String> = db(conn
+            .query_row(
+                "SELECT figures FROM scans WHERE date = ?1 ORDER BY id DESC LIMIT 1",
+                [date],
+                |r| r.get(0),
+            )
+            .optional())?;
+        let values: BTreeMap<String, f64> = figures
+            .and_then(|f| serde_json::from_str(&f).ok())
+            .unwrap_or_default();
+        for (key, kind, unit) in [("weight", "Weight", "kg"), ("fat_percent", "Body fat", "%")] {
+            if let Some(value) = values.get(key).filter(|v| **v > 0.0) {
+                Self::put_measurement(conn, date, kind, unit, *value, "scan")?;
+            }
+        }
+        Ok(())
     }
 
     pub fn body(&self) -> Res<Body> {
@@ -1149,29 +1378,43 @@ impl Service {
             ))?;
             scan.id = conn.last_insert_rowid().to_string();
         } else {
+            let id = row_id(&scan.id)?;
+            // A corrected date takes the figures off the day it was on.
+            let before: Option<String> = db(conn
+                .query_row("SELECT date FROM scans WHERE id = ?1", [id], |r| r.get(0))
+                .optional())?;
             db(conn.execute(
                 "UPDATE scans SET date = ?2, device = ?3, figures = ?4 WHERE id = ?1",
-                params![row_id(&scan.id)?, scan.date, scan.device, figures],
+                params![id, scan.date, scan.device, figures],
             ))?;
-        }
-        for (key, kind, unit) in [("weight", "Weight", "kg"), ("fat_percent", "Body fat", "%")] {
-            if let Some(value) = scan.values.get(key).filter(|v| **v > 0.0) {
-                Self::put_measurement(&conn, &scan.date, kind, unit, *value, "scan")?;
+            if let Some(before) = before.filter(|b| *b != scan.date) {
+                Self::scan_measurements(&conn, &before)?;
             }
         }
+        Self::scan_measurements(&conn, &scan.date)?;
         Ok(scan)
     }
 
     pub fn delete_scan(&self, id: &str) -> Res<()> {
         let id = row_id(id)?;
-        let photo: Option<i64> = db(self
+        let found: Option<(Option<i64>, String)> = db(self
             .conn()
-            .query_row("SELECT photo_id FROM scans WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
-            .optional())?
-        .flatten();
-        db(self.conn().execute("DELETE FROM scans WHERE id = ?1", [id]))?;
+            .query_row(
+                "SELECT photo_id, date FROM scans WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional())?;
+        let (photo, date) = found.unzip();
+        let photo = photo.flatten();
+        {
+            let conn = self.conn();
+            db(conn.execute("DELETE FROM scans WHERE id = ?1", [id]))?;
+            // Its weight and body fat go with it.
+            if let Some(date) = date {
+                Self::scan_measurements(&conn, &date)?;
+            }
+        }
         if let Some(photo) = photo {
             self.delete_photo(&photo.to_string())?;
         }
@@ -1201,7 +1444,10 @@ impl Service {
         Ok(Watch {
             days: listed,
             sessions,
-            imported_at: Self::kv(&conn, "watch_imported_at")?,
+            received_at: Self::kv(&conn, "watch_received_at")?,
+            received_records: Self::kv(&conn, "watch_received_records")?
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
         })
     }
 
@@ -1215,51 +1461,29 @@ impl Service {
         })
     }
 
-    /// Read a Health Connect export (the ZIP the phone makes, or the
-    /// database inside it) into the watch tables.
-    pub fn import_health(
-        &self,
-        upload: &[u8],
-        now: jiff::Timestamp,
-    ) -> Res<move_types::ImportReport> {
-        let dir = self.photos.parent().unwrap_or_else(|| Path::new("."));
+    /// Keep what the phone sent by itself (`hook`), a few records at a
+    /// time. Sending one again changes nothing.
+    pub fn receive_health(&self, body: &[u8], now: jiff::Timestamp) -> Res<move_types::HookReport> {
         let zone =
             jiff::tz::TimeZone::get(&self.settings()?.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
-        let read = health::read(upload, dir, &zone)?;
+        let batch = hook::read(body, &zone)?;
         let mut conn = self.conn();
         let tx = db(conn.transaction())?;
-        for d in &read.days {
-            db(tx.execute(
-                "INSERT INTO watch_days (date, steps, active_kcal, sleep_minutes, resting_hr)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (date) DO UPDATE SET
-                   steps = COALESCE(excluded.steps, steps),
-                   active_kcal = COALESCE(excluded.active_kcal, active_kcal),
-                   sleep_minutes = COALESCE(excluded.sleep_minutes, sleep_minutes),
-                   resting_hr = COALESCE(excluded.resting_hr, resting_hr)",
-                params![
-                    d.date,
-                    d.steps,
-                    d.active_kcal,
-                    d.sleep_minutes,
-                    d.resting_hr
-                ],
-            ))?;
-        }
-        for (start, s) in &read.sessions {
-            db(tx.execute(
-                "INSERT INTO watch_sessions (start_ms, date, kind, minutes) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (start_ms) DO UPDATE SET kind = excluded.kind, minutes = excluded.minutes",
-                params![start, s.date, s.kind, s.minutes],
-            ))?;
-        }
-        for (date, kg) in &read.weights {
-            Self::put_measurement(&tx, date, "Weight", "kg", *kg, "watch")?;
-        }
+        let stored = watch::store(&tx, &batch)?;
         let stamp = now.to_zoned(zone).strftime("%Y-%m-%d %H:%M").to_string();
-        Self::set_kv(&tx, "watch_imported_at", &stamp)?;
+        Self::set_kv(&tx, "watch_received_at", &stamp)?;
+        Self::set_kv(
+            &tx,
+            "watch_received_records",
+            &(stored.records + stored.sessions).to_string(),
+        )?;
         db(tx.commit())?;
-        Ok(read.report)
+        Ok(move_types::HookReport {
+            records: stored.records,
+            sessions: stored.sessions,
+            deleted: stored.deleted,
+            days: stored.days,
+        })
     }
 
     // ---- today and the reminder -----------------------------------------
@@ -1339,7 +1563,87 @@ impl Service {
             weight_before,
             workout,
             watch,
+            measure_due: Self::measure_due(&conn, today, settings.scan_every_weeks)?,
         })
+    }
+
+    /// What is due to be measured on `today`: the weight and body
+    /// composition and the waist when the last is a week old (six days,
+    /// so that measuring every Saturday is never late), a body scan when
+    /// the last is `scan_weeks` old. Each only once it has been measured
+    /// at all or the day comes: nothing measured yet is due too.
+    fn measure_due(conn: &Connection, today: Date, scan_weeks: u32) -> Res<Vec<String>> {
+        let week_ago = today.saturating_sub(6.days()).to_string();
+        let today_text = today.to_string();
+        let recent = |kinds: &str| -> Res<bool> {
+            db(conn.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM measurements
+                       WHERE kind IN ({kinds}) AND date > ?1 AND date <= ?2)"
+                ),
+                params![week_ago, today_text],
+                |r| r.get(0),
+            ))
+        };
+        let mut due = Vec::new();
+        if !recent("'Weight', 'Body fat'")? {
+            due.push("Weight and body composition on the watch, before you eat".to_owned());
+        }
+        if !recent("'Waist'")? {
+            due.push("Waist".to_owned());
+        }
+        let last_scan: Option<String> = db(conn.query_row(
+            "SELECT MAX(date) FROM scans WHERE date <= ?1",
+            [&today_text],
+            |r| r.get(0),
+        ))?;
+        let scan_due = match last_scan.as_deref().map(day) {
+            Some(Ok(last)) => days_between(last, today) >= 7 * i64::from(scan_weeks),
+            _ => true,
+        };
+        if scan_due {
+            due.push(match last_scan {
+                Some(last) => format!("A body scan (the last was on {last})"),
+                None => "A body scan".to_owned(),
+            });
+        }
+        Ok(due)
+    }
+
+    /// The measuring reminder that is due at `now`: (title, body). On the
+    /// measuring day only, once, from its hour until noon (measuring is a
+    /// morning thing), and only when something is due.
+    /// [`Self::measure_reminder_sent`] records that it went out.
+    pub fn measure_reminder_due(&self, now: jiff::Timestamp) -> Res<Option<(String, String)>> {
+        let settings = self.settings()?;
+        if !settings.measure_reminder {
+            return Ok(None);
+        }
+        let zone = jiff::tz::TimeZone::get(&settings.timezone).map_err(|e| e.to_string())?;
+        let local = now.to_zoned(zone);
+        let hour = local.hour() as u8;
+        if local.weekday().to_monday_one_offset() as u8 != settings.measure_day
+            || hour < settings.measure_hour
+            || hour > settings.measure_hour.max(11)
+        {
+            return Ok(None);
+        }
+        let conn = self.conn();
+        if Self::kv(&conn, "measure_reminded_on")?.as_deref() == Some(&local.date().to_string()) {
+            return Ok(None);
+        }
+        let due = Self::measure_due(&conn, local.date(), settings.scan_every_weeks)?;
+        Ok(measure_text(&due))
+    }
+
+    pub fn measure_reminder_sent(&self, now: jiff::Timestamp) -> Res<()> {
+        let zone =
+            jiff::tz::TimeZone::get(&self.settings()?.timezone).map_err(|e| e.to_string())?;
+        Self::set_kv(
+            &self.conn(),
+            "measure_reminded_on",
+            &now.to_zoned(zone).date().to_string(),
+        )
     }
 
     /// The gym reminder that is due at `now`: (title, body). At most one a
@@ -1375,6 +1679,17 @@ impl Service {
             &now.to_zoned(zone).date().to_string(),
         )
     }
+}
+
+/// What the measuring reminder says for what is `due`.
+pub fn measure_text(due: &[String]) -> Option<(String, String)> {
+    if due.is_empty() {
+        return None;
+    }
+    Some((
+        "Measuring day".into(),
+        format!("Due today: {}.", due.join("; ").to_lowercase()),
+    ))
 }
 
 /// What the reminder says for `today`, when it has something to say.

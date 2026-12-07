@@ -118,8 +118,24 @@ would still open Money or Move directly on a hostname that starts with
 sign-in, and all must be in the same Access application: the server knows
 one AUD only.
 
-The Health Connect export is uploaded to `POST /move/health-import` (96 MB
-at most; Cloudflare's free plan allows 100 MB).
+### The phone's health app
+
+The watch's data arrives at `POST /move/health-hook` (16 MB at most) from
+the HC Webhook app on the phone. That route is the one way in without the
+login: it accepts only `Authorization: Bearer <health-hook-token>`, a token
+of its own (`health-hook-token` in the secret store, made in Move → Plan &
+watch, shown once) that opens nothing else; the server token is refused
+there. A wrong token waits a second and is logged without the token.
+
+The phone must be able to reach it:
+
+- **Tailscale on the phone**: use `http://<tailnet ip>:8443/move/health-hook`.
+  Nothing to change in Cloudflare.
+- **Through `giedriusathome.com`**: Cloudflare Access stops the app before
+  the server sees it. Add a second Access application for the path
+  `giedriusathome.com/move/health-hook` with one policy, action Bypass,
+  include Everyone. Only that path is let through, and the server still
+  asks for the token.
 
 ## Backups
 

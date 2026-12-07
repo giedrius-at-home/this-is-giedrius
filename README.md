@@ -39,7 +39,7 @@ Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026
 | `crates/notify` | Daily spending email (SMTP), Web Push, and Gisel's Mistral writer and voice |
 | `crates/migrate` | One-off copy of the data from `laptopthree` |
 | `crates/move-types` | Move's types, shared by its service and the UI |
-| `crates/move-core` | Move: its own SQLite file, the gym reminder, scan reading, the Health Connect import |
+| `crates/move-core` | Move: its own SQLite file, the reminders, scan reading, the watch data the phone sends |
 | `app/src-tauri` | The macOS app ("This is Giedrius"): window, glass, commands, updater |
 | `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, and Move in `src/moves` |
 | `app/devserver` | Development only: serves the UI and commands over loopback |
@@ -209,14 +209,39 @@ the server (`app/server/README.md`).
   with a digit in it is dropped, and the sections go out alone); it comes
   from that persona's Telegram bot, set up in Settings → Money → Daily voice
   brief. Only the newsletter's own lines are sent to Mistral.
-- **Watch data**: Samsung Health and Google Fit offer no way in from a
-  server, so the Samsung watch's data comes through the phone. Samsung
-  Health syncs to Health Connect; Health Connect → Manage data → Export
-  makes a ZIP; Move → Plan & watch uploads it (steps, active calories,
-  sleep, resting pulse, exercise sessions, weight). Android does not
-  document the export's tables, so the import reads each kind only when
-  its table is there and says what it found. It has been tested against a
-  database built to the expected layout, not yet against a real export.
+- **Watch data**: Samsung Health has no login a server can use, so the
+  phone sends the watch's data itself. Samsung Health syncs to Health
+  Connect, and the HC Webhook app (Google Play,
+  github.com/mcnaveen/health-connect-webhook) posts what is new to
+  `POST /move/health-hook` with its own token (Move → Plan & watch makes
+  it; see `app/server/README.md`). Kept: steps, active calories, sleep,
+  resting pulse, exercise sessions, weight, body fat, lean mass, resting
+  energy and VO2 max. Records are kept one by one, so a delivery sent
+  twice changes nothing, an edit or deletion on the phone is followed, and
+  two apps counting the same steps give the larger total, not the sum.
+  The parser follows the app's documented payload; it has not yet been
+  run against a real phone.
+- **One value a day, every source kept**: a day's weight or body fat can
+  come by hand, from a scan and from the watch. Each source keeps its own;
+  the day's value is the first of by hand, scan, watch, and Body shows the
+  others beside it (and body fat as one line per source).
+- **Over or under the calories**: read off the body, not the plate. The
+  weight's four-week course times 7700 kcal a kilogram is what was eaten
+  beyond (or short of) what was spent; Food & drink → For your goal shows
+  it against the target with its margin, and the advice says by how much
+  to eat less or more. It needs three weighings ten days apart; the
+  watch's count.
+- **How the day is going** (Food & drink): what is logged so far against
+  a usual day of yours, where the day ends with what you usually still
+  log after this hour (entries now keep when they were written down), and
+  what to skip, add or swap in today's log. Portions, not weighed food:
+  a pace, turned into kilocalories only through the weight's course. The
+  week's "Skip, add or swap" goes into the Telegram newsletter, where
+  Gisel or Rafael speaks to it.
+- **Measuring reminder** (Settings → Move, off until turned on): once a
+  week on the chosen morning, a notification naming what is due: weight
+  and body composition on the watch and the waist when the last is a week
+  old, a body scan when the last is older than the chosen weeks.
 
 To try Move locally on scratch data (never the real files):
 

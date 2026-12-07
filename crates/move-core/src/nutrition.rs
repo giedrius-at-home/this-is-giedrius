@@ -17,13 +17,19 @@
 //!   Mediterranean diet screener of PREDIMED, DASH, and the component
 //!   scoring of the `dietaryindex` R package): each kind has a number of
 //!   days a week to reach or to stay under, and scores 0 to 10 in between.
+//! - Over or under the energy target is read off the body, not the plate:
+//!   the weight's four-week course times 7700 kcal a kilogram is what was
+//!   eaten beyond (or short of) what was spent ([`balance`]).
+//! - A day's pace is today's portions against the owner's own usual day,
+//!   plus what they usually still log after this hour ([`pace`]); what to
+//!   skip, add or swap comes from a fixed table ([`CHANGES`]).
 //! - Nothing is weighed in Move, so what the food gives is estimated from
 //!   one standard portion of each kind in an entry ([`PORTIONS`]) and only
 //!   ever compared as a share of the energy, never as grams eaten.
 
 use move_types::{
-    BodyGoal, Energy, Food, KindCheck, Level, NutrientCheck, Sex, Verdict, WeightCheck,
-    food_kind_label, number,
+    BodyGoal, Energy, EnergyBalance, FOOD_KINDS, Food, KindCheck, Level, NutrientCheck, Sex,
+    Verdict, WeightCheck, food_kind_label, number,
 };
 
 /// Logged days (of the last 14) before the food is judged.
@@ -544,6 +550,195 @@ pub fn weight(goal: BodyGoal, weighings: &[(f64, f64)]) -> Option<WeightCheck> {
     })
 }
 
+/// The energy in a kilogram of body weight gained or lost, in
+/// kilocalories: the 3500 kcal a pound of Wishnofsky (1958). Over weeks,
+/// with fat and lean tissue changing together, it holds well enough (Hall
+/// 2008 puts mixed loss near it); over days water drowns it, which is why
+/// only a fitted four-week course is turned into energy.
+pub const KCAL_PER_KG: f64 = 7700.0;
+
+/// Whether the owner eats over or under the target, from the weight's
+/// course: what was eaten is what was spent plus what the body stored (or
+/// less what it gave up). The verdict is the weight's own, so the two
+/// never disagree; inside the goal's band the food is on target whatever
+/// the small difference in kilocalories.
+pub fn balance(energy: &Energy, weight: &WeightCheck) -> EnergyBalance {
+    let eaten = energy.spent + weight.per_week * KCAL_PER_KG / 7.0;
+    // A weighing is good to about half a kilogram of water and gut, so
+    // the course of three of them over four weeks to an eighth of a
+    // kilogram a week; more weighings narrow it.
+    let margin = 0.125 * KCAL_PER_KG / 7.0 / (f64::from(weight.weighings.max(3)) / 3.0).sqrt();
+    EnergyBalance {
+        eaten: round_to(eaten, 10.0),
+        target: energy.target,
+        over: round_to(eaten - energy.target, 10.0),
+        margin: round_to(margin, 10.0),
+        verdict: weight.verdict,
+    }
+}
+
+/// What to do instead of a kind to keep down, and how to get one that is
+/// short: (kind, the sentence).
+const CHANGES: [(&str, &str); 14] = [
+    (
+        "sugary_drinks",
+        "Swap the sugary drink for water or a sugar-free one",
+    ),
+    (
+        "fried",
+        "Swap the fried food for something baked or grilled",
+    ),
+    ("sweets", "Swap the sweets for fruit or yoghurt"),
+    ("snacks", "Swap the salty snack for a handful of nuts"),
+    (
+        "processed_meat",
+        "Swap the processed meat for poultry, fish or eggs",
+    ),
+    (
+        "red_meat",
+        "Swap some of the red meat for fish, poultry or beans",
+    ),
+    (
+        "refined_grains",
+        "Swap white bread, pasta or rice for wholemeal",
+    ),
+    ("alcohol", "Leave out a drink"),
+    ("vegetables", "Add vegetables to a meal"),
+    ("fruit", "Add a piece of fruit"),
+    ("whole_grains", "Add oats or wholemeal bread"),
+    ("legumes", "Add beans or lentils"),
+    ("nuts", "Add a handful of nuts"),
+    ("fish", "Add fish to a meal"),
+];
+
+fn change_for(kind: &str) -> Option<&'static str> {
+    CHANGES.iter().find(|(k, _)| *k == kind).map(|(_, s)| *s)
+}
+
+/// What to skip, add or swap in one day's entries, four at most. The
+/// swaps name the entry they are about. `over`: the day is heading over
+/// the target (swaps first), under it (additions first), or not known.
+pub fn day_changes(entries: &[Food], over: Option<bool>) -> Vec<String> {
+    let has = |kind: &str| {
+        entries
+            .iter()
+            .any(|f| f.kinds.iter().flatten().any(|k| k == kind))
+    };
+    if !entries.iter().any(|f| f.kinds.is_some()) {
+        return Vec::new();
+    }
+    let mut swaps = Vec::new();
+    for kind in [
+        "sugary_drinks",
+        "fried",
+        "sweets",
+        "snacks",
+        "processed_meat",
+        "alcohol",
+        "refined_grains",
+    ] {
+        let skip = match kind {
+            // One drink is a drink; white bread beside wholemeal is fine.
+            "alcohol" => drinks(entries) < 2.0,
+            "refined_grains" => has("whole_grains"),
+            _ => false,
+        };
+        let named = entries
+            .iter()
+            .find(|f| f.kinds.iter().flatten().any(|k| k == kind));
+        if let (false, Some(entry), Some(how)) = (skip, named, change_for(kind)) {
+            swaps.push(format!("{how} ({}).", entry.name));
+        }
+    }
+    let mut adds = Vec::new();
+    if !has("vegetables") {
+        adds.push("Add vegetables to a meal.".to_owned());
+    }
+    let protein = FOOD_KINDS
+        .iter()
+        .filter(|(_, _, group)| *group == "protein")
+        .any(|(key, _, _)| has(key))
+        || has("legumes");
+    if !protein {
+        adds.push("Add a protein: fish, poultry, eggs, dairy or beans.".to_owned());
+    }
+    if !has("fruit") {
+        adds.push("Add a piece of fruit.".to_owned());
+    }
+    let mut out = if over == Some(false) {
+        [adds, swaps].concat()
+    } else {
+        [swaps, adds].concat()
+    };
+    out.truncate(4);
+    out
+}
+
+/// The same for a week, from the kinds that are off their aim, the
+/// furthest first: three at most.
+pub fn week_changes(kinds: &[KindCheck]) -> Vec<String> {
+    let mut off: Vec<&KindCheck> = kinds
+        .iter()
+        .filter(|k| k.verdict != Verdict::OnTrack)
+        .collect();
+    off.sort_by(|a, b| a.score.total_cmp(&b.score));
+    off.iter()
+        .filter_map(|k| {
+            let how = change_for(&k.kind)?;
+            let label = food_kind_label(&k.kind).to_lowercase();
+            Some(if k.kind == "alcohol" {
+                format!(
+                    "{how}: {} drinks a week, {} at most.",
+                    number(k.per_week),
+                    number(k.aim)
+                )
+            } else if k.more {
+                format!(
+                    "{how}: {label} on {}, aim for {}.",
+                    days_a_week(k.per_week),
+                    days_a_week(k.aim)
+                )
+            } else {
+                format!(
+                    "{how}: {label} on {}, {} at most.",
+                    days_a_week(k.per_week),
+                    days_a_week(k.aim)
+                )
+            })
+        })
+        .take(3)
+        .collect()
+}
+
+/// Where a day ends against a usual one: `so_far` and `usual_rest` (what
+/// is usually still logged after this hour) over `usual_day`, all in the
+/// same portion energy, as percents; then kilocalories and a verdict
+/// through `balance`, which says what a usual day really is. Within a
+/// tenth of the target is on track, within a fifth close.
+pub fn pace(
+    so_far: f64,
+    usual_rest: Option<f64>,
+    usual_day: Option<f64>,
+    balance: Option<&EnergyBalance>,
+) -> (Option<f64>, Option<f64>, Option<f64>, Option<Verdict>) {
+    let Some(usual) = usual_day.filter(|u| *u > 0.0) else {
+        return (None, None, None, None);
+    };
+    let share = |kcal: f64| (kcal / usual * 100.0).round();
+    let ends = usual_rest.map(|rest| share(so_far + rest));
+    let kcal = ends
+        .zip(balance)
+        .map(|(e, b)| round_to(e / 100.0 * b.eaten, 50.0));
+    let verdict = kcal
+        .zip(balance)
+        .map(|(kcal, b)| match ((kcal - b.target) / b.target).abs() {
+            off if off <= 0.1 => Verdict::OnTrack,
+            off if off <= 0.2 => Verdict::Close,
+            _ => Verdict::Off,
+        });
+    (Some(share(so_far)), ends, kcal, verdict)
+}
+
 fn days_a_week(days: f64) -> String {
     if days >= 7.0 {
         "every day".to_owned()
@@ -559,6 +754,7 @@ fn days_a_week(days: f64) -> String {
 pub fn advice(
     goal: BodyGoal,
     weight: Option<&WeightCheck>,
+    balance: Option<&EnergyBalance>,
     nutrients: &[NutrientCheck],
     kinds: &[KindCheck],
 ) -> Vec<String> {
@@ -585,10 +781,16 @@ pub fn advice(
                 number(w.aim_high)
             ),
         };
+        // How much less or more, when the energy is known: the distance
+        // to the target, in steps of 50 and never more than 500 at once.
+        let by = balance
+            .map(|b| round_to(b.over.abs().clamp(50.0, 500.0), 50.0))
+            .map(|kcal| format!("about {} kcal a day ", number(kcal)))
+            .unwrap_or_else(|| "a little ".to_owned());
         let change = if w.per_week > w.aim_high {
-            "Eat a little less: smaller portions of starches and fewer treats."
+            format!("Eat {by}less: smaller portions of starches and fewer treats.")
         } else {
-            "Eat a little more: a larger portion of starches and protein with your meals."
+            format!("Eat {by}more: a larger portion of starches and protein with your meals.")
         };
         out.push(format!("Your weight is {course}; {aim}. {change}"));
     }
@@ -950,11 +1152,27 @@ mod tests {
             None,
         );
         let up = weight(BodyGoal::LoseFat, &[(0.0, 80.0), (7.0, 80.3), (14.0, 80.6)]);
-        let said = advice(BodyGoal::LoseFat, up.as_ref(), &n, &checks);
+        let said = advice(BodyGoal::LoseFat, up.as_ref(), None, &n, &checks);
         assert_eq!(said.len(), 5);
         assert_eq!(
             said[0],
             "Your weight is going up 0.3 kg a week; to lose fat and keep muscle it should go down 0.2 to 0.8 kg a week. Eat a little less: smaller portions of starches and fewer treats."
+        );
+        // With the energy known, the weight says how much was eaten: 0.3 kg
+        // a week up is 330 kcal a day over what was spent, and the target
+        // for losing fat is a fifth under that.
+        let e = energy(&p).unwrap();
+        let b = balance(&e, up.as_ref().unwrap());
+        assert_eq!(b.eaten, round_to(e.spent + 330.0, 10.0));
+        assert_eq!(b.over, round_to(b.eaten - e.target, 10.0));
+        assert!(b.over > 500.0 && b.margin == 140.0 && b.verdict == Verdict::Off);
+        let said = advice(BodyGoal::LoseFat, up.as_ref(), Some(&b), &n, &checks);
+        assert!(
+            said[0].ends_with(
+                "Eat about 500 kcal a day less: smaller portions of starches and fewer treats."
+            ),
+            "{}",
+            said[0]
         );
         assert!(
             said[1].starts_with("Protein gives about 7% of your energy; aim for about 29%."),
@@ -962,7 +1180,25 @@ mod tests {
             said[1]
         );
         assert!(said.iter().all(|s| !s.contains("Red meat")));
+        // The week's worst kinds first, as something to do: no
+        // vegetables at all is further off than sweets on six days.
+        assert_eq!(
+            week_changes(&checks)[0],
+            "Add vegetables to a meal: vegetables on 0 days a week, aim for every day."
+        );
+        let down: Vec<KindCheck> = checks.iter().filter(|k| !k.more).cloned().collect();
+        assert_eq!(
+            week_changes(&down)[0],
+            "Swap the sweets for fruit or yoghurt: sweets and desserts on 6 days a week, 1 day a week at most."
+        );
+        // A weight course makes a usual day kilocalories: at 120% of usual
+        // the day ends a fifth over what is usually eaten.
+        let (so_far, ends, kcal, verdict) = pace(900.0, Some(900.0), Some(1500.0), Some(&b));
+        assert_eq!((so_far, ends), (Some(60.0), Some(120.0)));
+        assert_eq!(kcal, Some(round_to(1.2 * b.eaten, 50.0)));
+        assert_eq!(verdict, Some(Verdict::Off));
+        assert_eq!(pace(900.0, None, None, None), (None, None, None, None));
         // Nothing off: nothing to say.
-        assert!(advice(BodyGoal::Maintain, None, &[], &[]).is_empty());
+        assert!(advice(BodyGoal::Maintain, None, None, &[], &[]).is_empty());
     }
 }

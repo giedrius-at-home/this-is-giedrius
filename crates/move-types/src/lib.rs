@@ -299,6 +299,31 @@ pub struct Measurement {
     /// "manual", "scan" or "watch".
     #[serde(default)]
     pub source: String,
+    /// What the other sources measured that day, in [`SOURCES`] order.
+    /// This one is the day's value: the first source that has one.
+    #[serde(default)]
+    pub also: Vec<OtherSource>,
+}
+
+/// The same kind on the same day from another source.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OtherSource {
+    pub source: String,
+    pub value: f64,
+}
+
+/// Where a measurement comes from, the most trusted first: when a day has
+/// several, the first of these is the day's value and the rest are kept
+/// beside it. Key and what the screens call it.
+pub const SOURCES: [(&str, &str); 3] =
+    [("manual", "by hand"), ("scan", "scan"), ("watch", "watch")];
+
+/// What the screens call a source (the key itself when unknown).
+pub fn source_label(source: &str) -> &str {
+    SOURCES
+        .iter()
+        .find(|(key, _)| *key == source)
+        .map_or(source, |(_, label)| label)
 }
 
 /// The measurement kinds offered before the owner adds their own.
@@ -432,6 +457,32 @@ pub struct Settings {
     /// What the owner is after; the food targets follow it.
     #[serde(default)]
     pub goal: BodyGoal,
+    /// Remind once a week to measure: weight and body composition on the
+    /// watch, the waist, and a body scan when one is due.
+    #[serde(default)]
+    pub measure_reminder: bool,
+    /// The day to measure on, 1 = Monday … 7 = Sunday.
+    #[serde(default = "default_measure_day")]
+    pub measure_day: u8,
+    /// Local hour (0–23) the measuring reminder goes out; early, since
+    /// the watch measures best before eating.
+    #[serde(default = "default_measure_hour")]
+    pub measure_hour: u8,
+    /// A body scan (InBody and the like) is due after this many weeks.
+    #[serde(default = "default_scan_weeks")]
+    pub scan_every_weeks: u32,
+}
+
+fn default_measure_day() -> u8 {
+    6
+}
+
+fn default_measure_hour() -> u8 {
+    8
+}
+
+fn default_scan_weeks() -> u32 {
+    6
 }
 
 fn default_newsletter_day() -> u8 {
@@ -465,6 +516,10 @@ impl Default for Settings {
             newsletter: false,
             newsletter_day: default_newsletter_day(),
             newsletter_hour: default_newsletter_hour(),
+            measure_reminder: false,
+            measure_day: default_measure_day(),
+            measure_hour: default_measure_hour(),
+            scan_every_weeks: default_scan_weeks(),
         }
     }
 }
@@ -644,6 +699,52 @@ pub struct WeightCheck {
     pub verdict: Verdict,
 }
 
+/// Whether the owner eats over or under their target, read off the body
+/// itself: what the weight did over four weeks says how much more or less
+/// was eaten than was spent. No food is counted for it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EnergyBalance {
+    /// Kilocalories a day eaten, as the weight's course implies.
+    pub eaten: f64,
+    /// Kilocalories a day to eat for the goal ([`Energy::target`]).
+    pub target: f64,
+    /// `eaten` less `target`: over when positive, under when negative.
+    pub over: f64,
+    /// How far either way `eaten` may be, from how few weighings there
+    /// are and how much a body's water moves from day to day.
+    pub margin: f64,
+    pub verdict: Verdict,
+}
+
+/// How a day's food is going while it is being logged. Nothing is
+/// weighed, so a day is measured against the owner's own usual day (one
+/// standard portion of each kind in an entry), and only becomes
+/// kilocalories through what the weight says a usual day is
+/// ([`EnergyBalance::eaten`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayPace {
+    pub date: String,
+    /// The local hour the pace is taken at; 24 for a day that is over.
+    pub hour: u8,
+    /// Sorted entries of the day.
+    pub entries: u32,
+    /// What is logged so far, as a percent of a usual day. `None` until
+    /// enough days are logged to know a usual day.
+    pub so_far: Option<f64>,
+    /// Where the day ends at this pace, as a percent of a usual day: what
+    /// is logged plus what the owner usually logs after this hour. `None`
+    /// until a few days were logged as they went.
+    pub ends: Option<f64>,
+    /// That end in kilocalories and the target, once the weight has a
+    /// course; with the verdict of the end against the target.
+    pub ends_kcal: Option<f64>,
+    pub target: Option<f64>,
+    pub verdict: Option<Verdict>,
+    /// What to skip, add or swap in today's log to do better: plain
+    /// sentences, the most useful first.
+    pub changes: Vec<String>,
+}
+
 /// What the owner should eat for their goal, and how what they log
 /// compares. Every number is worked out by fixed formulas and tables
 /// (`move_core::nutrition`); no model estimates any of it.
@@ -665,11 +766,15 @@ pub struct Nutrition {
     /// The kinds' scores together, 0 to 100.
     pub score: Option<u32>,
     pub weight: Option<WeightCheck>,
+    /// Over or under the target; `None` until the weight has a course
+    /// (three weighings, ten days apart) and the energy can be worked out.
+    #[serde(default)]
+    pub balance: Option<EnergyBalance>,
     /// What to change first, most pressing first: plain sentences.
     pub advice: Vec<String>,
 }
 
-/// A day of watch data from the phone's Health Connect export.
+/// A day of watch data, as the phone sent it from Health Connect.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WatchDay {
     pub date: String,
@@ -692,17 +797,32 @@ pub struct Watch {
     /// Newest first.
     pub days: Vec<WatchDay>,
     pub sessions: Vec<WatchSession>,
-    pub imported_at: Option<String>,
+    /// When the phone last sent data by itself, and how many records.
+    #[serde(default)]
+    pub received_at: Option<String>,
+    #[serde(default)]
+    pub received_records: u32,
 }
 
-/// What one import read, by kind, and what it could not read.
+/// What one delivery from the phone held.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ImportReport {
-    pub days: u32,
+pub struct HookReport {
+    /// Records kept (steps, sleep, weights…), new or replacing the same one.
+    pub records: u32,
     pub sessions: u32,
-    pub weights: u32,
-    pub read: Vec<String>,
-    pub missing: Vec<String>,
+    /// Records the phone said were deleted, and were here.
+    pub deleted: u32,
+    /// The days whose figures were worked out again.
+    pub days: u32,
+}
+
+/// The phone's own way in: whether a token exists, and the token itself
+/// only in the answer that made it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HookAccess {
+    pub token_set: bool,
+    #[serde(default)]
+    pub token: Option<String>,
 }
 
 /// A week's gym visits against the plan.
@@ -742,6 +862,10 @@ pub struct Today {
     pub weight_before: Option<Measurement>,
     pub workout: Option<Workout>,
     pub watch: Option<WatchDay>,
+    /// What is due to be measured ("Weight and body composition on the
+    /// watch"…); empty when all is recent.
+    #[serde(default)]
+    pub measure_due: Vec<String>,
 }
 
 #[cfg(test)]
