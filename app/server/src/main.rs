@@ -12,7 +12,8 @@
 //!   (optional, all three): trust that Cloudflare Access login (`access.rs`).
 //! - `FINANCE_DB` (optional): the ledger; default `<data dir>/Finance/finance.sqlite3`.
 //! - `MOVE_DB` (optional): Move's data; default `<data dir>/Finance/move.sqlite3`,
-//!   with its pictures in `move-photos/` beside it.
+//!   with its pictures in `move-photos/` beside it, and RIVM's food tables,
+//!   when the owner has downloaded them, in `food-tables/` beside it.
 //! - `FINANCE_MODEL_DIR` (optional): the TimesFM weights; default
 //!   `<data dir>/Finance/models/timesfm-3.0`.
 
@@ -146,6 +147,9 @@ fn main() -> Result<()> {
     this_is_giedrius_core::rafael::set_persona(app.service.persona_name());
     install_model(app);
     register_alerts(app);
+    if let Some(moves) = &app.moves {
+        move_commands::load_food_tables(moves);
+    }
     schedule(app);
 
     let listener = TcpListener::bind(address)?;
@@ -486,6 +490,99 @@ fn sort_foods(app: &App) -> Result<u32, String> {
     })
 }
 
+/// The foods without a product are looked up this often, a few each time
+/// ([`move_core::products::MATCH`]), so a long backlog is worked off
+/// without leaning on the search.
+const MATCH_EVERY: Duration = Duration::from_secs(120);
+/// Open Food Facts answering a search.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
+/// Its answer is a few products; anything longer is not one.
+const LOOKUP_REPLY: usize = 1 << 20;
+/// Who asks: the app by a plain name, with nothing of the owner in it.
+const LOOKUP_AGENT: &str = concat!(
+    "MoveFoodLog/",
+    env!("CARGO_PKG_VERSION"),
+    " (personal food log)"
+);
+
+/// The products sold in the Netherlands that Open Food Facts finds for
+/// `query` (already in its search's form). Only the query is sent.
+fn open_food_facts(query: &str) -> Result<Vec<move_types::Product>, String> {
+    use std::io::Read;
+    const UNREACHABLE: &str = "Open Food Facts could not be reached.";
+    let url = reqwest::Url::parse_with_params(
+        move_core::products::OFF_SEARCH,
+        &[
+            ("q", query),
+            ("langs", "nl,en"),
+            ("page_size", &move_core::products::FOUND.to_string()),
+            ("fields", move_core::products::OFF_FIELDS),
+        ],
+    )
+    .map_err(|_| "The search could not be built.".to_owned())?;
+    let response = reqwest::blocking::Client::builder()
+        .timeout(LOOKUP_TIMEOUT)
+        .user_agent(LOOKUP_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| UNREACHABLE.to_owned())?
+        .get(url)
+        .send()
+        .map_err(|_| UNREACHABLE.to_owned())?;
+    if !response.status().is_success() {
+        return Err(format!("Open Food Facts answered {}.", response.status()));
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(LOOKUP_REPLY as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNREACHABLE.to_owned())?;
+    if bytes.len() > LOOKUP_REPLY {
+        return Err("Open Food Facts' answer was too long.".into());
+    }
+    move_core::products::parse_off(&String::from_utf8_lossy(&bytes))
+}
+
+/// Look for the product of the foods that have none yet: a search of Open
+/// Food Facts each, and Mistral picking among what was found. How many
+/// foods got a product.
+fn match_products(app: &App) -> Result<u32, String> {
+    moves(app)?.match_waiting_products(open_food_facts, |model, prompt| {
+        ask_mistral(
+            app,
+            move_core::products::PICK_SYSTEM,
+            "The products could not be picked",
+            model,
+            prompt,
+            0.0,
+        )
+    })
+}
+
+/// Products for the owner to pick from: those picked before first, then
+/// what Open Food Facts finds. When it cannot be reached, the ones picked
+/// before still answer.
+fn find_products(app: &App, text: &str) -> Result<Vec<move_types::Product>, String> {
+    let query = move_core::products::off_query(text)
+        .ok_or("Write the food to look up first, two letters at least.")?;
+    let mut found = moves(app)?.known_products(text)?;
+    match open_food_facts(&query) {
+        Ok(more) => {
+            for product in more {
+                if !found
+                    .iter()
+                    .any(|f| f.source == product.source && f.code == product.code)
+                {
+                    found.push(product);
+                }
+            }
+        }
+        Err(why) if found.is_empty() => return Err(why),
+        Err(why) => eprintln!("move: {why}"),
+    }
+    Ok(found)
+}
+
 /// Log a gym session from the owner's answers, read by Mistral.
 fn log_session(
     app: &App,
@@ -577,7 +674,15 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
                 n => done += n,
             }
         }
+        // The newest of what was cut get their products now; the rest in
+        // the background, a few at a time.
+        if let Err(why) = match_products(app) {
+            eprintln!("move: {why}");
+        }
         return Ok(Value::from(done));
+    }
+    if cmd == "move_find_products" {
+        return arg::<String>(args, "query").and_then(|q| ok(find_products(app, &q)));
     }
     if cmd == "move_log_session" {
         return arg(args, "answers").and_then(|a| ok(log_session(app, &a)));
@@ -594,11 +699,12 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
     if cmd.starts_with("move_") {
         let done = move_commands::run(moves(app)?, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
-        // A new food is sorted right away; when that fails it waits for
-        // the next one (or "Sort now"), and the entry is saved all the same.
+        // A new food is sorted right away and its product looked for;
+        // when that fails it waits for the next one (or "Sort now"), and
+        // the entry is saved all the same.
         if cmd == "move_save_food"
             && done.is_ok()
-            && let Err(why) = sort_foods(app)
+            && let Err(why) = sort_foods(app).and_then(|_| match_products(app))
         {
             eprintln!("move: {why}");
         }
@@ -1364,6 +1470,25 @@ fn schedule(app: &'static App) {
                 eprintln!("weight forecast failed: {e}");
             }
             std::thread::sleep(REMINDER_EVERY);
+        }
+    });
+    std::thread::spawn(move || {
+        std::thread::sleep(FIRST);
+        loop {
+            // New or changed food tables are read first, so the pick below
+            // already has them.
+            if let Some(moves) = &app.moves {
+                move_commands::load_food_tables(moves);
+            }
+            // Without a Mistral key nothing could pick, so nothing is searched.
+            if app.assistant.mistral(TEXT_TIMEOUT).is_ok() {
+                match match_products(app) {
+                    Ok(0) => {}
+                    Ok(matched) => eprintln!("move: {matched} foods got their product"),
+                    Err(why) => eprintln!("move: {why}"),
+                }
+            }
+            std::thread::sleep(MATCH_EVERY);
         }
     });
     std::thread::spawn(move || {

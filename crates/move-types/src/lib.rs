@@ -195,7 +195,8 @@ pub struct Food {
     /// "Breakfast", "Lunch", "Dinner", "Snack", or the owner's own word.
     #[serde(default)]
     pub meal: String,
-    /// What it was, in the owner's words ("chicken curry with rice").
+    /// The food itself ("Chocolate", "Chicken curry"). While an entry
+    /// waits to be cut it is the whole line as the owner typed it.
     pub name: String,
     /// Alcohol, in standard drinks (one is about 10 g of alcohol: a small
     /// beer, a small glass of wine, a shot). Left empty, it is estimated
@@ -203,15 +204,153 @@ pub struct Food {
     #[serde(default)]
     pub drinks: Option<f64>,
     /// The kinds of food in it, by [`FOOD_KINDS`] key. `None` until it is
-    /// sorted (by the model, or by the owner); empty when none apply
-    /// (water, coffee).
+    /// sorted (by the model, or by the owner); empty when none apply.
     #[serde(default)]
     pub kinds: Option<Vec<String>>,
+    /// How much, as the owner wrote it: the 9 of "9 g of chocolate".
+    /// `None` when no amount was written.
+    #[serde(default)]
+    pub amount: Option<f64>,
+    /// A [`FOOD_UNITS`] key; empty without an amount.
+    #[serde(default)]
+    pub unit: String,
+    /// What that amount weighs in grams (a millilitre counts as a gram;
+    /// two eggs are about 120). `None` without an amount.
+    #[serde(default)]
+    pub grams: Option<f64>,
+    /// The dish it is part of ("Chicken curry with rice"), the same on
+    /// each of its foods; empty for a food on its own.
+    #[serde(default)]
+    pub dish: String,
+    /// Standard portions it counts as, all its kinds together. Worked out
+    /// by the server; not read when saving.
+    #[serde(default)]
+    pub portions: f64,
+    /// The product it is, when the owner looked it up: what it gives then
+    /// comes from the pack, not from its kinds.
+    #[serde(default)]
+    pub product: Option<Product>,
+    /// The kilocalories in it, by its product and its weight. Worked out
+    /// by the server; `None` without a product or a weight.
+    #[serde(default)]
+    pub kcal: Option<f64>,
+}
+
+/// A product from a food database, with what 100 g (or 100 ml) of it
+/// gives by its pack. A figure the database does not have is `None`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Product {
+    /// Where it is from, by [`PRODUCT_SOURCES`] key.
+    pub source: String,
+    /// Its code there (the barcode).
+    pub code: String,
+    pub name: String,
+    #[serde(default)]
+    pub brand: String,
+    #[serde(default)]
+    pub kcal: Option<f64>,
+    #[serde(default)]
+    pub protein: Option<f64>,
+    #[serde(default)]
+    pub carbs: Option<f64>,
+    #[serde(default)]
+    pub fat: Option<f64>,
+    #[serde(default)]
+    pub fibre: Option<f64>,
+    /// What one serving weighs in grams, when the pack says.
+    #[serde(default)]
+    pub serving_g: Option<f64>,
+}
+
+/// The food databases a product can be from: key and name.
+pub const PRODUCT_SOURCES: [(&str, &str); 2] = [("nevo", "NEVO"), ("off", "Open Food Facts")];
+
+pub fn product_source_label(key: &str) -> &'static str {
+    PRODUCT_SOURCES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or("", |(_, label)| label)
+}
+
+/// The units an amount is written in: key, one, several.
+pub const FOOD_UNITS: [(&str, &str, &str); 8] = [
+    ("g", "g", "g"),
+    ("ml", "ml", "ml"),
+    ("piece", "piece", "pieces"),
+    ("slice", "slice", "slices"),
+    ("cup", "cup", "cups"),
+    ("glass", "glass", "glasses"),
+    ("spoon", "spoon", "spoons"),
+    ("portion", "portion", "portions"),
+];
+
+/// "9 g", "500 ml", "2×", "2 slices"; `None` without an amount.
+pub fn amount_text(amount: Option<f64>, unit: &str) -> Option<String> {
+    let amount = amount.filter(|a| *a > 0.0)?;
+    Some(match unit {
+        "piece" | "" => format!("{}×", number(amount)),
+        unit => {
+            let (_, one, several) = FOOD_UNITS.iter().find(|(key, _, _)| *key == unit)?;
+            format!(
+                "{} {}",
+                number(amount),
+                if amount == 1.0 { one } else { several }
+            )
+        }
+    })
+}
+
+/// `amount` of `unit` in one of [`FOOD_UNITS`]: kilograms become grams,
+/// litres millilitres, and a unit that is not known is no amount at all.
+pub fn in_unit(amount: f64, unit: &str) -> Option<(f64, &'static str)> {
+    let unit = unit.trim().trim_end_matches('.').to_lowercase();
+    let (times, key) = match unit.as_str() {
+        "g" | "gr" | "gram" | "grams" => (1.0, "g"),
+        "kg" | "kilo" | "kilogram" | "kilograms" => (1000.0, "g"),
+        "ml" | "milliliter" | "millilitre" => (1.0, "ml"),
+        "cl" => (10.0, "ml"),
+        "dl" => (100.0, "ml"),
+        "l" | "liter" | "litre" | "liters" | "litres" => (1000.0, "ml"),
+        "piece" | "pieces" | "pc" | "pcs" | "x" | "×" => (1.0, "piece"),
+        "slice" | "slices" => (1.0, "slice"),
+        "cup" | "cups" => (1.0, "cup"),
+        "glass" | "glasses" => (1.0, "glass"),
+        "spoon" | "spoons" | "tbsp" | "tsp" | "tablespoon" | "teaspoon" => (1.0, "spoon"),
+        "portion" | "portions" | "serving" | "servings" | "bowl" | "plate" => (1.0, "portion"),
+        _ => return None,
+    };
+    let amount = amount * times;
+    (amount.is_finite() && amount > 0.0 && amount <= 10_000.0)
+        .then_some(((amount * 10.0).round() / 10.0, key))
+}
+
+/// An amount as it is written in one field: "9 g", "9g", "1,5 kg",
+/// "2 slices", and a bare "2" (or "2×") for two pieces. `None` when the
+/// field is empty; an error says how to write it.
+pub fn amount_from(text: &str) -> Result<Option<(f64, &'static str)>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let digits = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(digits);
+    let unit = unit.trim();
+    number
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .and_then(|amount| in_unit(amount, if unit.is_empty() { "piece" } else { unit }))
+        .map(Some)
+        .ok_or_else(|| {
+            format!("\"{text}\" is not an amount. Write it like 9 g, 250 ml, 2 or 2 slices.")
+        })
 }
 
 /// The kinds of food an entry is sorted into: key, label, and the group it
 /// shows under ([`FOOD_GROUPS`]). An entry can be several at once.
-pub const FOOD_KINDS: [(&str, &str, &str); 19] = [
+pub const FOOD_KINDS: [(&str, &str, &str); 27] = [
     ("vegetables", "Vegetables", "plants"),
     ("fruit", "Fruit", "plants"),
     ("legumes", "Beans and lentils", "plants"),
@@ -221,24 +360,34 @@ pub const FOOD_KINDS: [(&str, &str, &str); 19] = [
     ("red_meat", "Red meat", "protein"),
     ("eggs", "Eggs", "protein"),
     ("dairy", "Dairy", "protein"),
+    ("cheese", "Cheese", "protein"),
+    ("plant_protein", "Tofu and meat substitutes", "protein"),
     ("protein_supplement", "Protein shakes and bars", "protein"),
     ("whole_grains", "Whole grains", "starches"),
     ("refined_grains", "White bread, pasta and rice", "starches"),
     ("potatoes", "Potatoes", "starches"),
+    ("oils", "Oil and butter", "fats"),
+    ("sauces", "Sauces and spreads", "fats"),
     ("sweets", "Sweets and desserts", "treats"),
     ("fried", "Fried and fast food", "treats"),
     ("snacks", "Salty snacks", "treats"),
     ("processed_meat", "Processed meat", "treats"),
     ("sugary_drinks", "Sugary drinks", "treats"),
     ("alcohol", "Alcohol", "treats"),
+    ("water", "Water", "drinks"),
+    ("coffee_tea", "Coffee and tea", "drinks"),
+    ("juice", "Fruit juice", "drinks"),
+    ("diet_drinks", "Sugar-free drinks", "drinks"),
 ];
 
 /// The groups of [`FOOD_KINDS`], in the order shown: key, label.
-pub const FOOD_GROUPS: [(&str, &str); 4] = [
+pub const FOOD_GROUPS: [(&str, &str); 6] = [
     ("plants", "Plants"),
     ("protein", "Protein"),
     ("starches", "Starches"),
+    ("fats", "Fats and sauces"),
     ("treats", "Treats and processed"),
+    ("drinks", "Drinks"),
 ];
 
 /// The label of a [`FOOD_KINDS`] key (the key itself when unknown).
@@ -247,6 +396,14 @@ pub fn food_kind_label(key: &str) -> &str {
         .iter()
         .find(|(k, _, _)| *k == key)
         .map_or(key, |(_, label, _)| label)
+}
+
+/// The [`FOOD_GROUPS`] key a kind shows under (empty when unknown).
+pub fn food_kind_group(key: &str) -> &'static str {
+    FOOD_KINDS
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map_or("", |(_, _, group)| group)
 }
 
 /// How often one kind of food was eaten.
@@ -268,6 +425,13 @@ pub struct FoodDay {
     pub drinks: f64,
     /// Foods eaten before, newest first, to log again with one tap.
     pub known: Vec<Food>,
+    /// Dishes eaten before (several foods on one plate), newest first, to
+    /// log again whole.
+    #[serde(default)]
+    pub dishes: Vec<Dish>,
+    /// The sources of the figures, named as each asks to be named.
+    #[serde(default)]
+    pub credits: Vec<String>,
     /// The last 14 days, oldest first: the kinds eaten on each, and whether
     /// anything was logged at all.
     pub history: Vec<FoodHistoryDay>,
@@ -277,6 +441,20 @@ pub struct FoodDay {
     pub trends: Vec<FoodTrend>,
     /// Entries (of any day) still waiting to be sorted.
     pub unsorted: u32,
+    /// The day's score, with what earned and lost it; `None` with nothing
+    /// sorted on the day.
+    #[serde(default)]
+    pub score: Option<DayScore>,
+    /// What the day is made of: standard portions of each kind eaten, in
+    /// [`FOOD_KINDS`] order.
+    #[serde(default)]
+    pub mix: Vec<KindPortion>,
+    /// Where the day's energy comes from; `None` when the food gives none.
+    #[serde(default)]
+    pub shares: Option<EnergyShares>,
+    /// The foods of the last 14 days, the most eaten first.
+    #[serde(default)]
+    pub foods: Vec<FoodTotal>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -284,6 +462,65 @@ pub struct FoodHistoryDay {
     pub date: String,
     pub logged: bool,
     pub kinds: Vec<String>,
+    /// Standard portions of each of `kinds`, in their order.
+    #[serde(default)]
+    pub portions: Vec<f64>,
+    /// The day's score ([`DayScore::score`]); `None` with nothing sorted.
+    #[serde(default)]
+    pub score: Option<u32>,
+}
+
+/// Several foods eaten as one plate, as they were last logged.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Dish {
+    pub name: String,
+    pub items: Vec<Food>,
+}
+
+/// A day's food as a score of 0 to 100 (`move_core::nutrition::day_score`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayScore {
+    pub score: u32,
+    pub parts: Vec<ScorePart>,
+}
+
+/// One part of a day's score: what it could give and what it gave.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScorePart {
+    pub key: String,
+    pub label: String,
+    pub points: f64,
+    pub max: f64,
+    /// What was eaten against the aim ("1.5 of 2 portions").
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct KindPortion {
+    /// A [`FOOD_KINDS`] key.
+    pub kind: String,
+    pub portions: f64,
+}
+
+/// Where the energy of some food comes from, in percent of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EnergyShares {
+    pub protein: f64,
+    pub carbs: f64,
+    pub fat: f64,
+    pub alcohol: f64,
+}
+
+/// One food over some days.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FoodTotal {
+    pub name: String,
+    pub kinds: Vec<String>,
+    /// Times it was logged.
+    pub times: u32,
+    /// The grams of the times an amount was written; `None` when never.
+    pub grams: Option<f64>,
+    pub portions: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -806,6 +1043,24 @@ pub struct WatchDay {
     pub active_kcal: Option<f64>,
     pub sleep_minutes: Option<u32>,
     pub resting_hr: Option<u32>,
+    /// Kilometres moved, all day.
+    #[serde(default)]
+    pub distance_km: Option<f64>,
+    /// Kilocalories spent in all, resting included.
+    #[serde(default)]
+    pub total_kcal: Option<f64>,
+    /// Heart rate variability (RMSSD, milliseconds), the day's average.
+    #[serde(default)]
+    pub hrv_ms: Option<f64>,
+    /// The night's stages in minutes, when the watch tells them apart.
+    #[serde(default)]
+    pub deep_minutes: Option<u32>,
+    #[serde(default)]
+    pub rem_minutes: Option<u32>,
+    #[serde(default)]
+    pub light_minutes: Option<u32>,
+    #[serde(default)]
+    pub awake_minutes: Option<u32>,
 }
 
 /// An exercise session the watch recorded.
@@ -814,13 +1069,34 @@ pub struct WatchSession {
     pub date: String,
     pub kind: String,
     pub minutes: u32,
+    #[serde(default)]
+    pub distance_km: Option<f64>,
+    /// Heart rate over the session, beats a minute.
+    #[serde(default)]
+    pub avg_hr: Option<u32>,
+    #[serde(default)]
+    pub max_hr: Option<u32>,
+}
+
+/// A week (from Monday) of what the watch recorded as exercise.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WatchWeek {
+    /// The Monday.
+    pub start: String,
+    pub sessions: u32,
+    /// Minutes by kind of exercise, the most first.
+    pub kinds: Vec<(String, u32)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Watch {
     /// Newest first.
     pub days: Vec<WatchDay>,
+    /// Newest first, of the last twelve weeks.
     pub sessions: Vec<WatchSession>,
+    /// The last twelve weeks, oldest first; the last is this week.
+    #[serde(default)]
+    pub weeks: Vec<WatchWeek>,
     /// When the phone last sent data by itself, and how many records.
     #[serde(default)]
     pub received_at: Option<String>,
@@ -902,6 +1178,36 @@ mod tests {
 
     fn set(reps: u32, kg: f64) -> Set {
         Set { reps, kg }
+    }
+
+    #[test]
+    fn units_are_brought_to_the_ones_kept() {
+        assert_eq!(in_unit(1.5, "kg"), Some((1500.0, "g")));
+        assert_eq!(in_unit(33.0, "cl"), Some((330.0, "ml")));
+        assert_eq!(in_unit(2.0, " Slices "), Some((2.0, "slice")));
+        assert_eq!(in_unit(1.0, "tbsp"), Some((1.0, "spoon")));
+        assert_eq!(in_unit(0.0, "g"), None);
+        assert_eq!(in_unit(f64::NAN, "g"), None);
+        assert_eq!(in_unit(2.0, "handfuls"), None);
+    }
+
+    #[test]
+    fn an_amount_is_read_from_one_field_and_reads_back_the_same() {
+        assert_eq!(amount_from("9g"), Ok(Some((9.0, "g"))));
+        assert_eq!(amount_from(" 9 g "), Ok(Some((9.0, "g"))));
+        assert_eq!(amount_from("1,5 kg"), Ok(Some((1500.0, "g"))));
+        assert_eq!(amount_from("0.33 l"), Ok(Some((330.0, "ml"))));
+        assert_eq!(amount_from("2"), Ok(Some((2.0, "piece"))));
+        assert_eq!(amount_from("2 Slices"), Ok(Some((2.0, "slice"))));
+        assert_eq!(amount_from(""), Ok(None));
+        assert!(amount_from("a lot").is_err());
+        assert!(amount_from("2 handfuls").is_err());
+        assert!(amount_from("0 g").is_err());
+        // What the screen shows is what the field takes back.
+        for (amount, unit) in [(9.0, "g"), (2.0, "piece"), (1.0, "glass"), (1.5, "portion")] {
+            let shown = amount_text(Some(amount), unit).unwrap();
+            assert_eq!(amount_from(&shown), Ok(Some((amount, unit))), "{shown}");
+        }
     }
 
     #[test]

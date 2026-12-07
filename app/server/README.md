@@ -43,6 +43,7 @@ the ledger and no bank secrets: syncs report `missing_config`.
 | `/opt/this-is-giedrius/this-is-giedrius-server`, `/opt/this-is-giedrius/ui/` | The program and the built UI |
 | `/var/lib/this-is-giedrius/this-is-giedrius/finance.sqlite3` | The ledger; `backups/` next to it |
 | `/var/lib/this-is-giedrius/this-is-giedrius/move.sqlite3`, `move-photos/` | Move's data and pictures (made on first start) |
+| `/var/lib/this-is-giedrius/this-is-giedrius/food-tables/` | The RIVM's food tables for Move, when the owner has fetched them (below) |
 | `/var/lib/this-is-giedrius/secrets/` | `server-token`, later the bank and mail secrets (0600) |
 | `/etc/this-is-giedrius-server.env` | `FINANCE_LISTEN=<tailnet ip>:8443` |
 
@@ -136,6 +137,38 @@ The phone must be able to reach it:
   `giedriusathome.com/move/health-hook` with one policy, action Bypass,
   include Everyone. Only that path is let through, and the server still
   asks for the token.
+
+### The Dutch food tables
+
+Move takes what a food holds from the Dutch food composition table
+(NEVO-online) and what a piece, a slice or a glass weighs from
+Portie-online, both from the RIVM. They are not part of the program:
+the RIVM's conditions are agreed by whoever downloads the files, so the
+owner fetches them, once and again when the RIVM brings out a new
+version. Read the conditions the scripts name first.
+
+```bash
+app/server/deploy/fetch-nevo.sh --i-agree food-tables
+```
+
+```bash
+app/server/deploy/fetch-portie.sh food-tables
+```
+
+```bash
+sudo install -d -o this-is-giedrius -g this-is-giedrius -m 0700 /var/lib/this-is-giedrius/this-is-giedrius/food-tables
+```
+
+```bash
+sudo install -o this-is-giedrius -g this-is-giedrius -m 0600 food-tables/* /var/lib/this-is-giedrius/this-is-giedrius/food-tables/
+```
+
+The folder then holds one `NEVO*.csv`, a `portie-maten-NN.csv` per food
+group and `portie-version.txt`. The server reads it at start and within
+two minutes of a file changing (`journalctl` says "food tables read"),
+keeps the figures as they are, and names both sources at the foot of the
+food page. Keep the files out of git. Without the folder Move works as
+before, with packs from Open Food Facts only.
 
 ## Backups
 

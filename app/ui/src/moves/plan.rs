@@ -9,13 +9,12 @@ use move_types::{BodyGoal, HookAccess, Settings, Sex, Watch, number};
 use serde_json::json;
 
 use super::today::Unavailable;
-use super::{Refusal, day_label, js, send, state};
+use super::{Refusal, js, send, state};
 use crate::api::{in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Size,
-    Skeleton, StepState, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
-    step_class,
+    Skeleton, StepState, Variant, step_class,
 };
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -176,7 +175,7 @@ fn PhoneConnection(received: Option<(String, u32)>) -> impl IntoView {
     view! {
         <div class="grid gap-3">
             <ol class="m-0 grid list-decimal gap-1 pl-5 text-sm text-fg-muted">
-                <li>"Samsung Health → Settings → Health Connect: allow it to share steps, sleep, heart rate, exercise, weight and body composition."</li>
+                <li>"Samsung Health → Settings → Health Connect: allow it to share steps, distance, sleep, heart rate, heart rate variability, calories, exercise, weight and body composition."</li>
                 <li>"Install HC Webhook from Google Play and let it read those from Health Connect."</li>
                 <li>"In HC Webhook add a webhook with the address below and one header: Authorization, with the value \"Bearer \" followed by the token."</li>
                 <li>"Let it sync on an interval and take it out of battery saving. It sends only what is new; sending something twice changes nothing here."</li>
@@ -229,75 +228,47 @@ fn PhoneConnection(received: Option<(String, u32)>) -> impl IntoView {
     }
 }
 
+/// What the watch recorded as charts, and under it the phone's way in.
 #[component]
-fn WatchCard() -> impl IntoView {
+fn WatchCards() -> impl IntoView {
     let app = state();
     let watch = load::<Watch, _>("move_watch", move || {
         app.revision.track();
-        json!({})
+        json!({ "date": app.today.get_value() })
     });
     view! {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"Watch data"</CardTitle>
+                    <CardTitle level=Heading::H2>"What the watch says"</CardTitle>
+                    <CardDescription>
+                        "The last seven days against the three weeks before, your exercise week by week, and each day of the last four weeks."
+                    </CardDescription>
+                </div>
+            </CardHeader>
+            {move || match watch.data.get() {
+                None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
+                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+                Some(Ok(w)) => super::watch::figures(&w, &app.today.get_value()),
+            }}
+        </Card>
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"The phone's connection"</CardTitle>
                     <CardDescription>
                         "Samsung Health has no login a server can use, so the phone sends the watch's data itself: Samsung Health syncs to Health Connect, and a small app posts what is new to this server."
                     </CardDescription>
                 </div>
             </CardHeader>
-            <div class="grid gap-4">
-                {move || match watch.data.get() {
-                    None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
-                    Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
-                    Some(Ok(w)) => {
-                        let dash = || "–".to_owned();
-                        let received = w.received_at.clone().map(|at| (at, w.received_records));
-                        let empty = w.days.is_empty() && w.sessions.is_empty();
-                        view! {
-                            <PhoneConnection received />
-                            {empty.then(|| view! { <p class=MUTED>"No watch data yet."</p> })}
-                            {(!w.days.is_empty()).then(|| view! {
-                            <div class=TABLE_CONTAINER>
-                                <table class=TABLE>
-                                    <thead><tr>
-                                        <th class=TH>"Day"</th>
-                                        <th class=TH_NUM>"Steps"</th>
-                                        <th class=TH_NUM>"Active kcal"</th>
-                                        <th class=TH_NUM>"Sleep"</th>
-                                        <th class=TH_NUM>"Resting pulse"</th>
-                                    </tr></thead>
-                                    <tbody>
-                                        {w.days.into_iter().take(14).map(|d| view! {
-                                            <tr class=TROW>
-                                                <td class=TCELL>{day_label(&d.date)}</td>
-                                                <td class=TCELL_NUM>{d.steps.map(|s| s.to_string()).unwrap_or_else(dash)}</td>
-                                                <td class=TCELL_NUM>{d.active_kcal.map(number).unwrap_or_else(dash)}</td>
-                                                <td class=TCELL_NUM>{d.sleep_minutes.map(|m| format!("{} h {:02}", m / 60, m % 60)).unwrap_or_else(dash)}</td>
-                                                <td class=TCELL_NUM>{d.resting_hr.map(|h| h.to_string()).unwrap_or_else(dash)}</td>
-                                            </tr>
-                                        }).collect_view()}
-                                    </tbody>
-                                </table>
-                            </div>
-                            })}
-                            {(!w.sessions.is_empty()).then(|| view! {
-                                <div class="grid gap-1">
-                                    <span class="text-sm font-medium">"Sessions the watch recorded"</span>
-                                    <ul class="m-0 list-none p-0">
-                                        {w.sessions.into_iter().take(12).map(|s| view! {
-                                            <li class="flex justify-between gap-3 border-t border-line py-1.5 text-sm first:border-t-0">
-                                                <span>{s.kind}</span>
-                                                <span class="tabular-nums text-fg-muted">{format!("{} · {} min", day_label(&s.date), s.minutes)}</span>
-                                            </li>
-                                        }).collect_view()}
-                                    </ul>
-                                </div>
-                            })}
-                        }.into_any()
-                    }
-                }}
-            </div>
+            {move || match watch.data.get() {
+                None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
+                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+                Some(Ok(w)) => {
+                    let received = w.received_at.clone().map(|at| (at, w.received_records));
+                    view! { <PhoneConnection received /> }.into_any()
+                }
+            }}
         </Card>
     }
 }
@@ -321,7 +292,7 @@ pub fn Plan() -> impl IntoView {
                     Some(Ok(settings)) => view! { <PlanForm settings /> }.into_any(),
                 }}
             </Card>
-            <WatchCard />
+            <WatchCards />
         </div>
     }
 }

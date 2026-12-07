@@ -24,6 +24,17 @@ pub const BODY_FAT: &str = "body_fat";
 pub const LEAN: &str = "lean_mass";
 pub const BASAL: &str = "basal_kcal";
 pub const VO2: &str = "vo2_max";
+/// Metres moved.
+pub const DISTANCE: &str = "distance";
+/// Kilocalories spent in all, resting included.
+pub const TOTAL: &str = "total_kcal";
+/// Heart rate variability (RMSSD), milliseconds.
+pub const HRV: &str = "hrv";
+/// A night's minutes in each stage, on the day the night ends.
+pub const DEEP: &str = "sleep_deep";
+pub const REM: &str = "sleep_rem";
+pub const LIGHT: &str = "sleep_light";
+pub const AWAKE: &str = "sleep_awake";
 
 /// The kinds that become that day's measurement (the last record of the
 /// day): record kind, measurement kind, unit, and the range that is a
@@ -48,7 +59,9 @@ pub struct Record {
     /// The local day it counts for.
     pub date: String,
     pub value: f64,
-    /// Health Connect's own id, when the phone sends it.
+    /// Health Connect's own id, when the phone sends it. A record worked
+    /// out from another (a night's minutes in a stage) has that one's id
+    /// with "#" and its own kind after it, and goes when that one goes.
     pub id: Option<String>,
 }
 
@@ -99,9 +112,21 @@ pub fn store(conn: &Connection, batch: &Batch) -> Res<Stored> {
     }
     for (start, s) in &batch.sessions {
         db(conn.execute(
-            "INSERT INTO watch_sessions (start_ms, date, kind, minutes) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (start_ms) DO UPDATE SET kind = excluded.kind, minutes = excluded.minutes",
-            params![start, s.date, s.kind, s.minutes],
+            "INSERT INTO watch_sessions (start_ms, date, kind, minutes, distance_m, avg_hr, max_hr)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (start_ms) DO UPDATE SET kind = excluded.kind, minutes = excluded.minutes,
+               distance_m = COALESCE(excluded.distance_m, distance_m),
+               avg_hr = COALESCE(excluded.avg_hr, avg_hr),
+               max_hr = COALESCE(excluded.max_hr, max_hr)",
+            params![
+                start,
+                s.date,
+                s.kind,
+                s.minutes,
+                s.distance_km.map(|km| km * 1000.0),
+                s.avg_hr,
+                s.max_hr
+            ],
         ))?;
         stored.sessions += 1;
     }
@@ -113,15 +138,19 @@ pub fn store(conn: &Connection, batch: &Batch) -> Res<Stored> {
 }
 
 /// Drop the records with Health Connect id `id`, except the one at `keep`
-/// (kind, start, origin). The days they counted for.
+/// (kind, start, origin). Without `keep` the record is gone from the
+/// phone, and what was worked out from it ("id#kind") goes too. The days
+/// they counted for.
 fn forget(conn: &Connection, id: &str, keep: Option<(&str, i64, &str)>) -> Res<Vec<String>> {
+    let derived = if keep.is_none() { 1 } else { 0 };
     let (kind, start, origin) = keep.unwrap_or(("", i64::MIN, ""));
     let mut statement = db(conn.prepare(
-        "DELETE FROM watch_records WHERE hc_id = ?1
-           AND NOT (kind = ?2 AND start_ms = ?3 AND origin = ?4)
+        "DELETE FROM watch_records
+          WHERE (hc_id = ?1 OR (?5 = 1 AND substr(hc_id, 1, length(?1) + 1) = ?1 || '#'))
+            AND NOT (kind = ?2 AND start_ms = ?3 AND origin = ?4)
          RETURNING date",
     ))?;
-    let dates = db(statement.query_map(params![id, kind, start, origin], |r| r.get(0)))?;
+    let dates = db(statement.query_map(params![id, kind, start, origin, derived], |r| r.get(0)))?;
     db(dates.collect())
 }
 
@@ -135,28 +164,53 @@ fn total(conn: &Connection, date: &str, kind: &str) -> Res<Option<f64>> {
     ))
 }
 
+/// The day's average of `kind` over its records.
+fn average(conn: &Connection, date: &str, kind: &str) -> Res<Option<f64>> {
+    db(conn.query_row(
+        "SELECT AVG(value) FROM watch_records WHERE date = ?1 AND kind = ?2",
+        params![date, kind],
+        |r| r.get(0),
+    ))
+}
+
 /// Work the day's figures out from its records: the watch day, and the
 /// watch's measurement of each kind (the last one taken that day).
 pub fn work_out(conn: &Connection, date: &str) -> Res<()> {
-    let steps = total(conn, date, STEPS)?.map(|v| v.round() as i64);
+    let whole =
+        |kind: &str| -> Res<Option<i64>> { Ok(total(conn, date, kind)?.map(|v| v.round() as i64)) };
+    let steps = whole(STEPS)?;
     let active = total(conn, date, ACTIVE)?.map(f64::round);
-    let sleep = total(conn, date, SLEEP)?.map(|v| v.round() as i64);
-    let resting: Option<f64> = db(conn.query_row(
-        "SELECT AVG(value) FROM watch_records WHERE date = ?1 AND kind = ?2",
-        params![date, RESTING],
-        |r| r.get(0),
-    ))?;
-    let resting = resting.map(|v| v.round() as i64);
-    if steps.is_none() && active.is_none() && sleep.is_none() && resting.is_none() {
+    let sleep = whole(SLEEP)?;
+    let resting = average(conn, date, RESTING)?.map(|v| v.round() as i64);
+    let distance = total(conn, date, DISTANCE)?.map(f64::round);
+    let spent = total(conn, date, TOTAL)?.map(f64::round);
+    let hrv = average(conn, date, HRV)?.map(f64::round);
+    let stages = [whole(DEEP)?, whole(REM)?, whole(LIGHT)?, whole(AWAKE)?];
+    let nothing = steps.is_none()
+        && active.is_none()
+        && sleep.is_none()
+        && resting.is_none()
+        && distance.is_none()
+        && spent.is_none()
+        && hrv.is_none()
+        && stages.iter().all(Option::is_none);
+    if nothing {
         db(conn.execute("DELETE FROM watch_days WHERE date = ?1", [date]))?;
     } else {
         db(conn.execute(
-            "INSERT INTO watch_days (date, steps, active_kcal, sleep_minutes, resting_hr)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO watch_days (date, steps, active_kcal, sleep_minutes, resting_hr,
+               distance_m, total_kcal, hrv_ms, deep_minutes, rem_minutes, light_minutes, awake_minutes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (date) DO UPDATE SET steps = excluded.steps,
                active_kcal = excluded.active_kcal, sleep_minutes = excluded.sleep_minutes,
-               resting_hr = excluded.resting_hr",
-            params![date, steps, active, sleep, resting],
+               resting_hr = excluded.resting_hr, distance_m = excluded.distance_m,
+               total_kcal = excluded.total_kcal, hrv_ms = excluded.hrv_ms,
+               deep_minutes = excluded.deep_minutes, rem_minutes = excluded.rem_minutes,
+               light_minutes = excluded.light_minutes, awake_minutes = excluded.awake_minutes",
+            params![
+                date, steps, active, sleep, resting, distance, spent, hrv, stages[0], stages[1],
+                stages[2], stages[3]
+            ],
         ))?;
     }
     for (kind, name, unit, _, _) in MEASURED {

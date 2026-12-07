@@ -9,6 +9,8 @@ pub mod js;
 mod nutrition;
 mod plan;
 mod today;
+mod viz;
+mod watch;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;

@@ -159,18 +159,78 @@ the server (`app/server/README.md`).
   lifted, as help (assisted pull-ups: "3 × 8 @ 40 kg help", where less is
   better) or not at all (body weight). Progress per exercise, and visits a
   week against the plan.
-- **Food & drink**: what was eaten, in the owner's own words ("chicken curry
-  with rice and a beer"). Nothing is counted: a Mistral model (the key from
-  Settings → General → AI) sorts each entry into kinds of food
-  (vegetables, fish, whole grains, sweets, fried food…), and the screen
-  shows the days each kind was eaten on over the last two weeks against the
-  two before. Only the entry's text is sent. A food eaten before is not
-  sent again, and the owner can put the kinds right by hand; without a key
-  entries are kept and wait to be sorted. Alcohol is counted in standard
-  drinks (about 10 g of alcohol each; estimated when left empty) with a
-  weekly limit. Earlier foods can be logged again with one tap: they show
-  as the cards Money uses for suggested categories (`ds/suggest.rs`), whose
-  text wraps on a phone, the first four at once and the rest under "N more".
+- **Food & drink**: what was eaten, as two fields: the food
+  ("Chocolate") and its amount ("9 g", "250 ml", "2", "2 slices"), and
+  the day's list shows them as two columns. A whole line typed into the
+  food field ("9g of chocolate, chicken curry with rice and a beer") is
+  taken too. A Mistral model (the key from
+  Settings → General → AI) cuts each line into its foods: a name
+  ("Chocolate"), the amount as written (9 g), what it weighs when the
+  amount is a count ("2 eggs": the model's estimate of the grams), the
+  dish it belongs to ("Chicken curry": chicken, rice, sauce) and its
+  kinds of food. The typed line is kept in the database and no longer
+  shown. There are 27 kinds in six groups (plants, protein foods,
+  starches, fats and sauces, treats, drinks). Only the entry's text is
+  sent, a food eaten before is not sent again, and the owner can put the
+  amount, the unit and the kinds right by hand; without a key entries are
+  kept and wait ("Cut them now").
+  The screen is figures, not sentences. A portion is a standard serving
+  of a kind (`PORTIONS` in `crates/move-core/src/nutrition.rs`): a food
+  with a weight counts by it, anything else as one. The day shows its
+  score as a ring, each part of the score as a bar against its aim, the
+  portions by group and by kind, and where the energy comes from; the
+  last two weeks show the score a day, the portions a day by group, a
+  kinds × days grid and what is eaten most. The day score (0 to 100) is
+  the app's own index, built like the diet quality indexes but not one of
+  them: vegetables 20 (two portions), fruit 15 (two), whole grains 10
+  (one), protein foods 20 (three), beans, nuts or fish 10 (one), treats
+  kept down 15 (none left at two portions), alcohol kept down 10 (all at
+  one drink, none at three). Alcohol is counted in standard drinks (about
+  10 g of alcohol each; estimated when left empty) with a weekly limit.
+  Every food is looked up as what it is by itself (retrieval, then a
+  choice): the cut also gives what to search a Dutch shop for
+  ("Pindakaas"; nothing for a dish cooked at home), the server finds
+  candidates, and the model says which of them is the food, or none: it
+  only chooses, and every figure is the source's own. The candidates come
+  from two places. The Dutch food table (NEVO-online, RIVM) has the food
+  in general, "Ei kippen- gekookt", found by its Dutch or English name or
+  a synonym; Open Food Facts (openfoodfacts.org, under the Open Database
+  License) has single packs, searched among products sold in the
+  Netherlands. A food that names no brand takes the table's food when
+  one fits, a pack only when the brand is named or the table has nothing.
+  Six foods are looked up at a time, after a save and every two minutes,
+  so a backlog fills slowly. A food with a product takes its energy,
+  protein, carbohydrates, fat and fibre from it per 100 g and its weight.
+  A count without a weight ("2 eggs", written in English or Dutch) is
+  weighed by the RIVM's portion sizes (Portie-online). A unit goes by the
+  Dutch measures a fixed table names (`MEASURES` in
+  `crates/move-core/src/tables.rs`: a piece is "stuks…", a slice "snee…"
+  or "plak…", a cup "kopje" or "beker"), the plain one when the food has
+  it: "stuks", 50 g for an egg, or the middle size of what is eaten, 130 g
+  for a banana without its skin. The model's estimate only chooses
+  between the table's weights. A plain measure more than twice the
+  estimate, or less than half of it, is of something else (the whole bar
+  where a square was eaten): then the measure nearest the estimate is
+  taken ("stuks dubbel" for a double chicken breast), and when none is
+  near, the estimate stays. Portie-online hangs several of its products
+  on one food of the table; the one named as the table names the food
+  speaks for it. A pack's portion weighs the pack's serving. The product shows beside the food and stays with it
+  when it is logged again. "Look it up" in the form does the search for
+  the owner to choose from, and taking a product off a food keeps it off.
+  Only the search words are sent to Open Food Facts, under a plain app
+  name; its figures were typed in from packs by that site's users and can
+  be wrong. Foods without a product are still estimated by their kinds.
+  The RIVM's two tables are not part of the program: its conditions are
+  agreed by whoever downloads them, so the owner fetches them once
+  (`app/server/deploy/fetch-nevo.sh` and `fetch-portie.sh`) into
+  `food-tables/` beside Move's data. The server reads them at start and
+  when a file changes, uses them unchanged, and the food page names them
+  at its foot as the RIVM asks. Without them only packs are found and
+  counts stay the model's estimate; when they arrive, the foods that had
+  found nothing are looked up again.
+  "Again" offers the dishes and foods logged before as a name, its amount
+  and the colour of its kind, the eight newest; typing in the box
+  searches all of them, and a dish is logged again whole with one tap.
 - **For your goal** (on Food & drink): what the owner needs to eat, and
   whether they are on track. The goal (lose fat, stay, build muscle), sex,
   year of birth and height are set in Plan & watch; the weight, the scans,
@@ -185,9 +245,10 @@ the server (`app/server/README.md`).
   PREDIMED Mediterranean screener, DASH, the `dietaryindex` R package):
   vegetables and fruit daily, whole grains, beans, nuts and fish weekly;
   red and processed meat, sweets, fried food, snacks, sugary drinks and
-  alcohol kept down, the treats more strictly when losing fat. Since
-  nothing is weighed, what the food gives is estimated from one standard
-  portion of each kind in an entry and only compared as a share of the
+  alcohol kept down, the treats more strictly when losing fat. A kind
+  counts on a day from a quarter of a portion. What the food gives is
+  estimated from the portions of each kind (a standard portion's protein,
+  carbohydrates, fat and fibre) and only compared as a share of the
   energy. The weight's course is a line fitted to four weeks of weighings
   against the band for the goal. General guidance, not medical advice.
 - **Body**: weight and tape measurements (any kind, any unit), progress
@@ -214,13 +275,25 @@ the server (`app/server/README.md`).
   Connect, and the HC Webhook app (Google Play,
   github.com/mcnaveen/health-connect-webhook) posts what is new to
   `POST /move/health-hook` with its own token (Move → Plan & watch makes
-  it; see `app/server/README.md`). Kept: steps, active calories, sleep,
-  resting pulse, exercise sessions, weight, body fat, lean mass, resting
-  energy and VO2 max. Records are kept one by one, so a delivery sent
-  twice changes nothing, an edit or deletion on the phone is followed, and
-  two apps counting the same steps give the larger total, not the sum.
-  The parser follows the app's documented payload; it has not yet been
-  run against a real phone.
+  it; see `app/server/README.md`). Kept: steps, distance, active and
+  total calories, sleep with its stages (deep, REM, light, awake),
+  resting pulse, heart rate variability, exercise sessions (with their
+  distance and pulse when sent), weight, body fat, lean mass, resting
+  energy and VO2 max. Health Connect sends an exercise's type as a
+  number; the table in `crates/move-core/src/hook.rs` names them (79 is
+  walking, 8 biking, 70 strength training), and sessions stored earlier
+  as "Exercise (type 79)" are renamed. Records are kept one by one, so a
+  delivery sent twice changes nothing, an edit or deletion on the phone
+  is followed, and two apps counting the same steps give the larger
+  total, not the sum. The parser follows the app's documented payload.
+- **What the watch says** (Plan & watch): the last seven days against
+  the three weeks before (exercise, steps, sleep, resting pulse, active
+  energy, distance, heart rate variability); minutes of exercise a week
+  by kind of sport over twelve weeks against the 150 minutes a week of
+  the WHO's guideline; the last four weeks by kind; steps a day against
+  your average; sleep a night by stage against seven hours; resting
+  pulse, heart rate variability and energy spent a day. A figure the
+  phone does not send is left out, not drawn as nothing.
 - **One value a day, every source kept**: a day's weight or body fat can
   come by hand, from a scan and from the watch. Each source keeps its own;
   the day's value is the first of by hand, scan, watch, and Body shows the
@@ -244,12 +317,13 @@ the server (`app/server/README.md`).
   targets use the middle of the week's weighings, not the last one; and
   the weight's course is the middle of the slopes between weighings
   (Theil-Sen), so one odd morning does not turn it.
-- **A long line is split as it is saved**: "chicken with rice, a salad
-  and two beers" becomes an entry each (chicken with rice, salad, beer
-  with its drinks), sorted into kinds, in the same save. When the model
-  cannot be reached the line is kept whole and split at the next sort;
-  "Sort the food" also splits the entries written before this. What was
-  typed is kept with each part.
+- **A line is cut as it is saved**: "chicken with rice, a salad and two
+  beers" becomes a food each, with its amount, dish and kinds, in the
+  same save. When the model cannot be reached the line is kept whole and
+  cut at the next save or with "Cut them now". Everything logged before
+  amounts were kept is cut again the same way, 25 names a call: a line
+  that is one food keeps the kinds it had, a line cut into several takes
+  the model's.
 - **Weight forecast** (Settings → Move, off until turned on): where the
   weight is in four weeks, made once a day from the daily weights. The
   fitted line and TimesFM both forecast the last two weeks from what
