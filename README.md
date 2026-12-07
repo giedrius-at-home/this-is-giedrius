@@ -310,7 +310,30 @@ the server (`app/server/README.md`).
   what to skip, add or swap in today's log. Portions, not weighed food:
   a pace, turned into kilocalories only through the weight's course. The
   week's "Skip, add or swap" goes into the Telegram newsletter, where
-  Gisel or Rafael speaks to it.
+  Gisel or Rafael speaks to it. Under it, the day's targets met so far:
+  energy, protein, carbohydrates, fat and fibre against what For your
+  goal asks, as an estimate (a food with a product and a weight by its
+  pack, any other as standard portions of its kinds). The nutrients of
+  For your goal show the same way from the first logged day, marked as a
+  first estimate until four days are logged; the kinds and the advice
+  still wait for those.
+- **Names in English**: a food is named in English whatever language it
+  was typed in ("mandarijn" is Mandarin, "donker brood met zalm" the
+  dish Dark bread with salmon), so one food is one food in the log; what
+  to search a Dutch shop for stays Dutch. What was logged before is
+  renamed once, 25 names a call, in the background and with "Cut them
+  now"; what was typed is kept, and typing it again is that food at once.
+- **The order of Food & drink**: the day and how it is going first, then
+  the form, the day's list, For your goal, the day's score and the last
+  two weeks. The list shows each food once a meal with all of it added
+  up ("Mandarin 3×"); a food logged more than once opens into its
+  entries, each with the dish it was part of, to change or remove one.
+- **Today**: the day at a glance. The figures of the gym, the food and
+  the body; a quick log (a food line, a workout as one would say it, a
+  weighing) that saves to the same places as the pages do; how the day's
+  food is going; today's workout; and the weeks against the plan. On the
+  measuring day of the week (Settings → Move), while something is due, a
+  box over the page says what to measure, once a day on that device.
 - **A missed log does not throw things off**: a session the watch
   recorded (twenty minutes or more, not a walk) counts as trained without
   being logged, for the week, the reminder and the food targets; the

@@ -1,5 +1,8 @@
-//! Move → Today: how long since the gym, the week against the plan, and
-//! what was eaten and drunk today.
+//! Move → Today: the day at a glance. The figures of the gym, the food
+//! and the body; a quick log for a food, a workout or a weighing without
+//! leaving the page; how the day's food is going; today's workout; and
+//! the weeks against the plan. On the measuring day, while something is
+//! due, it says so once in a box over the page.
 
 use std::sync::Arc;
 
@@ -7,14 +10,17 @@ use leptos::prelude::*;
 use move_types::{Today as Report, number, sets_text};
 use serde_json::json;
 
-use super::{Tab, day_label, state};
+use super::{Refusal, Tab, day_label, js, send, state};
 use crate::api::load;
 use crate::ds::charts::{BarChart, Series};
-use crate::ds::patterns::{ACTIONS, MUTED, ROW_LIST, SECTION_GRID};
+use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, ROW_LIST, SECTION_GRID};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, Heading, Icon, METRIC_STRIP,
-    Metric, Size, Skeleton, Variant,
+    Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, Field, Heading, Icon, Input,
+    METRIC_STRIP, Metric, Popup, Size, Skeleton, Variant,
 };
+
+/// Where this device keeps the day the measuring box was last answered.
+const MEASURE_SAID: &str = "move.measure_said";
 
 /// Shown when Move's commands do not answer: the Mac app on its own data
 /// has no Move; it lives on the server.
@@ -96,6 +102,7 @@ fn metrics(t: Report) -> impl IntoView + use<> {
                 .join(", "),
         )]
     };
+    let app = state();
     let watch = t.watch.clone();
     let due = t.measure_due.clone();
     let unlogged = t.unlogged.clone();
@@ -106,7 +113,10 @@ fn metrics(t: Report) -> impl IntoView + use<> {
             </p>
         })}
         {(!due.is_empty()).then(|| view! {
-            <p class="text-sm text-fg-muted">{format!("Due to measure: {}.", due.join("; ").to_lowercase())}</p>
+            <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
+                {format!("Due to measure: {}.", due.join("; ").to_lowercase())}
+                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Body))>"Measure"</Button>
+            </p>
         })}
         <div class=METRIC_STRIP>
             <Metric label="Off the gym" facts=off_facts>{off}</Metric>
@@ -127,6 +137,124 @@ fn metrics(t: Report) -> impl IntoView + use<> {
     }
 }
 
+/// What a quick log just did, said under its form.
+fn said(done: RwSignal<Option<&'static str>>) -> impl IntoView {
+    move || {
+        done.get()
+            .map(|what| view! { <p class=HINT role="status">{what}</p> })
+    }
+}
+
+/// A food, a workout or a weighing logged from Today, a line each. The
+/// food line is cut into its foods and the workout read on the server,
+/// as on their own pages; anything more goes there.
+#[component]
+fn QuickLog() -> impl IntoView {
+    let app = state();
+    let today = app.today.get_value();
+    let (food, workout, weight) = (
+        RwSignal::new(String::new()),
+        RwSignal::new(String::new()),
+        RwSignal::new(String::new()),
+    );
+    let error = RwSignal::new(None::<String>);
+    let done = RwSignal::new(None::<&'static str>);
+    let busy = RwSignal::new(false);
+    // A refusal ends the wait too.
+    Effect::new(move |_| {
+        if error.get().is_some() {
+            busy.set(false);
+        }
+    });
+    let begin = move || {
+        done.set(None);
+        busy.set(true);
+    };
+    let end = move |what: &'static str| {
+        busy.set(false);
+        done.set(Some(what));
+    };
+    let log_food = {
+        let today = today.clone();
+        move |_| {
+            let name = food.get_untracked();
+            if name.trim().is_empty() {
+                return error.set(Some("Write what you ate or drank.".to_owned()));
+            }
+            begin();
+            let entry = json!({ "food": {
+                "id": "", "date": today, "name": name,
+                "meal": super::food::meal_at(js::local_hour()),
+            } });
+            send::<move_types::Food>("move_save_food", entry, error, move |_| {
+                food.set(String::new());
+                end("Logged under Food & drink.");
+            });
+        }
+    };
+    let log_workout = {
+        let today = today.clone();
+        move |_| {
+            let did = workout.get_untracked();
+            if did.trim().is_empty() {
+                return error.set(Some("Write what you did.".to_owned()));
+            }
+            begin();
+            let answers =
+                json!({ "answers": { "date": today, "kind": "", "did": did, "went": "" } });
+            send::<move_types::Workout>("move_log_session", answers, error, move |_| {
+                workout.set(String::new());
+                end("Logged under Gym.");
+            });
+        }
+    };
+    let log_weight = move |_| {
+        let kg = match super::number(&weight.get_untracked()) {
+            Ok(Some(kg)) => kg,
+            Ok(None) => return error.set(Some("Write your weight in kg.".to_owned())),
+            Err(why) => return error.set(Some(why)),
+        };
+        begin();
+        let draft = json!({ "draft": { "date": today, "values": [["Weight", "kg", kg]] } });
+        send::<()>("move_save_measurements", draft, error, move |()| {
+            weight.set(String::new());
+            end("Weight saved under Body.");
+        });
+    };
+    view! {
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"Quick log"</CardTitle>
+                    <CardDescription>"For today, a line each. Amounts, sets and other measurements are on their own pages."</CardDescription>
+                </div>
+            </CardHeader>
+            <div class="grid gap-4">
+                <div class=FIELD_ROW>
+                    <Field label="Food or drink" id="quick-food" class="min-w-0 flex-1 basis-56" hint="One food or a whole line: \"two eggs, a slice of bread and a coffee\" becomes a food each.">
+                        <Input value=food id="quick-food" placeholder="Two eggs and a coffee" />
+                    </Field>
+                    <Button disabled=busy on_click=Callback::new(log_food)>"Add food"</Button>
+                </div>
+                <div class=FIELD_ROW>
+                    <Field label="Workout" id="quick-workout" class="min-w-0 flex-1 basis-56" hint="What you did, as you would say it: the exercises with their sets and weights are read from it.">
+                        <Input value=workout id="quick-workout" placeholder="Pull ups 3x8, curls 3x12 at 12.5 kg" />
+                    </Field>
+                    <Button disabled=busy on_click=Callback::new(log_workout)>"Add workout"</Button>
+                </div>
+                <div class=FIELD_ROW>
+                    <Field label="Weight, kg" id="quick-weight" class="basis-36">
+                        <Input value=weight id="quick-weight" kind="number" min="0" step="any" placeholder="80.5" />
+                    </Field>
+                    <Button disabled=busy on_click=Callback::new(log_weight)>"Save weight"</Button>
+                </div>
+                <Refusal error />
+                {said(done)}
+            </div>
+        </Card>
+    }
+}
+
 #[component]
 pub fn Today() -> impl IntoView {
     let app = state();
@@ -134,7 +262,41 @@ pub fn Today() -> impl IntoView {
         app.revision.track();
         json!({ "date": app.today.get_value() })
     });
-    move || match report.data.get() {
+    let today = RwSignal::new(app.today.get_value());
+    // The measuring box is answered once a day on this device.
+    let measure_said = RwSignal::new(js::remembered(MEASURE_SAID) == app.today.get_value());
+    let answer_measure = move |measure: bool| {
+        js::remember(MEASURE_SAID, &app.today.get_value());
+        measure_said.set(true);
+        if measure {
+            app.tab.set(Tab::Body);
+        }
+    };
+    let measuring = move || {
+        let due = report
+            .data
+            .get()
+            .and_then(Result::ok)
+            .filter(|t| t.measure_today)
+            .map(|t| t.measure_due)
+            .unwrap_or_default();
+        (!due.is_empty() && !measure_said.get()).then(|| view! {
+            <Popup
+                title="Measuring day"
+                description="Before you eat or drink, so the figures compare with last time."
+                on_close=Callback::new(move |()| answer_measure(false))
+            >
+                <ul class="m-0 grid list-disc gap-1 pl-5 text-sm">
+                    {due.into_iter().map(|what| view! { <li>{what}</li> }).collect_view()}
+                </ul>
+                <div class=ACTIONS>
+                    <Button on_click=Callback::new(move |_| answer_measure(true))>"Measure now"</Button>
+                    <Button variant=Variant::Secondary on_click=Callback::new(move |_| answer_measure(false))>"Later"</Button>
+                </div>
+            </Popup>
+        })
+    };
+    let page = move || match report.data.get() {
         None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
         Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
         Some(Ok(t)) => {
@@ -161,6 +323,19 @@ pub fn Today() -> impl IntoView {
             view! {
                 <div class=SECTION_GRID>
                     <Card>{metrics(t)}</Card>
+                    <QuickLog />
+                    <Card>
+                        <CardHeader>
+                            <div>
+                                <CardTitle level=Heading::H2>"Food today"</CardTitle>
+                                <CardDescription>"How the day is going, what to change, and how much of your targets is met."</CardDescription>
+                            </div>
+                            <div class=ACTIONS>
+                                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Food))>"Open Food & drink"</Button>
+                            </div>
+                        </CardHeader>
+                        <super::nutrition::DayPaceView date=today />
+                    </Card>
                     <Card>
                         <CardHeader>
                             <div>
@@ -170,8 +345,7 @@ pub fn Today() -> impl IntoView {
                                 </CardDescription>
                             </div>
                             <div class=ACTIONS>
-                                <Button size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Gym))>"Log exercise"</Button>
-                                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Food))>"Log food"</Button>
+                                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Gym))>"Open Gym"</Button>
                             </div>
                         </CardHeader>
                         {workout.map(|w| view! {
@@ -214,6 +388,10 @@ pub fn Today() -> impl IntoView {
             }
             .into_any()
         }
+    };
+    view! {
+        {measuring}
+        {page}
     }
 }
 

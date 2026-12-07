@@ -31,8 +31,8 @@
 //!   over the same things, not a published index.
 
 use move_types::{
-    BodyGoal, DayScore, Energy, EnergyBalance, EnergyShares, FOOD_KINDS, Food, KindCheck, Level,
-    NutrientCheck, ScorePart, Sex, Verdict, WeightCheck, food_kind_label, number,
+    BodyGoal, DayMet, DayScore, Energy, EnergyBalance, EnergyShares, FOOD_KINDS, Food, KindCheck,
+    Level, NutrientCheck, ScorePart, Sex, Verdict, WeightCheck, food_kind_label, number,
 };
 
 /// Logged days (of the last 14) before the food is judged.
@@ -465,6 +465,36 @@ pub fn eaten<'a>(entries: impl IntoIterator<Item = &'a Food>) -> Eaten {
         }
     }
     sum
+}
+
+/// How much of a day's targets `eaten` meets: the energy against
+/// `energy`'s target, then each nutrient in grams against its aim.
+pub fn met(eaten: &Eaten, energy: &Energy, nutrients: &[NutrientCheck]) -> Vec<DayMet> {
+    let one = |key: &str, label: &str, eaten: f64, aim: f64, unit: &str| DayMet {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        eaten,
+        aim,
+        unit: unit.to_owned(),
+    };
+    let mut met = vec![one(
+        "energy",
+        "Energy",
+        round_to(eaten.kcal(), 10.0),
+        energy.target,
+        "kcal",
+    )];
+    for n in nutrients {
+        let grams = match n.key.as_str() {
+            "protein" => eaten.protein,
+            "carbs" => eaten.carbs,
+            "fat" => eaten.fat,
+            "fibre" => eaten.fibre,
+            _ => continue,
+        };
+        met.push(one(&n.key, &n.label, grams.round(), n.grams, "g"));
+    }
+    met
 }
 
 /// Where the energy of what was eaten comes from, in whole percents;

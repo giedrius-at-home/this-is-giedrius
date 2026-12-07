@@ -1000,6 +1000,24 @@ pub struct DayPace {
     /// What to skip, add or swap in today's log to do better: plain
     /// sentences, the most useful first.
     pub changes: Vec<String>,
+    /// How much of the day's targets the food logged so far meets, the
+    /// energy first; empty until the targets can be worked out.
+    #[serde(default)]
+    pub met: Vec<DayMet>,
+}
+
+/// One of the day's targets and what the day's food gives of it, as far
+/// as the log tells: by the pack where a food has a product and a weight,
+/// by standard portions otherwise. An estimate, never a count.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayMet {
+    /// "energy", "protein", "carbs", "fat" or "fibre".
+    pub key: String,
+    pub label: String,
+    pub eaten: f64,
+    pub aim: f64,
+    /// "kcal" or "g".
+    pub unit: String,
 }
 
 /// What the owner should eat for their goal, and how what they log
@@ -1166,6 +1184,10 @@ pub struct Today {
     /// watch"…); empty when all is recent.
     #[serde(default)]
     pub measure_due: Vec<String>,
+    /// Today is the measuring day of the week and something is due: the
+    /// day to say so out loud.
+    #[serde(default)]
+    pub measure_today: bool,
     /// A session the watch recorded today that is not logged: it counts
     /// as trained all the same.
     #[serde(default)]

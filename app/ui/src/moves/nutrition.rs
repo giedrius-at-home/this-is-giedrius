@@ -5,7 +5,7 @@
 
 use leptos::prelude::*;
 use move_types::{
-    BodyGoal, DayPace, Energy, EnergyBalance, KindCheck, NutrientCheck, Nutrition, Verdict,
+    BodyGoal, DayMet, DayPace, Energy, EnergyBalance, KindCheck, NutrientCheck, Nutrition, Verdict,
     WeightCheck, WeightForecast, food_kind_label, number,
 };
 use serde_json::json;
@@ -137,7 +137,19 @@ fn figures(
 
 /// The nutrients as bars: what the food gives against the aim (a line on
 /// the bar), with the grams a day to aim for under each.
-fn nutrients(rows: Vec<NutrientCheck>) -> impl IntoView {
+fn nutrients(rows: Vec<NutrientCheck>, logged_days: u32, needed_days: u32) -> impl IntoView {
+    let title = match logged_days {
+        0 => "Nutrients: what to aim for".to_owned(),
+        days if days < needed_days => format!(
+            "Nutrients: your food against the aim, a first estimate from {} logged",
+            if days == 1 {
+                "1 day".to_owned()
+            } else {
+                format!("{days} days")
+            }
+        ),
+        _ => "Nutrients: your food against the aim".to_owned(),
+    };
     let rows = rows
         .into_iter()
         .map(|n| {
@@ -167,7 +179,7 @@ fn nutrients(rows: Vec<NutrientCheck>) -> impl IntoView {
         .collect_view();
     view! {
         <div class="grid gap-3">
-            <span class=FIGURE_TITLE>"Nutrients: your food against the aim"</span>
+            <span class=FIGURE_TITLE>{title}</span>
             <div class=METERS>{rows}</div>
         </div>
     }
@@ -265,7 +277,7 @@ fn report(n: Nutrition) -> AnyView {
                     </ol>
                 </div>
             })}
-            {nutrients(n.nutrients)}
+            {nutrients(n.nutrients, n.logged_days, n.needed_days)}
             {kinds}
             {note}
         </div>
@@ -300,30 +312,6 @@ pub fn ForYourGoal(date: RwSignal<String>) -> impl IntoView {
                 Some(Ok(n)) => report(n),
             }}
         </Card>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn figures_read_plainly() {
-        assert_eq!(signed(0.3), "+0.3 kg");
-        assert_eq!(signed(-0.45), "−0.45 kg");
-        assert_eq!(signed(0.0), "0 kg");
-        let check = |kind: &str| KindCheck {
-            kind: kind.into(),
-            more: true,
-            per_week: 0.0,
-            aim: 0.0,
-            score: 0.0,
-            verdict: Verdict::Off,
-        };
-        assert_eq!(a_week(&check("fish"), 7.0), "Every day");
-        assert_eq!(a_week(&check("fish"), 1.0), "1 day");
-        assert_eq!(a_week(&check("fish"), 3.5), "3.5 days");
-        assert_eq!(a_week(&check("alcohol"), 7.0), "7 drinks");
     }
 }
 
@@ -368,10 +356,114 @@ fn pace_words(p: &DayPace) -> String {
     said
 }
 
-/// Food & drink: how the day shown is going as it is logged, and what to
-/// skip, add or swap in it.
+/// "about 1450 of 2380 kcal": what the day's food gives of a target.
+fn met_text(m: &DayMet) -> String {
+    format!("about {} of {} {}", number(m.eaten), number(m.aim), m.unit)
+}
+
+/// The day's targets as bars, each with what the food logged so far
+/// gives of it. The aim sits at two thirds of the bar, so over it shows.
+fn met_meters(met: Vec<DayMet>) -> Option<impl IntoView> {
+    (!met.is_empty()).then(|| {
+        let meters = met
+            .into_iter()
+            .map(|m| {
+                let full = m.aim * 1.5;
+                view! {
+                    <Meter
+                        label=m.label.clone()
+                        value=met_text(&m)
+                        share=share_of(m.eaten, full)
+                        mark=share_of(m.aim, full)
+                    />
+                }
+            })
+            .collect_view();
+        view! {
+            <div class="grid gap-3">
+                <span class=format!("{FIGURE_TITLE} flex items-center gap-1.5")>
+                    "The day's targets, met so far"
+                    <Help text="An estimate, not a count. A food with a product and a weight gives what its pack says for that weight; any other food counts as a standard portion of each of its kinds. The targets are those of For your goal." />
+                </span>
+                <div class=METERS>{meters}</div>
+            </div>
+        }
+    })
+}
+
+fn pace_view(p: DayPace) -> AnyView {
+    if p.entries == 0 {
+        return view! {
+            <div class="grid gap-4">
+                <p class=MUTED>"Nothing sorted on this day yet."</p>
+                {met_meters(p.met)}
+            </div>
+        }
+        .into_any();
+    }
+    let words = pace_words(&p);
+    let verdict = p.verdict;
+    // A usual day sits at two thirds of the bar, so a day over it still
+    // fits.
+    let full = p
+        .so_far
+        .unwrap_or(0.0)
+        .max(p.ends.unwrap_or(0.0))
+        .max(150.0);
+    let bars = p.so_far.map(|so_far| {
+        view! {
+            <div class=METERS>
+                <Meter
+                    label="Logged so far"
+                    value=format!("{}% of a usual day", number(so_far))
+                    share=share_of(so_far, full)
+                    mark=share_of(100.0, full)
+                />
+                {p.ends.filter(|_| p.hour < 24).map(|ends| view! {
+                    <Meter
+                        label="Where the day ends"
+                        value=format!("{}% of a usual day", number(ends))
+                        share=share_of(ends, full)
+                        mark=share_of(100.0, full)
+                        verdict=verdict
+                    />
+                })}
+            </div>
+        }
+    });
+    let changes = p.changes;
+    view! {
+        <div class="grid gap-5">
+            <div class="grid gap-3">
+                {bars}
+                <p class="text-sm">
+                    {verdict.map(|v| view! { <span class="font-medium">{format!("{}. ", v.label())}</span> })}
+                    {words}
+                </p>
+            </div>
+            {(!changes.is_empty()).then(|| view! {
+                <div class="grid gap-1.5">
+                    <span class=FIGURE_TITLE>"Skip, add or swap"</span>
+                    <ul class="m-0 grid list-disc gap-1 pl-5 text-sm">
+                        {changes.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}
+                    </ul>
+                </div>
+            })}
+            {met_meters(p.met)}
+            <p class=format!("{HINT} flex items-center gap-1.5")>
+                "A pace, not a count of calories."
+                <Help text="A food counts by the amount you wrote, or as one standard portion of each of its kinds. The kilocalories of the pace come from what your weight says a usual day is." />
+            </p>
+        </div>
+    }
+    .into_any()
+}
+
+/// How the day `date` is going as it is logged: the pace against a usual
+/// day, what to skip, add or swap, and how much of the day's targets is
+/// met. Without a card around it, for the page that shows it.
 #[component]
-pub fn HowTheDayGoes(date: RwSignal<String>) -> impl IntoView {
+pub fn DayPaceView(date: RwSignal<String>) -> impl IntoView {
     let app = state();
     let pace = load::<DayPace, _>("move_day_pace", move || {
         app.revision.track();
@@ -384,67 +476,45 @@ pub fn HowTheDayGoes(date: RwSignal<String>) -> impl IntoView {
         };
         json!({ "date": date, "hour": hour })
     });
-    view! {
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"How the day is going"</CardTitle>
-                    <CardDescription>"What is logged against a usual day of yours, and where the day ends at this pace."</CardDescription>
-                </div>
-            </CardHeader>
-            {move || match pace.data.get() {
-                None => view! { <Skeleton class="h-16 rounded-xl" /> }.into_any(),
-                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
-                Some(Ok(p)) if p.entries == 0 => view! { <p class=MUTED>"Nothing sorted on this day yet."</p> }.into_any(),
-                Some(Ok(p)) => {
-                    let words = pace_words(&p);
-                    let verdict = p.verdict;
-                    let changes = p.changes;
-                    // A usual day sits at two thirds of the bar, so a
-                    // day over it still fits.
-                    let full = p.so_far.unwrap_or(0.0).max(p.ends.unwrap_or(0.0)).max(150.0);
-                    let bars = p.so_far.map(|so_far| view! {
-                        <div class=METERS>
-                            <Meter
-                                label="Logged so far"
-                                value=format!("{}% of a usual day", number(so_far))
-                                share=share_of(so_far, full)
-                                mark=share_of(100.0, full)
-                            />
-                            {p.ends.filter(|_| p.hour < 24).map(|ends| view! {
-                                <Meter
-                                    label="Where the day ends"
-                                    value=format!("{}% of a usual day", number(ends))
-                                    share=share_of(ends, full)
-                                    mark=share_of(100.0, full)
-                                    verdict=verdict
-                                />
-                            })}
-                        </div>
-                    });
-                    view! {
-                        <div class="grid gap-4">
-                            {bars}
-                            <p class="text-sm">
-                                {verdict.map(|v| view! { <span class="font-medium">{format!("{}. ", v.label())}</span> })}
-                                {words}
-                            </p>
-                            {(!changes.is_empty()).then(|| view! {
-                                <div class="grid gap-1.5">
-                                    <span class="text-sm font-medium">"Skip, add or swap"</span>
-                                    <ul class="m-0 grid list-disc gap-1 pl-5 text-sm">
-                                        {changes.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}
-                                    </ul>
-                                </div>
-                            })}
-                            <p class=format!("{HINT} flex items-center gap-1.5")>
-                                "A pace, not a count of calories."
-                                <Help text="A food counts by the amount you wrote, or as one standard portion of each of its kinds. The kilocalories come from what your weight says a usual day is." />
-                            </p>
-                        </div>
-                    }.into_any()
-                }
-            }}
-        </Card>
+    move || match pace.data.get() {
+        None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
+        Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+        Some(Ok(p)) => pace_view(p),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn figures_read_plainly() {
+        assert_eq!(signed(0.3), "+0.3 kg");
+        assert_eq!(signed(-0.45), "−0.45 kg");
+        assert_eq!(signed(0.0), "0 kg");
+        let check = |kind: &str| KindCheck {
+            kind: kind.into(),
+            more: true,
+            per_week: 0.0,
+            aim: 0.0,
+            score: 0.0,
+            verdict: Verdict::Off,
+        };
+        assert_eq!(a_week(&check("fish"), 7.0), "Every day");
+        assert_eq!(a_week(&check("fish"), 1.0), "1 day");
+        assert_eq!(a_week(&check("fish"), 3.5), "3.5 days");
+        assert_eq!(a_week(&check("alcohol"), 7.0), "7 drinks");
+    }
+
+    #[test]
+    fn a_target_reads_with_what_is_met_of_it() {
+        let energy = DayMet {
+            key: "energy".into(),
+            label: "Energy".into(),
+            eaten: 1450.0,
+            aim: 2380.0,
+            unit: "kcal".into(),
+        };
+        assert_eq!(met_text(&energy), "about 1450 of 2380 kcal");
     }
 }
