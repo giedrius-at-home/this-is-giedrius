@@ -9,11 +9,13 @@ pub mod icons;
 pub mod money_plan;
 pub mod panel;
 pub mod patterns;
+pub mod suggest;
 
 pub use arrange::{Confirm, DropTarget, EditBar, Gallery, TabChip};
 pub use cn::cn;
 pub use icons::{Icon, Lucide};
 pub use panel::{PanelAction, PanelFrame, PanelList};
+pub use suggest::{SUGGESTION_GRID, Suggestion, Suggestions};
 
 use leptos::html;
 use leptos::prelude::*;
