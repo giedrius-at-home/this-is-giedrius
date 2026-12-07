@@ -273,21 +273,22 @@ fn food_is_sorted_into_kinds_and_shows_as_trends() {
         ["A pint of beer", "salmon salad"]
     );
 
+    let one = |item: food::Item| food::Sorted { items: vec![item] };
     s.sort_food(
         "Salmon salad",
-        &food::Sorted {
+        &one(food::Item {
             kinds: kinds(&["vegetables", "fish", "nonsense"]),
-            ..food::Sorted::default()
-        },
+            ..food::Item::default()
+        }),
     )
     .unwrap();
     s.sort_food(
         "A pint of beer",
-        &food::Sorted {
+        &one(food::Item {
             kinds: kinds(&["alcohol"]),
             drinks: Some(2.0),
-            ..food::Sorted::default()
-        },
+            ..food::Item::default()
+        }),
     )
     .unwrap();
     assert!(s.unsorted_foods(10).unwrap().is_empty());
@@ -363,7 +364,7 @@ fn waiting_food_is_sorted_in_one_call() {
             assert_eq!(model, "mistral-small-latest");
             assert!(prompt.contains("1. \"Kebab\"") && prompt.contains("2. \"Oats with banana\""));
             Ok(
-                r#"{"items": [{"n": 2, "kinds": ["whole_grains", "fruit"], "drinks": null}]}"#
+                r#"{"items": [{"n": 2, "foods": [{"kinds": ["whole_grains", "fruit"], "drinks": null}]}]}"#
                     .into(),
             )
         })
@@ -375,8 +376,10 @@ fn waiting_food_is_sorted_in_one_call() {
         day.entries[0].kinds,
         Some(vec!["fruit".to_owned(), "whole_grains".to_owned()])
     );
-    s.sort_waiting_foods(|_, _| Ok(r#"{"items": [{"n": 1, "kinds": ["fried"]}]}"#.into()))
-        .unwrap();
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [{"kinds": ["fried"]}]}]}"#.into())
+    })
+    .unwrap();
     // Nothing waits: the model is not asked.
     assert_eq!(s.sort_waiting_foods(|_, _| unreachable!()), Ok(0));
     std::fs::remove_dir_all(dir).ok();
@@ -700,12 +703,12 @@ fn the_phone_sends_in_pieces_and_nothing_counts_twice() {
     assert_eq!((report.records, report.sessions, report.days), (5, 1, 1));
     // The same delivery again (a retry) changes nothing.
     s.receive_health(morning, now).unwrap();
-    let day = |s: &Service| s.watch(30).unwrap().days[0].clone();
+    let day = |s: &Service| s.watch(30, "2026-12-07").unwrap().days[0].clone();
     // Two apps counted the same walk: the larger, not the sum.
     assert_eq!(day(&s).steps, Some(1000));
     assert_eq!(day(&s).sleep_minutes, Some(450));
     assert_eq!(day(&s).resting_hr, Some(58));
-    assert_eq!(s.watch(30).unwrap().sessions.len(), 1);
+    assert_eq!(s.watch(30, "2026-12-07").unwrap().sessions.len(), 1);
 
     // Later the same day: more steps, a second weighing, and the first
     // step record corrected.
@@ -726,7 +729,7 @@ fn the_phone_sends_in_pieces_and_nothing_counts_twice() {
     assert_eq!(s.receive_health(gone, now).unwrap().deleted, 3);
     assert_eq!(day(&s).steps, Some(1100));
     assert!(measured(&s, "2026-12-07", "Weight").is_none());
-    let watch = s.watch(30).unwrap();
+    let watch = s.watch(30, "2026-12-07").unwrap();
     assert_eq!(watch.received_at.as_deref(), Some("2026-12-07 13:00"));
     assert!(s.receive_health(b"not json", now).is_err());
     std::fs::remove_dir_all(dir).ok();
@@ -763,7 +766,7 @@ fn data_from_before_keeps_its_days_and_scans_get_their_figures_back() {
         at("2026-12-02T10:00:00Z"),
     )
     .unwrap();
-    let day = s.watch(30).unwrap().days[0].clone();
+    let day = s.watch(30, "2026-12-02").unwrap().days[0].clone();
     assert_eq!(
         (day.steps, day.sleep_minutes, day.resting_hr),
         (Some(7000), Some(420), Some(57))
@@ -772,7 +775,7 @@ fn data_from_before_keeps_its_days_and_scans_get_their_figures_back() {
     // Opening it again changes nothing.
     drop(s);
     let s = Service::open(&path).unwrap();
-    assert_eq!(s.watch(30).unwrap().days.len(), 1);
+    assert_eq!(s.watch(30, "2026-12-02").unwrap().days.len(), 1);
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -1015,7 +1018,7 @@ fn one_odd_weighing_does_not_move_the_targets() {
 }
 
 #[test]
-fn a_line_of_several_things_becomes_an_entry_each() {
+fn a_line_is_cut_into_foods_with_their_amounts() {
     let (s, dir) = service();
     let log = |name: &str| {
         s.save_food(Food {
@@ -1026,8 +1029,9 @@ fn a_line_of_several_things_becomes_an_entry_each() {
         })
         .unwrap()
     };
-    log("oats and a banana, then chicken curry with rice and two beers");
-    // An entry from before lines were split: sorted as one, not looked at.
+    log("oats with a banana, then chicken curry with rice and two beers");
+    log("9g of chocolate");
+    // An entry from before lines were cut: sorted as one, not looked at.
     let old = log("pizza and a salad, later ice cream");
     s.conn()
         .execute(
@@ -1038,56 +1042,479 @@ fn a_line_of_several_things_becomes_an_entry_each() {
     // And one the owner sorted by hand: theirs, never touched.
     s.save_food(Food {
         date: "2026-12-07".into(),
-        name: "skyr and berries".into(),
+        name: "kefir and berries".into(),
         kinds: Some(vec!["dairy".into()]),
         ..Food::default()
     })
     .unwrap();
-    assert_eq!(s.unsorted_foods(10).unwrap().len(), 2);
+    assert_eq!(s.unsorted_foods(10).unwrap().len(), 3);
     let done = s
         .sort_waiting_foods(|_, prompt| {
-            assert!(!prompt.contains("skyr"));
+            assert!(!prompt.contains("kefir"));
             Ok(r#"{"items": [
-                {"n": 2, "parts": [
-                    {"name": "oats and a banana", "kinds": ["whole_grains", "fruit"]},
-                    {"name": "chicken curry with rice", "kinds": ["poultry", "refined_grains"]},
-                    {"name": "two beers", "kinds": ["alcohol"], "drinks": 2}]},
-                {"n": 1, "parts": [
-                    {"name": "pizza and a salad", "kinds": ["refined_grains", "dairy", "vegetables"]},
-                    {"name": "ice cream", "kinds": ["sweets"]}]}
+                {"n": 3, "foods": [
+                    {"food": "Oats", "dish": "Oats with banana", "kinds": ["whole_grains"]},
+                    {"food": "Banana", "amount": 1, "unit": "piece", "grams": 120, "dish": "Oats with banana", "kinds": ["fruit"]},
+                    {"food": "Chicken curry", "dish": "Chicken curry with rice", "kinds": ["poultry", "vegetables"]},
+                    {"food": "Rice", "dish": "Chicken curry with rice", "kinds": ["refined_grains"]},
+                    {"food": "Beer", "amount": 2, "unit": "glass", "grams": 500, "kinds": ["alcohol"], "drinks": 2}]},
+                {"n": 2, "foods": [{"food": "Chocolate", "amount": 9, "unit": "g", "grams": 9, "kinds": ["sweets"]}]},
+                {"n": 1, "foods": [
+                    {"food": "Pizza", "kinds": ["refined_grains", "cheese", "fried"]},
+                    {"food": "Salad", "kinds": ["vegetables"]},
+                    {"food": "Ice cream", "kinds": ["sweets"]}]}
             ]}"#
             .into())
         })
         .unwrap();
-    assert_eq!(done, 2);
+    assert_eq!(done, 3);
     let day = s.food_day("2026-12-07").unwrap();
     let names: Vec<&str> = day.entries.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(day.entries.len(), 6, "{names:?}");
-    for name in [
-        "oats and a banana",
-        "two beers",
-        "ice cream",
-        "skyr and berries",
-    ] {
-        assert!(names.contains(&name), "{names:?}");
-    }
+    assert_eq!(
+        names,
+        [
+            "Oats",
+            "Banana",
+            "Chicken curry",
+            "Rice",
+            "Beer",
+            "Chocolate",
+            "Pizza",
+            "Salad",
+            "Ice cream",
+            "kefir and berries"
+        ]
+    );
     assert!(
         day.entries
             .iter()
             .all(|f| f.kinds.is_some() && f.meal != "Lunch")
     );
+    let of = |name: &str| day.entries.iter().find(|f| f.name == name).unwrap();
+    // The line is gone; the food has its amount, and counts by it: 9 g of
+    // a 50 g portion of sweets.
+    let chocolate = of("Chocolate");
+    assert_eq!(
+        (chocolate.amount, chocolate.unit.as_str(), chocolate.grams),
+        (Some(9.0), "g", Some(9.0))
+    );
+    assert_eq!(chocolate.portions, 0.18);
+    assert_eq!(of("Banana").portions, 0.92);
+    // No amount written: one portion of each kind.
+    assert_eq!(of("Chicken curry").portions, 2.0);
+    assert_eq!(of("Chicken curry").dish, "Chicken curry with rice");
+    assert_eq!((of("Beer").drinks, of("Beer").portions), (Some(2.0), 2.0));
     assert_eq!(day.drinks, 2.0);
-    // The whole line is remembered on its parts.
+    // What was typed is remembered on each food.
+    let typed: String = s
+        .conn()
+        .query_row("SELECT typed FROM foods WHERE name = 'Beer'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(typed.starts_with("oats with a banana, then"));
     let typed: String = s
         .conn()
         .query_row(
-            "SELECT typed FROM foods WHERE name = 'two beers'",
+            "SELECT typed FROM foods WHERE name = 'Chocolate'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert!(typed.starts_with("oats and a banana, then"));
+    assert_eq!(typed, "9g of chocolate");
     // Everything has been looked at: the model is not asked again.
     assert_eq!(s.sort_waiting_foods(|_, _| unreachable!()), Ok(0));
+
+    // What the day is made of, and its score.
+    let mix = |kind: &str| day.mix.iter().find(|k| k.kind == kind).map(|k| k.portions);
+    assert_eq!(mix("sweets"), Some(1.18));
+    assert_eq!(mix("vegetables"), Some(2.0));
+    assert_eq!(mix("water"), None);
+    let shares = day.shares.unwrap();
+    assert!(
+        (shares.protein + shares.carbs + shares.fat + shares.alcohol - 100.0).abs() <= 2.0,
+        "{shares:?}"
+    );
+    let score = day.score.clone().unwrap();
+    let part = |key: &str| score.parts.iter().find(|p| p.key == key).unwrap().clone();
+    assert_eq!(
+        (part("vegetables").points, part("vegetables").max),
+        (20.0, 20.0)
+    );
+    assert_eq!(part("fruit").detail, "0.9 of 2 portions");
+    // Two drinks: half of the alcohol's points are gone.
+    assert_eq!(part("alcohol").points, 5.0);
+    assert_eq!(
+        score.score,
+        score.parts.iter().map(|p| p.points).sum::<f64>().round() as u32
+    );
+    let last = day.history.last().unwrap();
+    assert_eq!(last.score, Some(score.score));
+    assert_eq!(last.kinds.len(), last.portions.len());
+    // The foods of the two weeks, the most eaten first.
+    assert_eq!(day.foods.len(), 10);
+    assert!(day.foods.iter().all(|f| f.times == 1));
+    assert_eq!(day.foods[0].name, "Pizza");
+
+    // A dish is logged again whole, with one tap.
+    let dishes: Vec<(&str, usize)> = day
+        .dishes
+        .iter()
+        .map(|d| (d.name.as_str(), d.items.len()))
+        .collect();
+    assert_eq!(
+        dishes,
+        [("Chicken curry with rice", 2), ("Oats with banana", 2)]
+    );
+    assert_eq!(
+        s.log_dish("oats with banana", "2026-12-08", "Breakfast"),
+        Ok(2)
+    );
+    let next = s.food_day("2026-12-08").unwrap();
+    assert_eq!(next.entries.len(), 2);
+    assert!(
+        next.entries
+            .iter()
+            .all(|f| f.meal == "Breakfast" && f.dish == "Oats with banana")
+    );
+    assert_eq!(next.entries[1].grams, Some(120.0));
+    assert_eq!(next.unsorted, 0);
+    assert!(s.log_dish("Nothing", "2026-12-08", "").is_err());
+
+    // Logged again by name: the amount of last time, and by the piece
+    // what a piece weighed.
+    let again = log("banana");
+    assert_eq!((again.amount, again.grams), (Some(1.0), Some(120.0)));
+    let two = s
+        .save_food(Food {
+            amount: Some(2.0),
+            unit: "piece".into(),
+            ..again
+        })
+        .unwrap();
+    assert_eq!((two.grams, two.portions), (Some(240.0), 1.85));
+    assert!(
+        s.save_food(Food {
+            unit: "handful".into(),
+            ..two
+        })
+        .is_err()
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_looked_up_product_gives_the_packs_figures() {
+    let (s, dir) = service();
+    let pack = move_types::Product {
+        source: "off".into(),
+        code: "8700000000017".into(),
+        name: "Pindakaas naturel".into(),
+        brand: "Albert Heijn".into(),
+        kcal: Some(643.0),
+        protein: Some(23.0),
+        carbs: Some(10.0),
+        fat: Some(55.0),
+        fibre: Some(7.8),
+        serving_g: Some(15.0),
+    };
+    // Two portions weigh what the pack calls a serving, twice.
+    let first = s
+        .save_food(Food {
+            date: "2026-12-07".into(),
+            meal: "Breakfast".into(),
+            name: "Pindakaas".into(),
+            amount: Some(2.0),
+            unit: "portion".into(),
+            kinds: Some(vec!["nuts".into()]),
+            product: Some(pack.clone()),
+            ..Food::default()
+        })
+        .unwrap();
+    assert_eq!((first.grams, first.kcal), (Some(30.0), Some(193.0)));
+    // Logged again by its name alone, it is the same product.
+    let again = s
+        .save_food(Food {
+            date: "2026-12-08".into(),
+            name: "pindakaas".into(),
+            amount: Some(20.0),
+            unit: "g".into(),
+            ..Food::default()
+        })
+        .unwrap();
+    assert_eq!(again.product, Some(pack.clone()));
+    assert_eq!(again.kcal, Some(129.0));
+    let day = s.food_day("2026-12-08").unwrap();
+    assert_eq!(day.entries[0].product, Some(pack.clone()));
+    assert_eq!(day.entries[0].kcal, Some(129.0));
+    // What it gives is the pack's, not a standard portion of nuts.
+    let eaten = nutrition::eaten(&day.entries);
+    assert!((eaten.protein - 4.6).abs() < 1e-9 && (eaten.fat - 11.0).abs() < 1e-9);
+    // Changed without its product, it is a food by its kinds again.
+    let plain = s
+        .save_food(Food {
+            product: None,
+            ..again
+        })
+        .unwrap();
+    assert_eq!((plain.product, plain.kcal), (None, None));
+    // The search finds what was picked before, by name or brand.
+    assert_eq!(s.known_products("PINDA").unwrap(), vec![pack.clone()]);
+    assert_eq!(s.known_products("heijn").unwrap(), vec![pack.clone()]);
+    assert!(s.known_products("skyr").unwrap().is_empty());
+    // A product from nowhere known is refused.
+    assert!(
+        s.save_food(Food {
+            date: "2026-12-08".into(),
+            name: "Skyr".into(),
+            product: Some(move_types::Product {
+                source: "elsewhere".into(),
+                ..pack
+            }),
+            ..Food::default()
+        })
+        .is_err()
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_cut_food_gets_its_product_by_itself_and_a_correction_stays() {
+    let (s, dir) = service();
+    let line = |date: &str, name: &str| Food {
+        date: date.into(),
+        meal: "Breakfast".into(),
+        name: name.into(),
+        ..Food::default()
+    };
+    s.save_food(line(
+        "2026-12-07",
+        "1 portion of skyr, a slice of bread and mum's soup",
+    ))
+    .unwrap();
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Skyr", "amount": 1, "unit": "portion", "grams": null, "kinds": ["dairy"], "shop": "Skyr naturel"},
+            {"food": "Bread", "amount": 1, "unit": "slice", "grams": 35, "kinds": ["whole_grains"], "shop": "Volkoren brood"},
+            {"food": "Soup", "kinds": ["vegetables"], "shop": null}]}]}"#
+            .to_owned())
+    })
+    .unwrap();
+    let skyr = |code: &str, name: &str| move_types::Product {
+        source: "off".into(),
+        code: code.into(),
+        name: name.into(),
+        brand: "Arla".into(),
+        kcal: Some(60.0),
+        protein: Some(10.0),
+        carbs: Some(4.0),
+        fat: Some(0.2),
+        serving_g: Some(150.0),
+        ..move_types::Product::default()
+    };
+    let searched = std::cell::RefCell::new(Vec::new());
+    let find = |query: &str| {
+        searched.borrow_mut().push(query.to_owned());
+        Ok(if query.starts_with("skyr") {
+            vec![skyr("11", "Skyr aardbei"), skyr("12", "Skyr naturel")]
+        } else {
+            Vec::new()
+        })
+    };
+    // The soup is no shop's and the bread is not found: only the skyr is
+    // put to the model, which takes the plain one.
+    let matched = s
+        .match_waiting_products(find, |_, prompt| {
+            assert!(
+                prompt.contains("1. \"Skyr\" (dairy)") && prompt.contains("2) \"Skyr naturel\"")
+            );
+            assert!(!prompt.contains("(whole_grains)") && !prompt.contains("Soup"));
+            Ok(r#"{"picks": [{"n": 1, "pick": 2}]}"#.to_owned())
+        })
+        .unwrap();
+    assert_eq!(matched, 1);
+    assert_eq!(
+        *searched.borrow(),
+        [
+            "volkoren brood countries:\"en:netherlands\"",
+            "skyr naturel countries:\"en:netherlands\""
+        ]
+    );
+    let day = s.food_day("2026-12-07").unwrap();
+    let of = |name: &str| day.entries.iter().find(|f| f.name == name).unwrap().clone();
+    // A portion without a weight weighs the pack's serving.
+    assert_eq!(of("Skyr").product, Some(skyr("12", "Skyr naturel")));
+    assert_eq!(
+        (of("Skyr").grams, of("Skyr").kcal),
+        (Some(150.0), Some(90.0))
+    );
+    assert_eq!((of("Bread").product, of("Bread").grams), (None, Some(35.0)));
+    // Everything was looked for once; nothing is asked again.
+    assert_eq!(s.unmatched_foods(10).unwrap(), []);
+    let again = s
+        .match_waiting_products(|_| panic!("searched again"), |_, _| panic!("asked again"))
+        .unwrap();
+    assert_eq!(again, 0);
+    // The owner takes the product off: it stays off, also the next time.
+    s.save_food(Food {
+        product: None,
+        ..of("Skyr")
+    })
+    .unwrap();
+    let next = s
+        .save_food(Food {
+            kinds: Some(vec!["dairy".into()]),
+            ..line("2026-12-08", "Skyr")
+        })
+        .unwrap();
+    assert_eq!(next.product, None);
+    assert_eq!(s.unmatched_foods(10).unwrap(), []);
+    // A search that fails leaves the food to be looked for later.
+    s.save_food(Food {
+        kinds: Some(vec!["nuts".into()]),
+        ..line("2026-12-08", "Pindakaas")
+    })
+    .unwrap();
+    assert!(
+        s.match_waiting_products(|_| Err("down".into()), |_, _| panic!("asked"))
+            .is_err()
+    );
+    assert_eq!(s.unmatched_foods(10).unwrap().len(), 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn what_was_logged_before_is_cut_again_and_the_watch_gets_its_names() {
+    let dir = std::env::temp_dir().join(format!("move-core-test-{}-v5", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("move.sqlite3");
+    // The data as version 5 left it.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "{} ALTER TABLE foods ADD COLUMN kinds TEXT;
+         ALTER TABLE foods ADD COLUMN logged_at TEXT;
+         ALTER TABLE foods ADD COLUMN parted INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE foods ADD COLUMN typed TEXT;
+         CREATE TABLE measurements_by_source (id INTEGER PRIMARY KEY);
+         CREATE TABLE watch_records (kind TEXT NOT NULL, start_ms INTEGER NOT NULL, origin TEXT NOT NULL,
+            date TEXT NOT NULL, value REAL NOT NULL, hc_id TEXT, PRIMARY KEY (kind, start_ms, origin));
+         INSERT INTO foods (date, meal, name, kinds, parted, typed) VALUES
+           ('2026-12-06', 'Snack', '9g of chocolate', '[\"sweets\"]', 1, NULL),
+           ('2026-12-06', 'Dinner', 'two beers', '[\"alcohol\"]', 1, 'pasta, then two beers');
+         INSERT INTO watch_days VALUES ('2026-12-06', 9128, 510.0, 431, 56);
+         INSERT INTO watch_sessions VALUES (1, '2026-12-06', 'Exercise (type 79)', 45),
+           (2, '2026-12-06', 'Exercise (type 8)', 30), (3, '2026-12-05', 'Exercise (type 12)', 30),
+           (4, '2026-12-05', 'Strength training', 60);
+         PRAGMA user_version = 5;",
+        include_str!("schema.sql")
+    ))
+    .unwrap();
+    drop(conn);
+    let s = Service::open(&path).unwrap();
+    // The foods wait to be cut into foods with amounts, kinds kept.
+    assert_eq!(s.food_day("2026-12-06").unwrap().unsorted, 2);
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [
+            {"n": 1, "foods": [{"food": "Beer", "amount": 2, "unit": "glass", "grams": 500, "kinds": ["alcohol"], "drinks": 2}]},
+            {"n": 2, "foods": [{"food": "Chocolate", "amount": 9, "unit": "g", "grams": 9, "kinds": ["sweets", "nuts"]}]}
+        ]}"#
+        .into())
+    })
+    .unwrap();
+    let day = s.food_day("2026-12-06").unwrap();
+    assert_eq!(day.unsorted, 0);
+    let chocolate = &day.entries[0];
+    assert_eq!(
+        (
+            chocolate.name.as_str(),
+            chocolate.amount,
+            chocolate.portions
+        ),
+        ("Chocolate", Some(9.0), 0.18)
+    );
+    // The kinds it had stay.
+    assert_eq!(chocolate.kinds, Some(vec!["sweets".to_owned()]));
+    assert_eq!(day.entries[1].name, "Beer");
+    let typed: String = s
+        .conn()
+        .query_row("SELECT typed FROM foods WHERE name = 'Beer'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(typed, "pasta, then two beers");
+
+    // The watch's sessions have their names, and a walk is not training.
+    let watch = s.watch(30, "2026-12-07").unwrap();
+    let kinds: Vec<&str> = watch.sessions.iter().map(|w| w.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "Strength training",
+            "Exercise (type 12)",
+            "Biking",
+            "Walking"
+        ]
+    );
+    assert_eq!(watch.days[0].steps, Some(9128));
+    assert_eq!(watch.weeks.len(), 12);
+    let week = watch.weeks.last().unwrap();
+    assert_eq!((week.start.as_str(), week.sessions), ("2026-12-07", 0));
+    let before = &watch.weeks[10];
+    assert_eq!((before.start.as_str(), before.sessions), ("2026-11-30", 4));
+    assert_eq!(before.kinds[0], ("Strength training".to_owned(), 60));
+    assert_eq!(before.kinds[1], ("Walking".to_owned(), 45));
+    let today = s.today("2026-12-06").unwrap();
+    assert_eq!((today.days_since_gym, today.week_sessions), (Some(0), 2));
+    drop(s);
+    // Opening it again changes nothing.
+    let s = Service::open(&path).unwrap();
+    assert_eq!(s.food_day("2026-12-06").unwrap().unsorted, 0);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_watch_days_keep_stages_distance_and_what_a_session_was() {
+    let (s, dir) = service();
+    let now = at("2026-12-07T12:00:00Z");
+    let night = br#"{"sleep": [{"session_end_time": "2026-12-07T07:00:00+01:00", "duration_seconds": 25200,
+            "metadata": {"data_origin": "shealth", "id": "n1"},
+            "stages": [{"stage": "DEEP", "duration_seconds": 5400}, {"stage": "REM", "duration_seconds": 5400},
+                       {"stage": "LIGHT", "duration_seconds": 13200}, {"stage": "AWAKE", "duration_seconds": 1200}]}],
+        "distance": [{"meters": 5230, "start_time": "2026-12-07T08:00:00+01:00", "end_time": "2026-12-07T09:00:00+01:00"}],
+        "heart_rate_variability": [{"rmssd_millis": 44, "time": "2026-12-07T03:00:00+01:00"},
+                                   {"rmssd_millis": 52, "time": "2026-12-07T04:00:00+01:00"}],
+        "exercise": [{"type": 56, "start_time": "2026-12-07T10:00:00+01:00", "end_time": "2026-12-07T10:42:00+01:00",
+                      "distance_meters": 7100, "avg_heart_rate_bpm": 152, "max_heart_rate_bpm": 178}]}"#;
+    s.receive_health(night, now).unwrap();
+    s.receive_health(night, now).unwrap();
+    let watch = s.watch(30, "2026-12-07").unwrap();
+    let day = &watch.days[0];
+    assert_eq!(
+        (
+            day.deep_minutes,
+            day.rem_minutes,
+            day.light_minutes,
+            day.awake_minutes
+        ),
+        (Some(90), Some(90), Some(220), Some(20))
+    );
+    assert_eq!((day.distance_km, day.hrv_ms), (Some(5.23), Some(48.0)));
+    let run = &watch.sessions[0];
+    assert_eq!((run.kind.as_str(), run.minutes), ("Running", 42));
+    assert_eq!(
+        (run.distance_km, run.avg_hr, run.max_hr),
+        (Some(7.1), Some(152), Some(178))
+    );
+    assert_eq!(
+        watch.weeks.last().unwrap().kinds,
+        [("Running".to_owned(), 42)]
+    );
+    // The night deleted on the phone takes its stages with it.
+    s.receive_health(br#"{"deleted": [{"type": "sleep", "id": "n1"}]}"#, now)
+        .unwrap();
+    let day = s.watch(30, "2026-12-07").unwrap().days[0].clone();
+    assert_eq!((day.sleep_minutes, day.deep_minutes), (None, None));
+    assert_eq!(day.distance_km, Some(5.23));
     std::fs::remove_dir_all(dir).ok();
 }

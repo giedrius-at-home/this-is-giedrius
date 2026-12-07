@@ -23,13 +23,16 @@
 //! - A day's pace is today's portions against the owner's own usual day,
 //!   plus what they usually still log after this hour ([`pace`]); what to
 //!   skip, add or swap comes from a fixed table ([`CHANGES`]).
-//! - Nothing is weighed in Move, so what the food gives is estimated from
-//!   one standard portion of each kind in an entry ([`PORTIONS`]) and only
-//!   ever compared as a share of the energy, never as grams eaten.
+//! - What the food gives is estimated from the standard portion of each
+//!   kind in an entry ([`PORTIONS`]): as many portions as the amount the
+//!   owner wrote weighs, or one when no amount was written ([`portions`]).
+//!   It is only ever compared as a share of the energy, never as grams.
+//! - A single day has a score of its own ([`day_score`]): this app's sum
+//!   over the same things, not a published index.
 
 use move_types::{
-    BodyGoal, Energy, EnergyBalance, FOOD_KINDS, Food, KindCheck, Level, NutrientCheck, Sex,
-    Verdict, WeightCheck, food_kind_label, number,
+    BodyGoal, DayScore, Energy, EnergyBalance, EnergyShares, FOOD_KINDS, Food, KindCheck, Level,
+    NutrientCheck, ScorePart, Sex, Verdict, WeightCheck, food_kind_label, number,
 };
 
 /// Logged days (of the last 14) before the food is judged.
@@ -285,41 +288,59 @@ pub fn nutrients(p: &Profile, energy: &Energy) -> Vec<NutrientCheck> {
     ]
 }
 
-/// A standard portion of each kind: (kind, protein, carbohydrates, fat,
-/// fibre), in grams. Typical values from food composition tables (USDA
-/// FoodData Central, the Dutch NEVO), rounded: 150 g of cooked vegetables,
-/// a piece of fruit, 150 g of cooked beans, 25 g of nuts, 120 g of fish or
-/// meat, two eggs, 200 g of yoghurt, a shake, two slices of wholemeal bread
-/// or 60 g of oats, 75 g of dry pasta or rice, 200 g of potatoes, 50 g of
-/// sweets, a portion of fries or a burger's worth of frying, 40 g of
-/// crisps, 50 g of sausage or ham, a can of soft drink. Alcohol is counted
-/// by the drink ([`ALCOHOL_GRAMS`]).
-pub const PORTIONS: [(&str, f64, f64, f64, f64); 18] = [
-    ("vegetables", 3.0, 8.0, 0.5, 4.0),
-    ("fruit", 1.0, 17.0, 0.3, 3.0),
-    ("legumes", 12.0, 27.0, 1.0, 10.0),
-    ("nuts", 5.0, 3.0, 14.0, 2.0),
-    ("fish", 25.0, 0.0, 8.0, 0.0),
-    ("poultry", 30.0, 0.0, 5.0, 0.0),
-    ("red_meat", 30.0, 0.0, 15.0, 0.0),
-    ("eggs", 13.0, 1.0, 11.0, 0.0),
-    ("dairy", 9.0, 9.0, 7.0, 0.0),
-    ("protein_supplement", 24.0, 4.0, 2.0, 0.0),
-    ("whole_grains", 8.0, 40.0, 3.0, 6.0),
-    ("refined_grains", 7.0, 55.0, 1.0, 2.0),
-    ("potatoes", 4.0, 34.0, 0.2, 4.0),
-    ("sweets", 3.0, 30.0, 12.0, 1.0),
-    ("fried", 5.0, 35.0, 20.0, 3.0),
-    ("snacks", 2.5, 21.0, 13.0, 1.5),
-    ("processed_meat", 9.0, 1.0, 13.0, 0.0),
-    ("sugary_drinks", 0.0, 35.0, 0.0, 0.0),
+/// A standard portion of each kind: (kind, its weight in grams, protein,
+/// carbohydrates, fat, fibre), the last four in grams. Typical values from
+/// food composition tables (USDA FoodData Central, the Dutch NEVO),
+/// rounded: 150 g of cooked vegetables, a piece of fruit, 150 g of cooked
+/// beans, 25 g of nuts, 120 g of fish or meat, two eggs, 200 g of yoghurt,
+/// 30 g of cheese, 100 g of tofu, a shake, two slices of wholemeal bread or
+/// 60 g of oats, white bread, pasta or rice between dry and cooked, 200 g
+/// of potatoes, a spoon of oil, two spoons of sauce, 50 g of sweets, a
+/// portion of fries or a burger's worth of frying, 40 g of crisps, 50 g of
+/// sausage or ham, a can of soft drink, a glass of water, coffee or juice.
+/// A weight of 0 is a kind that is not counted by weight (a shake is a
+/// shake, whatever the glass). Alcohol is counted by the drink
+/// ([`ALCOHOL_GRAMS`]).
+pub const PORTIONS: [(&str, f64, f64, f64, f64, f64); 26] = [
+    ("vegetables", 150.0, 3.0, 8.0, 0.5, 4.0),
+    ("fruit", 130.0, 1.0, 17.0, 0.3, 3.0),
+    ("legumes", 150.0, 12.0, 27.0, 1.0, 10.0),
+    ("nuts", 25.0, 5.0, 3.0, 14.0, 2.0),
+    ("fish", 120.0, 25.0, 0.0, 8.0, 0.0),
+    ("poultry", 120.0, 30.0, 0.0, 5.0, 0.0),
+    ("red_meat", 120.0, 30.0, 0.0, 15.0, 0.0),
+    ("eggs", 110.0, 13.0, 1.0, 11.0, 0.0),
+    ("dairy", 200.0, 9.0, 9.0, 7.0, 0.0),
+    ("cheese", 30.0, 7.0, 0.5, 9.0, 0.0),
+    ("plant_protein", 100.0, 12.0, 2.0, 7.0, 1.0),
+    ("protein_supplement", 0.0, 24.0, 4.0, 2.0, 0.0),
+    ("whole_grains", 80.0, 8.0, 40.0, 3.0, 6.0),
+    ("refined_grains", 120.0, 7.0, 55.0, 1.0, 2.0),
+    ("potatoes", 200.0, 4.0, 34.0, 0.2, 4.0),
+    ("oils", 10.0, 0.0, 0.0, 10.0, 0.0),
+    ("sauces", 30.0, 0.5, 5.0, 4.0, 0.3),
+    ("sweets", 50.0, 3.0, 30.0, 12.0, 1.0),
+    ("fried", 150.0, 5.0, 35.0, 20.0, 3.0),
+    ("snacks", 40.0, 2.5, 21.0, 13.0, 1.5),
+    ("processed_meat", 50.0, 9.0, 1.0, 13.0, 0.0),
+    ("sugary_drinks", 330.0, 0.0, 35.0, 0.0, 0.0),
+    ("water", 250.0, 0.0, 0.0, 0.0, 0.0),
+    ("coffee_tea", 250.0, 0.0, 0.0, 0.0, 0.0),
+    ("juice", 200.0, 1.0, 20.0, 0.0, 0.5),
+    ("diet_drinks", 330.0, 0.0, 0.0, 0.0, 0.0),
 ];
 
 /// Grams of alcohol in a standard drink, and of carbohydrates with it.
 pub const ALCOHOL_GRAMS: f64 = 10.0;
 const DRINK_CARBS: f64 = 4.0;
 
-/// What a pile of entries gives, in grams, by standard portions.
+/// The portions of a kind on a day from which the kind counts as eaten
+/// that day: a square of chocolate is not a day of sweets, and a slice of
+/// tomato not a day of vegetables.
+pub const COUNTS: f64 = 0.25;
+
+/// What a pile of entries gives, in grams: by the pack where a food has a
+/// product, by standard portions otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Eaten {
     pub protein: f64,
@@ -344,26 +365,218 @@ pub fn drinks<'a>(entries: impl IntoIterator<Item = &'a Food>) -> f64 {
         .fold(0.0, |sum, f| sum + f.drinks.unwrap_or(1.0))
 }
 
-/// One standard portion of every kind in every sorted entry.
+/// The standard portions `food` counts as, kind by kind. With a weight it
+/// is the weight over the kind's portion (shared evenly when the food is
+/// several kinds); written in portions it is that many; with no amount it
+/// is one portion of each kind. Alcohol is its drinks. Never less than a
+/// twentieth or more than eight of anything in one entry.
+pub fn portions(food: &Food) -> Vec<(&str, f64)> {
+    let kinds = food.kinds.as_deref().unwrap_or_default();
+    let weighed = kinds.iter().filter(|k| *k != "alcohol").count().max(1) as f64;
+    kinds
+        .iter()
+        .map(|kind| {
+            let standard = PORTIONS
+                .iter()
+                .find(|(key, ..)| key == kind)
+                .map_or(0.0, |p| p.1);
+            let count = if kind == "alcohol" {
+                food.drinks.unwrap_or(1.0)
+            } else if let Some(grams) = food.grams.filter(|g| *g > 0.0 && standard > 0.0) {
+                grams / weighed / standard
+            } else if food.unit == "portion" {
+                food.amount.unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            (kind.as_str(), count.clamp(0.05, 8.0))
+        })
+        .collect()
+}
+
+/// The portions of `kind` in `entries`.
+pub fn portions_of<'a>(entries: impl IntoIterator<Item = &'a Food>, kind: &str) -> f64 {
+    entries
+        .into_iter()
+        .flat_map(portions)
+        .filter(|(k, _)| *k == kind)
+        .fold(0.0, |sum, (_, n)| sum + n)
+}
+
+/// What `food` gives by its product's pack: the pack's figures for 100 g
+/// times what the food weighs. `None` without a product, a weight, or the
+/// pack's protein, carbohydrates and fat. Alcohol stays counted by the
+/// drink.
+pub fn by_pack(food: &Food) -> Option<Eaten> {
+    let product = food.product.as_ref()?;
+    let times = food.grams.filter(|g| *g > 0.0)? / 100.0;
+    let alcohol = food.kinds.iter().flatten().any(|k| k == "alcohol");
+    Some(Eaten {
+        protein: product.protein? * times,
+        carbs: product.carbs? * times,
+        fat: product.fat? * times,
+        fibre: product.fibre.unwrap_or(0.0) * times,
+        alcohol: if alcohol {
+            food.drinks.unwrap_or(1.0) * ALCOHOL_GRAMS
+        } else {
+            0.0
+        },
+    })
+}
+
+/// The kilocalories in `food` by its product's pack and its weight: the
+/// pack's own energy, or the energy of its protein, carbohydrates and fat.
+pub fn kcal_by_pack(food: &Food) -> Option<f64> {
+    let product = food.product.as_ref()?;
+    let grams = food.grams.filter(|g| *g > 0.0)?;
+    match product.kcal {
+        Some(kcal) => Some((kcal * grams / 100.0).round()),
+        None => by_pack(food).map(|e| e.kcal().round()),
+    }
+}
+
+/// What the entries give. A food with a product and a weight gives what
+/// its pack says ([`by_pack`]); any other sorted entry the standard
+/// portion of each of its kinds, as many times as it counts
+/// ([`portions`]).
 pub fn eaten<'a>(entries: impl IntoIterator<Item = &'a Food>) -> Eaten {
     let mut sum = Eaten::default();
     for food in entries {
-        for kind in food.kinds.iter().flatten() {
+        if let Some(pack) = by_pack(food) {
+            sum.protein += pack.protein;
+            sum.carbs += pack.carbs;
+            sum.fat += pack.fat;
+            sum.fibre += pack.fibre;
+            sum.alcohol += pack.alcohol;
+            continue;
+        }
+        for (kind, count) in portions(food) {
             if kind == "alcohol" {
-                let drinks = food.drinks.unwrap_or(1.0);
-                sum.alcohol += drinks * ALCOHOL_GRAMS;
-                sum.carbs += drinks * DRINK_CARBS;
-            } else if let Some((_, protein, carbs, fat, fibre)) =
-                PORTIONS.iter().find(|(key, ..)| key == kind)
+                sum.alcohol += count * ALCOHOL_GRAMS;
+                sum.carbs += count * DRINK_CARBS;
+            } else if let Some((_, _, protein, carbs, fat, fibre)) =
+                PORTIONS.iter().find(|(key, ..)| *key == kind)
             {
-                sum.protein += protein;
-                sum.carbs += carbs;
-                sum.fat += fat;
-                sum.fibre += fibre;
+                sum.protein += count * protein;
+                sum.carbs += count * carbs;
+                sum.fat += count * fat;
+                sum.fibre += count * fibre;
             }
         }
     }
     sum
+}
+
+/// Where the energy of what was eaten comes from, in whole percents;
+/// `None` when it gives no energy (water, black coffee).
+pub fn shares(eaten: &Eaten) -> Option<EnergyShares> {
+    let kcal = eaten.kcal();
+    (kcal > 0.0).then(|| {
+        let of = |grams: f64, each: f64| (grams * each / kcal * 100.0).round();
+        EnergyShares {
+            protein: of(eaten.protein, 4.0),
+            carbs: of(eaten.carbs, 4.0),
+            fat: of(eaten.fat, 9.0),
+            alcohol: of(eaten.alcohol, 7.0),
+        }
+    })
+}
+
+/// The parts of a day's score: (key, label, points, the kinds counted, the
+/// portions that earn all the points; for a part to keep down, the
+/// portions at which nothing is left). The good parts follow what the
+/// week's aims ask of a single day; the two to keep down start full.
+const DAY_PARTS: [(&str, &str, f64, &[&str], f64); 7] = [
+    ("vegetables", "Vegetables", 20.0, &["vegetables"], 2.0),
+    ("fruit", "Fruit", 15.0, &["fruit"], 2.0),
+    ("whole_grains", "Whole grains", 10.0, &["whole_grains"], 1.0),
+    (
+        "protein",
+        "Protein foods",
+        20.0,
+        &[
+            "fish",
+            "poultry",
+            "red_meat",
+            "eggs",
+            "dairy",
+            "cheese",
+            "plant_protein",
+            "protein_supplement",
+            "legumes",
+        ],
+        3.0,
+    ),
+    (
+        "extras",
+        "Beans, nuts or fish",
+        10.0,
+        &["legumes", "nuts", "fish"],
+        1.0,
+    ),
+    (
+        "treats",
+        "Treats kept down",
+        15.0,
+        &[
+            "sweets",
+            "fried",
+            "snacks",
+            "processed_meat",
+            "sugary_drinks",
+        ],
+        2.0,
+    ),
+    ("alcohol", "Alcohol kept down", 10.0, &["alcohol"], 3.0),
+];
+
+/// A day's food as a score of 0 to 100: this app's own sum over the same
+/// things the week's aims look at, so that a single day can be read. Two
+/// portions of vegetables and of fruit, one of whole grains, three of
+/// protein foods and one of beans, nuts or fish earn their points in
+/// full, less in proportion; treats lose theirs by two portions, and
+/// alcohol from the second drink to the third. `None` with nothing sorted.
+pub fn day_score<'a>(entries: impl IntoIterator<Item = &'a Food> + Clone) -> Option<DayScore> {
+    if !entries.clone().into_iter().any(|f| f.kinds.is_some()) {
+        return None;
+    }
+    let parts: Vec<ScorePart> = DAY_PARTS
+        .iter()
+        .map(|&(key, label, max, kinds, full)| {
+            let had = kinds
+                .iter()
+                .fold(0.0, |sum, kind| sum + portions_of(entries.clone(), kind));
+            let (share, detail) = match key {
+                "alcohol" => (
+                    1.0 - ((had - 1.0) / (full - 1.0)).clamp(0.0, 1.0),
+                    format!("{} drinks, 1 at most", number(round_to(had, 0.1))),
+                ),
+                "treats" => (
+                    1.0 - (had / full).clamp(0.0, 1.0),
+                    format!("{} portions", number(round_to(had, 0.1))),
+                ),
+                _ => (
+                    (had / full).clamp(0.0, 1.0),
+                    format!(
+                        "{} of {} portions",
+                        number(round_to(had, 0.1)),
+                        number(full)
+                    ),
+                ),
+            };
+            ScorePart {
+                key: key.to_owned(),
+                label: label.to_owned(),
+                points: round_to(max * share, 0.1),
+                max,
+                detail,
+            }
+        })
+        .collect();
+    Some(DayScore {
+        score: parts.iter().map(|p| p.points).sum::<f64>().round() as u32,
+        parts,
+    })
 }
 
 /// Fill what the food gives into `nutrients`, with the verdicts.

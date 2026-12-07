@@ -10,25 +10,17 @@ use move_types::{
 };
 use serde_json::json;
 
+use super::viz::{FIGURE_TITLE, METERS, Meter, ScoreRing, share_of, verdict_tone};
 use super::{Tab, day_label, state};
 use crate::api::load;
 use crate::ds::patterns::{ACTIONS, HINT, MUTED};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, Heading, Help, METRIC_STRIP,
-    Metric, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone,
-    Variant,
+    Button, Card, CardDescription, CardHeader, CardTitle, Heading, Help, METRIC_STRIP, Metric,
+    Size, Skeleton, Tone, Variant,
 };
 
-fn tone(verdict: Verdict) -> Tone {
-    match verdict {
-        Verdict::OnTrack => Tone::Positive,
-        Verdict::Close => Tone::Warning,
-        Verdict::Off => Tone::Negative,
-    }
-}
-
 fn chip(verdict: Verdict) -> (Tone, String) {
-    (tone(verdict), verdict.label().to_owned())
+    (verdict_tone(verdict), verdict.label().to_owned())
 }
 
 /// "+0.3 kg a week", with a true minus sign.
@@ -59,7 +51,6 @@ fn figures(
     weight: Option<WeightCheck>,
     balance: Option<EnergyBalance>,
     forecast: Option<WeightForecast>,
-    score: Option<u32>,
 ) -> impl IntoView {
     // Over or under the target, as the weight's course says it.
     let eating = balance.map(|b| {
@@ -116,18 +107,6 @@ fn figures(
             </Metric>
         }
     });
-    let scored = score.map(|s| {
-        let verdict = match s {
-            80.. => Verdict::OnTrack,
-            50..80 => Verdict::Close,
-            _ => Verdict::Off,
-        };
-        view! {
-            <Metric label="Kinds of food" chip=chip(verdict)>
-                {format!("{s} of 100")}
-            </Metric>
-        }
-    });
     view! {
         <div class=METRIC_STRIP>
             <Metric
@@ -142,7 +121,6 @@ fn figures(
             </Metric>
             {eating}
             {course}
-            {scored}
         </div>
         {waiting}
         <p class=format!("{HINT} mt-3")>
@@ -157,146 +135,139 @@ fn figures(
     }
 }
 
-fn nutrients(rows: Vec<NutrientCheck>, judged: bool) -> impl IntoView {
+/// The nutrients as bars: what the food gives against the aim (a line on
+/// the bar), with the grams a day to aim for under each.
+fn nutrients(rows: Vec<NutrientCheck>) -> impl IntoView {
     let rows = rows
         .into_iter()
         .map(|n| {
             let unit = if n.key == "fibre" { " g per 1000 kcal" } else { "% of energy" };
-            let eaten = n.eaten.map_or_else(|| "–".to_owned(), |e| format!("about {}{unit}", number(e)));
+            // The aim sits at two thirds of the bar, so over it still shows.
+            let full = n.aim * 1.5;
+            let value = match n.eaten {
+                Some(eaten) => format!("about {}{unit} · aim {}", number(eaten), number(n.aim)),
+                None => format!("aim {}{unit}", number(n.aim)),
+            };
             view! {
-                <tr class=TROW>
-                    <th scope="row" class=format!("{TCELL} text-left font-normal")>
-                        <span class="flex items-center gap-1.5">{n.label.clone()}<Help text=n.why.clone() /></span>
-                    </th>
-                    <td class=TCELL><Badge tone=Tone::Outline>{n.level.label()}</Badge></td>
-                    <td class=TCELL_NUM>{format!("{} g", number(n.grams))}</td>
-                    <td class=format!("{TCELL_NUM} text-fg-muted")>{format!("{} g/kg", number(n.per_kg))}</td>
-                    <td class=TCELL_NUM>{format!("{}{unit}", number(n.aim))}</td>
-                    {judged.then(|| view! {
-                        <td class=TCELL_NUM>{eaten}</td>
-                        <td class=TCELL>{n.verdict.map(|v| view! { <Badge tone=tone(v)>{v.label()}</Badge> })}</td>
-                    })}
-                </tr>
+                <div class="grid gap-1">
+                    <Meter
+                        label=n.label.clone()
+                        value=value
+                        share=share_of(n.eaten.unwrap_or(0.0), full)
+                        mark=share_of(n.aim, full)
+                        verdict=n.verdict
+                        help=n.why.clone()
+                    />
+                    <span class=HINT>
+                        {format!("{} g a day · {} g per kg of you · {}", number(n.grams), number(n.per_kg), n.level.label())}
+                    </span>
+                </div>
             }
         })
         .collect_view();
     view! {
-        <div class=TABLE_CONTAINER>
-            <table class=TABLE>
-                <thead>
-                    <tr>
-                        <th scope="col" class=TH>"Nutrient"</th>
-                        <th scope="col" class=TH>"You need"</th>
-                        <th scope="col" class=TH_NUM>"A day"</th>
-                        <th scope="col" class=TH_NUM>"Per kg of you"</th>
-                        <th scope="col" class=TH_NUM>"Aim"</th>
-                        {judged.then(|| view! {
-                            <th scope="col" class=TH_NUM>"Your food"</th>
-                            <th scope="col" class=TH>"Standing"</th>
-                        })}
-                    </tr>
-                </thead>
-                <tbody>{rows}</tbody>
-            </table>
+        <div class="grid gap-3">
+            <span class=FIGURE_TITLE>"Nutrients: your food against the aim"</span>
+            <div class=METERS>{rows}</div>
         </div>
     }
 }
 
-fn kind_rows(rows: &[KindCheck], more: bool, title: &'static str, aim: &'static str) -> AnyView {
-    let of_group: Vec<AnyView> = rows
+/// One group of kinds as bars: the days a week each is eaten on, with the
+/// aim as a line. Alcohol is in drinks, on a bar twice its limit long.
+fn kind_meters(rows: &[KindCheck], more: bool, title: &'static str, aim: &'static str) -> AnyView {
+    let meters = rows
         .iter()
         .filter(|k| k.more == more)
         .map(|k| {
-            let label = food_kind_label(&k.kind).to_owned();
-            let now = a_week(k, k.per_week);
-            let aim = format!("{aim} {}", a_week(k, k.aim).to_lowercase());
-            let (tone, verdict) = chip(k.verdict);
+            let full = if k.kind == "alcohol" { (k.aim * 2.0).max(k.per_week).max(1.0) } else { 7.0 };
             view! {
-                <tr class=TROW>
-                    <th scope="row" class=format!("{TCELL} text-left font-normal")>{label}</th>
-                    <td class=TCELL_NUM>{now}</td>
-                    <td class=format!("{TCELL_NUM} text-fg-muted")>{aim}</td>
-                    <td class=TCELL><Badge tone=tone>{verdict}</Badge></td>
-                </tr>
+                <Meter
+                    label=food_kind_label(&k.kind).to_owned()
+                    value=format!("{} · {aim} {}", a_week(k, k.per_week), a_week(k, k.aim).to_lowercase())
+                    share=share_of(k.per_week, full)
+                    mark=share_of(k.aim, full)
+                    verdict=Some(k.verdict)
+                />
             }
-            .into_any()
         })
-        .collect();
+        .collect_view();
     view! {
-        <tr>
-            <th scope="colgroup" colspan="4" class="px-3 pb-1 pt-4 text-left text-xs font-semibold text-fg-muted">{title}</th>
-        </tr>
-        {of_group}
+        <div class="grid gap-3">
+            <span class=FIGURE_TITLE>{title}</span>
+            <div class=METERS>{meters}</div>
+        </div>
     }
     .into_any()
 }
 
-fn kinds(rows: Vec<KindCheck>) -> impl IntoView {
-    view! {
-        <div class=TABLE_CONTAINER>
-            <table class=TABLE>
-                <thead>
-                    <tr>
-                        <th scope="col" class=TH>"Kind of food"</th>
-                        <th scope="col" class=TH_NUM>"A week now"</th>
-                        <th scope="col" class=TH_NUM>"Aim"</th>
-                        <th scope="col" class=TH>"Standing"</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {kind_rows(&rows, true, "Good for you: eat often", "At least")}
-                    {kind_rows(&rows, false, "Keep down", "At most")}
-                </tbody>
-            </table>
-        </div>
-    }
-}
-
 fn report(n: Nutrition) -> AnyView {
     let app = state();
+    let judged = !n.kinds.is_empty();
+    let score = n
+        .score
+        .map(|score| view! { <ScoreRing score label="Two weeks of food" /> });
+    let kinds = if judged {
+        view! {
+            {kind_meters(&n.kinds, true, "Good for you: days a week, of 7", "at least")}
+            {kind_meters(&n.kinds, false, "Keep down: days a week, of 7", "at most")}
+        }
+        .into_any()
+    } else {
+        view! {
+            <p class=MUTED>
+                {format!(
+                    "Your food is scored once {} days of the last 14 are logged and sorted; {} so far.",
+                    n.needed_days, n.logged_days
+                )}
+            </p>
+        }
+        .into_any()
+    };
+    let note = view! {
+        <p class=HINT>
+            {format!(
+                "Worked out by fixed formulas, not by a model. A food counts by the amount you wrote, or as one standard portion without one, over the {} days logged of the last 14: a rough share, not grams eaten. General guidance for a healthy adult, not medical advice.",
+                n.logged_days
+            )}
+        </p>
+    };
     let Some(energy) = n.energy else {
+        // Without the body's figures there are no targets, but the food
+        // is scored all the same.
         return view! {
-            <div class="grid gap-3">
-                <p class=MUTED>{format!("To work out what you need, add {}.", n.missing.join(", "))}</p>
-                <div class=ACTIONS>
-                    <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Plan))>"Open the plan"</Button>
-                    <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Body))>"Open Body"</Button>
+            <div class="grid gap-5">
+                {score}
+                {kinds}
+                <div class="grid gap-3">
+                    <p class=MUTED>{format!("To work out what you need to eat, add {}.", n.missing.join(", "))}</p>
+                    <div class=ACTIONS>
+                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Plan))>"Open the plan"</Button>
+                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Body))>"Open Body"</Button>
+                    </div>
                 </div>
+                {note}
             </div>
         }
         .into_any();
     };
-    let judged = !n.kinds.is_empty();
     view! {
-        <div class="grid gap-5">
-            <div>{figures(n.goal, energy, n.weight, n.balance, n.forecast, n.score)}</div>
+        <div class="grid gap-6">
+            <div class="grid items-start gap-x-8 gap-y-5 md:grid-cols-[auto_minmax(0,1fr)]">
+                {score}
+                <div>{figures(n.goal, energy, n.weight, n.balance, n.forecast)}</div>
+            </div>
             {(!n.advice.is_empty()).then(|| view! {
                 <div class="grid gap-1.5">
-                    <span class="text-sm font-medium">"What to change first"</span>
+                    <span class=FIGURE_TITLE>"What to change first"</span>
                     <ol class="m-0 grid list-decimal gap-1 pl-5 text-sm">
                         {n.advice.into_iter().map(|a| view! { <li>{a}</li> }).collect_view()}
                     </ol>
                 </div>
             })}
-            {nutrients(n.nutrients, judged)}
-            {if judged {
-                kinds(n.kinds).into_any()
-            } else {
-                view! {
-                    <p class=MUTED>
-                        {format!(
-                            "Your food is compared once {} days of the last 14 are logged and sorted; {} so far.",
-                            n.needed_days, n.logged_days
-                        )}
-                    </p>
-                }.into_any()
-            }}
-            <p class=HINT>
-                {format!(
-                    "Worked out by fixed formulas, not by a model. Nothing is weighed here, so \"your food\" counts one standard portion of each kind in an entry, over the {} days logged of the last 14: a rough share, not grams eaten. General guidance for a healthy adult, not medical advice.",
-                    n.logged_days
-                )}
-            </p>
+            {nutrients(n.nutrients)}
+            {kinds}
+            {note}
         </div>
     }
     .into_any()
@@ -318,7 +289,7 @@ pub fn ForYourGoal(date: RwSignal<String>) -> impl IntoView {
                     <CardDescription>
                         {move || {
                             let goal = nutrition.data.get().and_then(Result::ok).map(|n| n.goal).unwrap_or_default();
-                            format!("{}: what you need of each nutrient and kind of food, and how the last two weeks compare.", goal.label())
+                            format!("{}: the last two weeks as a score, and each nutrient and kind of food against what you need.", goal.label())
                         }}
                     </CardDescription>
                 </div>
@@ -429,8 +400,31 @@ pub fn HowTheDayGoes(date: RwSignal<String>) -> impl IntoView {
                     let words = pace_words(&p);
                     let verdict = p.verdict;
                     let changes = p.changes;
+                    // A usual day sits at two thirds of the bar, so a
+                    // day over it still fits.
+                    let full = p.so_far.unwrap_or(0.0).max(p.ends.unwrap_or(0.0)).max(150.0);
+                    let bars = p.so_far.map(|so_far| view! {
+                        <div class=METERS>
+                            <Meter
+                                label="Logged so far"
+                                value=format!("{}% of a usual day", number(so_far))
+                                share=share_of(so_far, full)
+                                mark=share_of(100.0, full)
+                            />
+                            {p.ends.filter(|_| p.hour < 24).map(|ends| view! {
+                                <Meter
+                                    label="Where the day ends"
+                                    value=format!("{}% of a usual day", number(ends))
+                                    share=share_of(ends, full)
+                                    mark=share_of(100.0, full)
+                                    verdict=verdict
+                                />
+                            })}
+                        </div>
+                    });
                     view! {
-                        <div class="grid gap-3">
+                        <div class="grid gap-4">
+                            {bars}
                             <p class="text-sm">
                                 {verdict.map(|v| view! { <span class="font-medium">{format!("{}. ", v.label())}</span> })}
                                 {words}
@@ -443,7 +437,10 @@ pub fn HowTheDayGoes(date: RwSignal<String>) -> impl IntoView {
                                     </ul>
                                 </div>
                             })}
-                            <p class=HINT>"Counted as one standard portion of each kind in an entry, not weighed: a pace, not a count of calories. The kilocalories come from what your weight says a usual day is."</p>
+                            <p class=format!("{HINT} flex items-center gap-1.5")>
+                                "A pace, not a count of calories."
+                                <Help text="A food counts by the amount you wrote, or as one standard portion of each of its kinds. The kilocalories come from what your weight says a usual day is." />
+                            </p>
                         </div>
                     }.into_any()
                 }

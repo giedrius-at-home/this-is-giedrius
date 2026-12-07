@@ -49,7 +49,9 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
             ok(service.save_scan(scan, sheet.as_ref()))
         }),
         "move_delete_scan" => text("id").and_then(|id| ok(service.delete_scan(&id))),
-        "move_watch" => ok(service.watch(60)),
+        "move_log_dish" => text("name")
+            .and_then(|name| ok(service.log_dish(&name, &text("date")?, &text("meal")?))),
+        "move_watch" => text("date").and_then(|d| ok(service.watch(84, &d))),
         _ => return None,
     })
 }
