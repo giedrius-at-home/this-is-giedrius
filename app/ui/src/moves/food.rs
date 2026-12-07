@@ -3,10 +3,12 @@
 //! into its foods (by Mistral, on the server), each with its amount and
 //! its kinds; the day then reads as a score, the portions of each kind,
 //! where the energy comes from, and the foods themselves. A food can be
-//! looked up as the product it is (Open Food Facts, products sold in the
-//! Netherlands): its figures then come from the pack. Below it the last
-//! two weeks, day by day. How it compares with what the owner needs
-//! for their goal is [`super::nutrition`]'s card.
+//! looked up as what it is: the food in general from the Dutch table
+//! (NEVO, when the owner has downloaded it) or one pack (Open Food
+//! Facts, products sold in the Netherlands); its figures then come from
+//! there, and the sources are named at the foot of the page. Below it
+//! the last two weeks, day by day. How it compares with what the owner
+//! needs for their goal is [`super::nutrition`]'s card.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -712,7 +714,7 @@ pub fn FoodPage() -> impl IntoView {
                                     {if none {
                                         "Nothing found for that among the products sold in the Netherlands. A shorter name, or the brand, may find it."
                                     } else {
-                                        "Pick the product it is. From Open Food Facts (ODbL), typed in from the pack by its users: check the figures against yours."
+                                        "Pick what it is. NEVO is the Dutch table's figure for the food in general. Open Food Facts (ODbL) is one pack, typed in by its users: check its figures against yours."
                                     }}
                                 </span>
                                 <ul class="m-0 grid list-none gap-0.5 p-0" aria-label="Products found">{rows}</ul>
@@ -889,6 +891,14 @@ pub fn FoodPage() -> impl IntoView {
                 }}
             </Card>
             <super::nutrition::ForYourGoal date />
+            {move || {
+                let credits = loaded().map(|d| d.credits).unwrap_or_default();
+                (!credits.is_empty()).then(|| view! {
+                    <footer class="grid gap-0.5 text-xs text-fg-muted" aria-label="Sources of the food figures">
+                        {credits.into_iter().map(|credit| view! { <p class="m-0">{credit}</p> }).collect_view()}
+                    </footer>
+                })
+            }}
         </div>
     }
 }

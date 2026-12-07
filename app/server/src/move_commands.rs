@@ -56,6 +56,27 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
     })
 }
 
+/// Where RIVM's food tables are looked for: `food-tables/` beside Move's
+/// data. The files are the owner's own download (RIVM gives them under
+/// its conditions of use), so they are never part of the program.
+pub fn food_tables_dir() -> Result<std::path::PathBuf, String> {
+    let db = db_path()?;
+    Ok(db
+        .parent()
+        .map_or_else(|| "food-tables".into(), |dir| dir.join("food-tables")))
+}
+
+/// Reads the food tables when they are new or changed, and says so.
+pub fn load_food_tables(service: &Service) {
+    match food_tables_dir().and_then(|dir| service.load_food_tables(&dir)) {
+        Ok(Some((foods, measures))) => {
+            eprintln!("move: food tables read, {foods} foods and {measures} portion sizes");
+        }
+        Ok(None) => {}
+        Err(why) => eprintln!("move: food tables not read ({why})"),
+    }
+}
+
 /// Where Move keeps its data: `MOVE_DB`, or `move.sqlite3` in the
 /// application's data folder.
 pub fn db_path() -> Result<std::path::PathBuf, String> {

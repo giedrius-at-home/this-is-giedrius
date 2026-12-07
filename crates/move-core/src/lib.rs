@@ -12,6 +12,7 @@ pub mod nutrition;
 pub mod products;
 pub mod scan;
 pub mod session;
+pub mod tables;
 pub mod watch;
 
 use std::collections::BTreeMap;
@@ -171,6 +172,9 @@ impl Service {
     /// find the food (NULL: never asked, the name will do; empty: nothing a
     /// shop sells), and `product_checked` that its product was looked for
     /// or is the owner's own choice, so it is not looked for again.
+    /// `p_search` is what a product is found by (its names, lower case),
+    /// and `measures` what a piece, a slice or a spoon of a NEVO food
+    /// weighs ([`tables`]).
     fn foods_with_amounts(conn: &Connection) -> Res<()> {
         db(conn.execute_batch(
             "BEGIN;
@@ -186,7 +190,11 @@ impl Service {
                p_source TEXT NOT NULL, p_code TEXT NOT NULL, p_name TEXT NOT NULL,
                p_brand TEXT NOT NULL DEFAULT '', p_kcal REAL, p_protein REAL, p_carbs REAL,
                p_fat REAL, p_fibre REAL, p_serving_g REAL, p_seen TEXT NOT NULL,
+               p_search TEXT NOT NULL DEFAULT '',
                PRIMARY KEY (p_source, p_code));
+             CREATE TABLE measures (
+               m_code TEXT NOT NULL, m_measure TEXT NOT NULL, m_grams REAL NOT NULL,
+               PRIMARY KEY (m_code, m_measure));
              UPDATE foods SET parted = 0;
              ALTER TABLE watch_days ADD COLUMN distance_m REAL;
              ALTER TABLE watch_days ADD COLUMN total_kcal REAL;
@@ -840,6 +848,26 @@ impl Service {
         )
     }
 
+    /// The sources of the foods' figures, each named as it asks: the
+    /// Dutch tables when they are loaded, and Open Food Facts once a pack
+    /// of its is kept.
+    fn credits(conn: &Connection) -> Res<Vec<String>> {
+        let mut credits: Vec<String> = Self::kv(conn, "food_credits")?
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_default();
+        let packs: bool = db(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM products WHERE p_source = 'off')",
+            [],
+            |r| r.get(0),
+        ))?;
+        if packs {
+            credits.push(
+                "Open Food Facts (openfoodfacts.org), under the Open Database License".to_owned(),
+            );
+        }
+        Ok(credits)
+    }
+
     /// Every dish as it was last eaten, newest first.
     fn dishes(conn: &Connection) -> Res<Vec<Dish>> {
         let newest: Vec<i64> = {
@@ -971,6 +999,7 @@ impl Service {
             entries,
             known,
             dishes: Self::dishes(&conn)?,
+            credits: Self::credits(&conn)?,
             logged_before: before.iter().filter(|d| d.logged).count() as u32,
             history,
             trends,
@@ -1006,6 +1035,11 @@ impl Service {
             return Err("Choose a unit for the amount.".into());
         }
         let conn = self.conn();
+        food.product = food
+            .product
+            .take()
+            .map(|p| Self::as_kept(&conn, p))
+            .transpose()?;
         let id = (!food.id.is_empty())
             .then(|| row_id(&food.id))
             .transpose()?;
@@ -1033,42 +1067,25 @@ impl Service {
             }
         }
         // What the amount weighs: itself in grams or millilitres; by the
-        // portion or the piece what the product's pack calls a serving;
+        // product, what the Dutch portion sizes or the pack's serving say;
         // otherwise what a piece of this food weighed before.
-        let serving = food.product.as_ref().and_then(|p| p.serving_g);
         food.grams = match (food.amount, food.unit.as_str()) {
             (None, _) => None,
             (Some(amount), "g" | "ml") => Some(amount),
-            (Some(amount), "portion" | "piece") if serving.is_some() => {
-                serving.map(|each| (each * amount).round())
+            (Some(amount), unit) => {
+                let before = like
+                    .as_ref()
+                    .filter(|l| l.unit == unit)
+                    .and_then(|l| Some(l.grams? / l.amount.filter(|a| *a > 0.0)?));
+                let by_product = match &food.product {
+                    Some(product) => Self::each(&conn, product, unit, before)?,
+                    None => None,
+                };
+                by_product.or(before).map(|each| (each * amount).round())
             }
-            (Some(amount), unit) => like
-                .as_ref()
-                .filter(|l| l.unit == unit)
-                .and_then(|l| Some(l.grams? / l.amount.filter(|a| *a > 0.0)?))
-                .map(|each| (each * amount).round()),
         };
-        if let Some(p) = &food.product {
-            db(conn.execute(
-                &format!(
-                    "INSERT OR REPLACE INTO products ({}, p_seen)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
-                    Self::PRODUCT_COLUMNS
-                ),
-                params![
-                    p.source,
-                    p.code,
-                    p.name,
-                    p.brand,
-                    p.kcal,
-                    p.protein,
-                    p.carbs,
-                    p.fat,
-                    p.fibre,
-                    p.serving_g
-                ],
-            ))?;
+        if let Some(product) = &food.product {
+            Self::keep_product(&conn, product)?;
         }
         let (source, code) = match &food.product {
             Some(p) => (Some(p.source.clone()), Some(p.code.clone())),
@@ -1293,23 +1310,180 @@ impl Service {
         Ok(items.len() as u32)
     }
 
-    /// The products picked before whose name or brand holds `query`, the
-    /// last picked first: they answer a search before any database is
-    /// asked.
+    /// The products kept here that `query` finds: the foods of the Dutch
+    /// table and the packs picked before, [`products::KNOWN`] at most.
+    /// The products that have the most of the query's words, the best
+    /// fit first ([`products::fit`]: a word of the name, of the other
+    /// names, the start of a word), a plural found as its singular. Among
+    /// equals: the name that is the query, a pack picked before, the
+    /// table's average of a food, then the plainer (shorter) name.
     pub fn known_products(&self, query: &str) -> Res<Vec<Product>> {
-        let query = query.trim().to_lowercase();
-        let conn = self.conn();
-        let mut statement = db(conn.prepare(&format!(
-            "SELECT {} FROM products
-              WHERE instr(lower(p_name || ' ' || p_brand), ?1) > 0
-              ORDER BY p_seen DESC, p_name LIMIT 5",
-            Self::PRODUCT_COLUMNS
-        )))?;
-        let rows = db(statement.query_map([query], |r| Self::product_row(r, 0)))?;
-        Ok(db(rows.collect::<Result<Vec<_>, _>>())?
+        let searched: Vec<Vec<String>> = products::words(query)
             .into_iter()
-            .flatten()
+            .filter(|w| w.chars().count() >= 2)
+            .take(6)
+            .map(|w| products::forms(&w))
+            .collect();
+        if searched.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn();
+        // Anything that has the letters of a word; how well it answers is
+        // weighed below, word by word.
+        let all: Vec<&String> = searched.iter().flatten().collect();
+        let clause: Vec<String> = (1..=all.len())
+            .map(|i| format!("instr(p_search, ?{i}) > 0"))
+            .collect();
+        let mut statement = db(conn.prepare(&format!(
+            "SELECT {}, p_search FROM products WHERE {}",
+            Self::PRODUCT_COLUMNS,
+            clause.join(" OR ")
+        )))?;
+        let rows = db(statement.query_map(rusqlite::params_from_iter(&all), |r| {
+            Ok((Self::product_row(r, 0)?, r.get::<_, String>(10)?))
+        }))?;
+        let mut found: Vec<(Product, usize, u32)> = db(rows.collect::<Result<Vec<_>, _>>())?
+            .into_iter()
+            .filter_map(|(product, other)| {
+                let product = product?;
+                let (hit, score) = products::fit(&searched, &product.name, &other);
+                (hit > 0).then_some((product, hit, score))
+            })
+            .collect();
+        // Products that have every word, when there are any.
+        let most = found.iter().map(|f| f.1).max().unwrap_or(0);
+        found.retain(|f| f.1 == most);
+        let plain: Vec<&str> = searched.iter().map(|forms| forms[0].as_str()).collect();
+        let plain = plain.join(" ");
+        found.sort_by_cached_key(|(p, _, score)| {
+            let name = products::words(&p.name);
+            (
+                std::cmp::Reverse(*score),
+                p.name.to_lowercase() != plain,
+                // A pack the owner picked before, then the table's average
+                // of a food ("Ei kippen- gekookt gem") before its sorts.
+                p.source == "nevo",
+                !name.iter().any(|w| w == "gem"),
+                !name.first().is_some_and(|w| searched[0].contains(w)),
+                name.len(),
+                p.name.chars().count(),
+                p.name.clone(),
+            )
+        });
+        Ok(found
+            .into_iter()
+            .map(|(product, ..)| product)
+            .take(products::KNOWN)
             .collect())
+    }
+
+    /// Read the Dutch food tables from `dir` when they are there and have
+    /// changed since they were last read: `NEVO*.csv` (the table itself,
+    /// not its `_Details` and the like), every `portie-maten-*.csv`, and
+    /// `portie-version.txt`. Foods that were looked for before the table
+    /// was there are looked for again. What is loaded now: (foods,
+    /// measures); `None` when nothing changed or no table is there.
+    pub fn load_food_tables(&self, dir: &Path) -> Res<Option<(usize, usize)>> {
+        let Ok(listing) = std::fs::read_dir(dir) else {
+            return Ok(None);
+        };
+        let mut files: Vec<(String, PathBuf, u64, u64)> = listing
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // "NEVO2025_v9.0.csv", not "NEVO2025_v9.0_Details.csv".
+                let table = name.starts_with("NEVO")
+                    && name.ends_with(".csv")
+                    && name.matches('_').count() == 1;
+                let portie = name.starts_with("portie-")
+                    && (name.ends_with(".csv") || name.ends_with(".txt"));
+                let meta = entry.metadata().ok()?;
+                let changed = meta
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs();
+                (table || portie).then(|| (name, entry.path(), meta.len(), changed))
+            })
+            .collect();
+        files.sort();
+        let Some(table) = files.iter().rev().find(|f| f.0.starts_with("NEVO")) else {
+            return Ok(None);
+        };
+        let mark: Vec<String> = files
+            .iter()
+            .map(|(name, _, size, changed)| format!("{name}:{size}:{changed}"))
+            .collect();
+        // With how they are read, so a newer reading reads them again.
+        let mark = format!("{}|{}", tables::READING, mark.join("|"));
+        let read = |path: &Path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| format!("{} could not be read: {e}", path.display()))
+        };
+        let mut conn = self.conn();
+        if Self::kv(&conn, "food_tables")?.as_deref() == Some(mark.as_str()) {
+            return Ok(None);
+        }
+        let (version, foods) = tables::nevo(&read(&table.1)?)?;
+        let mut lists = Vec::new();
+        let mut portie = String::new();
+        for (name, path, _, _) in &files {
+            if name.starts_with("portie-maten-") {
+                lists.push(read(path)?);
+            } else if name == "portie-version.txt" {
+                portie = read(path)?;
+            }
+        }
+        let measures = tables::measures(lists.iter().map(String::as_str))?;
+        let tx = db(conn.transaction())?;
+        db(tx.execute("DELETE FROM products WHERE p_source = 'nevo'", []))?;
+        db(tx.execute("DELETE FROM measures", []))?;
+        for food in &foods {
+            let p = &food.product;
+            db(tx.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO products ({}, p_seen, p_search)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '', ?11)",
+                    Self::PRODUCT_COLUMNS
+                ),
+                params![
+                    p.source,
+                    p.code,
+                    p.name,
+                    p.brand,
+                    p.kcal,
+                    p.protein,
+                    p.carbs,
+                    p.fat,
+                    p.fibre,
+                    p.serving_g,
+                    food.search
+                ],
+            ))?;
+        }
+        for m in &measures {
+            db(tx.execute(
+                "INSERT OR IGNORE INTO measures (m_code, m_measure, m_grams) VALUES (?1, ?2, ?3)",
+                params![m.code, m.measure, m.grams],
+            ))?;
+        }
+        db(tx.execute(
+            "UPDATE foods SET product_checked = 0 WHERE product_source IS NULL",
+            [],
+        ))?;
+        let mut credits = vec![tables::nevo_credit(&version)];
+        if !measures.is_empty() {
+            credits.push(tables::portie_credit(&portie));
+        }
+        Self::set_kv(
+            &tx,
+            "food_credits",
+            &serde_json::to_string(&credits).map_err(|e| e.to_string())?,
+        )?;
+        Self::set_kv(&tx, "food_tables", &mark)?;
+        db(tx.commit())?;
+        Ok(Some((foods.len(), measures.len())))
     }
 
     /// The foods whose product has not been looked for yet: sorted, with
@@ -1340,26 +1514,57 @@ impl Service {
             .collect())
     }
 
-    /// The outcome of looking for the product of the foods called `name`:
-    /// `product`, or none. Only foods without a product of their own take
-    /// it; a portion or piece that had no weight weighs the pack's
-    /// serving. Either way they are not looked for again.
-    pub fn match_food(&self, name: &str, product: Option<&Product>) -> Res<()> {
-        let conn = self.conn();
-        let Some(product) = product else {
-            return db(conn.execute(
-                "UPDATE foods SET product_checked = 1
-                  WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL",
-                [name],
-            ))
-            .map(|_| ());
-        };
-        let p = products::checked(product.clone())?;
+    /// What one `unit` of `product` weighs in grams: for a food of the
+    /// Dutch table what Portie-online says of that measure
+    /// ([`tables::weight_of`], with `guess` as what one was estimated to
+    /// weigh), for a pack a portion or a piece as its serving. `None`
+    /// when neither says.
+    fn each(
+        conn: &Connection,
+        product: &Product,
+        unit: &str,
+        guess: Option<f64>,
+    ) -> Res<Option<f64>> {
+        if product.source == "nevo" {
+            let mut statement =
+                db(conn.prepare("SELECT m_measure, m_grams FROM measures WHERE m_code = ?1"))?;
+            let rows = db(statement.query_map([&product.code], |r| Ok((r.get(0)?, r.get(1)?))))?;
+            let measures: Vec<(String, f64)> = db(rows.collect())?;
+            return Ok(tables::weight_of(unit, &measures, guess));
+        }
+        Ok(product
+            .serving_g
+            .filter(|_| matches!(unit, "portion" | "piece")))
+    }
+
+    /// `product` as it is kept: a food of the Dutch table is the table's
+    /// own, name and figures, whatever was sent; a pack is as it was sent.
+    fn as_kept(conn: &Connection, product: Product) -> Res<Product> {
+        if product.source != "nevo" {
+            return Ok(product);
+        }
+        let mut statement = db(conn.prepare(&format!(
+            "SELECT {} FROM products WHERE p_source = 'nevo' AND p_code = ?1",
+            Self::PRODUCT_COLUMNS
+        )))?;
+        let kept = db(statement
+            .query_row([&product.code], |r| Self::product_row(r, 0))
+            .optional())?;
+        kept.flatten()
+            .ok_or_else(|| "That food is not in the Dutch food table that is loaded.".to_owned())
+    }
+
+    /// Keep `product` with its figures as they are now. A food of the
+    /// Dutch table is only ever written by [`Self::load_food_tables`].
+    fn keep_product(conn: &Connection, p: &Product) -> Res<()> {
+        if p.source == "nevo" {
+            return Ok(());
+        }
         db(conn.execute(
             &format!(
-                "INSERT OR REPLACE INTO products ({}, p_seen)
+                "INSERT OR REPLACE INTO products ({}, p_seen, p_search)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?11)",
                 Self::PRODUCT_COLUMNS
             ),
             params![
@@ -1372,18 +1577,59 @@ impl Service {
                 p.carbs,
                 p.fat,
                 p.fibre,
-                p.serving_g
+                p.serving_g,
+                format!("{} {}", p.name, p.brand).to_lowercase()
             ],
-        ))?;
-        db(conn.execute(
-            "UPDATE foods SET product_source = ?2, product_code = ?3, product_checked = 1,
-               grams = CASE WHEN grams IS NULL AND amount IS NOT NULL AND ?4 IS NOT NULL
-                             AND unit IN ('portion', 'piece')
-                            THEN round(amount * ?4) ELSE grams END
-              WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL AND product_checked = 0",
-            params![name, p.source, p.code, p.serving_g],
         ))
         .map(|_| ())
+    }
+
+    /// The outcome of looking for the product of the foods called `name`:
+    /// `product`, or none. Only foods without a product of their own take
+    /// it. A count (two pieces, a slice) of a food of the Dutch table
+    /// then weighs what Portie-online says, in place of an estimate; of a
+    /// pack, its serving where there was no weight. Either way the foods
+    /// are not looked for again.
+    pub fn match_food(&self, name: &str, product: Option<&Product>) -> Res<()> {
+        let conn = self.conn();
+        let Some(product) = product else {
+            return db(conn.execute(
+                "UPDATE foods SET product_checked = 1
+                  WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL",
+                [name],
+            ))
+            .map(|_| ());
+        };
+        let p = Self::as_kept(&conn, products::checked(product.clone())?)?;
+        Self::keep_product(&conn, &p)?;
+        let waiting: Vec<(i64, Option<f64>, String, Option<f64>)> = {
+            let mut statement = db(conn.prepare(
+                "SELECT id, amount, unit, grams FROM foods
+                  WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL
+                    AND product_checked = 0",
+            ))?;
+            let rows =
+                db(statement
+                    .query_map([name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))))?;
+            db(rows.collect())?
+        };
+        for (id, amount, unit, grams) in waiting {
+            let weighed = match amount {
+                Some(amount) if !matches!(unit.as_str(), "g" | "ml" | "") => {
+                    Self::each(&conn, &p, &unit, grams.map(|g| g / amount))?
+                        .filter(|_| p.source == "nevo" || grams.is_none())
+                        .map(|each| (each * amount).round())
+                }
+                _ => None,
+            };
+            db(conn.execute(
+                "UPDATE foods SET product_source = ?2, product_code = ?3, product_checked = 1,
+                   grams = COALESCE(?4, grams)
+                  WHERE id = ?1",
+                params![id, p.source, p.code, weighed],
+            ))?;
+        }
+        Ok(())
     }
 
     /// Look for the product of the foods that have not been looked up

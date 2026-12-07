@@ -1384,6 +1384,138 @@ fn a_cut_food_gets_its_product_by_itself_and_a_correction_stays() {
 }
 
 #[test]
+fn foods_written_in_english_take_the_dutch_tables_figures_and_weights() {
+    let (s, dir) = service();
+    let tables = dir.join("food-tables");
+    std::fs::create_dir_all(&tables).unwrap();
+    // Nothing there yet: nothing is loaded, and no source is named.
+    assert_eq!(s.load_food_tables(&tables).unwrap(), None);
+    assert!(s.food_day("2026-12-07").unwrap().credits.is_empty());
+    std::fs::write(
+        tables.join("NEVO2025_v9.0.csv"),
+        "\"NEVO-versie/NEVO-version\"|\"NEVO-code\"|\"Voedingsmiddelnaam/Dutch food name\"|\"Engelse naam/Food name\"|\"Synoniem\"|\"ENERCC (kcal)\"|\"PROT (g)\"|\"FAT (g)\"|\"CHO (g)\"|\"FIBT (g)\"\n\
+         NEVO-Online 2025 9.0|84|Ei kippen- gekookt gem|Egg whole chicken av boiled|Kippeneieren gekookt|\"128\"|\"12,3\"|\"8,8\"|\"0\"|\"0\"\n\
+         NEVO-Online 2025 9.0|151|Banaan|Banana|Bananen|\"92\"|\"1,1\"|\"0,3\"|\"20\"|\"1,9\"\n\
+         NEVO-Online 2025 9.0|665|Banaan bak- rijp rauw|Plantain ripe raw||\"138\"|\"1,3\"|\"0\"|\"32\"|\"2,3\"\n",
+    )
+    .unwrap();
+    // Not the table itself: left alone.
+    std::fs::write(tables.join("NEVO2025_v9.0_Details.csv"), "nothing").unwrap();
+    std::fs::write(
+        tables.join("portie-maten-05.csv"),
+        "\"Productnaam\";\"NEVO-code\";\"NEVO-naam\";\"Maat\";\"Hoeveelheid\";\"Eenheid\";\"Maat-Toelichting\"\r\n\
+         \"Ei kippen- gekookt gem\";\"84\";\"Ei kippen- gekookt gem\";\"stuks\";\"50\";\"gram\";\"\"\r\n\
+         \"Banaan\";\"151\";\"Banaan\";\"stuks middel (zonder schil)\";\"130\";\"gram\";\"\"\r\n",
+    )
+    .unwrap();
+    std::fs::write(tables.join("portie-version.txt"), "2026/2.0\n").unwrap();
+    assert_eq!(s.load_food_tables(&tables).unwrap(), Some((3, 2)));
+    // Read once; again only when a file changes.
+    assert_eq!(s.load_food_tables(&tables).unwrap(), None);
+    // Found by the Dutch name, the English name or a synonym; the plain
+    // food before the special one.
+    let names = |query: &str| -> Vec<String> {
+        s.known_products(query)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    };
+    assert_eq!(names("banaan"), ["Banaan", "Banaan bak- rijp rauw"]);
+    assert_eq!(names("Banana"), ["Banaan"]);
+    assert_eq!(names("eieren"), ["Ei kippen- gekookt gem"]);
+    assert_eq!(names("gekookt ei"), ["Ei kippen- gekookt gem"]);
+    assert!(names("x").is_empty());
+
+    s.save_food(Food {
+        date: "2026-12-07".into(),
+        meal: "Breakfast".into(),
+        name: "2 eggs and a banana".into(),
+        ..Food::default()
+    })
+    .unwrap();
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Eggs", "amount": 2, "unit": "piece", "grams": 120, "kinds": ["eggs"], "shop": "Eieren"},
+            {"food": "Banana", "amount": 1, "unit": "piece", "grams": 120, "kinds": ["fruit"], "shop": "Banaan"}]}]}"#
+            .to_owned())
+    })
+    .unwrap();
+    let matched = s
+        .match_waiting_products(
+            |_| Ok(Vec::new()),
+            |_, prompt| {
+                assert!(prompt.contains(
+                    "1) \"Banaan\" | the general food, from the Dutch food table | 92 kcal"
+                ));
+                Ok(r#"{"picks": [{"n": 1, "pick": 1}, {"n": 2, "pick": 1}]}"#.to_owned())
+            },
+        )
+        .unwrap();
+    assert_eq!(matched, 2);
+    let day = s.food_day("2026-12-07").unwrap();
+    let of = |name: &str| day.entries.iter().find(|f| f.name == name).unwrap().clone();
+    // Two pieces weigh what Portie-online says, not the model's guess,
+    // and give what NEVO says.
+    let eggs = of("Eggs");
+    assert_eq!(eggs.product.as_ref().unwrap().source, "nevo");
+    assert_eq!((eggs.grams, eggs.kcal), (Some(100.0), Some(128.0)));
+    assert_eq!(
+        (of("Banana").grams, of("Banana").kcal),
+        (Some(130.0), Some(120.0))
+    );
+    assert_eq!(
+        day.credits,
+        [
+            "Based on data from NEVO online version 2025/9.0, RIVM, Bilthoven and other data sources",
+            "Portie-online versie 2026/2.0, RIVM, Bilthoven"
+        ]
+    );
+    // Logged again by hand with another count, it is weighed the same way.
+    let three = s
+        .save_food(Food {
+            date: "2026-12-08".into(),
+            name: "Eggs".into(),
+            amount: Some(3.0),
+            unit: "piece".into(),
+            ..Food::default()
+        })
+        .unwrap();
+    assert_eq!((three.grams, three.kcal), (Some(150.0), Some(192.0)));
+    // A food of the table is the table's own, whatever was sent with it.
+    let sent = Product {
+        source: "nevo".into(),
+        code: "151".into(),
+        name: "Something else".into(),
+        kcal: Some(1.0),
+        ..Product::default()
+    };
+    let banana = s
+        .save_food(Food {
+            date: "2026-12-08".into(),
+            name: "Fruit".into(),
+            amount: Some(2.0),
+            unit: "piece".into(),
+            product: Some(sent.clone()),
+            ..Food::default()
+        })
+        .unwrap();
+    assert_eq!(banana.product.as_ref().unwrap().name, "Banaan");
+    assert_eq!((banana.grams, banana.kcal), (Some(260.0), Some(239.0)));
+    let unknown = s.save_food(Food {
+        date: "2026-12-08".into(),
+        name: "Fruit".into(),
+        product: Some(Product {
+            code: "999999".into(),
+            ..sent
+        }),
+        ..Food::default()
+    });
+    assert!(unknown.unwrap_err().contains("not in the Dutch food table"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn what_was_logged_before_is_cut_again_and_the_watch_gets_its_names() {
     let dir = std::env::temp_dir().join(format!("move-core-test-{}-v5", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

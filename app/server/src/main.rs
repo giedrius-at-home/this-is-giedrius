@@ -12,7 +12,8 @@
 //!   (optional, all three): trust that Cloudflare Access login (`access.rs`).
 //! - `FINANCE_DB` (optional): the ledger; default `<data dir>/Finance/finance.sqlite3`.
 //! - `MOVE_DB` (optional): Move's data; default `<data dir>/Finance/move.sqlite3`,
-//!   with its pictures in `move-photos/` beside it.
+//!   with its pictures in `move-photos/` beside it, and RIVM's food tables,
+//!   when the owner has downloaded them, in `food-tables/` beside it.
 //! - `FINANCE_MODEL_DIR` (optional): the TimesFM weights; default
 //!   `<data dir>/Finance/models/timesfm-3.0`.
 
@@ -146,6 +147,9 @@ fn main() -> Result<()> {
     this_is_giedrius_core::rafael::set_persona(app.service.persona_name());
     install_model(app);
     register_alerts(app);
+    if let Some(moves) = &app.moves {
+        move_commands::load_food_tables(moves);
+    }
     schedule(app);
 
     let listener = TcpListener::bind(address)?;
@@ -1471,6 +1475,11 @@ fn schedule(app: &'static App) {
     std::thread::spawn(move || {
         std::thread::sleep(FIRST);
         loop {
+            // New or changed food tables are read first, so the pick below
+            // already has them.
+            if let Some(moves) = &app.moves {
+                move_commands::load_food_tables(moves);
+            }
             // Without a Mistral key nothing could pick, so nothing is searched.
             if app.assistant.mistral(TEXT_TIMEOUT).is_ok() {
                 match match_products(app) {

@@ -187,25 +187,47 @@ the server (`app/server/README.md`).
   kept down 15 (none left at two portions), alcohol kept down 10 (all at
   one drink, none at three). Alcohol is counted in standard drinks (about
   10 g of alcohol each; estimated when left empty) with a weekly limit.
-  Every food is looked up as a product by itself (retrieval, then a
+  Every food is looked up as what it is by itself (retrieval, then a
   choice): the cut also gives what to search a Dutch shop for
-  ("Pindakaas"; nothing for a dish cooked at home), the server searches
-  Open Food Facts (openfoodfacts.org, under the Open Database License)
-  among products sold in the Netherlands, and the model says which of the
-  products found is the food, or none: it only chooses, and every figure
-  is the product's own. Six foods are looked up at a time, after a save
-  and every two minutes, so a backlog fills slowly. A food with a product
-  takes its energy, protein, carbohydrates, fat and fibre from the pack
-  and its weight, and a portion that had no weight weighs the pack's
-  serving; the product shows beside the food and stays with it when it is
-  logged again. "Look it up" in the form does the search for the owner to
-  choose from, and taking a product off a food keeps it off. Only the
-  search words are sent to Open Food Facts, under a plain app name. Its
-  figures were typed in from packs by that site's users and can be wrong.
-  Foods without a product are still estimated by their kinds, and a count
-  without a weight ("2 eggs") by the model. The Dutch food table (NEVO)
-  and portion sizes (Portie-online) of the RIVM are not in yet: their
-  terms ask each user to request the files themself.
+  ("Pindakaas"; nothing for a dish cooked at home), the server finds
+  candidates, and the model says which of them is the food, or none: it
+  only chooses, and every figure is the source's own. The candidates come
+  from two places. The Dutch food table (NEVO-online, RIVM) has the food
+  in general, "Ei kippen- gekookt", found by its Dutch or English name or
+  a synonym; Open Food Facts (openfoodfacts.org, under the Open Database
+  License) has single packs, searched among products sold in the
+  Netherlands. A food that names no brand takes the table's food when
+  one fits, a pack only when the brand is named or the table has nothing.
+  Six foods are looked up at a time, after a save and every two minutes,
+  so a backlog fills slowly. A food with a product takes its energy,
+  protein, carbohydrates, fat and fibre from it per 100 g and its weight.
+  A count without a weight ("2 eggs", written in English or Dutch) is
+  weighed by the RIVM's portion sizes (Portie-online). A unit goes by the
+  Dutch measures a fixed table names (`MEASURES` in
+  `crates/move-core/src/tables.rs`: a piece is "stuks…", a slice "snee…"
+  or "plak…", a cup "kopje" or "beker"), the plain one when the food has
+  it: "stuks", 50 g for an egg, or the middle size of what is eaten, 130 g
+  for a banana without its skin. The model's estimate only chooses
+  between the table's weights. A plain measure more than twice the
+  estimate, or less than half of it, is of something else (the whole bar
+  where a square was eaten): then the measure nearest the estimate is
+  taken ("stuks dubbel" for a double chicken breast), and when none is
+  near, the estimate stays. Portie-online hangs several of its products
+  on one food of the table; the one named as the table names the food
+  speaks for it. A pack's portion weighs the pack's serving. The product shows beside the food and stays with it
+  when it is logged again. "Look it up" in the form does the search for
+  the owner to choose from, and taking a product off a food keeps it off.
+  Only the search words are sent to Open Food Facts, under a plain app
+  name; its figures were typed in from packs by that site's users and can
+  be wrong. Foods without a product are still estimated by their kinds.
+  The RIVM's two tables are not part of the program: its conditions are
+  agreed by whoever downloads them, so the owner fetches them once
+  (`app/server/deploy/fetch-nevo.sh` and `fetch-portie.sh`) into
+  `food-tables/` beside Move's data. The server reads them at start and
+  when a file changes, uses them unchanged, and the food page names them
+  at its foot as the RIVM asks. Without them only packs are found and
+  counts stay the model's estimate; when they arrive, the foods that had
+  found nothing are looked up again.
   "Again" offers the dishes and foods logged before as a name, its amount
   and the colour of its kind, the eight newest; typing in the box
   searches all of them, and a dish is logged again whole with one tap.

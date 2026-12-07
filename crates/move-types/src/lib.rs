@@ -263,7 +263,7 @@ pub struct Product {
 }
 
 /// The food databases a product can be from: key and name.
-pub const PRODUCT_SOURCES: [(&str, &str); 1] = [("off", "Open Food Facts")];
+pub const PRODUCT_SOURCES: [(&str, &str); 2] = [("nevo", "NEVO"), ("off", "Open Food Facts")];
 
 pub fn product_source_label(key: &str) -> &'static str {
     PRODUCT_SOURCES
@@ -429,6 +429,9 @@ pub struct FoodDay {
     /// log again whole.
     #[serde(default)]
     pub dishes: Vec<Dish>,
+    /// The sources of the figures, named as each asks to be named.
+    #[serde(default)]
+    pub credits: Vec<String>,
     /// The last 14 days, oldest first: the kinds eaten on each, and whether
     /// anything was logged at all.
     pub history: Vec<FoodHistoryDay>,

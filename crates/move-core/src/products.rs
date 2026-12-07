@@ -25,6 +25,10 @@ pub const OFF_FIELDS: &str = "code,product_name,brands,serving_quantity,nutrimen
 /// Products a search answers with, at most.
 pub const FOUND: usize = 8;
 
+/// Products kept here (the Dutch table, packs picked before) that answer
+/// a search, at most.
+pub const KNOWN: usize = 6;
+
 /// Foods looked up in one pass, a search each: the search is shared with
 /// everyone and asks to be used gently.
 pub const MATCH: usize = 6;
@@ -33,6 +37,74 @@ pub const PICK_SYSTEM: &str = "You match the foods of one person's food diary to
 
 const MAX_QUERY: usize = 60;
 const MAX_NAME: usize = 80;
+
+/// The words of `text`, in lower case.
+pub fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A searched word as it may stand in a table: itself, and without an
+/// English or a Dutch plural ending ("eggs" is "egg", "eieren" is "ei",
+/// "berries" is "berry"). A wrong cut ("kaas" as "kaa") only finds less.
+pub fn forms(word: &str) -> Vec<String> {
+    let mut forms = vec![word.to_owned()];
+    for ending in ["eren", "en", "es", "s"] {
+        if let Some(stem) = word.strip_suffix(ending)
+            && stem.chars().count() >= 2
+        {
+            forms.push(stem.to_owned());
+        }
+    }
+    if let Some(stem) = word.strip_suffix("ies")
+        && stem.chars().count() >= 2
+    {
+        forms.push(format!("{stem}y"));
+    }
+    forms
+}
+
+/// How well a product answers a search: how many of the searched words
+/// it has, and how well. A word that is a word of the name counts most,
+/// then a word of its other names (English, synonyms), then the start
+/// or the end of a word, then letters anywhere. `searched` holds
+/// the [`forms`] of each word; `other` is the product's search text.
+pub fn fit(searched: &[Vec<String>], name: &str, other: &str) -> (usize, u32) {
+    let name = words(name);
+    let other_words = words(other);
+    let other = other.to_lowercase();
+    let mut hit = 0;
+    let mut score = 0;
+    for forms in searched {
+        let is = |words: &[String]| words.iter().any(|w| forms.contains(w));
+        // "ei" in "eipoeder"; and a Dutch word made of two is named by
+        // its end: "brood" in "tarwebrood".
+        let starts = |words: &[String]| {
+            words.iter().any(|w| {
+                forms
+                    .iter()
+                    .any(|f| w.starts_with(f) || (f.chars().count() >= 4 && w.ends_with(f)))
+            })
+        };
+        let points = if is(&name) {
+            4
+        } else if is(&other_words) {
+            3
+        } else if starts(&name) {
+            2
+        } else if starts(&other_words) || forms.first().is_some_and(|f| other.contains(f)) {
+            1
+        } else {
+            0
+        };
+        hit += usize::from(points > 0);
+        score += points;
+    }
+    (hit, score)
+}
 
 /// The search for `text` among products sold in the Netherlands: its
 /// letters and digits only, since the search reads signs as its own
@@ -165,11 +237,15 @@ pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
                     let figure = |value: Option<f64>, unit: &str| {
                         value.map_or_else(|| "?".to_owned(), |v| format!("{}{unit}", number(v)))
                     };
+                    let from = if p.source == "nevo" {
+                        "the general food, from the Dutch food table".to_owned()
+                    } else {
+                        format!("a pack of {}", Value::from(p.brand.as_str()))
+                    };
                     format!(
-                        "   {}) {} | {} | {} kcal, protein {}, carbohydrates {}, fat {} per 100 g",
+                        "   {}) {} | {from} | {} kcal, protein {}, carbohydrates {}, fat {} per 100 g",
                         j + 1,
                         Value::from(p.name.as_str()),
-                        Value::from(p.brand.as_str()),
                         figure(p.kcal, ""),
                         figure(p.protein, " g"),
                         figure(p.carbs, " g"),
@@ -194,7 +270,11 @@ pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
          Pick a product only when it plainly is the food as it was eaten: the same thing, plain \
          where the food is plain (\"Skyr\" is a plain skyr, not a flavoured one; \"Bread\" is \
          not a bread mix), and of the brand when the food names one. A product that only shares \
-         a word with the food is not it, and a ready meal is not a dish cooked at home. Among \
+         a word with the food is not it, and a ready meal is not a dish cooked at home. A food \
+         that names no brand is the general food from the Dutch food table when one fits \
+         (\"Eggs\" is a boiled or raw hen's egg, \"Banana\" a banana), and a pack only when \
+         the food names its brand or no general food fits. The foods may be named in English \
+         and the products in Dutch. Among \
          products that fit equally, take the one with figures that look right for the food and \
          none missing. When none fits, or you are not sure, answer null: no product is better \
          than a wrong one.\n\nFoods:\n{}",
@@ -233,6 +313,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_search_fits_whole_words_and_plurals_before_letters() {
+        let searched =
+            |query: &str| -> Vec<Vec<String>> { words(query).iter().map(|w| forms(w)).collect() };
+        assert_eq!(forms("eieren"), ["eieren", "ei", "eier"]);
+        assert_eq!(forms("berries"), ["berries", "berri", "berrie", "berry"]);
+        assert_eq!(forms("ei"), ["ei"]);
+        let egg = (
+            "Ei kippen- gekookt gem",
+            "ei kippen- gekookt gem egg whole chicken av boiled",
+        );
+        let powder = ("Eipoeder kippen-", "eipoeder kippen- egg powder chicken");
+        let bar = (
+            "Eiwitreep m pinda",
+            "eiwitreep m pinda protein bar w peanuts",
+        );
+        // A word of the name, a word of the English name, the start of a
+        // word, nothing.
+        assert_eq!(fit(&searched("ei"), egg.0, egg.1), (1, 4));
+        assert_eq!(fit(&searched("eggs"), egg.0, egg.1), (1, 3));
+        assert_eq!(fit(&searched("Eieren"), egg.0, egg.1), (1, 4));
+        assert_eq!(fit(&searched("ei"), powder.0, powder.1), (1, 2));
+        assert_eq!(fit(&searched("eggs"), bar.0, bar.1), (0, 0));
+        assert_eq!(fit(&searched("boiled eggs"), egg.0, egg.1), (2, 6));
+        assert_eq!(fit(&searched("boiled eggs"), powder.0, powder.1), (1, 3));
+        let bread = (
+            "Tarwebrood volkoren gem",
+            "tarwebrood volkoren gem bread wholemeal av",
+        );
+        assert_eq!(fit(&searched("volkoren brood"), bread.0, bread.1), (2, 6));
+    }
+
+    #[test]
     fn the_model_is_shown_the_products_and_picks_by_number() {
         let skyr = Product {
             source: "off".into(),
@@ -253,7 +365,7 @@ mod tests {
         ]);
         assert!(prompt.contains("1. \"Skyr\" (dairy)"));
         assert!(prompt.contains(
-            r#"   2) "Skyr \"naturel\"" | "Arla" | 60 kcal, protein 10 g, carbohydrates ?, fat ? per 100 g"#
+            r#"   2) "Skyr \"naturel\"" | a pack of "Arla" | 60 kcal, protein 10 g, carbohydrates ?, fat ? per 100 g"#
         ));
         assert!(prompt.contains("2. \"Bread\" (whole_grains)"));
         // The second food's pick is no product's number, the third is not asked about.
