@@ -98,7 +98,13 @@ fn metrics(t: Report) -> impl IntoView + use<> {
     };
     let watch = t.watch.clone();
     let due = t.measure_due.clone();
+    let unlogged = t.unlogged.clone();
     view! {
+        {unlogged.map(|s| view! {
+            <p class="text-sm text-fg-muted">
+                {format!("The watch recorded {} ({} min) today. It counts as trained; log it to keep the exercises.", s.kind.to_lowercase(), s.minutes)}
+            </p>
+        })}
         {(!due.is_empty()).then(|| view! {
             <p class="text-sm text-fg-muted">{format!("Due to measure: {}.", due.join("; ").to_lowercase())}</p>
         })}

@@ -568,7 +568,16 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
         return arg(args, "picture").and_then(|p| ok(read_scan(app, &p)));
     }
     if cmd == "move_sort_foods" {
-        return ok(sort_foods(app));
+        // "Sort now": everything that waits, a batch at a time (also the
+        // entries from before lines were split), not just the newest.
+        let mut done = 0;
+        for _ in 0..40 {
+            match sort_foods(app)? {
+                0 => break,
+                n => done += n,
+            }
+        }
+        return Ok(Value::from(done));
     }
     if cmd == "move_log_session" {
         return arg(args, "answers").and_then(|a| ok(log_session(app, &a)));
@@ -1223,6 +1232,38 @@ fn measure_reminder(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// Where the weight is heading, once a day when it is turned on (Settings
+/// → Move). The time-series model is loaded only when a forecast is
+/// actually made, and only when its weights are on the server; without
+/// them the fitted line answers alone.
+fn weight_forecast(app: &App) -> Result<(), String> {
+    let Some(moves) = &app.moves else {
+        return Ok(());
+    };
+    let loaded: std::cell::OnceCell<Result<TimesFm, String>> = std::cell::OnceCell::new();
+    let model = |series: &[f64], horizon: usize| -> Result<Vec<f64>, String> {
+        if !this_is_giedrius_timesfm::is_complete(&app.model_dir) {
+            return Err("the forecast model is not on the server".into());
+        }
+        let model = loaded
+            .get_or_init(|| TimesFm::load(&app.model_dir).map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let rows = model.quantiles(&[series.to_vec()], horizon, None)?;
+        let days = rows.into_iter().next().unwrap_or_default();
+        if days.len() < horizon {
+            return Err("the forecast model answered too few days".into());
+        }
+        Ok(days.iter().map(|d| d[1]).collect())
+    };
+    match moves.forecast_weight(jiff::Timestamp::now(), NAME, &model)? {
+        Some(Ok(f)) => eprintln!("weight forecast made by {}", f.method),
+        Some(Err(why)) => eprintln!("weight forecast not made: {why}"),
+        None => {}
+    }
+    Ok(())
+}
+
 /// Give the service the forecast model when its weights are on the server.
 fn install_model(app: &'static App) {
     if !this_is_giedrius_timesfm::is_complete(&app.model_dir) {
@@ -1318,6 +1359,9 @@ fn schedule(app: &'static App) {
             }
             if let Err(e) = newsletter_tick(app) {
                 eprintln!("move newsletter failed: {e}");
+            }
+            if let Err(e) = weight_forecast(app) {
+                eprintln!("weight forecast failed: {e}");
             }
             std::thread::sleep(REMINDER_EVERY);
         }

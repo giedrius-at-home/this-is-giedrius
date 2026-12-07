@@ -468,6 +468,10 @@ pub struct Settings {
     /// the watch measures best before eating.
     #[serde(default = "default_measure_hour")]
     pub measure_hour: u8,
+    /// Forecast the weight four weeks on, with the time-series model
+    /// where it does better than the fitted line.
+    #[serde(default)]
+    pub forecast: bool,
     /// A body scan (InBody and the like) is due after this many weeks.
     #[serde(default = "default_scan_weeks")]
     pub scan_every_weeks: u32,
@@ -516,6 +520,7 @@ impl Default for Settings {
             newsletter: false,
             newsletter_day: default_newsletter_day(),
             newsletter_hour: default_newsletter_hour(),
+            forecast: false,
             measure_reminder: false,
             measure_day: default_measure_day(),
             measure_hour: default_measure_hour(),
@@ -716,6 +721,21 @@ pub struct EnergyBalance {
     pub verdict: Verdict,
 }
 
+/// Where the weight is heading (`move_core::forecast`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WeightForecast {
+    /// The day it was made, and the day it is for (four weeks on).
+    pub made_on: String,
+    pub on: String,
+    pub kg: f64,
+    /// "the fitted line", or the model's name when it was the closer one.
+    pub method: String,
+    /// How far each was from the last two weeks' weighings when asked to
+    /// forecast them, in kilograms; `None` when it could not be asked.
+    pub model_miss: Option<f64>,
+    pub line_miss: Option<f64>,
+}
+
 /// How a day's food is going while it is being logged. Nothing is
 /// weighed, so a day is measured against the owner's own usual day (one
 /// standard portion of each kind in an entry), and only becomes
@@ -766,6 +786,10 @@ pub struct Nutrition {
     /// The kinds' scores together, 0 to 100.
     pub score: Option<u32>,
     pub weight: Option<WeightCheck>,
+    /// Where the weight is heading, when forecasts are on and one was
+    /// made in the last week.
+    #[serde(default)]
+    pub forecast: Option<WeightForecast>,
     /// Over or under the target; `None` until the weight has a course
     /// (three weighings, ten days apart) and the energy can be worked out.
     #[serde(default)]
@@ -866,6 +890,10 @@ pub struct Today {
     /// watch"…); empty when all is recent.
     #[serde(default)]
     pub measure_due: Vec<String>,
+    /// A session the watch recorded today that is not logged: it counts
+    /// as trained all the same.
+    #[serde(default)]
+    pub unlogged: Option<WatchSession>,
 }
 
 #[cfg(test)]

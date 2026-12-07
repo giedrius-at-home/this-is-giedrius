@@ -238,6 +238,24 @@ the server (`app/server/README.md`).
   a pace, turned into kilocalories only through the weight's course. The
   week's "Skip, add or swap" goes into the Telegram newsletter, where
   Gisel or Rafael speaks to it.
+- **A missed log does not throw things off**: a session the watch
+  recorded (twenty minutes or more, not a walk) counts as trained without
+  being logged, for the week, the reminder and the food targets; the
+  targets use the middle of the week's weighings, not the last one; and
+  the weight's course is the middle of the slopes between weighings
+  (Theil-Sen), so one odd morning does not turn it.
+- **A long line is split as it is saved**: "chicken with rice, a salad
+  and two beers" becomes an entry each (chicken with rice, salad, beer
+  with its drinks), sorted into kinds, in the same save. When the model
+  cannot be reached the line is kept whole and split at the next sort;
+  "Sort the food" also splits the entries written before this. What was
+  typed is kept with each part.
+- **Weight forecast** (Settings → Move, off until turned on): where the
+  weight is in four weeks, made once a day from the daily weights. The
+  fitted line and TimesFM both forecast the last two weeks from what
+  came before; the model's answer is used only when it was the closer
+  one, and the line answers when the model's weights are not on the
+  server. It needs twenty weighings over eight weeks.
 - **Measuring reminder** (Settings → Move, off until turned on): once a
   week on the chosen morning, a notification naming what is due: weight
   and body composition on the watch and the waist when the last is a week

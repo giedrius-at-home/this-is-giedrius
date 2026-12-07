@@ -5,6 +5,7 @@
 //! text the UI shows.
 
 pub mod food;
+pub mod forecast;
 pub mod hook;
 pub mod newsletter;
 pub mod nutrition;
@@ -126,6 +127,16 @@ impl Service {
             // NULL for what was logged before.
             db(conn.execute_batch(
                 "BEGIN; ALTER TABLE foods ADD COLUMN logged_at TEXT; PRAGMA user_version = 4; COMMIT;",
+            ))?;
+        }
+        if version < 5 {
+            // `parted`: the model has looked at the entry for several
+            // things in one line (0 for all that was logged before, so
+            // those are looked at too). `typed`: the whole line a part
+            // was split from, so a split never loses what was written.
+            db(conn.execute_batch(
+                "BEGIN; ALTER TABLE foods ADD COLUMN parted INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE foods ADD COLUMN typed TEXT; PRAGMA user_version = 5; COMMIT;",
             ))?;
         }
         let photos = path
@@ -623,8 +634,18 @@ impl Service {
         Ok(out)
     }
 
+    /// The days trained on, oldest first: a logged workout, or a session
+    /// the watch recorded of twenty minutes or more that is not a walk. A
+    /// session that was done but never written down still counts, so one
+    /// missed log does not lower the targets or bring the reminder.
     fn gym_dates(conn: &Connection) -> Res<Vec<Date>> {
-        let mut statement = db(conn.prepare("SELECT date FROM workouts ORDER BY date"))?;
+        let mut statement = db(conn.prepare(
+            "SELECT date FROM workouts
+             UNION
+             SELECT date FROM watch_sessions
+              WHERE minutes >= 20 AND kind NOT LIKE '%walk%' AND kind NOT LIKE '%hik%'
+             ORDER BY date",
+        ))?;
         let rows = db(statement.query_map([], |r| r.get::<_, String>(0)))?;
         let mut out = Vec::new();
         for row in rows {
@@ -743,7 +764,7 @@ impl Service {
             .filter(|t| t.days + t.before > 0)
             .collect();
         let unsorted = db(conn.query_row(
-            "SELECT COUNT(*) FROM foods WHERE kinds IS NULL",
+            "SELECT COUNT(*) FROM foods WHERE kinds IS NULL OR parted = 0",
             [],
             |r| r.get(0),
         ))?;
@@ -800,15 +821,16 @@ impl Service {
         match id {
             None => {
                 db(conn.execute(
-                    "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                    "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted)
+                     VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5 IS NOT NULL)",
                     params![food.date, food.meal, food.name, food.drinks, kinds],
                 ))?;
                 food.id = conn.last_insert_rowid().to_string();
             }
             Some(id) => {
                 let changed = db(conn.execute(
-                    "UPDATE foods SET date = ?1, meal = ?2, name = ?3, drinks = ?4, kinds = ?5
+                    "UPDATE foods SET date = ?1, meal = ?2, name = ?3, drinks = ?4, kinds = ?5,
+                       parted = ?5 IS NOT NULL
                      WHERE id = ?6",
                     params![food.date, food.meal, food.name, food.drinks, kinds, id],
                 ))?;
@@ -820,11 +842,12 @@ impl Service {
         Ok(food)
     }
 
-    /// The names of entries not sorted yet, newest first, each once.
+    /// The names of entries the model has not looked at yet (not sorted,
+    /// or sorted before lines were split), newest first, each once.
     pub fn unsorted_foods(&self, limit: u32) -> Res<Vec<String>> {
         let conn = self.conn();
         let mut statement = db(conn.prepare(
-            "SELECT name FROM foods WHERE kinds IS NULL
+            "SELECT name FROM foods WHERE kinds IS NULL OR parted = 0
              GROUP BY name COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT ?1",
         ))?;
         let rows = db(statement.query_map([limit], |r| r.get(0)))?;
@@ -832,16 +855,55 @@ impl Service {
     }
 
     /// Sort every waiting entry called `name`: its kinds, and the alcohol
-    /// in it where the owner gave none. Entries sorted meanwhile are left.
+    /// in it where the owner gave none. An entry that holds several
+    /// things is replaced by its parts, each an entry of the same day and
+    /// meal that remembers the whole line. Kinds an entry already has
+    /// (the owner's own, or from before) are kept when it stays one.
     pub fn sort_food(&self, name: &str, sorted: &food::Sorted) -> Res<()> {
-        let kinds = serde_json::to_string(&Self::checked_kinds(&sorted.kinds))
-            .map_err(|e| e.to_string())?;
-        db(self.conn().execute(
-            "UPDATE foods SET kinds = ?1, drinks = COALESCE(drinks, ?2)
-             WHERE name = ?3 COLLATE NOCASE AND kinds IS NULL",
-            params![kinds, sorted.drinks, name],
-        ))
-        .map(|_| ())
+        let json = |kinds: &[String]| {
+            serde_json::to_string(&Self::checked_kinds(kinds)).map_err(|e| e.to_string())
+        };
+        let mut conn = self.conn();
+        let tx = db(conn.transaction())?;
+        if sorted.parts.len() < 2 {
+            db(tx.execute(
+                "UPDATE foods SET kinds = COALESCE(kinds, ?1), drinks = COALESCE(drinks, ?2), parted = 1
+                 WHERE name = ?3 COLLATE NOCASE AND (kinds IS NULL OR parted = 0)",
+                params![json(&sorted.kinds)?, sorted.drinks, name],
+            ))?;
+            return db(tx.commit());
+        }
+        let waiting: Vec<(i64, Option<f64>)> = {
+            let mut statement = db(tx.prepare(
+                "SELECT id, drinks FROM foods
+                 WHERE name = ?1 COLLATE NOCASE AND (kinds IS NULL OR parted = 0)",
+            ))?;
+            db(db(statement.query_map([name], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?
+        };
+        // Drinks the owner counted themself go to the part with the
+        // alcohol in it, in place of the model's guess.
+        let with_alcohol = sorted
+            .parts
+            .iter()
+            .position(|p| p.kinds.iter().any(|k| k == "alcohol"));
+        for (id, own_drinks) in waiting {
+            for (i, part) in sorted.parts.iter().enumerate() {
+                let drinks = match (own_drinks, with_alcohol) {
+                    (Some(own), Some(at)) if at == i => Some(own),
+                    (Some(own), None) if i == 0 => Some(own),
+                    (Some(_), Some(_)) => None,
+                    _ => part.drinks,
+                };
+                db(tx.execute(
+                    "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted, typed)
+                     SELECT date, meal, ?2, ?3, ?4, logged_at, 1, COALESCE(typed, name)
+                       FROM foods WHERE id = ?1",
+                    params![id, part.name, drinks, json(&part.kinds)?],
+                ))?;
+            }
+            db(tx.execute("DELETE FROM foods WHERE id = ?1", [id]))?;
+        }
+        db(tx.commit())
     }
 
     /// Sort the entries that wait (the newest [`food::BATCH`] names) with
@@ -922,7 +984,19 @@ impl Service {
         };
         let profile = nutrition::Profile {
             goal: settings.goal,
-            weight: weights.first().map(|m| (m.value, m.date.clone())),
+            // The middle of the week's weighings, not the last one: a
+            // single heavy or light morning does not move the targets.
+            weight: weights.first().map(|latest| {
+                let week = day(&latest.date)
+                    .map(|d| d.saturating_sub(6.days()).to_string())
+                    .unwrap_or_default();
+                let mut values: Vec<f64> = weights
+                    .iter()
+                    .filter(|m| m.date >= week)
+                    .map(|m| m.value)
+                    .collect();
+                (nutrition::median(&mut values), latest.date.clone())
+            }),
             fat_free_kg,
             sex: settings.sex,
             age: settings
@@ -999,6 +1073,16 @@ impl Service {
                 &kinds,
             ),
             balance,
+            forecast: if settings.forecast {
+                Self::kv(&conn, "weight_forecast")?
+                    .and_then(|f| serde_json::from_str::<move_types::WeightForecast>(&f).ok())
+                    .filter(|f| {
+                        day(&f.made_on)
+                            .is_ok_and(|made| (0..=7).contains(&days_between(made, today)))
+                    })
+            } else {
+                None
+            },
             energy,
             nutrients,
             logged_days,
@@ -1108,6 +1192,44 @@ impl Service {
             verdict,
             changes: nutrition::day_changes(&todays, over),
         })
+    }
+
+    /// Make today's weight forecast when forecasts are on and none was
+    /// made today: `model(series, horizon)` is the time-series model. What
+    /// is missing for one is kept too, so it is not asked again all day.
+    /// `None`: nothing to do.
+    pub fn forecast_weight(
+        &self,
+        now: jiff::Timestamp,
+        model_name: &str,
+        model: forecast::Model<'_>,
+    ) -> Res<Option<Result<move_types::WeightForecast, String>>> {
+        let settings = self.settings()?;
+        if !settings.forecast {
+            return Ok(None);
+        }
+        let zone = jiff::tz::TimeZone::get(&settings.timezone).map_err(|e| e.to_string())?;
+        let today = now.to_zoned(zone).date();
+        let weighings: Vec<(Date, f64)> = {
+            let conn = self.conn();
+            if Self::kv(&conn, "weight_forecast_tried")?.as_deref() == Some(&today.to_string()) {
+                return Ok(None);
+            }
+            Self::measurements_in(&conn)?
+                .into_iter()
+                .filter(|m| m.kind.eq_ignore_ascii_case("weight"))
+                .filter_map(|m| Some((day(&m.date).ok()?, m.value)))
+                .collect()
+        };
+        // The model takes seconds: the data is not held while it runs.
+        let made = forecast::weight(&weighings, today, model_name, model);
+        let conn = self.conn();
+        Self::set_kv(&conn, "weight_forecast_tried", &today.to_string())?;
+        if let Ok(forecast) = &made {
+            let stored = serde_json::to_string(forecast).map_err(|e| e.to_string())?;
+            Self::set_kv(&conn, "weight_forecast", &stored)?;
+        }
+        Ok(Some(made))
     }
 
     // ---- body -----------------------------------------------------------
@@ -1543,6 +1665,7 @@ impl Service {
                 Self::watch_row,
             )
             .optional())?;
+        let has_workout = workout.is_some();
         Ok(Today {
             date: today.to_string(),
             days_since_gym: last.map(|l| u32::try_from(days_between(l, today)).unwrap_or(0)),
@@ -1564,6 +1687,26 @@ impl Service {
             workout,
             watch,
             measure_due: Self::measure_due(&conn, today, settings.scan_every_weeks)?,
+            unlogged: if has_workout {
+                None
+            } else {
+                db(conn
+                    .query_row(
+                        "SELECT date, kind, minutes FROM watch_sessions
+                          WHERE date = ?1 AND minutes >= 20
+                            AND kind NOT LIKE '%walk%' AND kind NOT LIKE '%hik%'
+                          ORDER BY minutes DESC LIMIT 1",
+                        [today.to_string()],
+                        |r| {
+                            Ok(WatchSession {
+                                date: r.get(0)?,
+                                kind: r.get(1)?,
+                                minutes: r.get(2)?,
+                            })
+                        },
+                    )
+                    .optional())?
+            },
         })
     }
 
@@ -1694,7 +1837,8 @@ pub fn measure_text(due: &[String]) -> Option<(String, String)> {
 
 /// What the reminder says for `today`, when it has something to say.
 pub fn reminder_text(today: &Today, after_days: u32) -> Option<(String, String)> {
-    if today.workout.is_some() {
+    // Logged, or seen by the watch: either way the day is done.
+    if today.workout.is_some() || today.days_since_gym == Some(0) {
         return None;
     }
     let week = format!(
