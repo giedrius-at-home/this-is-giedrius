@@ -220,6 +220,13 @@ pub fn spending_risk(report: &Dashboard, snap: &Snapshot, now: &Zoned) -> Option
             .next_back()
     };
     let risky: Vec<&str> = groups.iter().map(|g| g.group.as_str()).collect();
+    // What an event owns is the event's, not everyday spending.
+    let on_events: std::collections::HashSet<&str> = report
+        .event_spends
+        .iter()
+        .flat_map(|s| &s.transactions)
+        .map(|t| t.transaction_id.as_str())
+        .collect();
     let mut txs: Vec<_> = snap.raw_transactions.iter().collect();
     txs.sort_by_key(|t| std::cmp::Reverse(t.occurred_at.timestamp()));
     let mut purchases = Vec::new();
@@ -235,6 +242,7 @@ pub fn spending_risk(report: &Dashboard, snap: &Snapshot, now: &Zoned) -> Option
             || ctx.resolver.month_of(t) != this_month
             || t.subscription_id.is_some()
             || is_recurring_debit(t.description.as_deref())
+            || on_events.contains(t.transaction_id.as_str())
             || (!risky.is_empty() && !group.is_some_and(|g| risky.contains(&g)))
         {
             continue;
@@ -887,8 +895,14 @@ fn with_day(
         return Ok(None);
     };
     let ticks = crate::day_summary::load_ticks(store.connection())?;
-    let day =
-        crate::day_summary::day_summary(&crate::day_summary::limits(report), snap, now, &ticks);
+    let events = crate::wishes::store::load_event_claims(store.connection())?;
+    let day = crate::day_summary::day_summary(
+        &crate::day_summary::limits(report),
+        snap,
+        now,
+        &ticks,
+        &events,
+    );
     risk.day = day.over().then_some(day);
     Ok(Some(risk))
 }
