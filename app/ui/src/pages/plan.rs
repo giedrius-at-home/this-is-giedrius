@@ -38,7 +38,7 @@ use crate::ds::{
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::payment_pick::{Ask, PaymentPicker};
 use crate::pages::{report_is, with_report};
-use crate::{ManageSection, format, state};
+use crate::{format, state};
 
 /// The single argument of the write commands.
 #[derive(Serialize)]
@@ -1437,7 +1437,7 @@ fn plan_popup(ui: Ui, plan: PlannedPaymentView) -> impl IntoView {
                 variant=Variant::Ghost
                 on_click=Callback::new(move |_| {
                     ui.open_plan.set(None);
-                    ui.app.go_manage(ManageSection::Settings);
+                    crate::open_settings(crate::settings::Section::Money);
                 })
             >
                 "Edit salary"

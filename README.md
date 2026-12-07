@@ -105,7 +105,7 @@ bank's entry reference) and flags closed months that received late ones.
 
 Daily spending, group month-end totals and the three-month outlook use
 TimesFM 3.0 when its weights are on this Mac (Hugging Face cache, or
-Settings → Forecast model downloads them to
+Settings → Money → Forecast model downloads them to
 `~/Library/Application Support/this-is-giedrius/models/timesfm-3.0/`). Each method is
 backtested against the old service's simple forecast on recent history and
 kept only where it wins. Screens never wait: they show the simple forecast
@@ -114,7 +114,7 @@ TimesFM's answers for the current data.
 
 ## Suggestions, alerts and email
 
-All off until switched on in Manage → Settings:
+All off until switched on in Settings (the third app on the home screen):
 
 - **AI suggestions**: Mistral (EU-hosted) or Jev (TypeSafe) proposes categories
   for new transactions after each sync; proposals at 0.90 or more are applied
@@ -161,7 +161,7 @@ the server (`app/server/README.md`).
   week against the plan.
 - **Food & drink**: what was eaten, in the owner's own words ("chicken curry
   with rice and a beer"). Nothing is counted: a Mistral model (the key from
-  Money → Manage → Settings → AI) sorts each entry into kinds of food
+  Settings → General → AI) sorts each entry into kinds of food
   (vegetables, fish, whole grains, sweets, fried food…), and the screen
   shows the days each kind was eaten on over the last two weeks against the
   two before. Only the entry's text is sent. A food eaten before is not
@@ -172,11 +172,11 @@ the server (`app/server/README.md`).
 - **Body**: weight and tape measurements (any kind, any unit), progress
   pictures, and the gym's body composition scans. A picture of the scan
   sheet (InBody and the like) is read by a Mistral vision model (the key
-  from Money → Manage → Settings → AI), and the owner checks every figure
+  from Settings → General → AI), and the owner checks every figure
   before it is saved. Progress pictures are never sent anywhere.
 - **Gym reminder**: "You have been 3 days off the gym. Do you want to go
   today?", as a push notification to every phone with notifications on
-  (Money → Manage → Settings → Phone notifications): after the chosen number
+  (Settings → General → Phone notifications): after the chosen number
   of days off, or on a planned gym day, once a day at the chosen hour.
 - **Watch data**: Samsung Health and Google Fit offer no way in from a
   server, so the Samsung watch's data comes through the phone. Samsung
@@ -226,7 +226,7 @@ The installed app checks at launch and every 15 minutes, installs a new
 release by itself and restarts into it once its window is not in front. It
 reads the releases with a fine-grained GitHub token with read-only
 **Contents** access to this repository (from when the repository was
-private); paste it once under **Manage → Settings → Updates** (stored in
+private); paste it once under **Settings → General → Updates** (stored in
 the secret store). Updates whose signature does not match the public key in
 `tauri.conf.json` are rejected.
 

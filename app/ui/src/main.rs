@@ -1,7 +1,8 @@
 //! "This is Giedrius": the owner's apps in one window. A home screen picks
 //! Money (the finance app: this file's shell, shared state and navigation,
 //! after the owner's web finance UI, personal-site `integrated-finance.tsx`)
-//! or Move (`moves`: gym, food and body).
+//! Move (`moves`: gym, food and body) or Settings (`settings`: what every
+//! app shares, and what Money and Move each need).
 
 mod api;
 // The whole design system is ported so screens can follow the site; not
@@ -13,6 +14,7 @@ mod layout;
 mod moves;
 mod pages;
 mod plots;
+mod settings;
 
 use leptos::ev;
 use leptos::prelude::*;
@@ -96,17 +98,10 @@ pub enum ManageSection {
     CloseMonth,
     Import,
     Status,
-    Settings,
 }
 
 impl ManageSection {
-    const ALL: [Self; 5] = [
-        Self::Banks,
-        Self::CloseMonth,
-        Self::Import,
-        Self::Status,
-        Self::Settings,
-    ];
+    const ALL: [Self; 4] = [Self::Banks, Self::CloseMonth, Self::Import, Self::Status];
 
     fn label(self) -> &'static str {
         match self {
@@ -114,7 +109,6 @@ impl ManageSection {
             Self::CloseMonth => "Close month",
             Self::Import => "Import",
             Self::Status => "Status",
-            Self::Settings => "Settings",
         }
     }
 }
@@ -138,6 +132,25 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// A fresh state on the Overview; the report starts loading.
+    fn new() -> Self {
+        let revision = RwSignal::new(0_u32);
+        Self {
+            tab: RwSignal::new(Tab::Overview),
+            spending: RwSignal::new(SpendingSection::PlanPatterns),
+            manage: RwSignal::new(ManageSection::Banks),
+            revision,
+            updated: RwSignal::new(None),
+            refresh_failed: RwSignal::new(false),
+            own_tab: RwSignal::new(None),
+            busy: RwSignal::new(false),
+            report: load("dashboard", move || {
+                revision.track();
+                NoArgs {}
+            }),
+        }
+    }
+
     pub fn go(&self, tab: Tab) {
         self.own_tab.set(None);
         self.tab.set(tab);
@@ -193,6 +206,7 @@ enum Which {
     Home,
     Money,
     Move,
+    Settings,
 }
 
 impl Which {
@@ -202,6 +216,7 @@ impl Which {
             Self::Home => "",
             Self::Money => "#money",
             Self::Move => "#move",
+            Self::Settings => "#settings",
         }
     }
 
@@ -211,6 +226,7 @@ impl Which {
         match hash {
             "#money" => Self::Money,
             "#move" => Self::Move,
+            "#settings" => Self::Settings,
             "#home" => Self::Home,
             _ if host.starts_with("move.") => Self::Move,
             _ if host.starts_with("money.") || host.starts_with("finance.") => Self::Money,
@@ -223,11 +239,18 @@ impl Which {
 #[derive(Clone, Copy, Debug)]
 struct Apps(RwSignal<Which>);
 
+/// Leave the app on screen for the Settings app, at `section`.
+pub fn open_settings(section: settings::Section) {
+    expect_context::<RwSignal<settings::Section>>().set(section);
+    expect_context::<Apps>().0.set(Which::Settings);
+}
+
 #[component]
 fn App() -> impl IntoView {
     let host = moves::js::host_name();
     let which = RwSignal::new(Which::from_address(&moves::js::hash(), &host));
     provide_context(Apps(which));
+    provide_context(RwSignal::new(settings::Section::General));
     // Back and forward, and a notification's link while the app is open.
     let on_hash = window_event_listener(ev::hashchange, {
         let host = host.clone();
@@ -252,6 +275,7 @@ fn App() -> impl IntoView {
             Which::Home => "This is Giedrius",
             Which::Money => "Money · This is Giedrius",
             Which::Move => "Move · This is Giedrius",
+            Which::Settings => "Settings · This is Giedrius",
         });
     });
     if api::in_app()
@@ -264,6 +288,10 @@ fn App() -> impl IntoView {
         Which::Money => view! { <Money /> }.into_any(),
         Which::Move => {
             view! { <moves::Move on_home=Callback::new(move |()| which.set(Which::Home)) /> }
+                .into_any()
+        }
+        Which::Settings => {
+            view! { <settings::Settings on_home=Callback::new(move |()| which.set(Which::Home)) /> }
                 .into_any()
         }
     }
@@ -299,6 +327,7 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
                 <div class="mt-8 grid gap-4 sm:grid-cols-2">
                     {card(Which::Money, Icon::Wallet, "Money", "Spending, plans, wishes and the banks.")}
                     {card(Which::Move, Icon::Activity, "Move", "Gym, food and drink, body and the watch.")}
+                    {card(Which::Settings, Icon::Settings, "Settings", "The Mistral key, notifications and updates, and what Money and Move each need.")}
                 </div>
             </main>
         </div>
@@ -308,21 +337,8 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
 /// The Money app.
 #[component]
 fn Money() -> impl IntoView {
-    let revision = RwSignal::new(0_u32);
-    let app = AppState {
-        tab: RwSignal::new(Tab::Overview),
-        spending: RwSignal::new(SpendingSection::PlanPatterns),
-        manage: RwSignal::new(ManageSection::Banks),
-        revision,
-        updated: RwSignal::new(None),
-        refresh_failed: RwSignal::new(false),
-        own_tab: RwSignal::new(None),
-        busy: RwSignal::new(false),
-        report: load("dashboard", move || {
-            revision.track();
-            NoArgs {}
-        }),
-    };
+    let app = AppState::new();
+    let revision = app.revision;
     provide_context(app);
     // Separate from `AppState`: a layout change never bumps `revision`.
     let layout = layout::LayoutState::load();
@@ -798,7 +814,6 @@ fn ManageTabs() -> impl IntoView {
             ManageSection::CloseMonth => pages::manage::CloseMonth().into_any(),
             ManageSection::Import => pages::manage::Import().into_any(),
             ManageSection::Status => pages::manage::Status().into_any(),
-            ManageSection::Settings => pages::manage::Settings().into_any(),
         })}
     }
 }
@@ -881,7 +896,6 @@ pub fn tab_page(id: &str, spending: SpendingSection, manage: ManageSection) -> S
             ManageSection::CloseMonth => "manage.close",
             ManageSection::Import => "manage.import",
             ManageSection::Status => "manage.status",
-            ManageSection::Settings => "manage.settings",
         },
         _ => id,
     };

@@ -380,7 +380,7 @@ fn read_scan(app: &App, picture: &move_types::Picture) -> Result<move_types::Sca
     let client = app
         .assistant
         .mistral(SCAN_TIMEOUT)
-        .map_err(|_| "Save the Mistral key first (Money → Manage → Settings → AI).".to_owned())?;
+        .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
     let answer = client
         .chat_json_image(
             &service.settings()?.scan_model,
@@ -410,7 +410,7 @@ fn ask_mistral(
     let client = app
         .assistant
         .mistral(TEXT_TIMEOUT)
-        .map_err(|_| "Save the Mistral key first (Money → Manage → Settings → AI).".to_owned())?;
+        .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
     client
         .attempts(2)
         .chat_json(model, Some(system), prompt, 0.0)
