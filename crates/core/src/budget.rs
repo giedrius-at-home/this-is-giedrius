@@ -973,6 +973,20 @@ pub fn recurring_extras(
     })
 }
 
+/// The transactions an event owns (`ctx.events`): its days' spending and
+/// what was picked in by hand. They are not the owner's habits.
+pub fn event_owned_ids(
+    ctx: &Ctx,
+    spending: &[Tx],
+    payments: &[PlannedPaymentView],
+) -> HashSet<String> {
+    event_spending(ctx, spending, payments)
+        .into_iter()
+        .flat_map(|s| s.transactions)
+        .map(|t| t.transaction_id)
+        .collect()
+}
+
 /// What every event has spent, read from the ledger: the payments picked
 /// in ahead, the spending of its days by budget month, and each
 /// transaction it owns.

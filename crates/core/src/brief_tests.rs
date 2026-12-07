@@ -99,6 +99,7 @@ fn today_facts() -> BriefFacts {
         &snap(),
         &now(),
         &HashMap::new(),
+        &[],
     )
 }
 
@@ -555,4 +556,62 @@ fn the_days_take_turns_between_loving_and_savage() {
     let savage = system_prompt(&settings, &facts);
     assert!(loving.contains("mean but loving") && !loving.contains("full savage"));
     assert!(savage.contains("full savage") && savage.contains("roast Giedrius hard"));
+}
+
+/// A trip from Thursday 19 to Saturday 21 November with a €200 dinner out.
+fn with_trip() -> (Snapshot, Vec<EventClaim>) {
+    let mut snap = snap();
+    let mut txs = snap.transactions.clone();
+    txs.push(out("trip", "200", Some("Coffee"), &at("2026-11-20")));
+    snap.transactions = txs;
+    let mut trip = crate::events::tests::claim("2026-11-19", "2026-11-21");
+    trip.currency = Currency::eur();
+    (snap, vec![trip])
+}
+
+#[test]
+fn what_an_event_spent_is_not_a_habit() {
+    let (snap, trip) = with_trip();
+    let coffee = |events: &[EventClaim]| {
+        facts(&limits(), &[], &snap, &now(), &HashMap::new(), events)
+            .habits
+            .into_iter()
+            .find(|h| h.group == "Coffee")
+            .unwrap()
+    };
+    // Counted as everyday spending, the dinner makes coffee explode.
+    assert_eq!(coffee(&[]).direction, "up");
+    // As the trip's, the week is the four days at home against the same
+    // weekdays before: 20 against 36.25, still going down.
+    let habit = coffee(&trip);
+    assert_eq!(habit.last_week, "€20");
+    assert_eq!(habit.direction, "down");
+}
+
+#[test]
+fn a_week_mostly_away_says_nothing_about_habits() {
+    let (snap, mut trip) = with_trip();
+    trip[0].ends = "2026-11-24".parse().unwrap();
+    let f = facts(&limits(), &[], &snap, &now(), &HashMap::new(), &trip);
+    assert!(f.habits.is_empty() && f.avoidable.is_none());
+    // Yesterday was the trip's too.
+    assert!(f.spent_yesterday.is_empty());
+}
+
+#[test]
+fn weeks_before_are_compared_on_the_days_at_home() {
+    let own = |away: &[usize]| -> Vec<bool> { (0..21).map(|d| !away.contains(&d)).collect() };
+    let days: Vec<Decimal> = (0..21).map(|_| dec("10")).collect();
+    assert_eq!(
+        habit_weeks(&days, &own(&[])),
+        Some(weeks(&["70", "70", "70"]))
+    );
+    // Two days away last week: every week is its other five days.
+    assert_eq!(
+        habit_weeks(&days, &own(&[3, 4])),
+        Some(weeks(&["50", "50", "50"]))
+    );
+    // A week that was away on a compared day is left out.
+    assert_eq!(habit_weeks(&days, &own(&[9])), Some(weeks(&["70", "70"])));
+    assert_eq!(habit_weeks(&days, &own(&[0, 1, 2, 3])), None);
 }

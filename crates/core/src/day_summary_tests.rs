@@ -93,7 +93,7 @@ fn limits() -> Vec<(Currency, Vec<GroupAllocation>)> {
 
 #[test]
 fn an_over_day_names_what_pushed_it_over_and_what_could_be_skipped() {
-    let s = day_summary(&limits(), &snap(), &now(), &HashMap::new());
+    let s = day_summary(&limits(), &snap(), &now(), &HashMap::new(), &[]);
     assert_eq!(s.date, "2026-11-25");
     assert!(s.over());
     let eur = &s.totals[0];
@@ -143,7 +143,7 @@ fn the_owners_ticks_override_the_defaults() {
     let mut ticks = HashMap::new();
     ticks.insert("Food delivery".to_owned(), false);
     ticks.insert("Groceries".to_owned(), true);
-    let s = day_summary(&limits(), &snap(), &now(), &ticks);
+    let s = day_summary(&limits(), &snap(), &now(), &ticks, &[]);
     let merchants: Vec<&str> = s.avoidable.iter().map(|p| p.merchant.as_str()).collect();
     assert_eq!(merchants, ["Jumbo", "Cafe Blend"]);
     let groups = avoidable_groups(&snap(), &ticks);
@@ -163,7 +163,7 @@ fn a_day_within_the_plan_is_not_over() {
             group("Groceries", "900", "180"),
         ],
     )];
-    let s = day_summary(&roomy, &snap(), &now(), &HashMap::new());
+    let s = day_summary(&roomy, &snap(), &now(), &HashMap::new(), &[]);
     assert!(!s.over());
     assert_eq!(s.avoidable.len(), 2, "still listed on Overview");
 }
@@ -195,4 +195,12 @@ fn ticks_are_saved_and_reset() {
     assert_eq!(load_ticks(&conn).unwrap().get("Coffee"), Some(&true));
     save_tick(&conn, "Coffee", None).unwrap();
     assert!(load_ticks(&conn).unwrap().is_empty());
+}
+
+#[test]
+fn an_events_day_is_not_counted() {
+    let trip = crate::events::tests::claim("2026-11-24", "2026-11-26");
+    let s = day_summary(&limits(), &snap(), &now(), &HashMap::new(), &[trip]);
+    assert!(s.totals.is_empty() && s.avoidable.is_empty());
+    assert!(!s.over());
 }

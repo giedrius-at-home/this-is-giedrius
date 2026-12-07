@@ -201,14 +201,17 @@ pub fn limits(report: &Dashboard) -> Vec<(Currency, Vec<GroupAllocation>)> {
         .collect()
 }
 
-/// Today's summary at `now`, against this month's group `limits`.
+/// Today's summary at `now`, against this month's group `limits`. What the
+/// `events` own is theirs: it is not in the limits and not counted here.
 pub fn day_summary(
     limits: &[(Currency, Vec<GroupAllocation>)],
     snap: &Snapshot,
     now: &Zoned,
     ticks: &HashMap<String, bool>,
+    events: &[crate::events::EventClaim],
 ) -> DaySummary {
-    let ctx = Ctx::new(snap, now);
+    let mut ctx = Ctx::new(snap, now);
+    ctx.events = events.to_vec();
     let today = ctx.today();
     let next_month = crate::period::shift_month(ctx.current_month(), 1);
     let days_left = Decimal::from(i64::from((next_month - today).get_days()).max(1));
@@ -221,7 +224,9 @@ pub fn day_summary(
             .unwrap_or("Other")
             .to_owned()
     };
-    let spending = budget::spending_transactions(&ctx, &plans::planned_payment_views(&ctx));
+    let payments = plans::planned_payment_views(&ctx);
+    let spending = budget::spending_transactions(&ctx, &payments);
+    let on_events = budget::event_owned_ids(&ctx, &spending, &payments);
     let mut spent: BTreeMap<(String, String), Decimal> = BTreeMap::new();
     let mut avoidable = Vec::new();
     for t in &spending {
@@ -230,6 +235,7 @@ pub fn day_summary(
             || day != today
             || t.subscription_id.is_some()
             || is_recurring_debit(t.description.as_deref())
+            || on_events.contains(&t.transaction_id)
         {
             continue;
         }
@@ -368,7 +374,8 @@ impl Service {
         self.read_forecast_at(now, |store, snap, zoned, model| {
             let report = crate::dashboard::dashboard(store, snap, zoned, model)?;
             let ticks = load_ticks(store.connection())?;
-            Ok(day_summary(&limits(&report), snap, zoned, &ticks))
+            let events = crate::wishes::store::load_event_claims(store.connection())?;
+            Ok(day_summary(&limits(&report), snap, zoned, &ticks, &events))
         })
     }
 
