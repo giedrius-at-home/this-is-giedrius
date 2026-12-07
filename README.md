@@ -231,6 +231,41 @@ the server (`app/server/README.md`).
   "Again" offers the dishes and foods logged before as a name, its amount
   and the colour of its kind, the eight newest; typing in the box
   searches all of them, and a dish is logged again whole with one tap.
+- **What to have next** (on Food & drink, for today): the meal that
+  comes next, what the day still asks for, and things to have for it,
+  each logged with one tap. It is worked out in fixed steps
+  (`crates/move-core/src/coach.rs`), the way a dietitian would go about
+  it. *When*: each main meal's usual hour is the middle of the hours it
+  was written down at over eight weeks (8, 12 and 18 o'clock until the
+  log says otherwise), and from the clock and today's log the next thing
+  is that meal, or a snack while it is still more than an hour off; on
+  opening the page the form's meal is set to it. *What is left*: the day's protein, fibre and
+  energy targets less what today's food gives, in grams and kilocalories
+  (by the pack where a food has a product and a weight, by a standard
+  portion otherwise, so "about"), a litre and a half to drink
+  (Voedingscentrum), and the parts of the day's score that are short.
+  *This meal's share*: what is left spread over the meals still to come,
+  a snack as two fifths of a meal, with at most 50 g of protein in a meal
+  and 30 g in a snack. *From your own log*: what was had at this meal
+  before, scored by the protein it brings of that share, the short kinds
+  it has and how often it is had, less the energy the meal has no room
+  for; with few foods at a meal the owner's snacks fill in, never another
+  meal's plate. Treats, alcohol, juice and what the two weeks have too
+  much of are never offered. A food not had for a week is marked as a
+  change; the same food at five of the last seven of a meal is a habit,
+  and then the change comes first and the habit last. Drinks are offered
+  while too little was drunk or when they bring protein, coffee and tea
+  not from four o'clock on. No model has a part in any of that. *A
+  nutritionist's read* is a Mistral model's, asked after the rest is on
+  the page: told the goal, the hour, those figures, today's foods and
+  what is usually had at the meal, it writes one sentence (dropped when
+  it has a digit in it) and names two or three foods that are not in the
+  log, to vary or to keep simple. What an idea gives is not the model's
+  word: the Dutch food table is searched for it and the model picks
+  which food it is, as for every logged food, and without a pick it
+  counts as a standard portion of its kinds. The answer is kept until
+  the day's log, the meal or what is offered changes. Without a key the
+  card stands on the owner's own foods.
 - **For your goal** (on Food & drink): what the owner needs to eat, and
   whether they are on track. The goal (lose fat, stay, build muscle), sex,
   year of birth and height are set in Plan & watch; the weight, the scans,

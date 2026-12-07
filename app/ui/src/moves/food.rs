@@ -6,14 +6,15 @@
 //! looked up as what it is: the food in general from the Dutch table
 //! (NEVO, when the owner has downloaded it) or one pack (Open Food
 //! Facts, products sold in the Netherlands); its figures then come from
-//! there, and the sources are named at the foot of the page. Below it
+//! there, and the sources are named at the foot of the page. On today,
+//! what to have next is [`super::next`]'s card. Below it
 //! the last two weeks, day by day. How it compares with what the owner
 //! needs for their goal is [`super::nutrition`]'s card.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use move_types::{
-    Dish, FOOD_GROUPS, FOOD_KINDS, Food, FoodDay, Product, amount_from, amount_text,
+    Dish, FOOD_GROUPS, FOOD_KINDS, Food, FoodDay, NextMeal, Product, amount_from, amount_text,
     food_kind_group, food_kind_label, number, product_source_label,
 };
 use serde_json::json;
@@ -42,7 +43,8 @@ const FOOD_ROW: &str =
 
 const MEALS: [&str; 5] = ["Breakfast", "Lunch", "Dinner", "Snack", "Drink"];
 
-/// The meal it most likely is at `hour` on the clock.
+/// The meal it most likely is at `hour` on the clock, until the owner's
+/// own hours are known ([`NextMeal`]).
 fn meal_at(hour: u8) -> &'static str {
     match hour {
         4..10 => "Breakfast",
@@ -182,7 +184,7 @@ fn pack_text(product: &Product) -> String {
 
 /// "9 g", "2×", or "2 drinks" for a drink without an amount; nothing when
 /// neither was written.
-fn how_much(food: &Food) -> Option<String> {
+pub(super) fn how_much(food: &Food) -> Option<String> {
     amount_text(food.amount, &food.unit).or_else(|| {
         food.drinks
             .filter(|d| *d > 0.0)
@@ -191,7 +193,7 @@ fn how_much(food: &Food) -> Option<String> {
 }
 
 /// The first kind of a food: the one its colour comes from.
-fn main_kind(food: &Food) -> &str {
+pub(super) fn main_kind(food: &Food) -> &str {
     food.kinds
         .iter()
         .flatten()
@@ -526,6 +528,27 @@ pub fn FoodPage() -> impl IntoView {
         json!({ "date": date.get() })
     });
     let loaded = move || day.data.get().and_then(Result::ok);
+    // What comes next today, by the clock and the owner's own habits.
+    let next = load::<NextMeal, _>("move_next_meal", move || {
+        app.revision.track();
+        json!({ "date": date.get(), "hour": super::js::local_hour() })
+    });
+    // On opening today, a new entry goes under that meal, unless the owner
+    // chose one themself first. Only once: the foods of one meal are often
+    // logged one after another, and the second is not a snack.
+    let guessed = StoredValue::new(Some(form.meal.get_untracked()));
+    Effect::new(move |_| {
+        let Some(Ok(next)) = next.data.get() else {
+            return;
+        };
+        if next.date == app.today.get_value()
+            && form.id.get_untracked().is_empty()
+            && guessed.get_value() == Some(form.meal.get_untracked())
+        {
+            form.meal.set(next.meal);
+        }
+        guessed.set_value(None);
+    });
     // What a lookup found; `None` until one was asked for.
     let found = RwSignal::new(None::<Vec<Product>>);
     let looking = RwSignal::new(false);
@@ -767,6 +790,7 @@ pub fn FoodPage() -> impl IntoView {
                     }}
                 </div>
             </Card>
+            {move || (date.get() == app.today.get_value()).then(|| view! { <super::next::WhatNext date next /> })}
             <Card>
                 <CardHeader>
                     <CardTitle level=Heading::H2>"Eaten and drunk"</CardTitle>

@@ -490,6 +490,22 @@ fn sort_foods(app: &App) -> Result<u32, String> {
     })
 }
 
+/// The nutritionist's sentence and ideas for what to have next in Move:
+/// Mistral is told the day's figures and names foods; what they give is
+/// worked out from the food table, not by the model.
+fn meal_advice(app: &App, date: &str, hour: u8) -> Result<move_types::MealAdvice, String> {
+    moves(app)?.meal_advice(date, hour, |system, model, prompt, temperature| {
+        ask_mistral(
+            app,
+            system,
+            "The nutritionist could not be asked",
+            model,
+            prompt,
+            temperature,
+        )
+    })
+}
+
 /// The foods without a product are looked up this often, a few each time
 /// ([`move_core::products::MATCH`]), so a long backlog is worked off
 /// without leaning on the search.
@@ -680,6 +696,10 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             eprintln!("move: {why}");
         }
         return Ok(Value::from(done));
+    }
+    if cmd == "move_meal_advice" {
+        return arg::<String>(args.clone(), "date")
+            .and_then(|date| ok(meal_advice(app, &date, arg(args, "hour")?)));
     }
     if cmd == "move_find_products" {
         return arg::<String>(args, "query").and_then(|q| ok(find_products(app, &q)));
