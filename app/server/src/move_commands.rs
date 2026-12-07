@@ -32,6 +32,10 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
             let hour: u8 = arg(args.clone(), "hour")?;
             ok(service.day_pace(&d, hour))
         }),
+        "move_next_meal" => text("date").and_then(|d| {
+            let hour: u8 = arg(args.clone(), "hour")?;
+            ok(service.next_meal(&d, hour))
+        }),
         "move_nutrition" => text("date").and_then(|d| ok(service.nutrition(&d))),
         "move_body" => ok(service.body()),
         "move_save_measurements" => {

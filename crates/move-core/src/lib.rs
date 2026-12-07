@@ -4,6 +4,7 @@
 //! files in `move-photos/` beside it. Every method answers the short error
 //! text the UI shows.
 
+pub mod coach;
 pub mod food;
 pub mod forecast;
 pub mod hook;
