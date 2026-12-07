@@ -137,6 +137,7 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
     let measure_day = RwSignal::new(settings.measure_day.to_string());
     let measure_hour = RwSignal::new(settings.measure_hour.to_string());
     let scan_weeks = RwSignal::new(settings.scan_every_weeks.to_string());
+    let forecast = RwSignal::new(settings.forecast);
     let sent = RwSignal::new(None::<String>);
     let send_error = RwSignal::new(None::<String>);
     let sending = RwSignal::new(false);
@@ -188,6 +189,7 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
                 newsletter_hour: u8::try_from(whole(newsletter_hour, "The hour")?)
                     .unwrap_or(u8::MAX),
                 measure_reminder: measure.get_untracked(),
+                forecast: forecast.get_untracked(),
                 measure_day: u8::try_from(whole(measure_day, "The measuring day")?)
                     .unwrap_or(u8::MAX),
                 measure_hour: u8::try_from(whole(measure_hour, "The measuring hour")?)
@@ -268,6 +270,23 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
                 </div>
                 <p class=HINT>
                     "It names only what is due: weight and body composition on the watch (before you eat, the same way every week) and the waist when the last is a week old, a body scan when the last is that many weeks old. Nothing due, nothing sent."
+                </p>
+            </div>
+        </Card>
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"Weight forecast"</CardTitle>
+                    <CardDescription>"Where the weight is in four weeks, on Food under \"Weight a week\"."</CardDescription>
+                </div>
+            </CardHeader>
+            <div class="grid gap-3">
+                <label class="flex items-center gap-3 text-sm font-medium">
+                    <Switch checked=forecast.into() on_change=Callback::new(move |on| forecast.set(on)) label="Weight forecast" />
+                    "Forecast my weight"
+                </label>
+                <p class=HINT>
+                    "Worth turning on after about two months of weighings: it needs twenty of them over eight weeks. Made once a day. The time-series model Money forecasts with is asked too, and its answer is used only when it was closer than the fitted line on the last two weeks; otherwise the line answers."
                 </p>
             </div>
         </Card>

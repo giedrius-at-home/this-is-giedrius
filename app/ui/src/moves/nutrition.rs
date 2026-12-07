@@ -6,7 +6,7 @@
 use leptos::prelude::*;
 use move_types::{
     BodyGoal, DayPace, Energy, EnergyBalance, KindCheck, NutrientCheck, Nutrition, Verdict,
-    WeightCheck, food_kind_label, number,
+    WeightCheck, WeightForecast, food_kind_label, number,
 };
 use serde_json::json;
 
@@ -58,6 +58,7 @@ fn figures(
     energy: Energy,
     weight: Option<WeightCheck>,
     balance: Option<EnergyBalance>,
+    forecast: Option<WeightForecast>,
     score: Option<u32>,
 ) -> impl IntoView {
     // Over or under the target, as the weight's course says it.
@@ -92,14 +93,24 @@ fn figures(
         BodyGoal::BuildMuscle => "A tenth over what you spend",
     };
     let course = weight.map(|w| {
+        let mut facts = vec![
+            (
+                "For your goal".to_owned(),
+                format!("{} to {}", signed(w.aim_low), signed(w.aim_high)),
+            ),
+            ("Weighings, four weeks".to_owned(), w.weighings.to_string()),
+        ];
+        if let Some(f) = &forecast {
+            facts.push((
+                format!("On {}", day_label(&f.on)),
+                format!("about {} kg, by {}", number(f.kg), f.method),
+            ));
+        }
         view! {
             <Metric
                 label="Weight a week"
                 chip=chip(w.verdict)
-                facts=vec![
-                    ("For your goal".to_owned(), format!("{} to {}", signed(w.aim_low), signed(w.aim_high))),
-                    ("Weighings, four weeks".to_owned(), w.weighings.to_string()),
-                ]
+                facts=facts
             >
                 {signed(w.per_week)}
             </Metric>
@@ -258,7 +269,7 @@ fn report(n: Nutrition) -> AnyView {
     let judged = !n.kinds.is_empty();
     view! {
         <div class="grid gap-5">
-            <div>{figures(n.goal, energy, n.weight, n.balance, n.score)}</div>
+            <div>{figures(n.goal, energy, n.weight, n.balance, n.forecast, n.score)}</div>
             {(!n.advice.is_empty()).then(|| view! {
                 <div class="grid gap-1.5">
                     <span class="text-sm font-medium">"What to change first"</span>

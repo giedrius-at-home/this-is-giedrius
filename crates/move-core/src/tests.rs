@@ -277,7 +277,7 @@ fn food_is_sorted_into_kinds_and_shows_as_trends() {
         "Salmon salad",
         &food::Sorted {
             kinds: kinds(&["vegetables", "fish", "nonsense"]),
-            drinks: None,
+            ..food::Sorted::default()
         },
     )
     .unwrap();
@@ -286,6 +286,7 @@ fn food_is_sorted_into_kinds_and_shows_as_trends() {
         &food::Sorted {
             kinds: kinds(&["alcohol"]),
             drinks: Some(2.0),
+            ..food::Sorted::default()
         },
     )
     .unwrap();
@@ -1010,5 +1011,83 @@ fn one_odd_weighing_does_not_move_the_targets() {
     assert_eq!(was.per_week, -0.4);
     assert!((is.per_week - was.per_week).abs() <= 0.1, "{is:?}");
     assert_eq!(is.verdict, was.verdict);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_line_of_several_things_becomes_an_entry_each() {
+    let (s, dir) = service();
+    let log = |name: &str| {
+        s.save_food(Food {
+            date: "2026-12-07".into(),
+            meal: "Dinner".into(),
+            name: name.into(),
+            ..Food::default()
+        })
+        .unwrap()
+    };
+    log("oats and a banana, then chicken curry with rice and two beers");
+    // An entry from before lines were split: sorted as one, not looked at.
+    let old = log("pizza and a salad, later ice cream");
+    s.conn()
+        .execute(
+            "UPDATE foods SET kinds = '[\"refined_grains\"]', parted = 0 WHERE id = ?1",
+            [&old.id],
+        )
+        .unwrap();
+    // And one the owner sorted by hand: theirs, never touched.
+    s.save_food(Food {
+        date: "2026-12-07".into(),
+        name: "skyr and berries".into(),
+        kinds: Some(vec!["dairy".into()]),
+        ..Food::default()
+    })
+    .unwrap();
+    assert_eq!(s.unsorted_foods(10).unwrap().len(), 2);
+    let done = s
+        .sort_waiting_foods(|_, prompt| {
+            assert!(!prompt.contains("skyr"));
+            Ok(r#"{"items": [
+                {"n": 2, "parts": [
+                    {"name": "oats and a banana", "kinds": ["whole_grains", "fruit"]},
+                    {"name": "chicken curry with rice", "kinds": ["poultry", "refined_grains"]},
+                    {"name": "two beers", "kinds": ["alcohol"], "drinks": 2}]},
+                {"n": 1, "parts": [
+                    {"name": "pizza and a salad", "kinds": ["refined_grains", "dairy", "vegetables"]},
+                    {"name": "ice cream", "kinds": ["sweets"]}]}
+            ]}"#
+            .into())
+        })
+        .unwrap();
+    assert_eq!(done, 2);
+    let day = s.food_day("2026-12-07").unwrap();
+    let names: Vec<&str> = day.entries.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(day.entries.len(), 6, "{names:?}");
+    for name in [
+        "oats and a banana",
+        "two beers",
+        "ice cream",
+        "skyr and berries",
+    ] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    assert!(
+        day.entries
+            .iter()
+            .all(|f| f.kinds.is_some() && f.meal != "Lunch")
+    );
+    assert_eq!(day.drinks, 2.0);
+    // The whole line is remembered on its parts.
+    let typed: String = s
+        .conn()
+        .query_row(
+            "SELECT typed FROM foods WHERE name = 'two beers'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(typed.starts_with("oats and a banana, then"));
+    // Everything has been looked at: the model is not asked again.
+    assert_eq!(s.sort_waiting_foods(|_, _| unreachable!()), Ok(0));
     std::fs::remove_dir_all(dir).ok();
 }

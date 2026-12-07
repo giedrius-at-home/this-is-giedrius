@@ -263,7 +263,7 @@ pub fn FoodPage() -> impl IntoView {
                 <CardHeader>
                     <div>
                         <CardTitle level=Heading::H2>{move || if form.id.get().is_empty() { "Add food or a drink" } else { "Change the entry" }}</CardTitle>
-                        <CardDescription>"Say what it was, in your own words. It is sorted into kinds of food for you; nothing to count."</CardDescription>
+                        <CardDescription>"Say what it was, in your own words, a whole day in one go if you like: several dishes become an entry each, sorted into kinds of food for you. Nothing to count."</CardDescription>
                     </div>
                 </CardHeader>
                 <div class="grid gap-4">
@@ -395,7 +395,7 @@ pub fn FoodPage() -> impl IntoView {
                     (waiting > 0).then(|| view! {
                         <div class=format!("{ACTIONS} mt-4 border-t border-line pt-4")>
                             <span class=HINT>
-                                {if waiting == 1 { "1 entry is not sorted yet.".to_owned() } else { format!("{waiting} entries are not sorted yet.") }}
+                                {if waiting == 1 { "1 entry is not split and sorted yet.".to_owned() } else { format!("{waiting} entries are not split and sorted yet.") }}
                             </span>
                             <Button variant=Variant::Secondary size=Size::Sm disabled=sorting on_click=Callback::new(move |_| {
                                 sorting.set(true);
