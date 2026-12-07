@@ -14,9 +14,12 @@ use crate::api::load;
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
     Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input,
-    Lucide, METRIC_STRIP, Metric, Select, Size, Skeleton, StepState, TABLE, TABLE_CONTAINER, TCELL,
-    TCELL_NUM, TH, TH_NUM, TROW, Variant, step_class,
+    Lucide, METRIC_STRIP, Metric, Select, Size, Skeleton, StepState, Suggestion, Suggestions,
+    TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, step_class,
 };
+
+/// Foods to log again that show before "N more".
+const AGAIN_FIRST: usize = 4;
 
 const MEALS: [&str; 5] = ["Breakfast", "Lunch", "Dinner", "Snack", "Drink"];
 
@@ -331,21 +334,20 @@ pub fn FoodPage() -> impl IntoView {
                         (!again.is_empty()).then(|| view! {
                             <div class="grid gap-2 border-t border-line pt-4">
                                 <span class=HINT>"Again, as last time:"</span>
-                                <div class=CHIPS>
-                                    {again.into_iter().map(|food| {
-                                        let title = kinds_text(&food);
+                                <Suggestions
+                                    label="Food to log again"
+                                    first=AGAIN_FIRST
+                                    items=again.into_iter().map(|food| {
+                                        let detail = kinds_text(&food);
                                         let name = food.name.clone();
                                         view! {
-                                            <Button variant=Variant::Secondary size=Size::Sm title=title on_click=Callback::new(move |_| {
+                                            <Suggestion title=name detail=detail lead="+" on_pick=Callback::new(move |()| {
                                                 let entry = Food { id: String::new(), date: date.get_untracked(), ..food.clone() };
                                                 send::<Food>("move_save_food", json!({ "food": entry }), form.error, |_| {});
-                                            })>
-                                                <Lucide icon=Icon::Plus size=12 />
-                                                {name}
-                                            </Button>
-                                        }
-                                    }).collect_view()}
-                                </div>
+                                            }) />
+                                        }.into_any()
+                                    }).collect()
+                                />
                             </div>
                         })
                     }}
@@ -367,7 +369,7 @@ pub fn FoodPage() -> impl IntoView {
                                 view! {
                                     <li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line py-2 text-sm first:border-t-0">
                                         <span class="min-w-0">
-                                            <span class="font-medium">{food.name.clone()}</span>
+                                            <span class="break-words font-medium">{food.name.clone()}</span>
                                             <span class="ml-2 text-xs text-fg-muted">{food.meal.clone()}</span>
                                             <span class="block text-xs text-fg-muted">{kinds_text(&food)}</span>
                                         </span>

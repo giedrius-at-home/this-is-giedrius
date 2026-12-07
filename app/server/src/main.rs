@@ -67,6 +67,9 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(90);
 /// Reading what the owner typed (food to sort, a gym session): a short
 /// answer, and the owner waits.
 const TEXT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The persona's opening and closing of the week's overview: lively, not
+/// the same every week.
+const NEWSLETTER_TEMPERATURE: f64 = 0.7;
 /// The phone's Health Connect export, uploaded as one file.
 const HEALTH_IMPORT: &str = "/move/health-import";
 const MAX_HEALTH_IMPORT: usize = 96 << 20;
@@ -406,6 +409,7 @@ fn ask_mistral(
     what: &str,
     model: &str,
     prompt: &str,
+    temperature: f64,
 ) -> Result<String, String> {
     let client = app
         .assistant
@@ -413,7 +417,7 @@ fn ask_mistral(
         .map_err(|_| "Save the Mistral key first (Money → Manage → Settings → AI).".to_owned())?;
     client
         .attempts(2)
-        .chat_json(model, Some(system), prompt, 0.0)
+        .chat_json(model, Some(system), prompt, temperature)
         .map_err(|e| format!("{what}: {}", this_is_giedrius_mistral::message(&e)))
 }
 
@@ -427,6 +431,7 @@ fn sort_foods(app: &App) -> Result<u32, String> {
             "The food could not be sorted",
             model,
             prompt,
+            0.0,
         )
     })
 }
@@ -443,8 +448,67 @@ fn log_session(
             "The session could not be read",
             model,
             prompt,
+            0.0,
         )
     })
+}
+
+/// The week in Move on Telegram, from the bot of the persona who speaks
+/// Money's brief: the log's own figures, with the persona's opening and
+/// closing when Mistral writes them (without, the sections alone).
+fn send_newsletter(app: &App, issue: &move_core::newsletter::Issue) -> Result<(), String> {
+    use move_core::newsletter;
+    let brief = app.service.brief_settings()?;
+    let persona = brief.persona;
+    let api = app.telegram.as_ref().ok_or("Telegram is not set up.")?;
+    let token = telegram_token(persona)
+        .map_err(|why| format!("{why} Add it in Money → Manage → Settings → daily brief."))?;
+    let bot = Bot { api, token: &token };
+    let chat = telegram_chat(app, &bot)?;
+    let words = ask_mistral(
+        app,
+        &newsletter::system(persona.name(), &brief.owner_name),
+        "The week's overview could not be written",
+        &moves(app)?.settings()?.text_model,
+        &newsletter::prompt(issue),
+        NEWSLETTER_TEMPERATURE,
+    )
+    .inspect_err(|why| eprintln!("move: {why}"))
+    .ok()
+    .and_then(|answer| newsletter::parse(&answer));
+    let text = newsletter::html(issue, words.as_ref(), persona.name());
+    // The sections alone always fit; the persona's words are what is cut.
+    let text = if text.chars().count() > telegram::MAX_TEXT {
+        newsletter::html(issue, None, persona.name())
+    } else {
+        text
+    };
+    bot.send_text(&chat, &text)
+}
+
+/// "Send it now" in Move → Plan: this week so far, on Telegram.
+fn newsletter_now(app: &App) -> Result<String, String> {
+    let issue = moves(app)?.newsletter_at(jiff::Timestamp::now())?;
+    send_newsletter(app, &issue)?;
+    Ok(format!(
+        "Sent on Telegram by {}.",
+        app.service.brief_settings()?.persona.name()
+    ))
+}
+
+/// The week's overview on its day and hour, once (Move → Plan).
+fn newsletter_tick(app: &App) -> Result<(), String> {
+    let Some(moves) = &app.moves else {
+        return Ok(());
+    };
+    let now = jiff::Timestamp::now();
+    let Some(issue) = moves.newsletter_due(now)? else {
+        return Ok(());
+    };
+    send_newsletter(app, &issue)?;
+    moves.newsletter_sent(now)?;
+    eprintln!("move newsletter sent");
+    Ok(())
 }
 
 /// The commands that need the server's own parts; the rest are shared.
@@ -458,6 +522,9 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
     }
     if cmd == "move_log_session" {
         return arg(args, "answers").and_then(|a| ok(log_session(app, &a)));
+    }
+    if cmd == "move_newsletter_now" {
+        return ok(newsletter_now(app));
     }
     if cmd.starts_with("move_") {
         let done = move_commands::run(moves(app)?, cmd, args)
@@ -1158,6 +1225,9 @@ fn schedule(app: &'static App) {
         loop {
             if let Err(e) = gym_reminder(app) {
                 eprintln!("gym reminder failed: {e}");
+            }
+            if let Err(e) = newsletter_tick(app) {
+                eprintln!("move newsletter failed: {e}");
             }
             std::thread::sleep(REMINDER_EVERY);
         }

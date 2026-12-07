@@ -397,6 +397,16 @@ pub struct Settings {
     /// into kinds and turns a described gym session into exercises.
     #[serde(default = "default_text_model")]
     pub text_model: String,
+    /// Send the week's overview on Telegram, from the bot of the persona
+    /// who speaks Money's daily brief.
+    #[serde(default)]
+    pub newsletter: bool,
+    /// The day it goes out, 1 = Monday … 7 = Sunday.
+    #[serde(default = "default_newsletter_day")]
+    pub newsletter_day: u8,
+    /// Local hour (0–23) it goes out.
+    #[serde(default = "default_newsletter_hour")]
+    pub newsletter_hour: u8,
     /// What the food targets are worked out from, with the weight and the
     /// scans of Body. Each is optional: the targets say what they miss.
     #[serde(default)]
@@ -408,6 +418,14 @@ pub struct Settings {
     /// What the owner is after; the food targets follow it.
     #[serde(default)]
     pub goal: BodyGoal,
+}
+
+fn default_newsletter_day() -> u8 {
+    7
+}
+
+fn default_newsletter_hour() -> u8 {
+    18
 }
 
 fn default_text_model() -> String {
@@ -430,6 +448,9 @@ impl Default for Settings {
             birth_year: None,
             height_cm: None,
             goal: BodyGoal::default(),
+            newsletter: false,
+            newsletter_day: default_newsletter_day(),
+            newsletter_hour: default_newsletter_hour(),
         }
     }
 }

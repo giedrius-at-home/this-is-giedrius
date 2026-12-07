@@ -6,6 +6,7 @@
 
 pub mod food;
 pub mod health;
+pub mod newsletter;
 pub mod nutrition;
 pub mod scan;
 pub mod session;
@@ -30,9 +31,9 @@ pub const MAX_PICTURE: usize = 6 << 20;
 const MAX_TEXT: usize = 200;
 const MAX_SETS: usize = 30;
 
-type Res<T> = Result<T, String>;
+pub(crate) type Res<T> = Result<T, String>;
 
-fn db<T>(result: rusqlite::Result<T>) -> Res<T> {
+pub(crate) fn db<T>(result: rusqlite::Result<T>) -> Res<T> {
     result.map_err(|e| format!("The Move data could not be read or written ({e})."))
 }
 
@@ -173,6 +174,12 @@ impl Service {
         }
         if settings.reminder_hour > 23 {
             return Err("The reminder hour is 0 to 23.".into());
+        }
+        if !(1..=7).contains(&settings.newsletter_day) {
+            return Err("The week's overview goes out on a day from Monday to Sunday.".into());
+        }
+        if settings.newsletter_hour > 23 {
+            return Err("The hour of the week's overview is 0 to 23.".into());
         }
         settings.scan_model = named(&settings.scan_model, "The scan model")?;
         settings.text_model = named(&settings.text_model, "The text model")?;

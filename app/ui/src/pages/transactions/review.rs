@@ -26,8 +26,8 @@ use crate::ds::patterns::{
     QUEUE_TITLE, SECTION_GRID, STACK, SUGGESTION_BADGE, WARNING_LINE,
 };
 use crate::ds::{
-    Badge, CONTROL, CardTone, EmptyState, Eyebrow, FactsRow, Field, Heading, Money, Size, Skeleton,
-    Tone, Variant, button_class, card_class, cn,
+    Badge, CONTROL, CardTone, EmptyState, Eyebrow, FactsRow, Field, Heading, Money,
+    SUGGESTION_GRID, Size, Skeleton, Suggestion, Tone, Variant, button_class, card_class, cn,
 };
 use crate::pages::Problem;
 use crate::{AppState, state};
@@ -1591,7 +1591,7 @@ fn ReviewRow(
             <Show when=move || decision.get() == Some(ReviewAction::Correct)>
                 <div class="grid gap-3 text-sm">
                     <strong class="font-semibold">"Suggested categories"</strong>
-                    <div class="grid gap-2 sm:grid-cols-2" aria-label="Category choices">
+                    <div class=SUGGESTION_GRID aria-label="Category choices">
                         {ranked2
                             .iter()
                             .cloned()
@@ -1600,21 +1600,14 @@ fn ReviewRow(
                                 let name = option.category.clone();
                                 let name2 = name.clone();
                                 view! {
-                                    <button
-                                        type="button"
-                                        class=move || cn([
-                                            button_class(if category.get() == name { Variant::Primary } else { Variant::Secondary }, Size::Md).as_str(),
-                                            "h-auto min-h-14 justify-start gap-3 whitespace-normal rounded-lg px-3 py-2.5 text-left",
-                                        ])
-                                        disabled=move || busy.get() || done.get()
-                                        on:click=move |_| save(ReviewAction::Correct, name2.clone())
-                                    >
-                                        <span class="grid size-6 flex-none place-items-center rounded-pill bg-accent-soft text-xs font-bold text-accent">
-                                            {index + 1}
-                                        </span>
-                                        <span class="min-w-0 flex-1">{option.category.clone()}</span>
-                                        <span class="text-xs tabular-nums opacity-80">{percent(option.probability)}</span>
-                                    </button>
+                                    <Suggestion
+                                        title=option.category.clone()
+                                        lead=(index + 1).to_string()
+                                        trail=percent(option.probability)
+                                        chosen=Signal::derive(move || category.get() == name)
+                                        disabled=Signal::derive(move || busy.get() || done.get())
+                                        on_pick=Callback::new(move |()| save(ReviewAction::Correct, name2.clone()))
+                                    />
                                 }
                             })
                             .collect_view()}
