@@ -1,6 +1,6 @@
 //! Move → Plan & watch: how often the owner means to go, the drinks limit,
 //! and the watch's data from the phone's Health Connect export. The gym
-//! reminder and the models are in the Settings app (`crate::settings`).
+//! reminder, the week on Telegram and the models are in the Settings app (`crate::settings`).
 
 use leptos::html;
 use leptos::prelude::*;
@@ -40,8 +40,7 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                 sessions_per_week: whole(sessions, "Sessions a week")?,
                 gym_days: days.get_untracked(),
                 drinks_limit: super::number(&drinks.get_untracked())?,
-                // The reminder and the models are kept as they are: they
-                // are set in the Settings app.
+                // The rest is kept as it is: it is set in the Settings app.
                 ..settings.clone()
             })
         })();
@@ -88,7 +87,7 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                     <Input value=drinks id="plan-drinks" kind="number" min="0" placeholder="No limit" />
                 </Field>
             </div>
-            <p class=HINT>"The gym reminder and the Mistral models are in Settings → Move."</p>
+            <p class=HINT>"The gym reminder, the week on Telegram and the Mistral models are in Settings → Move."</p>
             <div class=ACTIONS>
                 <Button on_click=Callback::new(save)>"Save the plan"</Button>
                 {move || saved.get().then(|| view! { <span class=HINT role="status">"Saved."</span> })}

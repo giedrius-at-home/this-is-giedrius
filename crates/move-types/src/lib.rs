@@ -397,6 +397,24 @@ pub struct Settings {
     /// into kinds and turns a described gym session into exercises.
     #[serde(default = "default_text_model")]
     pub text_model: String,
+    /// Send the week's overview on Telegram, from the bot of the persona
+    /// who speaks Money's daily brief.
+    #[serde(default)]
+    pub newsletter: bool,
+    /// The day it goes out, 1 = Monday … 7 = Sunday.
+    #[serde(default = "default_newsletter_day")]
+    pub newsletter_day: u8,
+    /// Local hour (0–23) it goes out.
+    #[serde(default = "default_newsletter_hour")]
+    pub newsletter_hour: u8,
+}
+
+fn default_newsletter_day() -> u8 {
+    7
+}
+
+fn default_newsletter_hour() -> u8 {
+    18
 }
 
 fn default_text_model() -> String {
@@ -415,6 +433,9 @@ impl Default for Settings {
             reminder_hour: 17,
             scan_model: "mistral-small-latest".into(),
             text_model: default_text_model(),
+            newsletter: false,
+            newsletter_day: default_newsletter_day(),
+            newsletter_hour: default_newsletter_hour(),
         }
     }
 }

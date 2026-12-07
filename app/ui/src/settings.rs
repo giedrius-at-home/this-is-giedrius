@@ -2,7 +2,8 @@
 //! sets, in one place: what every app shares (the Mistral key, phone
 //! notifications, the data, updates), what Money needs and what Move needs.
 //! Money's panels are the ones that were under Money → Manage → Settings;
-//! Move's are the reminder and the models that were on its Plan screen.
+//! Move's are the reminder, the week on Telegram and the models that were
+//! on its Plan screen.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -13,7 +14,7 @@ use crate::api::{self, load};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, SECTION_GRID, TAB_SCROLL};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Eyebrow, Field, Heading, Icon, Input,
-    Lucide, SegmentedControl, Size, Skeleton, Switch, Variant, button_class, cn,
+    Lucide, SegmentedControl, Select, Size, Skeleton, Switch, Variant, button_class, cn,
 };
 use crate::moves::Refusal;
 use crate::{AppState, layout, pages};
@@ -110,7 +111,17 @@ fn MoveSection() -> impl IntoView {
     }
 }
 
-/// The gym reminder and the models Move asks. What Move plans (sessions a
+const DAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+/// The gym reminder, the week on Telegram and the models Move asks. What Move plans (sessions a
 /// week, the days, the drinks limit) stays on its own Plan screen and is
 /// saved back untouched.
 #[component]
@@ -119,6 +130,32 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
     let after = RwSignal::new(settings.reminder_after_days.to_string());
     let hour = RwSignal::new(settings.reminder_hour.to_string());
     let zone = RwSignal::new(settings.timezone.clone());
+    let newsletter = RwSignal::new(settings.newsletter);
+    let newsletter_day = RwSignal::new(settings.newsletter_day.to_string());
+    let newsletter_hour = RwSignal::new(settings.newsletter_hour.to_string());
+    let sent = RwSignal::new(None::<String>);
+    let send_error = RwSignal::new(None::<String>);
+    let sending = RwSignal::new(false);
+    let send_now = move |_| {
+        sending.set(true);
+        sent.set(None);
+        spawn_local(async move {
+            match api::invoke::<String>("move_newsletter_now", &json!({})).await {
+                Ok(done) => {
+                    send_error.set(None);
+                    sent.set(Some(done));
+                }
+                Err(why) => send_error.set(Some(why)),
+            }
+            sending.set(false);
+        });
+    };
+    let week_days = Signal::derive(|| {
+        DAYS.iter()
+            .enumerate()
+            .map(|(i, name)| ((i + 1).to_string(), (*name).to_owned()))
+            .collect::<Vec<_>>()
+    });
     let scan_model = RwSignal::new(settings.scan_model.clone());
     let text_model = RwSignal::new(settings.text_model.clone());
     // What the last save answered: the rest of it is sent back as it is.
@@ -142,6 +179,10 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
                 reminder_hour: u8::try_from(whole(hour, "The hour")?).unwrap_or(u8::MAX),
                 scan_model: scan_model.get_untracked(),
                 text_model: text_model.get_untracked(),
+                newsletter: newsletter.get_untracked(),
+                newsletter_day: u8::try_from(whole(newsletter_day, "The day")?).unwrap_or(u8::MAX),
+                newsletter_hour: u8::try_from(whole(newsletter_hour, "The hour")?)
+                    .unwrap_or(u8::MAX),
                 ..kept.get_value()
             })
         })();
@@ -195,6 +236,36 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
+                    <CardTitle level=Heading::H2>"The week on Telegram"</CardTitle>
+                    <CardDescription>"A newsletter of the last seven days: gym against the plan and new bests, the kinds of food, alcohol, body and watch."</CardDescription>
+                </div>
+            </CardHeader>
+            <div class="grid gap-3">
+                <label class="flex items-center gap-3 text-sm font-medium">
+                    <Switch checked=newsletter.into() on_change=Callback::new(move |on| newsletter.set(on)) label="The week on Telegram" />
+                    "Send me the week on Telegram"
+                </label>
+                <div class=FIELD_ROW>
+                    <Field label="On" id="move-newsletter-day" class="basis-40">
+                        <Select value=newsletter_day options=week_days id="move-newsletter-day" />
+                    </Field>
+                    <Field label="At hour (0–23)" id="move-newsletter-hour" class="basis-36">
+                        <Input value=newsletter_hour id="move-newsletter-hour" kind="number" min="0" max="23" />
+                    </Field>
+                    <Button variant=Variant::Secondary disabled=sending on_click=Callback::new(send_now)>
+                        {move || if sending.get() { "Sending…" } else { "Send it now" }}
+                    </Button>
+                </div>
+                {move || sent.get().map(|done| view! { <span class=HINT role="status">{done}</span> })}
+                <Refusal error=send_error />
+                <p class=HINT>
+                    "Gisel or Rafael writes the opening and the closing, whoever speaks Money's daily brief, from their own Telegram bot: Money → Daily voice brief. \"Send it now\" sends the week so far with the settings as saved."
+                </p>
+            </div>
+        </Card>
+        <Card>
+            <CardHeader>
+                <div>
                     <CardTitle level=Heading::H2>"Mistral models"</CardTitle>
                     <CardDescription>"Which models read what you give Move. The key is the one saved in General → AI (Mistral)."</CardDescription>
                 </div>
@@ -203,7 +274,7 @@ fn MoveForm(settings: MoveSettings) -> impl IntoView {
                 <Field label="Model that reads scan sheets" id="move-scan-model" class="min-w-0 flex-1 basis-56" hint="One that can read pictures.">
                     <Input value=scan_model id="move-scan-model" />
                 </Field>
-                <Field label="Model that reads what you type" id="move-text-model" class="min-w-0 flex-1 basis-56" hint="Sorts what you ate into kinds of food and turns a described gym session into exercises. A small one does.">
+                <Field label="Model that reads what you type" id="move-text-model" class="min-w-0 flex-1 basis-56" hint="Sorts what you ate into kinds of food, turns a described gym session into exercises and writes the week on Telegram. A small one does.">
                     <Input value=text_model id="move-text-model" />
                 </Field>
             </div>
