@@ -1844,3 +1844,336 @@ fn the_watch_days_keep_stages_distance_and_what_a_session_was() {
     assert_eq!(day.distance_km, Some(5.23));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn what_to_have_next_comes_from_the_clock_the_targets_and_the_owners_own_food() {
+    use move_types::{BodyGoal, PickTag, Sex};
+    let (s, dir) = service();
+    s.save_settings(Settings {
+        sex: Some(Sex::Male),
+        birth_year: Some(1996),
+        height_cm: Some(180.0),
+        goal: BodyGoal::LoseFat,
+        ..Settings::default()
+    })
+    .unwrap();
+    s.save_measurements(MeasurementsDraft {
+        date: "2026-12-06".into(),
+        values: vec![("Weight".into(), "kg".into(), 80.0)],
+    })
+    .unwrap();
+    let skyr = move_types::Product {
+        source: "off".into(),
+        code: "5700000000011".into(),
+        name: "Skyr naturel".into(),
+        brand: "Arla".into(),
+        kcal: Some(63.0),
+        protein: Some(11.0),
+        carbs: Some(4.0),
+        fat: Some(0.2),
+        fibre: Some(0.0),
+        serving_g: None,
+    };
+    // Written down at `hour` UTC, an hour behind Amsterdam in winter.
+    let eat = |date: &str, hour: u8, meal: &str, name: &str, grams: Option<f64>, kinds: &[&str]| {
+        let food = s
+            .save_food(Food {
+                date: date.into(),
+                meal: meal.into(),
+                name: name.into(),
+                amount: grams,
+                unit: grams.map(|_| "g".to_owned()).unwrap_or_default(),
+                kinds: Some(kinds.iter().map(|k| (*k).to_owned()).collect()),
+                product: (name == "Skyr").then(|| skyr.clone()),
+                ..Food::default()
+            })
+            .unwrap();
+        s.conn()
+            .execute(
+                "UPDATE foods SET logged_at = ?2 WHERE id = ?1",
+                params![food.id, format!("{date}T{hour:02}:00:00Z")],
+            )
+            .unwrap();
+    };
+    // A week of the same day: oats at seven, a sandwich at one, skyr in
+    // the afternoon, chicken with rice at eight in the evening.
+    for day in 1..=6 {
+        let date = format!("2026-12-0{day}");
+        eat(&date, 6, "Breakfast", "Oats", Some(60.0), &["whole_grains"]);
+        eat(
+            &date,
+            12,
+            "Lunch",
+            "Cheese sandwich",
+            None,
+            &["whole_grains", "cheese"],
+        );
+        eat(&date, 14, "Snack", "Skyr", Some(200.0), &["dairy"]);
+        eat(
+            &date,
+            19,
+            "Dinner",
+            "Chicken with rice",
+            None,
+            &["poultry", "refined_grains"],
+        );
+    }
+    // Once, a while ago: nuts as a snack, cookies too, and a glass of milk.
+    eat("2026-11-20", 14, "Snack", "Walnuts", Some(25.0), &["nuts"]);
+    eat("2026-11-20", 15, "Snack", "Cookies", None, &["sweets"]);
+    eat("2026-12-05", 9, "Drink", "Milk", Some(250.0), &["dairy"]);
+
+    // Monday morning, nothing eaten: breakfast, at the owner's own hour.
+    let morning = s.next_meal("2026-12-07", 6).unwrap();
+    assert_eq!(
+        (morning.meal.as_str(), morning.around),
+        ("Breakfast", Some(7))
+    );
+    assert_eq!(morning.then, Some(("Lunch".to_owned(), 13)));
+    let of = |next: &move_types::NextMeal, key: &str| {
+        let left = next.left.iter().find(|l| l.key == key).unwrap();
+        (left.had, left.aim)
+    };
+    // 2 g of protein per kilogram to lose fat, none of it eaten yet, and
+    // a third of it is breakfast's.
+    assert_eq!(of(&morning, "protein"), (0.0, 160.0));
+    assert_eq!(of(&morning, "fluid"), (0.0, 1.5));
+    assert_eq!(morning.aim_protein, Some(50.0));
+    // Oats every morning is a habit: they come last, behind the owner's
+    // snacks, which fit any hour. Dinner is not offered for breakfast.
+    let eats: Vec<&str> = morning
+        .picks
+        .iter()
+        .filter(|p| !p.drink)
+        .map(|p| p.food.name.as_str())
+        .collect();
+    assert_eq!(eats, ["Walnuts", "Skyr", "Oats"]);
+    assert!(
+        morning
+            .picks
+            .iter()
+            .all(|p| p.drink || p.food.meal == "Breakfast")
+    );
+    assert!(
+        morning
+            .habit
+            .as_ref()
+            .is_some_and(|h| h.name == "Oats" && h.times == 6)
+    );
+    // The glass of milk is offered to drink, under the meal it was.
+    let milk = morning.picks.iter().find(|p| p.drink).unwrap();
+    assert_eq!(
+        (milk.food.name.as_str(), milk.food.meal.as_str()),
+        ("Milk", "Drink")
+    );
+
+    // Breakfast and lunch logged; at three dinner is hours off: a snack.
+    eat(
+        "2026-12-07",
+        6,
+        "Breakfast",
+        "Oats",
+        Some(60.0),
+        &["whole_grains"],
+    );
+    eat(
+        "2026-12-07",
+        12,
+        "Lunch",
+        "Cheese sandwich",
+        None,
+        &["whole_grains", "cheese"],
+    );
+    let snack = s.next_meal("2026-12-07", 15).unwrap();
+    assert_eq!((snack.meal.as_str(), snack.around), ("Snack", None));
+    assert_eq!(snack.then, Some(("Dinner".to_owned(), 20)));
+    // Skyr at six snacks of seven: a habit, so the walnuts not had since November
+    // come first and the skyr last. The cookies are never offered.
+    let habit = snack.habit.clone().unwrap();
+    assert_eq!((habit.name.as_str(), habit.times, habit.of), ("Skyr", 6, 7));
+    let eats: Vec<&move_types::MealPick> = snack.picks.iter().filter(|p| !p.drink).collect();
+    assert_eq!(eats[0].food.name, "Walnuts");
+    assert_eq!(
+        (eats[0].tag, eats[0].why.as_str()),
+        (PickTag::Change, "Not since Fri 20 Nov")
+    );
+    let last = eats.last().unwrap();
+    assert_eq!(
+        (last.food.name.as_str(), last.tag),
+        ("Skyr", PickTag::Usual)
+    );
+    // 200 g of it by its pack: 22 g of protein in 126 kcal.
+    assert_eq!((last.gives.protein, last.gives.kcal), (22.0, 126.0));
+    assert_eq!(
+        last.food.product.as_ref().map(|p| p.code.as_str()),
+        Some("5700000000011")
+    );
+    assert!(snack.picks.iter().all(|p| p.food.name != "Cookies"));
+    // A snack before one more meal carries two sevenths of what is left.
+    let (had, aim) = of(&snack, "protein");
+    assert!(had > 0.0 && had < aim);
+    assert_eq!(
+        snack.aim_protein,
+        Some(30.0_f64.min(((aim - had) * 0.4 / 1.4 / 5.0).round() * 5.0))
+    );
+    assert!(!snack.done);
+
+    // The nutritionist: one question for the ideas; the food table has
+    // nothing for them here, so no second one. Kept until the day changes.
+    let asked = std::cell::Cell::new(0);
+    let ask = |system: &str, _: &str, prompt: &str, _: f64| {
+        asked.set(asked.get() + 1);
+        assert_eq!(system, coach::SYSTEM);
+        assert!(prompt.contains("Next comes a snack; dinner is usually around 20:00."));
+        assert!(prompt.contains(r#"They had "Skyr" at 6 of their last 7 of this meal"#));
+        Ok(r#"{"note": "Let this snack carry protein, so dinner can stay light.",
+               "ideas": [
+                 {"food": "Cottage cheese", "amount": 200, "unit": "g", "kinds": ["dairy"],
+                  "shop": "Hüttenkäse", "why": "Protein without much energy"},
+                 {"food": "Walnuts", "amount": 25, "unit": "g", "kinds": ["nuts"], "why": "Already offered"},
+                 {"food": "Buttermilk", "amount": 250, "unit": "ml", "kinds": ["dairy"], "drink": true,
+                  "shop": "Karnemelk", "why": "Light and filling"}
+               ]}"#
+            .to_owned())
+    };
+    let advice = s.meal_advice("2026-12-07", 15, ask).unwrap();
+    assert_eq!(
+        advice.note,
+        "Let this snack carry protein, so dinner can stay light."
+    );
+    let names: Vec<&str> = advice.picks.iter().map(|p| p.food.name.as_str()).collect();
+    assert_eq!(names, ["Cottage cheese", "Buttermilk"]);
+    let cottage = &advice.picks[0];
+    assert_eq!(
+        (cottage.tag, cottage.food.meal.as_str()),
+        (PickTag::Idea, "Snack")
+    );
+    // No product: a standard portion of dairy is 200 g with 9 g of protein.
+    assert_eq!(
+        (cottage.food.grams, cottage.gives.protein),
+        (Some(200.0), 9.0)
+    );
+    assert!(advice.picks[1].drink && advice.picks[1].food.meal == "Drink");
+    assert_eq!(s.meal_advice("2026-12-07", 15, ask).unwrap(), advice);
+    assert_eq!(asked.get(), 1);
+    // An idea is logged as any food is.
+    let logged = s.save_food(cottage.food.clone()).unwrap();
+    assert_eq!((logged.meal.as_str(), logged.grams), ("Snack", Some(200.0)));
+    // The log changed: asked again; and a model that is down is an error
+    // the page can show, with the owner's own picks unharmed.
+    assert!(
+        s.meal_advice("2026-12-07", 15, |_, _, _, _| Err("down".into()))
+            .is_err()
+    );
+    assert!(!s.next_meal("2026-12-07", 15).unwrap().picks.is_empty());
+
+    // After dinner, with the protein in: nothing more to eat.
+    eat(
+        "2026-12-07",
+        19,
+        "Dinner",
+        "Chicken with rice",
+        None,
+        &["poultry", "refined_grains"],
+    );
+    eat(
+        "2026-12-07",
+        20,
+        "Snack",
+        "Shake",
+        None,
+        &["protein_supplement"],
+    );
+    for _ in 0..4 {
+        eat(
+            "2026-12-07",
+            20,
+            "Dinner",
+            "Chicken breast",
+            Some(150.0),
+            &["poultry"],
+        );
+    }
+    let night = s.next_meal("2026-12-07", 22).unwrap();
+    assert_eq!((night.meal.as_str(), night.then.clone()), ("Snack", None));
+    assert!(
+        night.done && night.picks.iter().all(|p| p.drink),
+        "{night:?}"
+    );
+    assert_eq!(
+        s.meal_advice("2026-12-07", 22, |_, _, _, _| panic!("not asked"))
+            .unwrap(),
+        move_types::MealAdvice::default()
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn an_idea_takes_its_figures_from_the_dutch_table_when_a_food_of_it_is_picked() {
+    use move_types::PickTag;
+    let (s, dir) = service();
+    let tables = dir.join("food-tables");
+    std::fs::create_dir_all(&tables).unwrap();
+    std::fs::write(
+        tables.join("NEVO2025_v9.0.csv"),
+        "\"NEVO-versie/NEVO-version\"|\"NEVO-code\"|\"Voedingsmiddelnaam/Dutch food name\"|\"Engelse naam/Food name\"|\"Synoniem\"|\"ENERCC (kcal)\"|\"PROT (g)\"|\"FAT (g)\"|\"CHO (g)\"|\"FIBT (g)\"\n\
+         NEVO-Online 2025 9.0|300|Kwark mager|Quark low fat||\"57\"|\"9,5\"|\"0,2\"|\"4\"|\"0\"\n\
+         NEVO-Online 2025 9.0|301|Kwark vol|Quark full fat||\"125\"|\"7,5\"|\"8,8\"|\"3,5\"|\"0\"\n",
+    )
+    .unwrap();
+    assert_eq!(s.load_food_tables(&tables).unwrap(), Some((2, 0)));
+    let ideas = r#"{"note": "", "ideas": [
+        {"food": "Low-fat quark", "amount": 250, "unit": "g", "kinds": ["dairy"], "shop": "Magere kwark", "why": "Protein without much energy"},
+        {"food": "Lentil soup", "amount": 300, "unit": "g", "kinds": ["legumes", "vegetables"], "shop": "Linzensoep", "why": "Beans and fibre"}]}"#;
+    let asked = std::cell::RefCell::new(Vec::new());
+    let ask = |pick: &'static str| {
+        let asked = &asked;
+        move |system: &str, _: &str, prompt: &str, temperature: f64| {
+            asked.borrow_mut().push(temperature);
+            if system == coach::SYSTEM {
+                return Ok(ideas.to_owned());
+            }
+            // Only the idea the table has foods for is asked about.
+            assert_eq!(system, products::PICK_SYSTEM);
+            assert!(prompt.contains("Kwark mager") && !prompt.contains("Lentil"));
+            if pick.is_empty() {
+                Err("down".to_owned())
+            } else {
+                Ok(pick.to_owned())
+            }
+        }
+    };
+    let advice = s
+        .meal_advice("2026-12-07", 15, ask(r#"{"picks": [{"n": 1, "pick": 2}]}"#))
+        .unwrap();
+    // The ideas with some freedom, the pick with none.
+    assert_eq!(*asked.borrow(), [coach::TEMPERATURE, 0.0]);
+    let quark = &advice.picks[0];
+    assert_eq!(quark.tag, PickTag::Idea);
+    assert_eq!(
+        quark.food.product.as_ref().map(|p| p.name.as_str()),
+        Some("Kwark mager")
+    );
+    // 250 g of the table's food: 24 g of protein in 143 kcal, not the 11 g
+    // a standard portion of dairy would say.
+    assert_eq!((quark.gives.protein, quark.gives.kcal), (24.0, 143.0));
+    assert_eq!(advice.picks[1].food.product, None);
+    assert_eq!(advice.picks[1].gives.fibre, 14.0);
+    // Logged, it is that food of the table.
+    let logged = s.save_food(quark.food.clone()).unwrap();
+    assert_eq!((logged.grams, logged.kcal), (Some(250.0), Some(143.0)));
+
+    // Without the pick the idea still stands, on its kinds alone.
+    s.delete_food(&logged.id).unwrap();
+    s.save_food(Food {
+        date: "2026-12-07".into(),
+        name: "Tea".into(),
+        kinds: Some(vec!["coffee_tea".into()]),
+        ..Food::default()
+    })
+    .unwrap();
+    let rough = s.meal_advice("2026-12-07", 15, ask("")).unwrap();
+    assert_eq!(rough.picks[0].food.product, None);
+    assert_eq!(rough.picks[0].gives.protein, 11.0);
+    std::fs::remove_dir_all(dir).ok();
+}

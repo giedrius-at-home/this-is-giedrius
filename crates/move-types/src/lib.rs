@@ -1033,6 +1033,130 @@ pub struct DayMet {
     pub unit: String,
 }
 
+/// The meals a day is planned around, in their order; a snack fits
+/// between any two.
+pub const MAIN_MEALS: [&str; 3] = ["Breakfast", "Lunch", "Dinner"];
+
+/// Something the day still asks for: what was had of it against the aim.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Left {
+    /// "protein", "fibre" or "energy", or the key of a part of the day's
+    /// score ("vegetables", "fruit", "whole_grains", "extras").
+    pub key: String,
+    pub label: String,
+    pub had: f64,
+    pub aim: f64,
+    /// "g", "kcal" or "portions".
+    pub unit: String,
+}
+
+impl Left {
+    /// What is still to get; nothing once the aim is reached.
+    pub fn to_go(&self) -> f64 {
+        (self.aim - self.had).max(0.0)
+    }
+}
+
+/// What a food gives at the amount it is offered in: by its product's
+/// pack where it has one and a weight, by a standard portion of each of
+/// its kinds otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Gives {
+    pub kcal: f64,
+    /// Grams.
+    pub protein: f64,
+    pub fibre: f64,
+}
+
+/// Why a food is offered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickTag {
+    /// What the owner mostly has at this meal.
+    #[default]
+    Usual,
+    /// Something of the owner's own that they have not had for a while.
+    Change,
+    /// Not in the log: the nutritionist's idea.
+    Idea,
+}
+
+/// One thing to have next: a food (or a whole dish) with its amount, ready
+/// to be logged as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MealPick {
+    /// The entry to save: name, amount, kinds, product, and the meal to
+    /// log it under. For a dish only its name and kinds count.
+    pub food: Food,
+    /// A whole dish of the owner's, logged again with every food of it.
+    #[serde(default)]
+    pub dish: bool,
+    /// It is drunk, not eaten.
+    #[serde(default)]
+    pub drink: bool,
+    pub gives: Gives,
+    pub tag: PickTag,
+    /// A few words on why ("Your usual", "Not since Fri 27 Nov", or the
+    /// nutritionist's).
+    pub why: String,
+}
+
+/// The same food again and again at one meal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MealHabit {
+    pub name: String,
+    /// The times it was had, of the last `of` times the meal was logged.
+    pub times: u32,
+    pub of: u32,
+}
+
+/// What to have next on a day that is still going: the meal the clock and
+/// the owner's own habits say comes next, what the day still asks for,
+/// and foods of the owner's own that give it. Every figure is worked out
+/// by fixed formulas (`move_core::coach`); no model has a part in it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NextMeal {
+    pub date: String,
+    pub hour: u8,
+    /// "Breakfast", "Lunch", "Dinner" or "Snack".
+    pub meal: String,
+    /// The hour the owner usually has (logs) that meal at; `None` for a
+    /// snack.
+    pub around: Option<u8>,
+    /// The main meal after this one and its hour, when one is still to come.
+    pub then: Option<(String, u8)>,
+    /// Protein, fibre and energy in grams and kilocalories (only with a
+    /// target to hold them against), then the parts of the day's score
+    /// that are still short.
+    pub left: Vec<Left>,
+    /// The share of what is left that this meal should carry: grams of
+    /// protein and kilocalories. `None` without targets.
+    pub aim_protein: Option<f64>,
+    pub aim_kcal: Option<f64>,
+    /// The kinds the last two weeks are short of ([`KindCheck`]s off their
+    /// aim), as [`FOOD_KINDS`] keys.
+    pub week_short: Vec<String>,
+    /// The food the owner keeps having at this meal, when they do.
+    pub habit: Option<MealHabit>,
+    /// The day's meals are logged (or their time has passed) and little
+    /// protein is left: nothing more to eat is offered.
+    #[serde(default)]
+    pub done: bool,
+    /// From the owner's own log, the best first; the drinks among them
+    /// marked.
+    pub picks: Vec<MealPick>,
+}
+
+/// The nutritionist's part (a language model): a sentence on what matters
+/// at this meal, and a few foods that are not in the log. The model
+/// names the foods and says why; what they give is worked out here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MealAdvice {
+    /// Empty when the model gave none that could be used.
+    pub note: String,
+    pub picks: Vec<MealPick>,
+}
+
 /// What the owner should eat for their goal, and how what they log
 /// compares. Every number is worked out by fixed formulas and tables
 /// (`move_core::nutrition`); no model estimates any of it.
