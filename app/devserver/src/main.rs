@@ -101,6 +101,9 @@ fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
     if cmd == "move_log_session" {
         return Err("A described session is read on the server only.".to_owned());
     }
+    if cmd == "move_newsletter_now" {
+        return Err("The week's overview is sent from the server only.".to_owned());
+    }
     if cmd == "move_sort_foods" {
         return Err("Food is sorted on the server only.".to_owned());
     }
