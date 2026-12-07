@@ -1,15 +1,16 @@
-//! Move → Gym: log a session by ticking what was done, starting from the
-//! last session of the same kind (no typing); or, when asked for, describe
-//! it in your own words (the server has Mistral turn "what did you do" into
-//! exercises and sets) or type one exercise by hand. See the day's workout,
-//! earlier ones, and how one exercise has gone over time.
+//! Move → Gym: the day's session, logged while it happens. Last time's
+//! session of the same kind is laid out and a tap on a set logs it (no
+//! typing); or, when asked for, describe the session in your own words (the
+//! server has Mistral turn "what did you do" into exercises and sets) or
+//! type one exercise by hand. See earlier workouts, and how one exercise
+//! has gone over time.
 
 use std::sync::Arc;
 
 use leptos::prelude::*;
 use move_types::{
-    Exercise, ExerciseDay, KnownExercise, Load, QuickSession, SESSION_KINDS, SessionAnswers,
-    Set as LiftSet, Workout, number, sets_text,
+    Exercise, ExerciseDay, KnownExercise, Load, SESSION_KINDS, SessionAnswers, Set as LiftSet,
+    Workout, number, sets_text,
 };
 use serde_json::json;
 
@@ -20,7 +21,7 @@ use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
     Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input,
-    Lucide, Select, Size, Skeleton, StepState, Variant, step_class,
+    Lucide, Popup, Select, Size, Skeleton, StepState, Variant, step_class,
 };
 
 /// One set being typed: (key, repetitions, kilograms).
@@ -172,7 +173,8 @@ fn ExerciseForm(
         saving.set(true);
         let draft = json!({ "draft": { "date": form.date.get_untracked(), "exercise": exercise } });
         send::<Workout>("move_save_exercise", draft, form.error, move |_| {
-            form.clear()
+            form.clear();
+            by_hand.set(false);
         });
         saving.set(false);
     };
@@ -180,9 +182,6 @@ fn ExerciseForm(
     view! {
         <div class="grid gap-4">
             <div class=FIELD_ROW>
-                <Field label="Day" id="gym-date" class="basis-40">
-                    <Input value=form.date id="gym-date" kind="date" />
-                </Field>
                 <Field label="Exercise" id="gym-name" class="min-w-0 flex-1 basis-56">
                     <input
                         id="gym-name"
@@ -248,7 +247,7 @@ fn ExerciseForm(
             </Field>
             <div class=ACTIONS>
                 <Button on_click=Callback::new(save) disabled=Signal::derive(move || saving.get())>
-                    {move || if form.id.get().is_empty() { "Add to the workout" } else { "Save changes" }}
+                    {move || if form.id.get().is_empty() { "Add to the session" } else { "Save changes" }}
                 </Button>
                 <Button variant=Variant::Ghost on_click=Callback::new(move |_| {
                     form.clear();
@@ -330,41 +329,130 @@ const MAX_SETS: usize = 30;
 /// Exercises done before that are offered to add, at most.
 const MAX_OFFERED: usize = 14;
 
-/// One exercise of the session being ticked.
+/// An exercise and what was done of it: the name on its own line, the sets
+/// under it on a phone and beside it on a wide screen.
+pub const SET_ROW: &str = "grid gap-x-4 gap-y-0.5 border-t border-line py-2 text-sm first:border-t-0 sm:grid-cols-[minmax(0,1fr)_auto]";
+/// The sets of a [`SET_ROW`].
+pub const SET_ROW_SETS: &str = "tabular-nums text-fg-muted sm:text-right";
+
+/// A set, as wide as a thumb.
+const SET_CHIP: &str = "inline-flex min-h-10 items-center gap-1.5 rounded-pill border px-3.5 text-sm font-medium tabular-nums";
+const SET_DONE: &str = "border-contrast bg-contrast text-fg-on-contrast";
+const SET_NEXT: &str = "border-accent bg-accent-soft text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60";
+const SET_LATER: &str = "border-dashed border-border text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60";
+
+/// One exercise of the day's session: what is saved of it and what is
+/// still to do.
 #[derive(Clone, Debug, PartialEq)]
 struct Entry {
-    key: u32,
+    key: String,
     name: String,
     load: Load,
-    /// Done today.
-    on: bool,
-    /// Its sets are being changed.
-    open: bool,
-    sets: Vec<LiftSet>,
+    /// As saved; `None` until its first set is done.
+    saved: Option<Exercise>,
+    /// The sets still to do, the next one first.
+    todo: Vec<LiftSet>,
+    /// Its sets on the last other day it was done.
+    before: Vec<LiftSet>,
 }
 
-/// Every set with `reps` more repetitions and `kg` more weight, within
-/// what can be saved.
-fn nudged(sets: &[LiftSet], reps: i32, kg: f64) -> Vec<LiftSet> {
+impl Entry {
+    fn done(&self) -> &[LiftSet] {
+        self.saved.as_ref().map_or(&[], |e| &e.sets)
+    }
+
+    /// The set a tap logs: the next one to do, or the last one again.
+    fn next(&self) -> LiftSet {
+        self.todo
+            .first()
+            .or(self.done().last())
+            .copied()
+            .unwrap_or(LiftSet { reps: 8, kg: 0.0 })
+    }
+}
+
+/// "8 × 40 kg", or "8 reps" with body weight.
+fn set_label(load: Load, set: LiftSet) -> String {
+    match load {
+        Load::Body => format!("{} reps", set.reps),
+        _ => format!("{} × {} kg", set.reps, number(set.kg)),
+    }
+}
+
+/// `sets` with `kg` more weight, within what can be saved.
+fn heavier(sets: &[LiftSet], kg: f64) -> Vec<LiftSet> {
     sets.iter()
         .map(|s| LiftSet {
-            reps: s.reps.saturating_add_signed(reps).clamp(1, 1000),
+            reps: s.reps,
             kg: (s.kg + kg).clamp(0.0, 1000.0),
         })
         .collect()
 }
 
-/// One set more (the last one again) or one fewer; never none.
-fn resized(sets: &[LiftSet], more: bool) -> Vec<LiftSet> {
-    let mut sets = sets.to_vec();
-    if more {
-        if let Some(last) = sets.last().copied().filter(|_| sets.len() < MAX_SETS) {
-            sets.push(last);
-        }
-    } else if sets.len() > 1 {
-        sets.pop();
+/// What is left of last time's sets after the ones `done`. A weight that
+/// was changed for the last set done stays changed for the rest.
+fn left(done: &[LiftSet], target: &[LiftSet]) -> Vec<LiftSet> {
+    let rest = target.get(done.len()..).unwrap_or_default();
+    let meant = done.len().checked_sub(1).and_then(|i| target.get(i));
+    match (done.last(), meant) {
+        (Some(did), Some(meant)) => heavier(rest, did.kg - meant.kg),
+        _ => rest.to_vec(),
     }
-    sets
+}
+
+/// The sets of `name` on the last day it was done other than `date`.
+fn before(all: &[Workout], name: &str, date: &str) -> Vec<LiftSet> {
+    all.iter()
+        .filter(|w| w.date != date)
+        .flat_map(|w| &w.exercises)
+        .find(|e| e.name.trim().eq_ignore_ascii_case(name.trim()))
+        .map(|e| e.sets.clone())
+        .unwrap_or_default()
+}
+
+/// The day's session: the exercises of `plan` in its order, each with what
+/// is saved of it in `day`, then whatever else the day holds. An exercise
+/// is one line however it got there, so nothing shows twice.
+fn session(
+    day: Option<&Workout>,
+    plan: &[(String, Load)],
+    all: &[Workout],
+    date: &str,
+) -> Vec<Entry> {
+    let saved: &[Exercise] = day.map_or(&[], |w| &w.exercises);
+    let mut used = vec![false; saved.len()];
+    let line = |key: String, name: &str, load: Load, saved: Option<&Exercise>| {
+        let before = before(all, name, date);
+        Entry {
+            key,
+            name: name.to_owned(),
+            load,
+            todo: left(saved.map_or(&[], |e| &e.sets), &before),
+            saved: saved.cloned(),
+            before,
+        }
+    };
+    let mut lines: Vec<Entry> = Vec::new();
+    for (name, load) in plan {
+        let key = name.trim().to_lowercase();
+        if key.is_empty() || lines.iter().any(|l| l.key == key) {
+            continue;
+        }
+        let found = (0..saved.len())
+            .find(|i| !used[*i] && saved[*i].name.trim().to_lowercase() == key)
+            .map(|i| {
+                used[i] = true;
+                &saved[i]
+            });
+        let (name, load) = found.map_or((name.as_str(), *load), |e| (e.name.as_str(), e.load));
+        lines.push(line(key, name, load, found));
+    }
+    for (i, e) in saved.iter().enumerate() {
+        if !used[i] {
+            lines.push(line(format!("#{}", e.id), &e.name, e.load, Some(e)));
+        }
+    }
+    lines
 }
 
 /// The last session of `kind` on another day than `date`: its day and
@@ -380,65 +468,114 @@ fn last_of_kind(all: &[Workout], kind: &str, date: &str) -> Option<(String, Vec<
         .map(|w| (w.date.clone(), w.exercises.clone()))
 }
 
-/// A pair of buttons that make `what` of `name` less or more.
-fn stepper(what: &'static str, name: &str, change: Callback<bool>) -> impl IntoView + use<> {
+/// Less and more of the next set's `what`, around the number itself, which
+/// can be typed over when the steps do not reach it.
+fn stepper(
+    what: &'static str,
+    name: &str,
+    value: String,
+    step: Callback<bool>,
+    typed: Callback<String>,
+) -> impl IntoView + use<> {
+    // Typing replaces the number instead of adding to it.
+    let select_all =
+        |e: leptos::ev::FocusEvent| event_target::<web_sys::HtmlInputElement>(&e).select();
     view! {
-        <span class="inline-flex items-center gap-1">
-            <Button variant=Variant::Secondary size=Size::IconSm label=format!("Less {what} for {name}")
-                on_click=Callback::new(move |_| change.run(false))>
-                <Lucide icon=Icon::Minus size=14 />
+        <span class="inline-flex items-center gap-1.5">
+            <Button variant=Variant::Secondary size=Size::Icon label=format!("Less {what} for {name}")
+                on_click=Callback::new(move |_| step.run(false))>
+                <Lucide icon=Icon::Minus size=16 />
             </Button>
-            <span class="min-w-9 text-center text-xs text-fg-muted">{what}</span>
-            <Button variant=Variant::Secondary size=Size::IconSm label=format!("More {what} for {name}")
-                on_click=Callback::new(move |_| change.run(true))>
-                <Lucide icon=Icon::Plus size=14 />
+            <input
+                class=format!("{CONTROL} w-16 px-1 text-center tabular-nums")
+                inputmode="decimal"
+                autocomplete="off"
+                aria-label=format!("{what} of the next set of {name}")
+                prop:value=value
+                on:focus=select_all
+                on:change=move |e| typed.run(event_target_value(&e))
+            />
+            <Button variant=Variant::Secondary size=Size::Icon label=format!("More {what} for {name}")
+                on_click=Callback::new(move |_| step.run(true))>
+                <Lucide icon=Icon::Plus size=16 />
             </Button>
+            <span class="text-xs text-fg-muted">{what}</span>
         </span>
     }
 }
 
-/// The session by taps: pick the kind and last time's session of that kind
-/// is laid out, every exercise ticked with the sets done then. Untick what
-/// was skipped, nudge what changed, add others done before, log.
+/// The day's session, logged while it happens: pick the kind and last
+/// time's session of that kind is laid out, every exercise with the sets
+/// done then. A tap on a set logs it, and it is saved at once; the
+/// weight and repetitions of the next set move by steps.
 #[component]
-fn QuickForm(
+fn Session(
     date: RwSignal<String>,
     workouts: Signal<Vec<Workout>>,
     known: Signal<Vec<KnownExercise>>,
+    /// The form an exercise is typed in by hand.
+    form: Form,
+    by_hand: RwSignal<bool>,
 ) -> impl IntoView {
     let kind = RwSignal::new(String::new());
-    let went = RwSignal::new(String::new());
-    let lines = RwSignal::new(Vec::<Entry>::new());
-    let next = StoredValue::new(0u32);
+    // Exercises added to today's plan, and the planned ones left out.
+    let added = RwSignal::new(Vec::<(String, Load)>::new());
+    let skipped = RwSignal::new(Vec::<String>::new());
+    // The next set of a line, where it was changed from what was planned.
+    let tweaks = RwSignal::new(Vec::<(String, LiftSet)>::new());
+    let open = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
-    let (busy, logged) = (RwSignal::new(false), RwSignal::new(false));
-    let line = move |name: &str, load: Load, sets: &[LiftSet]| {
-        let key = next.get_value();
-        next.set_value(key + 1);
-        Entry {
-            key,
-            name: name.to_owned(),
-            load,
-            on: true,
-            open: false,
-            sets: sets.to_vec(),
+    let busy = RwSignal::new(false);
+    let (title, note) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
+    let day = Memo::new(move |_| {
+        let date = date.get();
+        workouts.with(|all| all.iter().find(|w| w.date == date).cloned())
+    });
+    // A day's name is its kind; another day starts clean.
+    let named = Memo::new(move |_| {
+        let title = day.with(|d| d.as_ref().map(|w| w.title.clone()));
+        (date.get(), title.unwrap_or_default())
+    });
+    Effect::new(move |shown: Option<String>| {
+        let (date, title) = named.get();
+        kind.set(title);
+        if shown.as_ref() != Some(&date) {
+            added.set(Vec::new());
+            skipped.set(Vec::new());
+            tweaks.set(Vec::new());
+            open.set(None);
         }
-    };
+        date
+    });
+    Effect::new(move |_| {
+        let (name, about) = day.with(|d| {
+            d.as_ref()
+                .map(|w| (w.title.clone(), w.note.clone()))
+                .unwrap_or_default()
+        });
+        title.set(name);
+        note.set(about);
+    });
+    // A save ends with the workouts loaded anew or a refusal.
+    Effect::new(move |_| {
+        workouts.track();
+        error.track();
+        busy.set(false);
+    });
     let last = Memo::new(move |_| {
         let (kind, date) = (kind.get(), date.get());
         workouts.with(|all| last_of_kind(all, &kind, &date))
     });
-    // Another kind (or its last session changing) lays the session out anew.
-    Effect::new(move |_| {
-        let from = last
+    let lines = Memo::new(move |_| {
+        let skipped = skipped.get();
+        let mut plan: Vec<(String, Load)> = last
             .get()
-            .map(|(_, exercises)| exercises)
+            .map(|(_, exercises)| exercises.into_iter().map(|e| (e.name, e.load)).collect())
             .unwrap_or_default();
-        lines.set(
-            from.iter()
-                .map(|e| line(&e.name, e.load, &e.sets))
-                .collect(),
-        );
+        plan.extend(added.get());
+        plan.retain(|(name, _)| !skipped.contains(&name.trim().to_lowercase()));
+        let date = date.get();
+        workouts.with(|all| session(day.get().as_ref(), &plan, all, &date))
     });
     // Exercises done before that are not in the session yet.
     let offered = Memo::new(move |_| {
@@ -453,163 +590,336 @@ fn QuickForm(
                 .collect::<Vec<_>>()
         })
     });
-    let ticked = move || lines.with(|all| all.iter().filter(|l| l.on).count());
-    let log = move |_| {
-        let session = QuickSession {
-            date: date.get_untracked(),
-            kind: kind.get_untracked(),
-            went: went.get_untracked(),
-            exercises: lines.with_untracked(|all| {
-                all.iter()
-                    .filter(|l| l.on)
-                    .map(|l| Exercise {
-                        name: l.name.clone(),
-                        load: l.load,
-                        sets: l.sets.clone(),
-                        ..Exercise::default()
-                    })
-                    .collect()
-            }),
-        };
-        busy.set(true);
-        logged.set(false);
-        send::<Workout>(
-            "move_save_session",
-            json!({ "session": session }),
-            error,
-            move |_| {
-                kind.set(String::new());
-                went.set(String::new());
-                lines.set(Vec::new());
-                logged.set(true);
-            },
-        );
+    let next_of = move |l: &Entry| {
+        tweaks
+            .with(|t| t.iter().find(|(key, _)| *key == l.key).map(|(_, set)| *set))
+            .unwrap_or_else(|| l.next())
     };
-    Effect::new(move |_| {
-        workouts.track();
-        error.track();
-        busy.set(false);
-    });
+    let tweak = move |l: &Entry, set: LiftSet| {
+        tweaks.update(|t| {
+            t.retain(|(key, _)| *key != l.key);
+            t.push((l.key.clone(), set));
+        });
+    };
+    // Save `l` as these sets; none removes it from the day.
+    let save = move |l: &Entry, sets: Vec<LiftSet>| {
+        if busy.get_untracked() {
+            return;
+        }
+        let key = l.key.clone();
+        let settled = move || tweaks.update(|t| t.retain(|(k, _)| *k != key));
+        match (&l.saved, sets.is_empty()) {
+            (None, true) => {}
+            (Some(saved), true) => {
+                busy.set(true);
+                // A day left with nothing done and nothing said is no
+                // visit: it goes with its last exercise, name and all.
+                let emptied = day
+                    .with_untracked(|d| d.clone())
+                    .filter(|w| w.exercises.len() == 1 && w.note.trim().is_empty());
+                let (cmd, id) = match emptied {
+                    Some(workout) => ("move_delete_workout", workout.id),
+                    None => ("move_delete_exercise", saved.id.clone()),
+                };
+                send::<()>(cmd, json!({ "id": id }), error, move |()| settled());
+            }
+            (saved, false) => {
+                busy.set(true);
+                let exercise = Exercise {
+                    id: saved.as_ref().map(|e| e.id.clone()).unwrap_or_default(),
+                    name: l.name.clone(),
+                    load: l.load,
+                    sets,
+                    note: saved.as_ref().map(|e| e.note.clone()).unwrap_or_default(),
+                };
+                let draft = json!({ "draft": {
+                    "date": date.get_untracked(),
+                    "kind": kind.get_untracked(),
+                    "exercise": exercise,
+                } });
+                send::<Workout>("move_save_exercise", draft, error, move |_| settled());
+            }
+        }
+    };
+    let save_about = move |_| {
+        let name = Some(title.get_untracked())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| kind.get_untracked());
+        let args =
+            json!({ "date": date.get_untracked(), "title": name, "note": note.get_untracked() });
+        send::<Workout>("move_save_workout", args, error, |_| {});
+    };
+    let row = move |l: Entry| {
+        let at = StoredValue::new(l.clone());
+        let name = l.name.clone();
+        let done = l.done().to_vec();
+        let next = next_of(&l);
+        // The sets still to do, as they would be logged now.
+        let todo: Vec<LiftSet> = match l.todo.split_first() {
+            Some((first, rest)) => {
+                let mut todo = vec![next];
+                todo.extend(heavier(rest, next.kg - first.kg));
+                todo
+            }
+            None => Vec::new(),
+        };
+        let nothing_left = todo.is_empty();
+        let complete = !done.is_empty() && nothing_left;
+        let is_open = open.with(|o| o.as_deref() == Some(l.key.as_str()));
+        let last_time = (!l.before.is_empty()).then(|| sets_text(l.load, &l.before));
+        let summary = match (done.len(), last_time) {
+            (0, None) => "First time".to_owned(),
+            (0, Some(last)) => format!("Last time {last}"),
+            (1, None) => "1 set done".to_owned(),
+            (n, None) => format!("{n} sets done"),
+            (n, Some(last)) => format!("{n} of {} sets · last time {last}", n + todo.len()),
+        };
+        let log_next = move |_| {
+            let l = at.get_value();
+            let mut sets = l.done().to_vec();
+            sets.push(next_of(&l));
+            save(&l, sets);
+        };
+        let log_all = {
+            let todo = todo.clone();
+            move |_| {
+                let l = at.get_value();
+                let mut sets = l.done().to_vec();
+                sets.extend(todo.iter().copied());
+                if !todo.is_empty() {
+                    save(&l, sets);
+                }
+            }
+        };
+        let step_reps = Callback::new(move |more: bool| {
+            let reps = next.reps.saturating_add_signed(if more { 1 } else { -1 });
+            tweak(
+                &at.get_value(),
+                LiftSet {
+                    reps: reps.clamp(1, 1000),
+                    ..next
+                },
+            );
+        });
+        let type_reps = Callback::new(move |text: String| match text.trim().parse::<u32>() {
+            Ok(reps) if (1..=1000).contains(&reps) => {
+                error.set(None);
+                tweak(&at.get_value(), LiftSet { reps, ..next });
+            }
+            _ => error.set(Some("Enter the repetitions as a whole number.".to_owned())),
+        });
+        let step_kg = Callback::new(move |more: bool| {
+            let kg = next.kg + if more { KG_STEP } else { -KG_STEP };
+            tweak(
+                &at.get_value(),
+                LiftSet {
+                    kg: kg.clamp(0.0, 1000.0),
+                    ..next
+                },
+            );
+        });
+        let type_kg = Callback::new(move |text: String| match super::number(&text) {
+            Ok(kg) => {
+                error.set(None);
+                let kg = kg.unwrap_or(0.0).clamp(0.0, 1000.0);
+                tweak(&at.get_value(), LiftSet { kg, ..next });
+            }
+            Err(why) => error.set(Some(why)),
+        });
+        let toggle = {
+            let key = l.key.clone();
+            move |_| {
+                open.update(|o| {
+                    *o = if o.as_deref() == Some(key.as_str()) {
+                        None
+                    } else {
+                        Some(key.clone())
+                    }
+                })
+            }
+        };
+        let more_sets = todo.is_empty() && done.len() < MAX_SETS;
+        let later = todo.len().saturating_sub(1);
+        view! {
+            <li class="border-t border-line py-3 first:border-t-0">
+                <div class="flex items-start gap-3">
+                    <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked=complete.to_string()
+                        aria-label=format!("All sets of {name} done")
+                        disabled=move || busy.get() || nothing_left
+                        data-state=if complete { "checked" } else { "unchecked" }
+                        class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border border-fg-muted bg-card-strong text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=checked]:border-contrast data-[state=checked]:bg-contrast data-[state=checked]:text-fg-on-contrast"
+                        on:click=log_all
+                    >
+                        <Lucide icon=Icon::Check size=16 stroke=3.0 />
+                    </button>
+                    <button
+                        type="button"
+                        aria-expanded=is_open.to_string()
+                        class="flex min-w-0 flex-1 items-start gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        on:click=toggle
+                    >
+                        <span class="grid min-w-0 flex-1 gap-0.5">
+                            <span class="text-sm font-medium break-words">{name.clone()}</span>
+                            <span class="text-xs text-fg-muted">{summary}</span>
+                        </span>
+                        <span class="mt-1 inline-flex shrink-0 items-center gap-1 text-xs text-fg-muted">
+                            {if is_open { "Close" } else { "Change" }}
+                            <Lucide icon=Icon::ChevronDown size=14 class=if is_open { "rotate-180" } else { "" } />
+                        </span>
+                    </button>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-2 sm:pl-12">
+                    {done.iter().map(|s| view! {
+                        <span class=format!("{SET_CHIP} {SET_DONE}")>
+                            <Lucide icon=Icon::Check size=14 stroke=3.0 />
+                            {set_label(l.load, *s)}
+                        </span>
+                    }).collect_view()}
+                    {todo.first().map(|s| view! {
+                        <button type="button" class=format!("{SET_CHIP} {SET_NEXT}") disabled=move || busy.get()
+                            aria-label=format!("Log {} of {name}", set_label(l.load, *s)) on:click=log_next>
+                            {set_label(l.load, *s)}
+                        </button>
+                    })}
+                    {todo.iter().skip(1).map(|s| view! {
+                        <button type="button" class=format!("{SET_CHIP} {SET_LATER}") disabled=move || busy.get()
+                            aria-label=format!("Log the next set of {name}") on:click=log_next>
+                            {set_label(l.load, *s)}
+                        </button>
+                    }).collect_view()}
+                    {more_sets.then(|| view! {
+                        <button type="button" class=format!("{SET_CHIP} {SET_LATER}") disabled=move || busy.get()
+                            aria-label=format!("Log one more set of {name}: {}", set_label(l.load, next)) on:click=log_next>
+                            <Lucide icon=Icon::Plus size=14 />
+                            {set_label(l.load, next)}
+                        </button>
+                    })}
+                </div>
+                {is_open.then(|| view! {
+                    <div class="mt-3 grid gap-3 sm:pl-12">
+                        <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+                            {stepper("reps", &name, next.reps.to_string(), step_reps, type_reps)}
+                            {(l.load != Load::Body).then(|| stepper(
+                                if l.load == Load::Assist { "kg help" } else { "kg" },
+                                &name,
+                                number(next.kg),
+                                step_kg,
+                                type_kg,
+                            ))}
+                        </div>
+                        <p class=HINT>
+                            {match later {
+                                0 => "For the next set.".to_owned(),
+                                _ => "For the next set; the weight also for the sets after it.".to_owned(),
+                            }}
+                        </p>
+                        <div class=ACTIONS>
+                            {(!done.is_empty()).then(|| view! {
+                                <Button variant=Variant::Secondary size=Size::Sm disabled=busy on_click=Callback::new(move |_| {
+                                    let l = at.get_value();
+                                    let sets = l.done();
+                                    save(&l, sets[..sets.len() - 1].to_vec());
+                                })>"Undo the last set"</Button>
+                            })}
+                            {l.saved.clone().map(|saved| view! {
+                                <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| form.fill(&saved))>
+                                    <Lucide icon=Icon::Pencil size=14 />
+                                    "Type it by hand"
+                                </Button>
+                            })}
+                            {if l.saved.is_some() {
+                                view! {
+                                    <Button variant=Variant::Ghost size=Size::Sm disabled=busy on_click=Callback::new(move |_| save(&at.get_value(), Vec::new()))>
+                                        <Lucide icon=Icon::Trash2 size=14 />
+                                        "Remove"
+                                    </Button>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| {
+                                        let key = at.get_value().key;
+                                        added.update(|a| a.retain(|(name, _)| name.trim().to_lowercase() != key));
+                                        skipped.update(|s| s.push(key));
+                                    })>"Not today"</Button>
+                                }.into_any()
+                            }}
+                        </div>
+                    </div>
+                })}
+            </li>
+        }
+    };
+    let started = move || day.with(|d| d.as_ref().is_some_and(|w| !w.exercises.is_empty()));
     view! {
         <div class="grid gap-5">
             <Field label="Day" id="quick-date" class="max-w-44">
                 <Input value=date id="quick-date" kind="date" />
             </Field>
-            <KindChips kind workouts label="What kind of session?" />
-            <div class="grid gap-2">
-                <p class=HINT>
-                    {move || match (last.get(), kind.get().is_empty()) {
-                        (Some((day, _)), _) => format!("As on {}. Untick what you skipped; open an exercise to change its sets.", day_label(&day)),
-                        (None, true) => "Pick the kind to start from last time, or tap the exercises you did.".to_owned(),
-                        (None, false) => "No earlier session of this kind: tap the exercises you did. Next time they are here.".to_owned(),
-                    }}
-                </p>
-                <ul class="m-0 list-none p-0">
-                    <For
-                        each=move || lines.get()
-                        key=|l| l.key
-                        children=move |l| {
-                            let key = l.key;
-                            let name = l.name.clone();
-                            let read = move || lines.with(|all| all.iter().find(|l| l.key == key).cloned());
-                            let change = move |f: &dyn Fn(&mut Entry)| lines.update(|all| {
-                                if let Some(l) = all.iter_mut().find(|l| l.key == key) {
-                                    f(l);
-                                }
-                            });
-                            let on = move || read().is_some_and(|l| l.on);
-                            let open = move || read().is_some_and(|l| l.open);
-                            let body = l.load == Load::Body;
-                            view! {
-                                <li class="border-t border-line py-2 first:border-t-0">
-                                    <div class="flex items-center gap-2">
-                                        <button
-                                            type="button"
-                                            role="checkbox"
-                                            aria-checked=move || on().to_string()
-                                            class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-sm text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                            on:click=move |_| change(&|l| l.on = !l.on)
-                                        >
-                                            <span
-                                                data-state=move || if on() { "checked" } else { "unchecked" }
-                                                class="flex size-5 shrink-0 items-center justify-center rounded-[4px] border border-fg-muted bg-card-strong data-[state=checked]:border-contrast data-[state=checked]:bg-contrast data-[state=checked]:text-fg-on-contrast"
-                                            >
-                                                {move || on().then(|| view! { <Lucide icon=Icon::Check size=14 stroke=3.0 /> })}
-                                            </span>
-                                            <span class=move || if on() { "min-w-0 truncate font-medium" } else { "min-w-0 truncate text-fg-muted line-through" }>
-                                                {name.clone()}
-                                            </span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            aria-expanded=move || open().to_string()
-                                            aria-label=format!("Change the sets of {name}")
-                                            class="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-sm text-sm tabular-nums text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                            on:click=move |_| change(&|l| l.open = !l.open)
-                                        >
-                                            {move || read().map(|l| sets_text(l.load, &l.sets))}
-                                            <Lucide icon=Icon::ChevronDown size=14 />
-                                        </button>
-                                    </div>
-                                    {move || open().then(|| view! {
-                                        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pl-7">
-                                            {stepper("sets", &name, Callback::new(move |more| change(&|l| l.sets = resized(&l.sets, more))))}
-                                            {stepper("reps", &name, Callback::new(move |more| change(&|l| l.sets = nudged(&l.sets, if more { 1 } else { -1 }, 0.0))))}
-                                            {(!body).then(|| stepper("kg", &name, Callback::new(move |more| change(&|l| {
-                                                l.sets = nudged(&l.sets, 0, if more { KG_STEP } else { -KG_STEP });
-                                            }))))}
-                                        </div>
-                                    })}
-                                </li>
-                            }
-                        }
-                    />
-                </ul>
-            </div>
+            // Once the session is under way its kind is settled: its name
+            // is below, and the chips would only be in the way.
+            {move || (!started() || kind.with(String::is_empty)).then(|| view! {
+                <div class="grid gap-2">
+                    <KindChips kind workouts label="What kind of session?" />
+                    <p class=HINT>
+                        {move || match (last.get(), kind.with(String::is_empty)) {
+                            (Some((day, _)), _) => format!("Laid out as on {}. Tap a set when you have done it: it is saved at once.", day_label(&day)),
+                            (None, true) => "Pick the kind and last time's session is laid out, or add exercises below.".to_owned(),
+                            (None, false) => "No earlier session of this kind. Add the exercises you do; next time they are laid out.".to_owned(),
+                        }}
+                    </p>
+                </div>
+            })}
             {move || {
-                let offered = offered.get();
-                (!offered.is_empty()).then(|| view! {
-                    <div class="grid gap-1.5">
-                        <span class="text-sm font-medium">"Also did"</span>
-                        <div class=CHIPS>
-                            {offered.into_iter().map(|k| {
-                                let shown = k.name.clone();
-                                view! {
-                                    <button
-                                        type="button"
-                                        class=step_class(StepState::Upcoming)
-                                        title=sets_text(k.load, &k.last_sets)
-                                        on:click=move |_| {
-                                            let added = line(&k.name, k.load, &k.last_sets);
-                                            lines.update(|all| all.push(added));
-                                        }
-                                    >
-                                        <Lucide icon=Icon::Plus size=12 class="mr-1" />
-                                        {shown}
-                                    </button>
-                                }
-                            }).collect_view()}
-                        </div>
-                    </div>
+                let lines = lines.get();
+                (!lines.is_empty()).then(|| view! {
+                    <ul class="m-0 list-none p-0">{lines.into_iter().map(row).collect_view()}</ul>
                 })
             }}
-            <Field label="How did it go?" id="quick-went">
-                <Input value=went id="quick-went" placeholder="Optional: strong, tired, shoulder felt off" />
-            </Field>
-            <div class=ACTIONS>
-                <Button on_click=Callback::new(log) disabled=Signal::derive(move || busy.get() || (ticked() == 0 && kind.with(String::is_empty)))>
-                    {move || match ticked() {
-                        _ if busy.get() => "Saving…".to_owned(),
-                        0 => "Log the session".to_owned(),
-                        1 => "Log 1 exercise".to_owned(),
-                        n => format!("Log {n} exercises"),
-                    }}
-                </Button>
-                {move || logged.get().then(|| view! {
-                    <span class=HINT role="status">"Logged. It is in the workout below; change anything there."</span>
-                })}
+            <div class="grid gap-1.5">
+                <span class="text-sm font-medium">"Add an exercise"</span>
+                <div class=CHIPS>
+                    {move || offered.get().into_iter().map(|k| {
+                        let shown = k.name.clone();
+                        view! {
+                            <button
+                                type="button"
+                                class=step_class(StepState::Upcoming)
+                                title=sets_text(k.load, &k.last_sets)
+                                on:click=move |_| {
+                                    let key = k.name.trim().to_lowercase();
+                                    skipped.update(|s| s.retain(|name| *name != key));
+                                    added.update(|a| a.push((k.name.clone(), k.load)));
+                                }
+                            >
+                                <Lucide icon=Icon::Plus size=12 class="mr-1" />
+                                {shown}
+                            </button>
+                        }
+                    }).collect_view()}
+                    <button type="button" class=step_class(StepState::Upcoming) on:click=move |_| {
+                        form.clear();
+                        by_hand.set(true);
+                    }>
+                        <Lucide icon=Icon::Pencil size=12 class="mr-1" />
+                        "A new one"
+                    </button>
+                </div>
             </div>
             <Refusal error />
+            {move || day.with(Option::is_some).then(|| view! {
+                <div class="flex flex-wrap items-end gap-3 border-t border-line pt-4">
+                    <Field label="Name of the session" id="gym-title" class="min-w-0 flex-1 basis-40">
+                        <Input value=title id="gym-title" placeholder="Pull day" />
+                    </Field>
+                    <Field label="How it went" id="gym-about" class="min-w-0 flex-[2] basis-56">
+                        <Input value=note id="gym-about" placeholder="Optional: strong, tired, shoulder felt off" />
+                    </Field>
+                    <Button variant=Variant::Secondary on_click=Callback::new(save_about)>"Save"</Button>
+                </div>
+            })}
         </div>
     }
 }
@@ -617,12 +927,17 @@ fn QuickForm(
 /// The session as three questions, always the same: what kind, what was
 /// done, how it went. The answers are free text; the server reads them.
 #[component]
-fn SessionForm(date: RwSignal<String>, workouts: Signal<Vec<Workout>>) -> impl IntoView {
+fn SessionForm(
+    date: RwSignal<String>,
+    workouts: Signal<Vec<Workout>>,
+    /// Whether this form is shown; logging closes it.
+    describing: RwSignal<bool>,
+) -> impl IntoView {
     let kind = RwSignal::new(String::new());
     let did = RwSignal::new(String::new());
     let went = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
-    let (busy, logged) = (RwSignal::new(false), RwSignal::new(false));
+    let busy = RwSignal::new(false);
     // Reading ends with the workouts loaded anew or a refusal.
     Effect::new(move |_| {
         workouts.track();
@@ -656,17 +971,11 @@ fn SessionForm(date: RwSignal<String>, workouts: Signal<Vec<Workout>>) -> impl I
             return error.set(Some("Say what you did.".to_owned()));
         }
         busy.set(true);
-        logged.set(false);
         send::<Workout>(
             "move_log_session",
             json!({ "answers": answers }),
             error,
-            move |_| {
-                kind.set(String::new());
-                did.set(String::new());
-                went.set(String::new());
-                logged.set(true);
-            },
+            move |_| describing.set(false),
         );
     };
     view! {
@@ -706,53 +1015,28 @@ fn SessionForm(date: RwSignal<String>, workouts: Signal<Vec<Workout>>) -> impl I
                 <Button on_click=Callback::new(log) disabled=busy>
                     {move || if busy.get() { "Reading…" } else { "Log the session" }}
                 </Button>
-                {move || logged.get().then(|| view! {
-                    <span class=HINT role="status">"Logged. It is in the workout below; change anything there."</span>
-                })}
             </div>
             <Refusal error />
         </div>
     }
 }
 
-/// The exercises of one workout; with `form`, each can be changed or removed.
-fn exercise_list(workout: &Workout, form: Option<Form>) -> impl IntoView + use<> {
-    let error = RwSignal::new(None::<String>);
+/// The exercises of one workout.
+fn exercise_list(workout: &Workout) -> impl IntoView + use<> {
     let rows = workout
         .exercises
         .iter()
         .map(|e| {
-            let (id, kept) = (e.id.clone(), StoredValue::new(e.clone()));
             view! {
-                <li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line py-2 text-sm first:border-t-0">
-                    <span class="min-w-0">
-                        <span class="font-medium">{e.name.clone()}</span>
-                        {(!e.note.is_empty()).then(|| view! { <span class="ml-2 text-xs text-fg-muted">{e.note.clone()}</span> })}
-                    </span>
-                    <span class="flex items-center gap-1">
-                        <span class="tabular-nums text-fg-muted">{sets_text(e.load, &e.sets)}</span>
-                        {form.map(|form| view! {
-                            <Button variant=Variant::Ghost size=Size::IconSm label=format!("Change {}", e.name)
-                                on_click=Callback::new(move |_| form.fill(&kept.get_value()))>
-                                <Lucide icon=Icon::Pencil size=14 />
-                            </Button>
-                            <Button variant=Variant::Ghost size=Size::IconSm label=format!("Remove {}", e.name)
-                                on_click=Callback::new({
-                                    let id = id.clone();
-                                    move |_| send::<()>("move_delete_exercise", json!({ "id": id.clone() }), error, |()| {})
-                                })>
-                                <Lucide icon=Icon::Trash2 size=14 />
-                            </Button>
-                        })}
-                    </span>
+                <li class=SET_ROW>
+                    <span class="min-w-0 font-medium break-words">{e.name.clone()}</span>
+                    <span class=SET_ROW_SETS>{sets_text(e.load, &e.sets)}</span>
+                    {(!e.note.is_empty()).then(|| view! { <span class="text-xs text-fg-muted sm:col-span-2">{e.note.clone()}</span> })}
                 </li>
             }
         })
         .collect_view();
-    view! {
-        <ul class="m-0 list-none p-0">{rows}</ul>
-        <Refusal error />
-    }
+    view! { <ul class="m-0 list-none p-0">{rows}</ul> }
 }
 
 #[component]
@@ -780,12 +1064,12 @@ fn Progress(known: Signal<Vec<KnownExercise>>) -> impl IntoView {
     });
     view! {
         <Card>
-            <CardHeader>
+            <CardHeader class="flex-wrap">
                 <div>
                     <CardTitle level=Heading::H2>"Progress"</CardTitle>
                     <CardDescription>"The best set of each day: the heaviest weight, or the least help."</CardDescription>
                 </div>
-                <div class="w-56 shrink-0"><Select value=picked options label="Exercise" /></div>
+                <div class="w-full sm:w-56"><Select value=picked options label="Exercise" /></div>
             </CardHeader>
             {move || match history.data.get() {
                 Some(Ok(days)) if !days.is_empty() => {
@@ -813,8 +1097,8 @@ fn Progress(known: Signal<Vec<KnownExercise>>) -> impl IntoView {
                         <ul class="m-0 mt-3 list-none p-0">
                             {days.iter().rev().take(8).map(|d| view! {
                                 <li class="flex justify-between gap-3 border-t border-line py-1.5 text-sm first:border-t-0">
-                                    <span class="text-fg-muted">{day_label(&d.date)}</span>
-                                    <span class="tabular-nums">{sets_text(d.load, &d.sets)}</span>
+                                    <span class="shrink-0 text-fg-muted">{day_label(&d.date)}</span>
+                                    <span class="min-w-0 text-right tabular-nums">{sets_text(d.load, &d.sets)}</span>
                                 </li>
                             }).collect_view()}
                         </ul>
@@ -846,34 +1130,14 @@ pub fn Gym() -> impl IntoView {
             .and_then(Result::ok)
             .unwrap_or_default()
     });
-    let of_day = Memo::new(move |_| {
-        let date = form.date.get();
-        workouts
-            .data
-            .get()
-            .and_then(Result::ok)
-            .and_then(|all| all.into_iter().find(|w| w.date == date))
-    });
     let all = Signal::derive(move || workouts.data.get().and_then(Result::ok).unwrap_or_default());
-    let (title, note) = (RwSignal::new(String::new()), RwSignal::new(String::new()));
-    Effect::new(move |_| {
-        let workout = of_day.get();
-        title.set(
-            workout
-                .as_ref()
-                .map(|w| w.title.clone())
-                .unwrap_or_default(),
-        );
-        note.set(workout.map(|w| w.note).unwrap_or_default());
-    });
     // The long ways in, shown only when asked for: the session described
     // in words, and one exercise typed by hand.
     let (describing, by_hand) = (RwSignal::new(false), RwSignal::new(false));
-    let about_error = RwSignal::new(None::<String>);
-    let save_about = move |_| {
-        let args = json!({ "date": form.date.get_untracked(), "title": title.get_untracked(), "note": note.get_untracked() });
-        send::<Workout>("move_save_workout", args, about_error, |_| {});
-    };
+    let close = Callback::new(move |()| {
+        form.clear();
+        by_hand.set(false);
+    });
     view! {
         <div class=SECTION_GRID>
             {move || match workouts.data.get() {
@@ -884,74 +1148,55 @@ pub fn Gym() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"Log a session"</CardTitle>
+                        <CardTitle level=Heading::H2>
+                            {move || if form.date.get() == app.today.get_value() {
+                                "Today's session".to_owned()
+                            } else {
+                                format!("Session of {}", day_label(&form.date.get()))
+                            }}
+                        </CardTitle>
                         <CardDescription>
                             {move || if describing.get() {
                                 "Three questions, answered in your own words; the exercises and sets are read from what you say."
                             } else {
-                                "Tick what you did, starting from last time. Nothing to type."
+                                "Tap a set when you have done it. Nothing to type."
                             }}
                         </CardDescription>
                     </div>
                 </CardHeader>
                 {move || if describing.get() {
-                    view! { <SessionForm date=form.date workouts=all /> }.into_any()
+                    view! { <SessionForm date=form.date workouts=all describing /> }.into_any()
                 } else {
-                    view! { <QuickForm date=form.date workouts=all known /> }.into_any()
+                    view! { <Session date=form.date workouts=all known form by_hand /> }.into_any()
                 }}
-                <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-line pt-3 text-sm">
+                <div class="mt-4 border-t border-line pt-3 text-sm">
                     <Button variant=Variant::Link size=Size::Inline on_click=Callback::new(move |_| describing.update(|d| *d = !*d))>
-                        {move || if describing.get() { "Back to ticking" } else { "Describe it in words instead" }}
+                        {move || if describing.get() { "Back to the session" } else { "Describe it in words instead" }}
                     </Button>
-                    {move || (!by_hand.get() && form.id.get().is_empty()).then(|| view! {
-                        <Button variant=Variant::Link size=Size::Inline on_click=Callback::new(move |_| by_hand.set(true))>
-                            "Type one exercise by hand"
-                        </Button>
-                    })}
                 </div>
             </Card>
-            {move || (by_hand.get() || !form.id.get().is_empty()).then(|| view! {
-                <Card>
-                    <CardHeader>
-                        <div>
-                            <CardTitle level=Heading::H2>{move || if form.id.get().is_empty() { "One exercise by hand" } else { "Change the exercise" }}</CardTitle>
-                            <CardDescription>"Type any exercise; one done before fills in last time's sets."</CardDescription>
-                        </div>
-                    </CardHeader>
-                    <ExerciseForm form known by_hand />
-                </Card>
+            {move || (by_hand.get() || !form.id.get().is_empty()).then(|| {
+                let (title, description) = if form.id.get_untracked().is_empty() {
+                    ("A new exercise", "Type any exercise; one done before fills in last time's sets.")
+                } else {
+                    ("Change the exercise", "Each set with its own repetitions and weight.")
+                };
+                view! {
+                    <Popup title description on_close=close>
+                        <ExerciseForm form known by_hand />
+                    </Popup>
+                }
             })}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>{move || format!("Workout of {}", day_label(&form.date.get()))}</CardTitle>
-                        <CardDescription>
-                            {move || match of_day.get() {
-                                Some(w) => format!("{} exercises.", w.exercises.len()),
-                                None => "Nothing logged on this day.".to_owned(),
-                            }}
-                        </CardDescription>
-                    </div>
-                </CardHeader>
-                {move || of_day.get().map(|w| exercise_list(&w, Some(form)))}
-                <div class=cn_about()>
-                    <Field label="Name of the session" id="gym-title" class="min-w-0 flex-1 basis-48">
-                        <Input value=title id="gym-title" placeholder="Pull day" />
-                    </Field>
-                    <Field label="How it went" id="gym-about" class="min-w-0 flex-[2] basis-64">
-                        <Input value=note id="gym-about" placeholder="Optional" />
-                    </Field>
-                    <Button variant=Variant::Secondary on_click=Callback::new(save_about)>"Save"</Button>
-                </div>
-                <Refusal error=about_error />
-            </Card>
             <Progress known />
             <Card>
                 <CardHeader>
-                    <CardTitle level=Heading::H2>"Earlier workouts"</CardTitle>
+                    <CardTitle level=Heading::H2>"Other workouts"</CardTitle>
                 </CardHeader>
                 {move || {
-                    let all = workouts.data.get().and_then(Result::ok).unwrap_or_default();
+                    // The day shown above is not listed a second time.
+                    let shown = form.date.get();
+                    let mut all = workouts.data.get().and_then(Result::ok).unwrap_or_default();
+                    all.retain(|w| w.date != shown);
                     if all.is_empty() {
                         return view! { <p class=MUTED>"No workouts yet."</p> }.into_any();
                     }
@@ -968,11 +1213,12 @@ pub fn Gym() -> impl IntoView {
                                 </summary>
                                 <div class="mt-2 grid gap-2">
                                     {(!w.note.is_empty()).then(|| view! { <p class=HINT>{w.note.clone()}</p> })}
-                                    {exercise_list(&w, None)}
+                                    {exercise_list(&w)}
                                     <div>
                                         <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| {
                                             form.clear();
                                             form.date.set(date.clone());
+                                            window().scroll_to_with_x_and_y(0.0, 0.0);
                                         })>"Open this day"</Button>
                                     </div>
                                 </div>
@@ -985,10 +1231,6 @@ pub fn Gym() -> impl IntoView {
     }
 }
 
-fn cn_about() -> &'static str {
-    "mt-4 flex flex-wrap items-end gap-3 border-t border-line pt-4"
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -997,22 +1239,82 @@ mod tests {
         LiftSet { reps, kg }
     }
 
-    #[test]
-    fn sets_are_nudged_within_what_can_be_saved() {
-        let sets = [set(8, 40.0), set(1, 1.0)];
-        assert_eq!(nudged(&sets, 1, 2.5), [set(9, 42.5), set(2, 3.5)]);
-        assert_eq!(nudged(&sets, -1, -2.5), [set(7, 37.5), set(1, 0.0)]);
+    fn done(id: &str, name: &str, sets: &[LiftSet]) -> Exercise {
+        Exercise {
+            id: id.into(),
+            name: name.into(),
+            sets: sets.to_vec(),
+            ..Exercise::default()
+        }
+    }
+
+    fn on(date: &str, title: &str, exercises: Vec<Exercise>) -> Workout {
+        Workout {
+            date: date.into(),
+            title: title.into(),
+            exercises,
+            ..Workout::default()
+        }
     }
 
     #[test]
-    fn a_set_more_repeats_the_last_and_one_always_stays() {
-        let sets = [set(8, 40.0), set(6, 45.0)];
-        assert_eq!(
-            resized(&sets, true),
-            [set(8, 40.0), set(6, 45.0), set(6, 45.0)]
+    fn what_is_left_follows_a_changed_weight() {
+        let target = [set(8, 40.0), set(8, 40.0), set(6, 45.0)];
+        assert_eq!(left(&[], &target), target);
+        assert_eq!(left(&[set(8, 40.0)], &target), target[1..]);
+        // Heavier on the first set: the rest goes up as much.
+        assert_eq!(left(&[set(7, 42.5)], &target), [set(8, 42.5), set(6, 47.5)]);
+        assert_eq!(left(&[set(8, 40.0); 3], &target), []);
+        assert_eq!(left(&[set(8, 40.0); 5], &target), []);
+        assert_eq!(left(&[set(8, 40.0)], &[]), []);
+    }
+
+    #[test]
+    fn an_exercise_is_one_line_planned_or_saved() {
+        let today = on(
+            "2026-12-07",
+            "Pull",
+            vec![
+                done("7", "Curls", &[set(12, 10.0)]),
+                done("8", "pull ups", &[set(8, 40.0)]),
+                done("9", "Curls", &[set(10, 10.0)]),
+            ],
         );
-        assert_eq!(resized(&resized(&sets, false), false), [set(8, 40.0)]);
-        assert_eq!(resized(&[set(5, 0.0); MAX_SETS], true).len(), MAX_SETS);
+        let earlier = on(
+            "2026-12-03",
+            "Pull",
+            vec![
+                done("1", "Pull ups", &[set(8, 40.0); 3]),
+                done("2", "Rows", &[set(10, 50.0); 2]),
+            ],
+        );
+        let all = [today.clone(), earlier];
+        let plan = [
+            ("Pull ups".to_owned(), Load::Weight),
+            ("Rows".to_owned(), Load::Weight),
+            ("rows ".to_owned(), Load::Weight),
+        ];
+        let lines = session(Some(&today), &plan, &all, "2026-12-07");
+        let shown: Vec<(&str, usize, usize)> = lines
+            .iter()
+            .map(|l| (l.name.as_str(), l.done().len(), l.todo.len()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("pull ups", 1, 2),
+                ("Rows", 0, 2),
+                ("Curls", 1, 0),
+                ("Curls", 1, 0)
+            ]
+        );
+        assert_eq!(lines[1].next(), set(10, 50.0));
+        // Nothing left to do: one more is the last one again.
+        assert_eq!(lines[2].next(), set(12, 10.0));
+        assert_eq!(lines[2].key, "#7");
+        assert_eq!(before(&all, "curls", "2026-12-07"), []);
+        assert_eq!(set_label(Load::Assist, set(8, 42.5)), "8 × 42.5 kg");
+        assert_eq!(set_label(Load::Body, set(8, 0.0)), "8 reps");
     }
 
     #[test]

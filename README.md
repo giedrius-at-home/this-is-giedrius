@@ -148,17 +148,20 @@ and the pictures in `move-photos/`, beside `finance.sqlite3` on the server.
 Move runs on the server only; the Mac app shows it when it is a window onto
 the server (`app/server/README.md`).
 
-- **Gym**: a session is logged by answering three fixed questions in the
-  owner's own words: what kind of session, what was done ("pull ups 3x8
-  with 40 kg help, curls 3x12 at 12.5"), and how it went. A Mistral model
-  turns "what was done" into exercises and sets (keeping the names of
-  exercises done before); it lands in the day's workout, where anything can
-  be changed. The questions are the app's own; the model asks nothing. One
-  exercise can also be typed by hand: any name, any number of sets, each
-  with its own repetitions and kilograms. The kilograms count as weight
-  lifted, as help (assisted pull-ups: "3 × 8 @ 40 kg help", where less is
-  better) or not at all (body weight). Progress per exercise, and visits a
-  week against the plan.
+- **Gym**: the day's session is logged while it happens, by taps. Pick
+  the kind of session and last time's session of that kind is laid out:
+  every exercise with the sets done then. A tap on a set logs it and saves
+  it at once; the tick beside an exercise logs all its sets. The next
+  set's repetitions and kilograms move by steps (or are typed over), and a
+  weight changed for one set stays changed for the rest. An exercise is one
+  line, planned or done, so nothing shows twice. The session can instead be
+  described in the owner's own words ("pull ups 3x8 with 40 kg help, curls
+  3x12 at 12.5"): a Mistral model turns that into exercises and sets
+  (keeping the names of exercises done before). A new exercise is typed by
+  hand once: any name, any number of sets, each with its own repetitions
+  and kilograms. The kilograms count as weight lifted, as help (assisted
+  pull-ups: "3 × 8 @ 40 kg help", where less is better) or not at all
+  (body weight). Progress per exercise, and visits a week against the plan.
 - **Food & drink**: what was eaten, as two fields: the food
   ("Chocolate") and its amount ("9 g", "250 ml", "2", "2 slices"), and
   the day's list shows them as two columns. A whole line typed into the

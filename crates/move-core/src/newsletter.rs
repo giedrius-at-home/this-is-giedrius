@@ -600,6 +600,7 @@ mod tests {
                 sets: vec![Set { reps: 8, kg: help }; 3],
                 ..Exercise::default()
             },
+            ..ExerciseDraft::default()
         }
     }
 

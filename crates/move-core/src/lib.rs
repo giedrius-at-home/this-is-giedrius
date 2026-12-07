@@ -460,6 +460,7 @@ impl Service {
     pub fn save_exercise(&self, draft: ExerciseDraft) -> Res<Workout> {
         let date = day(&draft.date)?.to_string();
         let exercise = Self::checked_exercise(draft.exercise)?;
+        let kind = text(&draft.kind, "The kind of session")?;
         let sets = serde_json::to_string(&exercise.sets).map_err(|e| e.to_string())?;
         let mut conn = self.conn();
         let tx = db(conn.transaction())?;
@@ -495,6 +496,12 @@ impl Service {
             ))?;
             workout
         };
+        if !kind.is_empty() {
+            db(tx.execute(
+                "UPDATE workouts SET title = ?2 WHERE id = ?1 AND title = ''",
+                params![workout, kind],
+            ))?;
+        }
         let saved = Self::workouts_where(&tx, "WHERE id = ?1", &[&workout])?;
         db(tx.commit())?;
         saved
@@ -616,6 +623,7 @@ impl Service {
             self.save_exercise(ExerciseDraft {
                 date: date.to_owned(),
                 exercise,
+                kind: String::new(),
             })?;
         }
         let before = Self::workouts_where(&self.conn(), "WHERE date = ?1", &[&date])?
