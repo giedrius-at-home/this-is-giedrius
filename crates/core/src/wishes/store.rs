@@ -13,6 +13,11 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
     )?)
 }
 
+/// The events of the stored wishes, which own the spending of their days.
+pub fn load_event_claims(conn: &Connection) -> Result<Vec<crate::events::EventClaim>> {
+    Ok(crate::events::claims(&load_wishes(conn)?))
+}
+
 /// Every stored wish, oldest id first; empty before the table exists. A row
 /// that no longer parses is skipped, so one bad row cannot hide the page.
 pub fn load_wishes(conn: &Connection) -> Result<Vec<Wish>> {
