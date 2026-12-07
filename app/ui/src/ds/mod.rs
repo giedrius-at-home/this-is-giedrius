@@ -573,22 +573,101 @@ pub fn Select(
     }
 }
 
-/// An explanation kept off the page: an info mark that shows `text` on
-/// hover or focus, in place of a sentence under a control or a heading.
+/// How wide the note of a [`Help`] mark is, in px, on a screen that has
+/// the room.
+const HELP_WIDTH: f64 = 256.0;
+
+/// How far left of its mark a help note begins so that all of it is on
+/// the screen: the mark is `left` px into a screen `screen` px wide.
+fn help_shift(left: f64, screen: f64) -> f64 {
+    let width = HELP_WIDTH.min(screen - 16.0);
+    let begins = (left - 12.0).min(screen - width - 8.0).max(8.0);
+    begins - left
+}
+
+/// An explanation kept off the page: an info mark that shows `text` in a
+/// note under it, in place of a sentence under a control or a heading.
+/// The note opens on hover and on keyboard focus, and a click or a tap
+/// keeps it open until the next one, Escape, or a click elsewhere.
 #[component]
 pub fn Help(#[prop(into)] text: String, #[prop(optional, into)] class: String) -> impl IntoView {
+    let (near, pinned) = (RwSignal::new(false), RwSignal::new(false));
+    let shift = RwSignal::new(0.0_f64);
+    let mark = NodeRef::<html::Span>::new();
+    let place = move || {
+        let screen = window()
+            .inner_width()
+            .ok()
+            .and_then(|w| w.as_f64())
+            .unwrap_or(HELP_WIDTH);
+        if let Some(mark) = mark.get_untracked() {
+            shift.set(help_shift(mark.get_bounding_client_rect().left(), screen));
+        }
+    };
+    let close = move || {
+        near.set(false);
+        pinned.set(false);
+    };
+    let toggle = move || {
+        if pinned.get_untracked() {
+            close();
+        } else {
+            place();
+            pinned.set(true);
+        }
+    };
+    let open = move || near.get() || pinned.get();
     view! {
         <span
-            tabindex="0"
-            role="note"
-            title=text.clone()
-            aria-label=text
-            class=cn([
-                "inline-flex shrink-0 cursor-help rounded-pill text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                class.as_str(),
-            ])
+            node_ref=mark
+            class="relative inline-flex shrink-0"
+            on:mouseenter=move |_| {
+                place();
+                near.set(true);
+            }
+            on:mouseleave=move |_| near.set(false)
         >
-            <Lucide icon=Icon::Info size=13 />
+            <span
+                tabindex="0"
+                role="button"
+                aria-label=text.clone()
+                aria-expanded=move || open().to_string()
+                class=cn([
+                    "inline-flex cursor-help rounded-pill text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    class.as_str(),
+                ])
+                on:click=move |e| {
+                    // Inside a label or a row, the click is the mark's own.
+                    e.prevent_default();
+                    e.stop_propagation();
+                    toggle();
+                }
+                on:keydown=move |e| match e.key().as_str() {
+                    "Enter" | " " => {
+                        e.prevent_default();
+                        toggle();
+                    }
+                    "Escape" => close(),
+                    _ => {}
+                }
+                on:focus=move |_| {
+                    place();
+                    near.set(true);
+                }
+                on:blur=move |_| close()
+            >
+                <Lucide icon=Icon::Info size=14 />
+            </span>
+            <span
+                role="tooltip"
+                class=move || cn([
+                    "absolute top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-1rem)] whitespace-normal rounded-lg border border-border bg-card-strong p-3 text-left text-xs font-normal normal-case leading-relaxed tracking-normal text-fg shadow-pop",
+                    if open() { "block" } else { "hidden" },
+                ])
+                style:left=move || format!("{:.0}px", shift.get())
+            >
+                {text}
+            </span>
         </span>
     }
 }
@@ -912,5 +991,22 @@ pub fn MonthSwitcher(
                 <Lucide icon=Icon::ChevronRight size=16 />
             </button>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::help_shift;
+
+    #[test]
+    fn a_help_note_stays_on_the_screen() {
+        // Room to the right: it begins a little left of its mark.
+        assert_eq!(help_shift(300.0, 1200.0), -12.0);
+        // At the right edge it is moved left until all of it shows.
+        assert_eq!(help_shift(1180.0, 1200.0), 1200.0 - 256.0 - 8.0 - 1180.0);
+        // At the left edge it keeps a margin.
+        assert_eq!(help_shift(4.0, 1200.0), 4.0);
+        // On a phone it is as wide as the screen allows.
+        assert_eq!(help_shift(200.0, 240.0), 8.0 - 200.0);
     }
 }

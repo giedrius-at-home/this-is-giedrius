@@ -1,15 +1,16 @@
 //! Move → Food & drink: what was eaten and drunk on a day, shown as what
 //! it is made of rather than as the lines that were typed. A line is cut
-//! into its foods (by Mistral, on the server), each with its amount and
-//! its kinds; the day then reads as a score, the portions of each kind,
-//! where the energy comes from, and the foods themselves. A food can be
+//! into its foods (by Mistral, on the server), each with its English
+//! name, its amount and its kinds. The page begins with what matters
+//! while the day goes: how it is going, what to change and how much of
+//! the day's targets is met ([`super::nutrition`]); then the form, the
+//! foods themselves (each once a meal, however often it was logged), what
+//! the goal asks, the day's score and the last two weeks. A food can be
 //! looked up as what it is: the food in general from the Dutch table
 //! (NEVO, when the owner has downloaded it) or one pack (Open Food
 //! Facts, products sold in the Netherlands); its figures then come from
 //! there, and the sources are named at the foot of the page. On today,
-//! what to have next is [`super::next`]'s card. Below it
-//! the last two weeks, day by day. How it compares with what the owner
-//! needs for their goal is [`super::nutrition`]'s card.
+//! what to have next is [`super::next`]'s card.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -45,7 +46,7 @@ const MEALS: [&str; 5] = ["Breakfast", "Lunch", "Dinner", "Snack", "Drink"];
 
 /// The meal it most likely is at `hour` on the clock, until the owner's
 /// own hours are known ([`NextMeal`]).
-fn meal_at(hour: u8) -> &'static str {
+pub(super) fn meal_at(hour: u8) -> &'static str {
     match hour {
         4..10 => "Breakfast",
         10..15 => "Lunch",
@@ -192,6 +193,96 @@ pub(super) fn how_much(food: &Food) -> Option<String> {
     })
 }
 
+/// One food of one meal: every entry of it there, as one row of the list.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    /// The name as it was first logged in the meal.
+    name: String,
+    entries: Vec<Food>,
+}
+
+impl Row {
+    fn portions(&self) -> f64 {
+        self.entries.iter().fold(0.0, |sum, f| sum + f.portions)
+    }
+
+    /// The kilocalories by the packs, when every entry has them.
+    fn kcal(&self) -> Option<f64> {
+        self.entries
+            .iter()
+            .map(|f| f.kcal)
+            .sum::<Option<f64>>()
+            .filter(|_| !self.entries.is_empty())
+    }
+}
+
+/// The day's entries as the list shows them: the meals in the day's own
+/// order (one of another name after them), and in each meal every food
+/// once, in the order it was first logged, whatever its capitals.
+fn day_rows(entries: &[Food]) -> Vec<(String, Vec<Row>)> {
+    let mut meals: Vec<(String, Vec<Row>)> = Vec::new();
+    for food in entries {
+        let at = meals
+            .iter()
+            .position(|(meal, _)| *meal == food.meal)
+            .unwrap_or_else(|| {
+                meals.push((food.meal.clone(), Vec::new()));
+                meals.len() - 1
+            });
+        let rows = &mut meals[at].1;
+        let name = food.name.to_lowercase();
+        match rows.iter_mut().find(|r| r.name.to_lowercase() == name) {
+            Some(row) => row.entries.push(food.clone()),
+            None => rows.push(Row {
+                name: food.name.clone(),
+                entries: vec![food.clone()],
+            }),
+        }
+    }
+    meals.sort_by_key(|(meal, _)| MEALS.iter().position(|m| m == meal).unwrap_or(MEALS.len()));
+    meals
+}
+
+/// How much of a food its entries come to: amounts of one unit added up
+/// ("3×", "2 slices"), else the weights when every entry has one, else
+/// each amount as it is ("1 slice + 30 g"). Entries without any amount
+/// count as one each. `None` for a single entry without one.
+fn total_amount(entries: &[Food]) -> Option<String> {
+    let [first, rest @ ..] = entries else {
+        return None;
+    };
+    if rest.is_empty() {
+        return how_much(first);
+    }
+    let sum = |of: fn(&Food) -> Option<f64>| entries.iter().map(of).sum::<Option<f64>>();
+    if entries.iter().all(|f| f.unit == first.unit)
+        && let Some(amount) = sum(|f| f.amount)
+    {
+        return amount_text(Some(amount), &first.unit);
+    }
+    if let Some(grams) = sum(|f| f.grams) {
+        return Some(format!("{} g", number(grams.round())));
+    }
+    if entries.iter().all(|f| f.amount.is_none()) {
+        let drinks = entries
+            .iter()
+            .filter_map(|f| f.drinks)
+            .fold(0.0, |a, b| a + b);
+        return Some(if drinks > 0.0 {
+            format!("{} drinks", number(drinks))
+        } else {
+            format!("{}×", entries.len())
+        });
+    }
+    Some(
+        entries
+            .iter()
+            .map(|f| how_much(f).unwrap_or_else(|| "1×".to_owned()))
+            .collect::<Vec<_>>()
+            .join(" + "),
+    )
+}
+
 /// The first kind of a food: the one its colour comes from.
 pub(super) fn main_kind(food: &Food) -> &str {
     food.kinds
@@ -263,6 +354,147 @@ fn again_chip(
             <span class="min-w-0 truncate">{name}</span>
             {detail.map(|d| view! { <span class="shrink-0 text-xs font-normal tabular-nums opacity-70">{d}</span> })}
         </button>
+    }
+    .into_any()
+}
+
+/// The buttons of one entry: change it in the form, or remove it.
+fn entry_buttons(
+    food: &Food,
+    form: Form,
+    error: RwSignal<Option<String>>,
+) -> impl IntoView + use<> {
+    let (id, kept) = (food.id.clone(), StoredValue::new(food.clone()));
+    view! {
+        <span class="flex items-center gap-1">
+            <Button variant=Variant::Ghost size=Size::IconSm label=format!("Change {}", food.name)
+                on_click=Callback::new(move |_| form.fill(&kept.get_value()))>
+                <Lucide icon=Icon::Pencil size=14 />
+            </Button>
+            <Button variant=Variant::Ghost size=Size::IconSm label=format!("Remove {}", food.name)
+                on_click=Callback::new(move |_| send::<()>("move_delete_food", json!({ "id": id.clone() }), error, |()| {}))>
+                <Lucide icon=Icon::Trash2 size=14 />
+            </Button>
+        </span>
+    }
+}
+
+/// A food of a meal as one row: its colour, its name, a bar of its
+/// portions against the day's largest (`most`), and how much of it in
+/// all. One entry is changed and removed from the row; several open into
+/// a line each (`opened` holds the open rows by `key`), with the dish
+/// each was part of.
+fn food_row(
+    row: Row,
+    key: String,
+    most: f64,
+    form: Form,
+    error: RwSignal<Option<String>>,
+    opened: RwSignal<Vec<String>>,
+) -> AnyView {
+    let Some(first) = row.entries.first().cloned() else {
+        return ().into_any();
+    };
+    let count = row.entries.len();
+    let waits = row.entries.iter().all(|f| f.kinds.is_none());
+    let sorted = row
+        .entries
+        .iter()
+        .find(|f| f.kinds.is_some())
+        .unwrap_or(&first);
+    let color = if waits {
+        "var(--ds-chart-limit)"
+    } else {
+        kind_color(main_kind(sorted))
+    };
+    let (portions, kinds) = (row.portions(), kinds_text(sorted));
+    // The amount, or that the entry still waits to be cut.
+    let amount = total_amount(&row.entries);
+    let amount_class = if amount.is_none() && waits {
+        "text-xs text-fg-muted"
+    } else {
+        "font-medium tabular-nums"
+    };
+    let amount = amount.unwrap_or_else(|| {
+        if waits {
+            "Waiting".to_owned()
+        } else {
+            "–".to_owned()
+        }
+    });
+    let is_open = {
+        let key = key.clone();
+        move || opened.with(|open| open.contains(&key))
+    };
+    let buttons = if count == 1 {
+        entry_buttons(&first, form, error).into_any()
+    } else {
+        let is_open = is_open.clone();
+        view! {
+            <span class="flex items-center justify-end gap-1">
+                <Button variant=Variant::Ghost size=Size::IconSm label=format!("The {count} entries of {}", row.name)
+                    on_click=Callback::new(move |_| opened.update(|open| {
+                        match open.iter().position(|k| *k == key) {
+                            Some(at) => { open.remove(at); }
+                            None => open.push(key.clone()),
+                        }
+                    }))>
+                    {move || view! { <Lucide icon=if is_open() { Icon::ChevronUp } else { Icon::ChevronDown } size=16 /> }}
+                </Button>
+            </span>
+        }.into_any()
+    };
+    let entries = row.entries.clone();
+    view! {
+        <li class=format!("{FOOD_ROW} border-t border-line py-2 text-sm")>
+            <Dot color=color />
+            <div class="grid min-w-0 gap-1">
+                <span class="flex min-w-0 items-baseline gap-2">
+                    <span class=if waits { "truncate text-fg-muted" } else { "truncate font-medium" } title=if waits { row.name.clone() } else { kinds }>
+                        {row.name.clone()}
+                    </span>
+                    {(count > 1).then(|| view! {
+                        <span class="shrink-0 text-xs text-fg-muted">{format!("{count} entries")}</span>
+                    })}
+                    // The product it was taken to be, to see and put right.
+                    {first.product.as_ref().map(|p| view! {
+                        <span class="min-w-0 flex-1 truncate text-xs text-fg-muted" title=format!("{} · {}", product_source_label(&p.source), pack_text(p))>
+                            {product_label(p)}
+                        </span>
+                    })}
+                </span>
+                {(!waits).then(|| view! {
+                    <div class="h-1.5 overflow-hidden rounded-pill bg-soft" role="img"
+                        aria-label=format!("{} portions", number(portions))
+                        title=format!("{} portions", number(portions))>
+                        <div class="h-full rounded-pill"
+                            style=format!("width:{:.2}%;background:{color}", share_of(portions, most) * 100.0)></div>
+                    </div>
+                })}
+            </div>
+            <span class="grid justify-items-end">
+                <span class=amount_class>{amount}</span>
+                {row.kcal().map(|kcal| view! {
+                    <span class="text-xs tabular-nums text-fg-muted" title="By the product's pack and this amount">
+                        {format!("{} kcal", number(kcal))}
+                    </span>
+                })}
+            </span>
+            {buttons}
+            {move || (count > 1 && is_open()).then(|| view! {
+                <ul class="col-span-3 col-start-2 m-0 mt-1 grid list-none gap-0.5 p-0" aria-label=format!("The entries of {}", first.name)>
+                    {entries.iter().map(|food| view! {
+                        <li class="grid grid-cols-[minmax(0,1fr)_5.5rem_4.25rem] items-center gap-x-3 text-xs">
+                            <span class="truncate text-fg-muted">
+                                {if food.dish.is_empty() { "On its own".to_owned() } else { format!("In {}", food.dish) }}
+                            </span>
+                            <span class="text-right tabular-nums">{how_much(food).unwrap_or_else(|| "–".to_owned())}</span>
+                            {entry_buttons(food, form, error)}
+                        </li>
+                    }).collect_view()}
+                </ul>
+            })}
+        </li>
     }
     .into_any()
 }
@@ -579,6 +811,8 @@ pub fn FoodPage() -> impl IntoView {
         Err(why) => form.error.set(Some(why)),
     };
     let list_error = RwSignal::new(None::<String>);
+    // The foods of the list that are open to their entries.
+    let opened = RwSignal::new(Vec::<String>::new());
     let sorting = RwSignal::new(false);
     // Sorting ends with a fresh day or a refusal.
     Effect::new(move |_| {
@@ -600,7 +834,11 @@ pub fn FoodPage() -> impl IntoView {
                     <div>
                         <CardTitle level=Heading::H2>{move || day_label(&date.get())}</CardTitle>
                         <CardDescription>
-                            {move || if date.get() == app.today.get_value() { "Today" } else { "Another day" }}
+                            {move || if date.get() == app.today.get_value() {
+                                "Today: how it is going, what to change, and how much of your targets is met."
+                            } else {
+                                "How the day went, and how much of your targets it met."
+                            }}
                         </CardDescription>
                     </div>
                     <div class=ACTIONS>
@@ -615,11 +853,12 @@ pub fn FoodPage() -> impl IntoView {
                         </Button>
                     </div>
                 </CardHeader>
-                {move || match day.data.get() {
-                    None => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
-                    Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
-                    Some(Ok(d)) => day_figures(&d),
-                }}
+                <Show
+                    when=move || !matches!(day.data.get(), Some(Err(_)))
+                    fallback=move || view! { <Unavailable why=day.data.get().and_then(Result::err).unwrap_or_default() /> }
+                >
+                    <super::nutrition::DayPaceView date />
+                </Show>
             </Card>
             <Card>
                 <CardHeader>
@@ -793,83 +1032,22 @@ pub fn FoodPage() -> impl IntoView {
             {move || (date.get() == app.today.get_value()).then(|| view! { <super::next::WhatNext date next /> })}
             <Card>
                 <CardHeader>
-                    <CardTitle level=Heading::H2>"Eaten and drunk"</CardTitle>
+                    <div>
+                        <CardTitle level=Heading::H2>"Eaten and drunk"</CardTitle>
+                        <CardDescription>"Each food once a meal, with all of it added up."</CardDescription>
+                    </div>
                 </CardHeader>
                 {move || {
                     let entries = loaded().map(|d| d.entries).unwrap_or_default();
                     if entries.is_empty() {
                         return view! { <p class=MUTED>"Nothing logged on this day."</p> }.into_any();
                     }
-                    let most = entries.iter().map(|f| f.portions).fold(1.0, f64::max);
-                    // The meals in the order they were first logged.
-                    let mut meals: Vec<String> = Vec::new();
-                    for food in &entries {
-                        if !meals.contains(&food.meal) {
-                            meals.push(food.meal.clone());
-                        }
-                    }
-                    meals.into_iter().map(|meal| {
-                        let mut dish = String::new();
-                        let rows = entries.iter().filter(|f| f.meal == meal).map(|food| {
-                            let (id, kept) = (food.id.clone(), StoredValue::new(food.clone()));
-                            // A dish's name once, over its foods.
-                            let heading = (food.dish != dish && !food.dish.is_empty()).then(|| view! {
-                                <li class="flex items-center gap-2 pt-3 text-xs font-semibold text-fg-muted">
-                                    <Lucide icon=Icon::Layers size=13 />
-                                    {food.dish.clone()}
-                                </li>
-                            });
-                            dish.clone_from(&food.dish);
-                            let waits = food.kinds.is_none();
-                            // The amount, or that the entry still waits to be cut.
-                            let amount = how_much(food);
-                            let amount_class = if amount.is_none() && waits { "text-xs text-fg-muted" } else { "font-medium tabular-nums" };
-                            let amount = amount.unwrap_or_else(|| if waits { "Waiting".to_owned() } else { "–".to_owned() });
-                            view! {
-                                {heading}
-                                <li class=format!("{FOOD_ROW} border-t border-line py-2 text-sm")>
-                                    <Dot color=if waits { "var(--ds-chart-limit)" } else { kind_color(main_kind(food)) } />
-                                    <div class="grid min-w-0 gap-1">
-                                        <span class="flex min-w-0 items-baseline gap-2">
-                                            <span class=if waits { "truncate text-fg-muted" } else { "truncate font-medium" } title=if waits { food.name.clone() } else { kinds_text(food) }>
-                                                {food.name.clone()}
-                                            </span>
-                                            // The product it was taken to be, to see and put right.
-                                            {food.product.as_ref().map(|p| view! {
-                                                <span class="min-w-0 flex-1 truncate text-xs text-fg-muted" title=format!("{} · {}", product_source_label(&p.source), pack_text(p))>
-                                                    {product_label(p)}
-                                                </span>
-                                            })}
-                                        </span>
-                                        {(!waits).then(|| view! {
-                                            <div class="h-1.5 overflow-hidden rounded-pill bg-soft" role="img"
-                                                aria-label=format!("{} portions", number(food.portions))
-                                                title=format!("{} portions", number(food.portions))>
-                                                <div class="h-full rounded-pill"
-                                                    style=format!("width:{:.2}%;background:{}", share_of(food.portions, most) * 100.0, kind_color(main_kind(food)))></div>
-                                            </div>
-                                        })}
-                                    </div>
-                                    <span class="grid justify-items-end">
-                                        <span class=amount_class>{amount}</span>
-                                        {food.kcal.map(|kcal| view! {
-                                            <span class="text-xs tabular-nums text-fg-muted" title="By the product's pack and this amount">
-                                                {format!("{} kcal", number(kcal))}
-                                            </span>
-                                        })}
-                                    </span>
-                                    <span class="flex items-center gap-1">
-                                        <Button variant=Variant::Ghost size=Size::IconSm label=format!("Change {}", food.name)
-                                            on_click=Callback::new(move |_| form.fill(&kept.get_value()))>
-                                            <Lucide icon=Icon::Pencil size=14 />
-                                        </Button>
-                                        <Button variant=Variant::Ghost size=Size::IconSm label=format!("Remove {}", food.name)
-                                            on_click=Callback::new(move |_| send::<()>("move_delete_food", json!({ "id": id.clone() }), list_error, |()| {}))>
-                                            <Lucide icon=Icon::Trash2 size=14 />
-                                        </Button>
-                                    </span>
-                                </li>
-                            }
+                    let meals = day_rows(&entries);
+                    let most = meals.iter().flat_map(|(_, rows)| rows).map(Row::portions).fold(1.0, f64::max);
+                    meals.into_iter().map(|(meal, rows)| {
+                        let rows = rows.into_iter().map(|row| {
+                            let key = format!("{meal}\u{1f}{}", row.name.to_lowercase());
+                            food_row(row, key, most, form, list_error, opened)
                         }).collect_view();
                         view! {
                             <section class="mt-4 first:mt-0">
@@ -901,7 +1079,19 @@ pub fn FoodPage() -> impl IntoView {
                 }}
                 <Refusal error=list_error />
             </Card>
-            <super::nutrition::HowTheDayGoes date />
+            <super::nutrition::ForYourGoal date />
+            <Card>
+                <CardHeader>
+                    <div>
+                        <CardTitle level=Heading::H2>"The day's score"</CardTitle>
+                        <CardDescription>"What earned and lost it, the portions of each kind of food, and where the energy comes from."</CardDescription>
+                    </div>
+                </CardHeader>
+                {move || match day.data.get() {
+                    Some(Ok(d)) => day_figures(&d),
+                    _ => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
+                }}
+            </Card>
             <Card>
                 <CardHeader>
                     <div>
@@ -914,7 +1104,6 @@ pub fn FoodPage() -> impl IntoView {
                     _ => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
                 }}
             </Card>
-            <super::nutrition::ForYourGoal date />
             {move || {
                 let credits = loaded().map(|d| d.credits).unwrap_or_default();
                 (!credits.is_empty()).then(|| view! {
@@ -1002,6 +1191,73 @@ mod tests {
         let (d, f) = offered("banana", &dishes, &known);
         assert_eq!((d.len(), f.len()), (1, 0));
         assert!(offered("nothing like it", &dishes, &known).0.is_empty());
+    }
+
+    #[test]
+    fn a_food_logged_twice_in_a_meal_is_one_row() {
+        let eaten =
+            |meal: &str, name: &str, amount: Option<(f64, &str)>, grams: Option<f64>| Food {
+                meal: meal.into(),
+                amount: amount.map(|(amount, _)| amount),
+                unit: amount.map(|(_, unit)| unit.to_owned()).unwrap_or_default(),
+                grams,
+                portions: 1.0,
+                ..food(name, Some(&["fruit"]))
+            };
+        let day = [
+            eaten("Snack", "Mandarin", Some((1.0, "piece")), Some(80.0)),
+            eaten("Lunch", "Dark bread", Some((1.0, "slice")), Some(35.0)),
+            eaten("Lunch", "Cheese", None, None),
+            eaten("Snack", "mandarin", Some((2.0, "piece")), Some(160.0)),
+            eaten("Lunch", "Dark bread", Some((1.0, "slice")), Some(35.0)),
+            eaten("Lunch", "Cheese", None, None),
+            eaten("Lunch", "Cheese", None, None),
+            eaten("Breakfast", "Oats", Some((60.0, "g")), Some(60.0)),
+            eaten("Late", "Tea", None, None),
+        ];
+        let meals = day_rows(&day);
+        // The day's order, whatever was logged first.
+        let names: Vec<&str> = meals.iter().map(|(meal, _)| meal.as_str()).collect();
+        assert_eq!(names, ["Breakfast", "Lunch", "Snack", "Late"]);
+        let lunch = &meals[1].1;
+        assert_eq!(lunch.len(), 2);
+        assert_eq!(
+            (lunch[0].name.as_str(), lunch[0].entries.len()),
+            ("Dark bread", 2)
+        );
+        assert_eq!(total_amount(&lunch[0].entries).as_deref(), Some("2 slices"));
+        assert_eq!(total_amount(&lunch[1].entries).as_deref(), Some("3×"));
+        assert_eq!(lunch[1].portions(), 3.0);
+        let snack = &meals[2].1;
+        assert_eq!(snack.len(), 1);
+        assert_eq!(total_amount(&snack[0].entries).as_deref(), Some("3×"));
+        // One entry reads as it did.
+        assert_eq!(
+            total_amount(&meals[0].1[0].entries).as_deref(),
+            Some("60 g")
+        );
+        assert_eq!(total_amount(&meals[3].1[0].entries), None);
+        // Different units: the weights when all have one, else each.
+        let mixed = [
+            eaten("Lunch", "Cheese", Some((1.0, "slice")), Some(20.0)),
+            eaten("Lunch", "Cheese", Some((30.0, "g")), Some(30.0)),
+        ];
+        assert_eq!(total_amount(&mixed).as_deref(), Some("50 g"));
+        let loose = [
+            eaten("Lunch", "Cheese", Some((1.0, "slice")), None),
+            eaten("Lunch", "Cheese", None, None),
+            eaten("Lunch", "Cheese", Some((30.0, "g")), Some(30.0)),
+        ];
+        assert_eq!(total_amount(&loose).as_deref(), Some("1 slice + 1× + 30 g"));
+        // Kilocalories only when every entry has them.
+        let mut packed = Row {
+            name: "Cheese".into(),
+            entries: mixed.to_vec(),
+        };
+        packed.entries[0].kcal = Some(70.0);
+        assert_eq!(packed.kcal(), None);
+        packed.entries[1].kcal = Some(105.0);
+        assert_eq!(packed.kcal(), Some(175.0));
     }
 
     #[test]

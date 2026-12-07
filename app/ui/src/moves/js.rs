@@ -60,6 +60,14 @@ export function picked_picture(input, max) {
   });
 }
 export function local_hour() { return new Date().getHours(); }
+// A small note kept on this device (what was already said today); '' when
+// there is none or the browser keeps nothing.
+export function remembered(key) {
+  try { return localStorage.getItem(key) || ''; } catch (_) { return ''; }
+}
+export function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch (_) {}
+}
 export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
 export function origin() { return location.origin; }
@@ -83,6 +91,9 @@ extern "C" {
         max: u32,
     ) -> Result<JsValue, JsValue>;
     pub fn clear_input(input: &web_sys::HtmlInputElement);
+    /// What [`remember`] kept under `key` on this device; empty when nothing.
+    pub fn remembered(key: &str) -> String;
+    pub fn remember(key: &str, value: &str);
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);

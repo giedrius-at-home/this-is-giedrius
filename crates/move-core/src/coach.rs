@@ -13,9 +13,10 @@
 //!   ([`crate::nutrition`]) less what today's food gives, in grams and
 //!   kilocalories; one and a half litres to drink (the Dutch Nutrition
 //!   Centre's lower figure); and the parts of the day's score that are
-//!   still short. Unlike the two weeks' judgement this one is in grams: a
-//!   food with a product and a weight gives what its pack says, any other
-//!   a standard portion of each kind, so it is "about".
+//!   still short. Like the day's targets met, and unlike the two weeks'
+//!   judgement, this is in grams: a food with a product and a weight
+//!   gives what its pack says, any other a standard portion of each kind,
+//!   so it is "about".
 //! - **This meal's share.** What is left is spread over what is still to
 //!   come, a snack counting as two fifths of a meal ([`share`]), and never
 //!   more protein at once than a body uses in a sitting.
@@ -240,10 +241,10 @@ pub fn fluid_ml(entries: &[Food]) -> f64 {
 }
 
 /// What the day still asks for, with `entries` what was had of it so far:
-/// protein, fibre and energy against the targets (when there are any), the
-/// drinks, and the parts of the day's score that are short.
+/// protein, fibre and energy against the targets (when there are any, and
+/// counted as the day's targets met are, [`nutrition::met`]), the drinks,
+/// and the parts of the day's score that are short.
 pub fn left(report: &Nutrition, entries: &[Food]) -> Vec<Left> {
-    let had = gives(entries);
     let line = |key: &str, label: &str, had: f64, aim: f64, unit: &str| Left {
         key: key.to_owned(),
         label: label.to_owned(),
@@ -251,29 +252,17 @@ pub fn left(report: &Nutrition, entries: &[Food]) -> Vec<Left> {
         aim,
         unit: unit.to_owned(),
     };
-    let target = |key: &str| report.nutrients.iter().find(|n| n.key == key);
-    let mut out = Vec::new();
-    if let Some(protein) = target("protein") {
-        out.push(line(
-            "protein",
-            "Protein",
-            round_to(had.protein, 5.0),
-            protein.grams,
-            "g",
-        ));
-    }
-    if let Some(fibre) = target("fibre") {
-        out.push(line("fibre", "Fibre", had.fibre, fibre.grams, "g"));
-    }
-    if let Some(energy) = &report.energy {
-        out.push(line(
-            "energy",
-            "Energy",
-            round_to(had.kcal, 50.0),
-            energy.target,
-            "kcal",
-        ));
-    }
+    let met = report
+        .energy
+        .as_ref()
+        .map(|energy| nutrition::met(&nutrition::eaten(entries), energy, &report.nutrients))
+        .unwrap_or_default();
+    let mut out: Vec<Left> = ["protein", "fibre", "energy"]
+        .iter()
+        .filter_map(|key| met.iter().find(|m| m.key == *key))
+        .map(|m| line(&m.key, &m.label, m.eaten, m.aim, &m.unit))
+        .collect();
+    let grams = out.iter().any(|l| l.key == "protein");
     out.push(line(
         "fluid",
         "Drinks",
@@ -281,7 +270,6 @@ pub fn left(report: &Nutrition, entries: &[Food]) -> Vec<Left> {
         FLUID_LITRES,
         "l",
     ));
-    let grams = out.iter().any(|l| l.key == "protein");
     for (key, label, had, full, _) in nutrition::day_short(entries) {
         // The protein foods are counted in grams when there is a target.
         if key != "protein" || !grams {
@@ -651,8 +639,8 @@ pub fn prompt(next: &NextMeal, brief: &Brief) -> String {
          going over the meal's energy, and going with what they already eat. One of them may be \
          a drink when a drink helps (milk, kefir, buttermilk, a shake, water, tea). Never \
          alcohol, sugary drinks, juice, sweets, fried food, salty snacks or processed meat.\n\
-         \"food\": its plain name with a capital, short, in the language the diary's foods are \
-         written in (English when in doubt).\n\
+         \"food\": its plain name with a capital, short, in English, as the diary names its \
+         foods (\"Low-fat quark\", \"Smoked mackerel\").\n\
          \"amount\" and \"unit\": a normal portion as it is eaten in the Netherlands, in \"g\" \
          or, for what is drunk, \"ml\".\n\
          \"kinds\": the kinds that make up a real part of it, from this list only:\n{kinds}\n\

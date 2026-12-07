@@ -149,6 +149,16 @@ impl Service {
         if version < 6 {
             Self::foods_with_amounts(&conn)?;
         }
+        if version < 7 {
+            // `english`: the food's name (and its dish's) is English. 0
+            // for all that was logged before, in whatever language it was
+            // typed, so those are renamed once
+            // ([`Self::english_waiting_foods`]).
+            db(conn.execute_batch(
+                "BEGIN; ALTER TABLE foods ADD COLUMN english INTEGER NOT NULL DEFAULT 0;
+                 PRAGMA user_version = 7; COMMIT;",
+            ))?;
+        }
         let photos = path
             .parent()
             .unwrap_or_else(|| Path::new("."))
@@ -1053,6 +1063,25 @@ impl Service {
             &[&food.name, &id.unwrap_or(-1)],
         )?
         .pop();
+        // A new entry typed as a food was typed before ("kaas") is that
+        // food under its English name ("Cheese"), with nothing to ask.
+        let like = match like {
+            None if food.id.is_empty() && food.kinds.is_none() => {
+                let typed = Self::foods_where(
+                    &conn,
+                    "WHERE typed = ?1 COLLATE NOCASE AND line IS NULL AND english = 1
+                       AND kinds IS NOT NULL
+                     ORDER BY id DESC LIMIT 1",
+                    &[&food.name],
+                )?
+                .pop();
+                if let Some(typed) = &typed {
+                    food.name.clone_from(&typed.name);
+                }
+                typed
+            }
+            like => like,
+        };
         if let Some(like) = &like
             && food.id.is_empty()
         {
@@ -1106,11 +1135,13 @@ impl Service {
                 db(conn.execute(
                     "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted,
                                         amount, unit, grams, dish, product_source, product_code,
-                                        product_checked)
+                                        product_checked, english)
                      VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
                              ?5 IS NOT NULL, ?6, ?7, ?8, ?9, ?10, ?11,
                              ?10 IS NOT NULL OR EXISTS (SELECT 1 FROM foods
-                               WHERE name = ?3 COLLATE NOCASE AND product_checked = 1))",
+                               WHERE name = ?3 COLLATE NOCASE AND product_checked = 1),
+                             EXISTS (SELECT 1 FROM foods
+                               WHERE name = ?3 COLLATE NOCASE AND english = 1))",
                     params![
                         food.date,
                         food.meal,
@@ -1190,7 +1221,7 @@ impl Service {
                    unit = CASE WHEN amount IS NULL THEN ?4 ELSE unit END,
                    grams = CASE WHEN amount IS NULL THEN ?5 ELSE grams END,
                    kinds = COALESCE(kinds, ?6), drinks = COALESCE(drinks, ?7), parted = 1,
-                   shop = ?8
+                   shop = ?8, english = (?2 <> '')
                  WHERE name = ?1 COLLATE NOCASE AND (kinds IS NULL OR parted = 0)",
                 params![
                     name,
@@ -1228,9 +1259,9 @@ impl Service {
                 };
                 db(tx.execute(
                     "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted, typed,
-                                        amount, unit, grams, dish, line, shop)
+                                        amount, unit, grams, dish, line, shop, english)
                      SELECT date, meal, ?2, ?3, ?4, logged_at, 1, COALESCE(typed, name),
-                            ?5, ?6, ?7, ?8, COALESCE(line, id), ?9
+                            ?5, ?6, ?7, ?8, COALESCE(line, id), ?9, 1
                        FROM foods WHERE id = ?1",
                     params![
                         id,
@@ -1269,6 +1300,68 @@ impl Service {
         Ok(done)
     }
 
+    /// Give the foods logged before names were English (the newest
+    /// [`food::BATCH`] names, with the dishes they are part of) their
+    /// English names with one call of the model: `ask(model, prompt)`
+    /// answers its text. What was typed stays in `typed`. A name the model
+    /// gives nothing for stays as it is and is not asked again, so every
+    /// answered call gets through its names. How many names were looked
+    /// at; 0 when none wait.
+    pub fn english_waiting_foods(&self, ask: impl FnOnce(&str, &str) -> Res<String>) -> Res<u32> {
+        const WAITING: &str = "english = 0 AND kinds IS NOT NULL AND parted = 1";
+        let (names, dishes) = {
+            let conn = self.conn();
+            let list = |sql: &str| -> Res<Vec<String>> {
+                let mut statement = db(conn.prepare(sql))?;
+                db(db(statement.query_map([food::BATCH as u32], |r| r.get(0)))?.collect())
+            };
+            let names = list(&format!(
+                "SELECT name FROM foods WHERE {WAITING}
+                 GROUP BY name COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT ?1"
+            ))?;
+            // The dishes of exactly those foods, so none is left behind.
+            let dishes = list(&format!(
+                "SELECT dish FROM foods WHERE dish <> '' AND name COLLATE NOCASE IN
+                   (SELECT name FROM foods WHERE {WAITING}
+                    GROUP BY name COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT ?1)
+                 GROUP BY dish COLLATE NOCASE"
+            ))?;
+            (names, dishes)
+        };
+        if names.is_empty() {
+            return Ok(0);
+        }
+        let all: Vec<String> = names.iter().chain(&dishes).cloned().collect();
+        let answer = ask(&self.settings()?.text_model, &food::english_prompt(&all))?;
+        let english = food::parse_english(&answer, all.len())?;
+        let (of_names, of_dishes) = english.split_at(names.len());
+        let mut conn = self.conn();
+        let tx = db(conn.transaction())?;
+        for (dish, english) in dishes.iter().zip(of_dishes) {
+            if let Some(english) = english {
+                db(tx.execute(
+                    "UPDATE foods SET dish = ?2 WHERE dish = ?1 COLLATE NOCASE",
+                    params![dish, english],
+                ))?;
+            }
+        }
+        let mut done = 0;
+        for (name, english) in names.iter().zip(of_names) {
+            db(tx.execute(
+                &format!(
+                    "UPDATE foods SET
+                       typed = CASE WHEN ?2 <> name THEN COALESCE(typed, name) ELSE typed END,
+                       name = ?2, english = 1
+                     WHERE name = ?1 COLLATE NOCASE AND {WAITING}"
+                ),
+                params![name, english.as_ref().unwrap_or(name)],
+            ))?;
+            done += 1;
+        }
+        db(tx.commit())?;
+        Ok(done)
+    }
+
     /// Log the dish called `name` again on `date`, every food of it as it
     /// was last eaten; under `meal`, or the meal it was when that is
     /// empty. How many foods were logged.
@@ -1294,10 +1387,10 @@ impl Service {
             db(tx.execute(
                 "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted,
                                     amount, unit, grams, dish, line, product_source, product_code,
-                                    shop, product_checked)
+                                    shop, product_checked, english)
                  SELECT ?2, CASE WHEN ?3 = '' THEN meal ELSE ?3 END, name, drinks, kinds,
                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 1, amount, unit, grams, dish, ?4,
-                        product_source, product_code, shop, product_checked
+                        product_source, product_code, shop, product_checked, english
                    FROM foods WHERE id = ?1",
                 params![row_id(&item.id)?, date, meal, line],
             ))?;
@@ -1781,8 +1874,13 @@ impl Service {
             .as_ref()
             .map(|e| nutrition::nutrients(&profile, e))
             .unwrap_or_default();
-        let kinds = if enough {
+        // The advice waits for enough days; the nutrients show as an
+        // estimate from the first one.
+        let unjudged = nutrients.clone();
+        if logged_days > 0 {
             nutrition::compare(&mut nutrients, &nutrition::eaten(&sorted));
+        }
+        let kinds = if enough {
             nutrition::kinds(
                 settings.goal,
                 logged_days,
@@ -1820,7 +1918,7 @@ impl Service {
                 settings.goal,
                 weight.as_ref(),
                 balance.as_ref(),
-                &nutrients,
+                if enough { &nutrients } else { &unjudged },
                 &kinds,
             ),
             balance,
@@ -1849,7 +1947,8 @@ impl Service {
     pub fn day_pace(&self, date: &str, hour: u8) -> Res<move_types::DayPace> {
         let today = day(date)?;
         let hour = hour.min(24);
-        let balance = self.nutrition(date)?.balance;
+        let needs = self.nutrition(date)?;
+        let balance = needs.balance;
         let conn = self.conn();
         let zone = jiff::tz::TimeZone::get(&Self::settings_in(&conn)?.timezone)
             .unwrap_or(jiff::tz::TimeZone::UTC);
@@ -1948,6 +2047,11 @@ impl Service {
             target: balance.as_ref().map(|b| b.target),
             verdict,
             changes: nutrition::day_changes(&todays, over),
+            met: needs
+                .energy
+                .as_ref()
+                .map(|energy| nutrition::met(&nutrition::eaten(&todays), energy, &needs.nutrients))
+                .unwrap_or_default(),
         })
     }
 
@@ -2480,6 +2584,7 @@ impl Service {
             )
             .optional())?;
         let has_workout = workout.is_some();
+        let measure_due = Self::measure_due(&conn, today, settings.scan_every_weeks)?;
         Ok(Today {
             date: today.to_string(),
             days_since_gym: last.map(|l| u32::try_from(days_between(l, today)).unwrap_or(0)),
@@ -2500,7 +2605,9 @@ impl Service {
             weight_before,
             workout,
             watch,
-            measure_due: Self::measure_due(&conn, today, settings.scan_every_weeks)?,
+            measure_today: !measure_due.is_empty()
+                && today.weekday().to_monday_one_offset() as u8 == settings.measure_day,
+            measure_due,
             unlogged: if has_workout {
                 None
             } else {

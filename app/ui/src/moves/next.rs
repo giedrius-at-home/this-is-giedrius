@@ -10,10 +10,10 @@ use move_types::{Food, Left, MealAdvice, MealPick, NextMeal, PickTag, number};
 use serde_json::json;
 
 use super::food::{how_much, main_kind};
-use super::viz::{Dot, FIGURE_TITLE, METERS, Meter, kind_color, share_of};
+use super::viz::{Dot, FIGURE_TITLE, kind_color};
 use super::{Refusal, send, state};
 use crate::api::{Loaded, load};
-use crate::ds::patterns::{HINT, MUTED};
+use crate::ds::patterns::{CHIPS, HINT, MUTED};
 use crate::ds::{
     Badge, Button, Card, CardDescription, CardHeader, CardTitle, Heading, Icon, Lucide, Size,
     Skeleton, Tone, Variant,
@@ -41,19 +41,11 @@ fn when_words(n: &NextMeal) -> String {
     said
 }
 
-/// "about 60 of 140 g".
-fn left_words(left: &Left) -> String {
-    let about = if matches!(left.key.as_str(), "protein" | "fibre" | "energy") {
-        "about "
-    } else {
-        ""
-    };
-    format!(
-        "{about}{} of {} {}",
-        number(left.had),
-        number(left.aim),
-        left.unit
-    )
+/// "95 g", "0.7 l", "1.5 portions": what is still to get of something;
+/// `None` once its aim is met.
+fn to_go_words(left: &Left) -> Option<String> {
+    let to_go = (left.to_go() * 10.0).round() / 10.0;
+    (to_go > 0.0).then(|| format!("{} {}", number(to_go), left.unit))
 }
 
 /// "22 g protein" over "126 kcal"; for what gives neither, nothing.
@@ -143,19 +135,22 @@ fn pick_rows(
 
 /// The owner's own part: what is left, and their foods for it.
 fn own(n: NextMeal, date: RwSignal<String>, error: RwSignal<Option<String>>) -> AnyView {
-    let meters = n
+    // What is still to get, each as a figure: the bars of what is met
+    // are at the top of the page.
+    let to_go = n
         .left
         .iter()
-        .map(|left| {
+        .filter_map(|left| Some((left.label.clone(), to_go_words(left)?)))
+        .map(|(label, amount)| {
             view! {
-                <Meter
-                    label=left.label.clone()
-                    value=left_words(left)
-                    share=share_of(left.had, left.aim)
-                />
+                <Badge tone=Tone::Outline class="gap-1.5">
+                    {label}
+                    <span class="font-semibold tabular-nums">{amount}</span>
+                </Badge>
             }
         })
         .collect_view();
+    let met = n.left.iter().all(|left| left.to_go() <= 0.0);
     let (drinks, eats): (Vec<MealPick>, Vec<MealPick>) =
         n.picks.iter().cloned().partition(|p| p.drink);
     // The habit, and where the change from it is to be found.
@@ -176,9 +171,13 @@ fn own(n: NextMeal, date: RwSignal<String>, error: RwSignal<Option<String>>) -> 
     let nothing = eats.is_empty() && drinks.is_empty();
     view! {
         <div class="grid gap-5">
-            <div class="grid gap-3">
-                <span class=FIGURE_TITLE>"Still to get today"</span>
-                <div class=METERS>{meters}</div>
+            <div class="grid gap-2">
+                <span class=FIGURE_TITLE>"Still to get today, about"</span>
+                {if met {
+                    view! { <p class=MUTED>"Nothing: the day's targets are met."</p> }.into_any()
+                } else {
+                    view! { <div class=CHIPS role="group" aria-label="Still to get today">{to_go}</div> }.into_any()
+                }}
             </div>
             {n.done.then(|| view! {
                 <p class=MUTED>"The meals are in and little protein is left: nothing more to eat is needed today."</p>
@@ -316,14 +315,14 @@ mod tests {
             ..Left::default()
         };
         assert_eq!(
-            left_words(&left("protein", 60.0, 140.0, "g")),
-            "about 60 of 140 g"
+            to_go_words(&left("protein", 60.0, 140.0, "g")).as_deref(),
+            Some("80 g")
         );
-        assert_eq!(left_words(&left("fluid", 0.8, 1.5, "l")), "0.8 of 1.5 l");
         assert_eq!(
-            left_words(&left("vegetables", 0.5, 2.0, "portions")),
-            "0.5 of 2 portions"
+            to_go_words(&left("fluid", 0.8, 1.5, "l")).as_deref(),
+            Some("0.7 l")
         );
+        assert_eq!(to_go_words(&left("energy", 2500.0, 2300.0, "kcal")), None);
         let mut pick = MealPick::default();
         assert_eq!(gives_words(&pick), (None, None));
         pick.gives.protein = 22.0;

@@ -612,10 +612,29 @@ fn the_food_of_two_weeks_is_judged_against_the_goal() {
     assert!(judged.score.is_some());
     assert!(judged.nutrients.iter().all(|n| n.eaten.is_some()));
     assert_eq!(judged.advice.len(), 5);
-    // A day earlier there are too few days to judge.
+    // How much of a day's targets its food meets: a portion of sweets is
+    // 3 g of protein, 30 g of carbohydrates and 12 g of fat, 240 kcal.
+    let met = s.day_pace("2026-12-03", 24).unwrap().met;
+    // Against the targets as they were on that day.
+    let then = s.nutrition("2026-12-03").unwrap();
+    let target = then.energy.as_ref().unwrap().target;
+    assert_eq!(
+        (met[0].key.as_str(), met[0].eaten, met[0].aim),
+        ("energy", 240.0, target)
+    );
+    assert_eq!(
+        (met[1].key.as_str(), met[1].eaten, met[1].aim),
+        ("protein", 3.0, then.nutrients[0].grams)
+    );
+    assert_eq!(met.len(), 5);
+    // A day earlier there are too few days to judge the kinds or to give
+    // advice by the nutrients, but those still show as an estimate.
     s.delete_food(&s.food_day("2026-12-01").unwrap().entries[0].id)
         .unwrap();
-    assert!(s.nutrition("2026-12-07").unwrap().kinds.is_empty());
+    let few = s.nutrition("2026-12-07").unwrap();
+    assert!(few.kinds.is_empty());
+    assert!(few.nutrients.iter().all(|n| n.eaten.is_some()));
+    assert!(few.advice.len() < judged.advice.len());
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -829,6 +848,10 @@ fn the_measuring_reminder_goes_on_its_morning_for_what_is_due() {
         "Due today: weight and body composition on the watch, before you eat."
     );
     assert_eq!(s.today("2026-12-12").unwrap().measure_due.len(), 1);
+    // Saturday is the day to say so; on a Friday it only shows as due.
+    assert!(s.today("2026-12-12").unwrap().measure_today);
+    let friday = s.today("2026-12-11").unwrap();
+    assert!(!friday.measure_today && !friday.measure_due.is_empty());
     // The watch weighed this morning: nothing is due, nothing is sent.
     s.receive_health(
         br#"{"weight": [{"kilograms": 103.2, "time": "2026-12-12T07:00:00+01:00"}]}"#,
@@ -836,6 +859,7 @@ fn the_measuring_reminder_goes_on_its_morning_for_what_is_due() {
     )
     .unwrap();
     assert_eq!(s.measure_reminder_due(at("2026-12-12T07:30:00Z")), Ok(None));
+    assert!(!s.today("2026-12-12").unwrap().measure_today);
     // Six weeks after the scan it is due again, with its date.
     let due = s.today("2027-01-02").unwrap().measure_due;
     assert!(due.contains(&"A body scan (the last was on 2026-11-20)".to_owned()));
@@ -1200,6 +1224,86 @@ fn a_line_is_cut_into_foods_with_their_amounts() {
         })
         .is_err()
     );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn foods_are_named_in_english_whatever_was_typed() {
+    let (s, dir) = service();
+    let log = |name: &str| {
+        s.save_food(Food {
+            date: "2026-12-07".into(),
+            meal: "Snack".into(),
+            name: name.into(),
+            ..Food::default()
+        })
+        .unwrap()
+    };
+    // Logged before names were English: sorted, in Dutch, two of them
+    // one plate.
+    for (name, dish) in [
+        ("Mandarijn", ""),
+        ("mandarijn", ""),
+        ("Donker brood", "Donker brood met zalm"),
+        ("Zalm", "Donker brood met zalm"),
+        ("Hamburger", ""),
+    ] {
+        let food = log(name);
+        s.conn()
+            .execute(
+                "UPDATE foods SET kinds = '[\"fruit\"]', parted = 1, dish = ?2 WHERE id = ?1",
+                params![food.id, dish],
+            )
+            .unwrap();
+    }
+    // A new one waits to be cut, and is not this pass's to name.
+    log("een appel");
+    let named = s
+        .english_waiting_foods(|_, prompt| {
+            assert!(prompt.contains("1. \"Hamburger\"") && !prompt.contains("appel"));
+            assert!(prompt.contains("5. \"Donker brood met zalm\""));
+            // The hamburger gets no answer: it stays, and is not asked again.
+            Ok(r#"{"items": [
+                {"n": 2, "english": "Salmon"},
+                {"n": 3, "english": "Dark bread"}, {"n": 4, "english": "Mandarin"},
+                {"n": 5, "english": "Dark bread with salmon"}]}"#
+                .into())
+        })
+        .unwrap();
+    assert_eq!(named, 4);
+    let day = s.food_day("2026-12-07").unwrap();
+    let names: Vec<&str> = day.entries.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Mandarin",
+            "Mandarin",
+            "Dark bread",
+            "Salmon",
+            "Hamburger",
+            "een appel"
+        ]
+    );
+    assert_eq!(day.entries[2].dish, "Dark bread with salmon");
+    assert_eq!(day.entries[3].dish, "Dark bread with salmon");
+    assert_eq!(day.dishes[0].name, "Dark bread with salmon");
+    // Nothing is asked twice.
+    assert_eq!(s.english_waiting_foods(|_, _| unreachable!()), Ok(0));
+    // What was typed is kept, and typing it again is the same food at
+    // once: nothing waits.
+    let again = log("MANDARIJN");
+    assert_eq!(again.name, "Mandarin");
+    assert!(again.kinds.is_some());
+    // A new line is named in English by the cut itself.
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Apple", "amount": 1, "unit": "piece", "grams": 150, "kinds": ["fruit"]}]}]}"#
+            .into())
+    })
+    .unwrap();
+    assert_eq!(s.english_waiting_foods(|_, _| unreachable!()), Ok(0));
+    let apple = log("een appel");
+    assert_eq!((apple.name.as_str(), apple.amount), ("Apple", Some(1.0)));
     std::fs::remove_dir_all(dir).ok();
 }
 
