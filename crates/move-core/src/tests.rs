@@ -1,6 +1,6 @@
 use move_types::{
-    Exercise, ExerciseDraft, Food, Load, MeasurementsDraft, Picture, Scan, SessionAnswers, Set,
-    Settings,
+    Exercise, ExerciseDraft, Food, Load, MeasurementsDraft, Picture, QuickSession, Scan,
+    SessionAnswers, Set, Settings,
 };
 
 use super::*;
@@ -126,6 +126,50 @@ fn a_described_session_becomes_the_days_workout() {
         )
         .is_err()
     );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_ticked_session_is_saved_whole_or_not_at_all() {
+    let (s, dir) = service();
+    let exercise = |name: &str, sets: usize| Exercise {
+        // An id from last time's workout must not change that workout.
+        id: "1".into(),
+        name: name.into(),
+        sets: vec![Set { reps: 8, kg: 40.0 }; sets],
+        ..Exercise::default()
+    };
+    let session = |exercises: Vec<Exercise>| QuickSession {
+        date: "2026-12-03".into(),
+        kind: "Pull".into(),
+        went: "Strong".into(),
+        exercises,
+    };
+    s.save_exercise(pull_ups("2026-12-01")).unwrap();
+    assert!(
+        s.save_session(session(vec![exercise("Rows", 3), exercise("Curls", 31)]))
+            .is_err()
+    );
+    assert!(
+        s.save_session(QuickSession {
+            date: "2026-12-03".into(),
+            ..QuickSession::default()
+        })
+        .is_err()
+    );
+    assert_eq!(s.workouts(10).unwrap().len(), 1);
+
+    let workout = s
+        .save_session(session(vec![exercise("Rows", 3), exercise("Curls", 2)]))
+        .unwrap();
+    assert_eq!(
+        (workout.title.as_str(), workout.note.as_str()),
+        ("Pull", "Strong")
+    );
+    let names: Vec<&str> = workout.exercises.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Rows", "Curls"]);
+    let all = s.workouts(10).unwrap();
+    assert_eq!(all[1].exercises[0].name, "Pull ups");
     std::fs::remove_dir_all(dir).ok();
 }
 
