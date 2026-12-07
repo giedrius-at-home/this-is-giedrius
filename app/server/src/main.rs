@@ -490,6 +490,21 @@ fn sort_foods(app: &App) -> Result<u32, String> {
     })
 }
 
+/// Give the foods logged before names were English their English names
+/// with Mistral, a batch of names a call; how many were looked at.
+fn english_foods(app: &App) -> Result<u32, String> {
+    moves(app)?.english_waiting_foods(|model, prompt| {
+        ask_mistral(
+            app,
+            move_core::food::ENGLISH_SYSTEM,
+            "The foods could not be named in English",
+            model,
+            prompt,
+            0.0,
+        )
+    })
+}
+
 /// The foods without a product are looked up this often, a few each time
 /// ([`move_core::products::MATCH`]), so a long backlog is worked off
 /// without leaning on the search.
@@ -672,6 +687,17 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             match sort_foods(app)? {
                 0 => break,
                 n => done += n,
+            }
+        }
+        // And what was named before names were English.
+        for _ in 0..40 {
+            match english_foods(app) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(why) => {
+                    eprintln!("move: {why}");
+                    break;
+                }
             }
         }
         // The newest of what was cut get their products now; the rest in
@@ -1482,6 +1508,19 @@ fn schedule(app: &'static App) {
             }
             // Without a Mistral key nothing could pick, so nothing is searched.
             if app.assistant.mistral(TEXT_TIMEOUT).is_ok() {
+                // What was logged before names were English is renamed
+                // until none waits; a call that fails waits for the next
+                // round.
+                for _ in 0..40 {
+                    match english_foods(app) {
+                        Ok(0) => break,
+                        Ok(named) => eprintln!("move: {named} foods named in English"),
+                        Err(why) => {
+                            eprintln!("move: {why}");
+                            break;
+                        }
+                    }
+                }
                 match match_products(app) {
                     Ok(0) => {}
                     Ok(matched) => eprintln!("move: {matched} foods got their product"),
