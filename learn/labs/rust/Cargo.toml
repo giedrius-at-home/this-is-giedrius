@@ -1,0 +1,22 @@
+# The lab of the course "Systems programming in Rust": nine exercises to do
+# at a terminal. It stands outside the repository's workspace, so the folder
+# can be copied anywhere and built there.
+[package]
+name = "rust-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+# Exercise 4 builds one program a second time with this profile, in which a
+# panic aborts the process and unwinds nothing:
+#
+#     cargo build --profile abort --bin unwind
+[profile.abort]
+inherits = "dev"
+panic = "abort"
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]
