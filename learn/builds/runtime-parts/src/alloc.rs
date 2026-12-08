@@ -388,13 +388,14 @@ pub const PAGE: usize = 4096;
 /// - `new` is a `const fn` and takes no memory. The region is taken the
 ///   first time a method needs the heap: one block of `size` bytes
 ///   aligned to [`PAGE`], from `std::alloc::System`. It is used for a
-///   [`Heap::new`] and never grows. If `size` is 0 or the system refuses,
-///   the heap stays empty and every allocation fails.
+///   [`Heap::new`] and never grows. If `size` is 0, is too large to make a `Layout`, or the
+///   system refuses, the heap stays empty and every allocation fails.
 /// - Dropping a `LockedHeap` gives the region back to the system. (A
 ///   `static` is never dropped.) You write the `Drop`.
 /// - `GlobalAlloc::alloc` answers null when the heap has no room, and
-///   must never panic or unwind: inside the allocator that is undefined
-///   behaviour, and in practice an abort.
+///   must never panic or unwind: unwinding out of a global allocator is
+///   undefined behaviour, and a panic with the lock held hangs, because
+///   the panic itself allocates.
 /// - Nothing may allocate while the lock is held: no `Vec`, no
 ///   `format!`, no `println!`. If this heap is the global allocator,
 ///   that allocation comes back here and waits for the lock its own
@@ -448,7 +449,9 @@ impl LockedHeap {
 
 // SAFETY: yours to write. Replace this comment with what makes your two
 // methods keep the promises of `GlobalAlloc`: the block that `alloc`
-// answers, and that neither method unwinds or calls the allocator.
+// answers, that neither method unwinds (the trait's rule), and that
+// neither allocates through the global allocator while the lock is
+// held (yours).
 unsafe impl GlobalAlloc for LockedHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         todo!("milestone 3: lock, allocate, and answer null when there is no room")

@@ -299,8 +299,9 @@ struct Slot<T> {
 }
 
 /// A bounded queue for any number of producers and consumers, after
-/// Dmitry Vyukov's bounded MPMC queue. Read his description beside this
-/// one: it is the specification of this milestone.
+/// Dmitry Vyukov's bounded MPMC queue. Read his description (on his
+/// site, 1024cores.net) beside this one: it is the specification of
+/// this milestone.
 ///
 /// With several producers, a shared tail is not enough: two of them
 /// would read the same index and write the same slot. So every push

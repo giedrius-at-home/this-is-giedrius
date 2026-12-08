@@ -179,9 +179,11 @@ with it.
 ## How the tests are written
 
 **Tests that would hang, fail.** Concurrent code that is wrong often
-waits for ever. The tests of milestones 3 to 7 run under `within`
-(`tests/common/mod.rs`): a test that has not finished after its time
-fails and says what it was waiting for. No test depends on how fast
+waits for ever. The concurrent tests of milestones 3 to 7 run under
+`within` (`tests/common/mod.rs`): a test that has not finished after
+its time fails and says what it was waiting for. The tests that run on
+your heap in milestone 3 cannot: if one of them hangs, your allocator
+has allocated, or panicked, with its lock held. No test depends on how fast
 anything runs. Where a test needs to know that two jobs are running at
 the same moment, the jobs report and then wait at a `Gate` that the test
 opens.
@@ -193,15 +195,17 @@ when a type implements a trait that it must not. The comment above the
 line says which promise your type made by mistake.
 
 **The global allocator comes with a switch.** A `#[global_allocator]`
-that panics cannot report it: the process aborts. So `tests/m3_global.rs`
-installs a switch, calls your allocator directly first (where a mistake
+must not panic: unwinding out of one is undefined behaviour, and a
+panic with the lock held hangs, because the panic itself allocates. So
+`tests/m3_global.rs` installs a switch, calls your allocator directly first (where a mistake
 fails as an ordinary test), and only then sends a test's allocations to
 your heap. The top of that file explains it. If it still ends in a
-segmentation fault or an abort, the bug is one that the earlier tests
+segmentation fault or an abort, or hangs, the bug is one that the earlier tests
 did not catch. Go back to milestone 2 and to the direct tests at the top
 of that file, and run them under Miri if you can (see below).
 
-**Panics on purpose.** Milestones 4, 5 and 7 make jobs panic. Their
+**Panics on purpose.** Milestones 4, 5 and 7 make jobs panic, and one
+test of milestone 3 panics under the lock. Their
 messages appear in the output of a failing test, and say so.
 
 **Smaller under Miri.** The counts in the tests shrink when they run
@@ -213,18 +217,19 @@ The tests of milestones 6 and 7 can show that a queue is wrong. They
 cannot show that it is right. A memory ordering that is too weak may
 pass a million runs on an x86 laptop, which orders memory strongly, and
 fail on an ARM server. Three tools look closer. None is needed to pass
-the milestones; all need the nightly toolchain, which is one command
-away on your own machine:
+the milestones. The first two need the nightly toolchain, which is one
+command away on your own machine:
 
 ```bash
-rustup toolchain install nightly --component miri rust-src
+rustup toolchain install nightly --component miri --component rust-src
 ```
 
 **Miri** interprets your program instead of running it. It checks every
 use of a raw pointer and a reference against the aliasing rules, finds
 reads of uninitialised memory, use after free and leaks, reports data
-races, and models a processor that orders memory weakly, so that a load
-may return a stale value where your ordering allows one. It is slow, and
+races, and emulates part of the weak behaviour the memory model allows,
+so that a load may return an older value where your ordering permits
+one. It is slow, and
 it is the tool that finds what the tests cannot.
 
 ```bash
@@ -239,11 +244,13 @@ MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo +nightly miri test --test m7_mpmc
 the threads.
 
 **ThreadSanitizer** runs the real program with every memory access
-instrumented, and reports two threads that touch the same memory with
-nothing ordering them. It runs at a fraction of full speed, so it sees
+instrumented, and reports two threads that access the same memory, at
+least one of them writing and not both atomically, with nothing
+ordering them. It runs at a fraction of full speed, so it sees
 far more interleavings than Miri does. Use the target of your machine:
 `aarch64-apple-darwin` on a Mac with Apple silicon,
-`aarch64-unknown-linux-gnu` on an ARM Linux server.
+`aarch64-unknown-linux-gnu` on an ARM Linux server,
+`x86_64-unknown-linux-gnu` on an x86 one.
 
 ```bash
 RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std \
@@ -251,9 +258,10 @@ RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std \
 ```
 
 **Loom** is the next step, and a project of its own. It is a library
-that runs a small test under every interleaving and every reordering
-that the memory model allows, so a passing test is a proof for that
-test's size. It needs your atomics to be Loom's types when it runs,
+that runs a small test under every interleaving, and many of the
+reorderings that the memory model allows (not all: its documentation
+lists what it leaves out), so a passing test comes close to a proof for
+that test's size. It runs on the stable toolchain. It needs your atomics to be Loom's types when it runs,
 swapped in with a `cfg`, and it is a dependency, so it belongs in your
 repository after the seven milestones pass.
 
@@ -284,8 +292,9 @@ more blocks alive at once and predict what changes:
 cargo run --release --example bench_alloc -- 2000000 16384
 ```
 
-Your free list walks a list. The system's allocator does not. The
-difference between the two runs is the reason real allocators keep
+Your free list walks one list from its start. The system's allocator
+keeps a list for each size and takes the first block of the right one.
+The difference between the two runs is the reason real allocators keep
 separate lists for separate sizes.
 
 **Tasks a second, against a thread for each task.**

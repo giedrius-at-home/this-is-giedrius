@@ -7,7 +7,8 @@
 //!
 //! A `#[global_allocator]` serves every allocation of the program from
 //! its first instruction, the test harness's own included, and a panic
-//! inside it cannot be reported: the process aborts. So this file does
+//! inside it is undefined behaviour: it may unwind, and with the lock
+//! held it hangs, because the panic itself allocates. So this file does
 //! not install your `LockedHeap` directly. It installs a switch:
 //!
 //! - a thread's allocations go to your heap only between
@@ -22,7 +23,7 @@
 //! What cannot be softened: once the switch is on, a `Vec` really grows
 //! in your heap, and a heap that hands out a bad block corrupts the test
 //! program as it would corrupt any other. If this file ends in a
-//! segmentation fault or an abort, go back to milestone 2's tests and to
+//! segmentation fault or an abort, or hangs, go back to milestone 2's tests and to
 //! the direct tests at the top of this file.
 
 #[macro_use]

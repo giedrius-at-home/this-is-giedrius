@@ -5,7 +5,7 @@
 /// A fixed number of worker threads and a queue of jobs.
 ///
 /// - **Workers.** `new(n)` starts `n` threads, named `worker-0` to
-///   `worker-{n-1}` (the name is what `top -H` and a debugger show).
+///   `worker-{n-1}` (the name is what a debugger shows, and `top -H` on Linux).
 ///   Every job runs on one of them, never on the thread that submitted
 ///   it, and up to `n` jobs run at the same time: a worker must not hold
 ///   the queue's lock while it runs a job.

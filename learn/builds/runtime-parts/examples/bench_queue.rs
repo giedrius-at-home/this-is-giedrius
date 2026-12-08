@@ -14,8 +14,8 @@
 //! then on with a yield between the tries; the channel of the standard
 //! library sleeps instead, as it is built to.
 //!
-//! It needs milestone 6, and milestone 7 for the lines about your `Mpmc`,
-//! which come last. On a machine with two cores, four threads take
+//! It needs milestone 6, and milestone 7 from the first line about your
+//! `Mpmc` on. On a machine with two cores, four threads take
 //! turns: the lines for two producers and two consumers then say more
 //! about the scheduler than about the queue.
 

@@ -127,7 +127,7 @@ fn main() {
     let system = best(steps, || churn(&System, steps, places));
     println!("the system's allocator: {system:8.1} million allocations and frees a second");
 
-    // About half the places hold a block at any moment, of 370 bytes on
+    // About half the places hold a block at any moment, of 300 bytes on
     // average: this leaves several times that for fragmentation.
     let heap = LockedHeap::new((places * 1024).max(1 << 20));
     let yours = best(steps, || churn(&heap, steps, places));

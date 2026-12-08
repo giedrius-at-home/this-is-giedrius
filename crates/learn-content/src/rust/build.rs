@@ -51,7 +51,7 @@ Tokio, Rayon, the allocator behind `Box` and every database engine are made of p
 
 Every lesson of this course is one part of it: size and alignment in the allocators, lifetimes in the arena and in `map`, panics and unwinding in the pool, `Mutex` and `Condvar` in its queue, atomics and their orderings in the ring. And it is the one place in the course where you write `unsafe` that matters, with nobody's safe interface around it but your own.
 
-It is also a real piece of systems work to show: unsafe code with its reasons written beside it, concurrent code with tests that cannot hang, and measurements beside the predictions you made first.
+It is also a real piece of systems work to show: unsafe code with its reasons written beside it, concurrent code with tests that fail where they would hang, and measurements beside the predictions you made first.
 
 **How to start**
 
@@ -90,7 +90,7 @@ A queue with a memory ordering that is too weak can pass these tests a million t
 
 Before each measurement, write down the number you expect and why. Measure with `--release` on a machine that is doing nothing else, and note which machine. Each bench repeats its run and prints the best.
 
-Allocations and frees a second, for the system's allocator, your free list and your arena on the same stream of requests. Predict the order and roughly the factors. Then run it with far more blocks alive at once (the README has the command) and predict what changes:
+Allocations and frees a second, for the system's allocator and your free list on the same stream of allocations and frees, and for your arena on allocations of the same mix of sizes. Predict the order and roughly the factors. Then run it with far more blocks alive at once (the README has the command) and predict what changes:
 
 ```bash
 cargo run --release --example bench_alloc
@@ -115,7 +115,7 @@ fn milestones() -> Vec<Milestone> {
             "A bump allocator",
             "Write `align_up` and `Bump`, an arena over a buffer it borrows. To allocate is to round an address up to the alignment asked for, check that the value fits, and move a mark. Nothing is freed one at a time: `reset` frees everything at once.
 
-The tests ask for exact addresses: what is aligned is the address, not the offset in the buffer, and the buffer you are given may start anywhere. They fill the arena to its last byte, ask for more than there is, ask for sizes that overflow, and allocate values of no size at all. One test is a program that must not compile: a `reset` while a value from the arena is still in use.
+The tests ask for exact addresses: what is aligned is the address, not the offset in the buffer, and the buffer you are given may start anywhere. They fill the arena to its last byte, ask for more than there is, ask for sizes that overflow, and allocate values of no size at all. And the documentation of `Bump` holds a program that must not compile, a `reset` while a value from the arena is still in use: `cargo test` runs it with the other doc tests.
 
 Afterwards you can do the alignment arithmetic in your head, and you have seen the borrow checker enforce an allocator's rule for you: `alloc` takes `&self`, `reset` takes `&mut self`, and that is the whole proof. This is the lesson on layout and the lesson on ownership, turned into forty lines.",
         ),
@@ -133,7 +133,7 @@ Afterwards you know what fragmentation is and can cause it on purpose, why `deal
             "The heap under Vec",
             "Write `SpinLock`, a lock made of one atomic with a guard that unlocks when it is dropped, and `LockedHeap`: your heap behind that lock, over one region taken from the system's allocator, implementing `GlobalAlloc`.
 
-The tests install it as the allocator of their own process and run ordinary code on it: `Vec`, `String`, `HashMap`, `BTreeMap`, `Box`, and several threads allocating at once. Each test ends by checking that every byte came back. An allocator that panics cannot report it, so the tests call yours directly first, where a mistake fails as an ordinary test, and only then switch real allocations over to it.
+The tests install it as the allocator of their own process and run ordinary code on it: `Vec`, `String`, `HashMap`, `BTreeMap`, `Box`, and several threads allocating at once. Each of those tests ends by checking that every byte came back. A global allocator must not panic (unwinding out of one is undefined behaviour), so the tests call yours directly first, where a mistake fails as an ordinary test, and only then switch real allocations over to it.
 
 Afterwards you have written a lock from a compare-and-exchange, you know why a lock is `Sync` only when what it guards is `Send`, and your allocator has served real programs. The lesson on traits gave you `Send` and `Sync`; here the compiler holds you to what you claim about them.",
         ),
@@ -158,9 +158,9 @@ Afterwards you know what `thread::scope` guarantees and how it does it, and you 
         milestone(
             "m6_spsc",
             "A ring for two threads",
-            "Write `CachePadded`, which gives a value a cache line of its own, and `spsc`: a bounded ring with one producer and one consumer, and no lock. Two atomic indices say where to write and where to read. Each end stores its own and loads the other's, with `Release` and `Acquire`.
+            "Write `CachePadded`, which keeps a value alone on its cache lines, and `spsc`: a bounded ring with one producer and one consumer, and no lock. Two atomic indices say where to write and where to read. Each end stores its own and loads the other's, with `Release` and `Acquire`.
 
-The tests check the ring alone first: full, empty, wrap-around, a capacity rounded up to a power of two, values dropped exactly once. Then a producer and a consumer on two threads pass a few hundred thousand values, which must arrive complete and in order. Other tests ask the compiler: the two ends can move to another thread, and neither can be shared.
+The tests check the ring alone first: full, empty, wrap-around, a capacity rounded up to a power of two, values dropped exactly once. Then a producer and a consumer on two threads pass a few hundred thousand values, which must arrive complete and in order. Other tests ask the compiler: the two ends can move to another thread, and neither can be cloned.
 
 Afterwards you can say, for every atomic operation you wrote, which store publishes which data and why a weaker ordering would be a bug. This is the lesson on atomics in its smallest real program, and the bench shows you false sharing in it.",
         ),
