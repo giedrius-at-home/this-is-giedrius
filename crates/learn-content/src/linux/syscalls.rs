@@ -240,7 +240,7 @@ Three reads and two writes move 300 000 bytes. With a buffer of one byte it woul
 - **network**: `socket`, `connect`, `accept4`, `sendto`, `recvfrom`;
 - **waiting**: `futex` (sleep until another thread lets go of a lock), `epoll_wait` or `epoll_pwait`, `nanosleep` or `clock_nanosleep`.
 
-The names differ a little by architecture. ARM64 is young enough to have dropped the oldest calls, so its traces show `openat`, `newfstatat`, `clone` and `epoll_pwait` where an x86-64 trace may show `open`, `stat`, `fork` and `epoll_wait`.
+The names differ a little by architecture. ARM64 is young enough to have dropped the oldest calls, so its traces show `openat`, `newfstatat`, `clone` and `epoll_pwait` where an x86-64 trace may show `open`, `stat` and `epoll_wait`.
 
 Waiting needs a word. A **blocking** call does not return until it has something: `read` on an empty socket puts the thread to sleep inside the kernel. A **non-blocking** descriptor answers at once with the error `EAGAIN` instead. A server with ten thousand connections can afford neither a sleeping thread for each, nor a call per connection to ask whether anything has come. **`epoll`** is the answer: one call that sleeps until any of the descriptors it watches is ready, and returns all that are. **`io_uring`** goes further: the program and the kernel share two queues in memory, one of requests and one of results, so that many operations ride on one crossing. Both are batching again.",
         )
