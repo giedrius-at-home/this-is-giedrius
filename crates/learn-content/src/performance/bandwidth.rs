@@ -72,7 +72,7 @@ Three things stand between the theoretical figure and a program.
 
 **A virtual machine has a share.** Your two-core server is a guest on a large host. Its cores draw on the host's channels together with every other guest's, so its bandwidth is not something you can compute, and it is not the same at every hour.
 
-Apple's laptops stretch the same formula. Their memory sits beside the processor on a much wider bus, and Apple quotes the result: 200 GB/s for the M1 Pro and 400 GB/s for the M1 Max. That is what 6 400 million transfers a second give on a bus 32 or 64 bytes wide: 204.8 and 409.6 GB/s. The GPU of the chip uses the same memory, which is why Apple calls it *unified*, and why such a laptop scans memory about as fast as a server socket.",
+Apple's laptops stretch the same formula. Their memory sits beside the processor on a much wider bus, and Apple quotes the result: 200 GB/s for the M1 Pro and 400 GB/s for the M1 Max. That is what 6 400 million transfers a second give on a bus 32 or 64 bytes wide: 204.8 and 409.6 GB/s. The GPU of the chip uses the same memory, which is why Apple calls it *unified*, and why such a laptop scans memory about as fast as a server socket. (The M1 Max's CPU cores alone were measured at about half of its 400; the GPU can use the rest.)",
         )
         .figure(
             fig("bw-channels"),
@@ -372,13 +372,13 @@ And the cheapest speed-up is on neither machine. The same column as `f32` is 32 
 16 lanes × 16 Gbit/s × 128 ÷ 130 ÷ 8 bits = 31.5 GB/s
 ```
 
-A lane of PCIe 3.0 carries 8 Gbit/s, which makes 15.75 GB/s for the 16, and a lane of PCIe 5.0 carries 32, which makes 63 GB/s. A card in a slot that is wired with 8 lanes gets half. To see what a card negotiated:
+A lane of PCIe 3.0 carries 8 Gbit/s, which makes 15.75 GB/s for the 16, and a lane of PCIe 5.0 carries 32, which makes 63 GB/s. A card in a slot that is wired with 8 lanes gets half. These are ceilings: packet headers take their share, and a measured copy from pinned memory reaches about 80% of them. To see what a card negotiated (run it while the card is busy, since an idle card lowers its link to save power):
 
 ```bash
 nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.width.current --format=csv
 ```
 
-To use the link fully, the bytes have to leave from **pinned** memory: pages that the kernel has promised not to move or swap out, so that the driver can give their physical addresses to the card, which then fetches the bytes itself. A tensor in ordinary memory is first copied by the CPU into a pinned buffer: one more pass through the host's memory, at `memcpy` speed, on one core. `DataLoader(pin_memory=True)` avoids that by putting each batch into pinned memory as it is made, and `.to(device, non_blocking=True)` then lets the copy run while Python goes on.
+To use the link fully, the bytes have to leave from **pinned** memory: pages that the kernel has promised not to move or swap out, so that the driver can give their physical addresses to the card, which then fetches the bytes itself. A tensor in ordinary memory is first copied by the CPU into a pinned buffer: one more pass through the host's memory, at `memcpy` speed, on one core. `DataLoader(pin_memory=True)` does that copy ahead of time: a thread in the main process copies each finished batch into pinned memory while the GPU is busy with the last one, and `.to(device, non_blocking=True)` then lets the transfer run while Python goes on. The pass through memory still happens. It is just off the critical path.
 
 On the card, the GPU has memory of its own with a bandwidth of another order: NVIDIA's data sheet for the A100 with 40 GB gives 1 555 GB/s, about fifty times the link that feeds it. That ratio is behind the first rule of GPU work: carry the data across once, and keep it there.
 
@@ -410,7 +410,7 @@ Sent as `uint8`, one byte for each value, and converted to `float32` on the GPU,
 
 The copy becomes the limit only when nothing is left to decode: tensors stored ready-made, storage that delivers 10 GB/s or more, at least 4 workers, and a link of 8 lanes of PCIe 3.0. Then the workers can pass on 16 608 tensors a second, and the link carries 13 082.
 
-Watch the workers on the way. A worker that only copies passes on 2.5 GB/s in this model: a sample is copied about four times between the page cache and pinned memory, and one core copies about 10 GB/s. Every copy reads and writes each byte, so on a memory that moves 80 GB/s all the workers together pass on 80 ÷ (4 × 2) = 10 GB/s. The fourth worker is the last that adds anything: 16 cores, and the stage stops at 4 workers. That stage is memory-bound, and it is this lesson once more, inside a DataLoader.
+Watch the workers on the way. A worker that only copies passes on 2.5 GB/s in this model: a sample is copied about four times between the page cache and pinned memory, and one core copies about 10 GB/s. Every copy reads and writes each byte (a large `memcpy` uses streaming stores, so count no write-allocate read), so on a memory that moves 80 GB/s all the workers together pass on 80 ÷ (4 × 2) = 10 GB/s. The fourth worker is the last that adds anything: 16 cores, and the stage stops at 4 workers. That stage is memory-bound, and it is this lesson once more, inside a DataLoader.
 
 The rates of the model are round numbers for a kind of machine, not measurements of yours. The method is what carries over: express every stage in samples a second, and work on the smallest.",
         )
