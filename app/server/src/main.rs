@@ -68,6 +68,9 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(90);
 /// Reading what the owner typed (food to sort, a gym session): a short
 /// answer, and the owner waits.
 const TEXT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Mistral searching the web for what a food gives: several pages read,
+/// in the background.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(90);
 /// The persona's opening and closing of the week's overview: lively, not
 /// the same every week.
 const NEWSLETTER_TEMPERATURE: f64 = 0.7;
@@ -611,6 +614,43 @@ fn match_products(app: &App) -> Result<u32, String> {
     })
 }
 
+/// Look up on the web what the foods no database had give: Mistral with
+/// its web search, or its own estimate when the search cannot be used
+/// (a model or a plan without it). How many foods got figures.
+fn estimate_foods(app: &App) -> Result<u32, String> {
+    use move_core::products::ESTIMATE_SYSTEM;
+    moves(app)?.estimate_waiting_foods(|model, prompt| {
+        let searched = app
+            .assistant
+            .mistral(SEARCH_TIMEOUT)
+            .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())
+            .and_then(|client| {
+                client
+                    .attempts(1)
+                    .search(model, Some(ESTIMATE_SYSTEM), prompt, 0.0)
+                    .map_err(|e| this_is_giedrius_mistral::message(&e))
+            });
+        searched.or_else(|why| {
+            eprintln!("move: no web search, estimating without ({why})");
+            ask_mistral(
+                app,
+                ESTIMATE_SYSTEM,
+                "The foods could not be estimated",
+                model,
+                prompt,
+                0.0,
+            )
+        })
+    })
+}
+
+/// A product for the foods that have none: the databases first, then the
+/// web for what they did not have. How many foods got one.
+fn find_figures(app: &App) -> Result<u32, String> {
+    let matched = match_products(app)?;
+    Ok(matched + estimate_foods(app)?)
+}
+
 /// Products for the owner to pick from: those picked before first, then
 /// what Open Food Facts finds. When it cannot be reached, the ones picked
 /// before still answer.
@@ -739,7 +779,7 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
         }
         // The newest of what was cut get their products now; the rest in
         // the background, a few at a time.
-        if let Err(why) = match_products(app) {
+        if let Err(why) = find_figures(app) {
             eprintln!("move: {why}");
         }
         return Ok(Value::from(done));
@@ -766,7 +806,9 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
     if cmd.starts_with("move_") {
         let done = move_commands::run(moves(app)?, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
-        // A new food is sorted right away and its product looked for;
+        // A new food is sorted right away and its product looked for
+        // (the web, for what no database has, in the background: a
+        // search is too slow to wait for);
         // when that fails it waits for the next one (or "Sort now"), and
         // the entry is saved all the same.
         if cmd == "move_save_food"
@@ -1562,7 +1604,7 @@ fn schedule(app: &'static App) {
                         }
                     }
                 }
-                match match_products(app) {
+                match find_figures(app) {
                     Ok(0) => {}
                     Ok(matched) => eprintln!("move: {matched} foods got their product"),
                     Err(why) => eprintln!("move: {why}"),

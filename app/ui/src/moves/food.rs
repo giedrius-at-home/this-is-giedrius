@@ -149,6 +149,15 @@ impl Form {
 
 /// "Arla Skyr naturel": a product by its brand and name, the brand once.
 fn product_label(product: &Product) -> String {
+    // Figures looked up on the web are no pack: its "brand" is the site
+    // they are from, or nothing for the model's own estimate.
+    if product.source == "web" {
+        return if product.brand.is_empty() {
+            format!("{}, an estimate", product.name)
+        } else {
+            format!("{}, from {}", product.name, product.brand)
+        };
+    }
     if product.brand.is_empty()
         || product
             .name
@@ -884,7 +893,7 @@ pub fn FoodPage() -> impl IntoView {
                 <CardHeader>
                     <div>
                         <CardTitle level=Heading::H2>{move || if editing() { "Change the food" } else { "Add food or a drink" }}</CardTitle>
-                        <CardDescription>"The food and how much of it: Chocolate, 9 g. A whole line in the food field (\"9g of chocolate, two eggs and a coffee\") is cut into a food each. Each food is looked up as a product sold in Dutch shops and takes its pack's figures; \"Look it up\" lets you choose it yourself."</CardDescription>
+                        <CardDescription>"The food and how much of it: Chocolate, 9 g. A whole line in the food field (\"9g of chocolate, two eggs and a coffee\") is cut into a food each. Each food is looked up as a product sold in Dutch shops and takes its pack's figures; what no database has is looked up on the web a little later, and marked as from there or as an estimate. \"Look it up\" lets you choose it yourself."</CardDescription>
                     </div>
                 </CardHeader>
                 <div class="grid gap-4">
@@ -1188,6 +1197,18 @@ mod tests {
         );
         assert_eq!(product_label(&named("AH", "AH Pindakaas")), "AH Pindakaas");
         assert_eq!(product_label(&named("", "Skyr")), "Skyr");
+        let web = |site: &str| Product {
+            source: "web".into(),
+            ..named(site, "Maaltijdsalade mozzarella")
+        };
+        assert_eq!(
+            product_label(&web("lidl.nl")),
+            "Maaltijdsalade mozzarella, from lidl.nl"
+        );
+        assert_eq!(
+            product_label(&web("")),
+            "Maaltijdsalade mozzarella, an estimate"
+        );
     }
 
     #[test]

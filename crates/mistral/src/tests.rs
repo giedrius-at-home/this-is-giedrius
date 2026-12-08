@@ -35,6 +35,44 @@ fn chat_asks_for_json_with_the_key() {
 }
 
 #[test]
+fn a_search_asks_for_the_web_tool_and_reads_the_text_between_references() {
+    let answer = json!({"object": "conversation.response", "outputs": [
+        {"type": "tool.execution", "name": "web_search"},
+        {"type": "message.output", "role": "assistant", "content": [
+            {"type": "text", "text": "{\"foods\": "},
+            {"type": "tool_reference", "tool": "web_search", "title": "t", "url": "https://example.com"},
+            {"type": "text", "text": "[]}"},
+        ]},
+    ]});
+    let (url, server) = serve(vec![(200, answer.to_string())]);
+    let text = client(&url)
+        .search(
+            "mistral-medium-latest",
+            Some("the system"),
+            "the prompt",
+            0.0,
+        )
+        .unwrap();
+    assert_eq!(text, r#"{"foods": []}"#);
+    let seen = server.join().unwrap();
+    assert_eq!(seen[0].path, "/v1/conversations");
+    let body: Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(body["tools"][0]["type"], "web_search");
+    assert_eq!(body["inputs"], "the prompt");
+    assert_eq!(body["instructions"], "the system");
+    assert_eq!(body["store"], false);
+}
+
+#[test]
+fn a_search_without_an_answer_is_a_protocol_error() {
+    let answer = json!({"outputs": [{"type": "tool.execution", "name": "web_search"}]});
+    let (url, server) = serve(vec![(200, answer.to_string())]);
+    let error = client(&url).search("m", None, "p", 0.0).unwrap_err();
+    assert_eq!(error, BackendError::Protocol);
+    server.join().unwrap();
+}
+
+#[test]
 fn a_rejected_key_is_a_status() {
     let (url, server) = serve(vec![(401, "{}".into())]);
     let error = client(&url).chat_json("m", None, "p", 0.0).unwrap_err();

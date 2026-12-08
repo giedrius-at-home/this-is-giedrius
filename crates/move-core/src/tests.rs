@@ -1483,6 +1483,105 @@ fn a_line_naming_a_shop_is_not_the_food_it_was_from_another_shop() {
 }
 
 #[test]
+fn a_food_no_database_has_is_looked_up_on_the_web_once() {
+    let (s, dir) = service();
+    let log = |date: &str| {
+        s.save_food(Food {
+            date: date.into(),
+            meal: "Lunch".into(),
+            name: "mozzarella salademaaltijd from lidl".into(),
+            ..Food::default()
+        })
+        .unwrap()
+    };
+    log("2026-12-08");
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Mozzarella meal salad", "kinds": ["vegetables", "cheese"],
+             "shop": "Maaltijdsalade mozzarella", "store": "Lidl", "ready": true}]}]}"#
+            .to_owned())
+    })
+    .unwrap();
+    // Nothing waits for the web before the databases were tried.
+    assert_eq!(s.estimate_waiting_foods(|_, _| unreachable!()).unwrap(), 0);
+    // Bought at Lidl, another shop's own pack is not offered: nothing is
+    // left to pick from, and the model is not asked.
+    let other = move_types::Product {
+        source: "off".into(),
+        code: "11".into(),
+        name: "Maaltijdsalade tomaat mozzarella".into(),
+        brand: "Albert Heijn".into(),
+        kcal: Some(113.0),
+        ..move_types::Product::default()
+    };
+    let matched = s
+        .match_waiting_products(&[], |_| Ok(vec![other.clone()]), |_, _| unreachable!())
+        .unwrap();
+    assert_eq!(matched, 0);
+    let done = s
+        .estimate_waiting_foods(|_, prompt| {
+            assert!(prompt.contains(
+                "1. \"Mozzarella meal salad\", typed as \"mozzarella salademaaltijd from lidl\", \
+                 in a shop \"Maaltijdsalade mozzarella\", bought at \"Lidl\""
+            ));
+            // Words around the object, as a model that searched answers.
+            Ok(r#"Here it is: {"foods": [{"n": 1, "name": "Chef Select Maaltijdsalade mozzarella",
+                "kcal": 120, "protein": 6.5, "carbs": 9, "fat": 6, "fibre": 1.5, "portion_g": 400,
+                "source": "https://www.lidl.nl/p/chef-select-maaltijdsalade/p100"}]} (source above)"#
+                .to_owned())
+        })
+        .unwrap();
+    assert_eq!(done, 1);
+    let foods = s.food_day("2026-12-08").unwrap().entries;
+    let product = foods[0].product.as_ref().unwrap();
+    assert_eq!(
+        (product.source.as_str(), product.brand.as_str()),
+        ("web", "lidl.nl")
+    );
+    assert_eq!(product.name, "Chef Select Maaltijdsalade mozzarella");
+    // One pack weighs the estimate's portion, and counts by it.
+    assert_eq!((foods[0].amount, foods[0].grams), (Some(1.0), Some(400.0)));
+    assert_eq!(foods[0].kcal, Some(480.0));
+    // Not asked again; the same line again is the same food and figures.
+    assert_eq!(s.estimate_waiting_foods(|_, _| unreachable!()).unwrap(), 0);
+    let again = log("2026-12-09");
+    assert_eq!(again.product.as_ref().unwrap().source, "web");
+    assert_eq!(again.kcal, Some(480.0));
+    // An estimate is not offered as a pack to pick for another food.
+    assert!(
+        s.known_products("maaltijdsalade mozzarella")
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_food_the_web_says_nothing_of_stays_without_and_is_not_asked_again() {
+    let (s, dir) = service();
+    s.save_food(Food {
+        date: "2026-12-08".into(),
+        meal: "Dinner".into(),
+        name: "Grandmother's stew".into(),
+        kinds: Some(vec!["red_meat".into()]),
+        ..Food::default()
+    })
+    .unwrap();
+    s.match_food("Grandmother's stew", None).unwrap();
+    assert_eq!(s.unfound_foods(10).unwrap().len(), 1);
+    // Figures that cannot be (no energy) are no estimate.
+    let done = s
+        .estimate_waiting_foods(|_, _| {
+            Ok(r#"{"foods": [{"n": 1, "name": "Stew", "kcal": null, "protein": 400}]}"#.to_owned())
+        })
+        .unwrap();
+    assert_eq!(done, 0);
+    assert!(s.unfound_foods(10).unwrap().is_empty());
+    assert_eq!(s.food_day("2026-12-08").unwrap().entries[0].product, None);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_ready_meal_from_a_shop_is_looked_for_in_that_shop_and_weighs_its_pack() {
     let (s, dir) = service();
     s.save_food(Food {
@@ -1528,7 +1627,7 @@ fn a_ready_meal_from_a_shop_is_looked_for_in_that_shop_and_weighs_its_pack() {
             vec![salad("21", "Chef Select", "Lidl", 400.0)]
         } else {
             vec![
-                salad("22", "Jumbo", "Jumbo", 450.0),
+                salad("22", "Bonduelle", "Jumbo", 450.0),
                 salad("21", "Chef Select", "Lidl", 400.0),
             ]
         })
@@ -1541,7 +1640,7 @@ fn a_ready_meal_from_a_shop_is_looked_for_in_that_shop_and_weighs_its_pack() {
                 "1. \"Mozzarella meal salad\" (vegetables, cheese), bought at \"Lidl\"\n   \
                  1) \"Maaltijdsalade mozzarella\" | a pack of \"Chef Select\", sold at \"Lidl\""
             ));
-            assert!(prompt.contains("2) \"Maaltijdsalade mozzarella\" | a pack of \"Jumbo\""));
+            assert!(prompt.contains("2) \"Maaltijdsalade mozzarella\" | a pack of \"Bonduelle\""));
             assert!(!prompt.contains("3) "));
             assert!(prompt.contains("shops for food at Lidl, Albert Heijn"));
             Ok(r#"{"picks": [{"n": 1, "pick": 1}]}"#.to_owned())
