@@ -1381,7 +1381,10 @@ fn a_looked_up_product_gives_the_packs_figures() {
             ..again
         })
         .unwrap();
+    // Its kilocalories are then about what its kinds give.
+    assert_eq!(plain.kcal_about, Some(nutrition::of(&plain).kcal().round()));
     assert_eq!((plain.product, plain.kcal), (None, None));
+    assert_eq!(again.kcal_about, None);
     // The search finds what was picked before, by name or brand.
     assert_eq!(s.known_products("PINDA").unwrap(), vec![pack.clone()]);
     assert_eq!(s.known_products("heijn").unwrap(), vec![pack.clone()]);

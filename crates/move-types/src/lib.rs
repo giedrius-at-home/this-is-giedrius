@@ -237,6 +237,11 @@ pub struct Food {
     /// by the server; `None` without a product or a weight.
     #[serde(default)]
     pub kcal: Option<f64>,
+    /// The kilocalories the day counts for it when no pack says: those of
+    /// the standard portions of its kinds. Worked out by the server;
+    /// `None` with [`Food::kcal`], and until it is sorted.
+    #[serde(default)]
+    pub kcal_about: Option<f64>,
 }
 
 /// A product from a food database, with what 100 g (or 100 ml) of it

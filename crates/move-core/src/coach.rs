@@ -215,14 +215,10 @@ pub fn is_drink(food: &Food) -> bool {
             || kinds.iter().any(glass))
 }
 
-/// What `foods` give together: the energy by each pack where there is
-/// one, protein and fibre as [`nutrition::eaten`] counts them.
-pub fn gives<'a>(foods: impl IntoIterator<Item = &'a Food> + Clone) -> Gives {
-    let eaten = nutrition::eaten(foods.clone());
-    let kcal = foods.into_iter().fold(0.0, |sum, food| {
-        sum + nutrition::kcal_by_pack(food)
-            .unwrap_or_else(|| nutrition::eaten(std::iter::once(food)).kcal())
-    });
+/// What `foods` give together, as [`nutrition::eaten`] counts them.
+pub fn gives<'a>(foods: impl IntoIterator<Item = &'a Food>) -> Gives {
+    let eaten = nutrition::eaten(foods);
+    let kcal = eaten.kcal();
     Gives {
         kcal: kcal.round(),
         protein: eaten.protein.round(),

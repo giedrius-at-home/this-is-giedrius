@@ -820,13 +820,18 @@ impl Service {
             portions: 0.0,
             product: Self::product_row(r, 10)?,
             kcal: None,
+            kcal_about: None,
         }))
     }
 
-    /// `food` with the portions it counts as and, by its product, its
-    /// kilocalories.
+    /// `food` with the portions it counts as and its kilocalories: by its
+    /// product, or once sorted, about what its kinds give.
     fn counted(mut food: Food) -> Food {
         food.kcal = nutrition::kcal_by_pack(&food);
+        food.kcal_about = match (food.kcal, &food.kinds) {
+            (None, Some(_)) => Some(nutrition::of(&food).kcal().round()),
+            _ => None,
+        };
         food.portions = hundredth(
             nutrition::portions(&food)
                 .iter()

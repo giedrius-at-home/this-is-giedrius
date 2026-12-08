@@ -339,8 +339,8 @@ const DRINK_CARBS: f64 = 4.0;
 /// tomato not a day of vegetables.
 pub const COUNTS: f64 = 0.25;
 
-/// What a pile of entries gives, in grams: by the pack where a food has a
-/// product, by standard portions otherwise.
+/// What a pile of entries gives: grams of each nutrient and the energy,
+/// by the pack where a food has a product, by standard portions otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Eaten {
     pub protein: f64,
@@ -348,11 +348,41 @@ pub struct Eaten {
     pub fat: f64,
     pub fibre: f64,
     pub alcohol: f64,
+    /// Kilocalories: each pack's own where it states them, else those of
+    /// the grams ([`Eaten::of_grams`]).
+    pub energy: f64,
 }
 
 impl Eaten {
     pub fn kcal(&self) -> f64 {
+        self.energy
+    }
+
+    /// The kilocalories in the grams themselves: 4 a gram of protein and
+    /// of carbohydrates, 9 of fat, 7 of alcohol.
+    fn of_grams(&self) -> f64 {
         4.0 * self.protein + 4.0 * self.carbs + 9.0 * self.fat + 7.0 * self.alcohol
+    }
+
+    fn add(&mut self, more: &Eaten) {
+        self.protein += more.protein;
+        self.carbs += more.carbs;
+        self.fat += more.fat;
+        self.fibre += more.fibre;
+        self.alcohol += more.alcohol;
+        self.energy += more.energy;
+    }
+
+    /// The same food, `times` as much of it.
+    fn times(&self, times: f64) -> Eaten {
+        Eaten {
+            protein: self.protein * times,
+            carbs: self.carbs * times,
+            fat: self.fat * times,
+            fibre: self.fibre * times,
+            alcohol: self.alcohol * times,
+            energy: self.energy * times,
+        }
     }
 }
 
@@ -406,12 +436,12 @@ pub fn portions_of<'a>(entries: impl IntoIterator<Item = &'a Food>, kind: &str) 
 /// What `food` gives by its product's pack: the pack's figures for 100 g
 /// times what the food weighs. `None` without a product, a weight, or the
 /// pack's protein, carbohydrates and fat. Alcohol stays counted by the
-/// drink.
+/// drink. The energy is the pack's own where it states it.
 pub fn by_pack(food: &Food) -> Option<Eaten> {
     let product = food.product.as_ref()?;
     let times = food.grams.filter(|g| *g > 0.0)? / 100.0;
     let alcohol = food.kinds.iter().flatten().any(|k| k == "alcohol");
-    Some(Eaten {
+    let mut pack = Eaten {
         protein: product.protein? * times,
         carbs: product.carbs? * times,
         fat: product.fat? * times,
@@ -421,7 +451,13 @@ pub fn by_pack(food: &Food) -> Option<Eaten> {
         } else {
             0.0
         },
-    })
+        energy: 0.0,
+    };
+    pack.energy = product
+        .kcal
+        .map_or(pack.of_grams(), |kcal| kcal * times)
+        .round();
+    Some(pack)
 }
 
 /// The kilocalories in `food` by its product's pack and its weight: the
@@ -431,38 +467,57 @@ pub fn kcal_by_pack(food: &Food) -> Option<f64> {
     let grams = food.grams.filter(|g| *g > 0.0)?;
     match product.kcal {
         Some(kcal) => Some((kcal * grams / 100.0).round()),
-        None => by_pack(food).map(|e| e.kcal().round()),
+        None => by_pack(food).map(|e| e.kcal()),
     }
 }
 
-/// What the entries give. A food with a product and a weight gives what
-/// its pack says ([`by_pack`]); any other sorted entry the standard
-/// portion of each of its kinds, as many times as it counts
-/// ([`portions`]).
+/// What `food` gives by the standard portion of each of its kinds, as
+/// many times as it counts ([`portions`]).
+fn by_portions(food: &Food) -> Eaten {
+    let mut sum = Eaten::default();
+    for (kind, count) in portions(food) {
+        if kind == "alcohol" {
+            sum.alcohol += count * ALCOHOL_GRAMS;
+            sum.carbs += count * DRINK_CARBS;
+        } else if let Some((_, _, protein, carbs, fat, fibre)) =
+            PORTIONS.iter().find(|(key, ..)| *key == kind)
+        {
+            sum.protein += count * protein;
+            sum.carbs += count * carbs;
+            sum.fat += count * fat;
+            sum.fibre += count * fibre;
+        }
+    }
+    sum.energy = sum.of_grams();
+    sum
+}
+
+/// What one food gives. With a product and a weight it is what the pack
+/// says ([`by_pack`]). A pack that states its energy but not its protein,
+/// carbohydrates and fat gives that energy, shared out as the standard
+/// portions of the food's kinds would share it. Any other sorted entry
+/// gives its standard portions.
+pub fn of(food: &Food) -> Eaten {
+    if let Some(pack) = by_pack(food) {
+        return pack;
+    }
+    let standard = by_portions(food);
+    match kcal_by_pack(food) {
+        Some(kcal) if standard.energy > 0.0 => standard.times(kcal / standard.energy),
+        Some(kcal) => Eaten {
+            energy: kcal,
+            ..Eaten::default()
+        },
+        None => standard,
+    }
+}
+
+/// What the entries give, each as [`of`] counts it: so the day's energy
+/// is the sum of the kilocalories shown food by food.
 pub fn eaten<'a>(entries: impl IntoIterator<Item = &'a Food>) -> Eaten {
     let mut sum = Eaten::default();
     for food in entries {
-        if let Some(pack) = by_pack(food) {
-            sum.protein += pack.protein;
-            sum.carbs += pack.carbs;
-            sum.fat += pack.fat;
-            sum.fibre += pack.fibre;
-            sum.alcohol += pack.alcohol;
-            continue;
-        }
-        for (kind, count) in portions(food) {
-            if kind == "alcohol" {
-                sum.alcohol += count * ALCOHOL_GRAMS;
-                sum.carbs += count * DRINK_CARBS;
-            } else if let Some((_, _, protein, carbs, fat, fibre)) =
-                PORTIONS.iter().find(|(key, ..)| *key == kind)
-            {
-                sum.protein += count * protein;
-                sum.carbs += count * carbs;
-                sum.fat += count * fat;
-                sum.fibre += count * fibre;
-            }
-        }
+        sum.add(&of(food));
     }
     sum
 }
@@ -1290,6 +1345,51 @@ mod tests {
     }
 
     #[test]
+    fn the_energy_of_a_day_is_the_sum_of_what_each_pack_says() {
+        use move_types::Product;
+        let packed = |kinds: &[&str], grams: f64, product: Product| Food {
+            grams: Some(grams),
+            product: Some(product),
+            ..food(kinds, None)
+        };
+        let entries = [
+            // The pack's own energy, not that of its grams (4 × 3 + 4 × 60
+            // + 9 × 20 would be 432 in 100 g).
+            packed(
+                &["sweets"],
+                30.0,
+                Product {
+                    kcal: Some(456.0),
+                    protein: Some(3.0),
+                    carbs: Some(60.0),
+                    fat: Some(20.0),
+                    ..Product::default()
+                },
+            ),
+            // A pack with its energy alone: 450 g of a bowl is not four
+            // standard portions of sauce, it is the 543 kcal of the pack.
+            packed(
+                &["fish", "refined_grains", "vegetables", "sauces"],
+                450.0,
+                Product {
+                    kcal: Some(120.7),
+                    ..Product::default()
+                },
+            ),
+            // No pack: a standard portion of fruit, 4 + 68 + 2.7 kcal.
+            food(&["fruit"], None),
+        ];
+        let each: f64 = entries.iter().filter_map(kcal_by_pack).sum();
+        assert_eq!(each, 137.0 + 543.0);
+        let sum = eaten(&entries);
+        assert_eq!(sum.kcal(), each + 74.7);
+        // The bowl's grams are those of its kinds, scaled to its energy.
+        let bowl = eaten(&entries[1..2]);
+        assert_eq!(bowl.kcal(), 543.0);
+        assert!((bowl.of_grams() - 543.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn food_is_counted_by_standard_portions_and_compared_by_share() {
         let entries = [
             food(&["poultry", "vegetables", "refined_grains"], None),
@@ -1305,7 +1405,8 @@ mod tests {
                 carbs: 71.0,
                 fat: 6.5,
                 fibre: 6.0,
-                alcohol: 20.0
+                alcohol: 20.0,
+                energy: 642.5,
             }
         );
         assert_eq!(sum.kcal(), 160.0 + 284.0 + 58.5 + 140.0);
