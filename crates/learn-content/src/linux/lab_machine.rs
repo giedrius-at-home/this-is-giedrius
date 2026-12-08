@@ -35,7 +35,7 @@ fn lab() -> Lesson {
 
 Do the lab on the server, over ssh, as the ordinary user you are there. Nothing in it needs root, changes a setting or touches a process you did not start. Most of it also works on your Mac, and a step says so where it does not: macOS has no `/proc`, and some of its tools take other flags.
 
-Type the commands in `bash`. On the server that is your shell already. The Mac's shell is `zsh`, which differs in one place this lab looks at closely (it does not split `$var` into words), so start `bash` there first.
+Type the commands in `bash`. On the server that is your shell already. The Mac's shell is `zsh`, which differs in places this lab uses, most of all in not splitting `$var` into words, so start `bash` there first.
 
 The output shown here comes from an Ubuntu server on ARM. Your process ids, inode numbers and times will differ. The reasons will not, and the questions ask only for the reasons.",
         );
@@ -469,7 +469,7 @@ df -m .
 
 `Used` is 100 lower: the last descriptor was closed, the link count was already 0, and the blocks were freed. If it has not moved yet, ask again: the freeing takes a moment.
 
-You will meet this as a disk that `df` calls full while `du` finds nothing large in it. A service still holds a log that somebody deleted, and the space comes back only when the service closes the file or is restarted. `ls -l /proc/*/fd 2>/dev/null | grep deleted` lists such files for the processes you may look into."#,
+You will meet this as a disk that `df` calls full while `du` finds nothing large in it. A service still holds a log that somebody deleted, and the space comes back only when the service closes the file or is restarted. `find /proc/*/fd -lname '*(deleted)' 2>/dev/null` lists such files for the processes you may look into, with the process id in each path."#,
     )
     .word(
         "umask",
@@ -584,7 +584,7 @@ A signal cannot end what has already ended: `kill -KILL` reports success and cha
 
 It goes when the parent waits. Or the parent ends: the zombie is then handed to process 1, whose duties include waiting for whatever it is handed, and the entry is gone at once. So the cure for a pile of zombies is to fix or end the **parent**.
 
-One zombie costs a process id and a little kernel memory. The trouble is a parent that makes them without end, since process ids run out. In a container your program is often process 1 itself, with nobody above it to do the waiting, which is why `docker run --init` puts a small init in front of it.",
+One zombie costs a process id and a little kernel memory. The trouble is a parent that makes them without end, since process ids run out. In a container your program is often process 1 itself: every orphan in the container is handed to it, and it never waits for them. `docker run --init` puts a small init in front of it that does.",
     )
     .task(
         "**A zombie and an orphan.** Read `src/bin/zombie.rs`: a parent starts a child that exits at once, and then sleeps for a minute without ever waiting for it.
@@ -654,7 +654,7 @@ The child is alive and its parent is now process 1, not the process that started
 
 That holds only while the signal ends the process. A program may **catch** TERM, finish what it is doing and exit with a status of its own choosing: `checkpoint.sh` saves its step and exits with 0, and `wait` then reports 0. KILL cannot be caught, so its answer is always 137, with nothing saved.
 
-You will read these numbers in other people's tools. A container or a job step that \"exited with code 137\" was ended by KILL, most often by the kernel's out-of-memory killer. 143 says it was asked to stop and had no handler. 0 after a TERM says it had one.",
+You will read these numbers in other people's tools. A container or a job step that \"exited with code 137\" was ended by KILL, most often by the kernel's out-of-memory killer. 143 says it was asked to stop and had no handler. 0 after a TERM says it had one. (One exception: process 1 of a container ignores a TERM it has no handler for, so it sits out the grace period and ends with 137.)",
     )
     .task(
         "**Ask, then force.** Read `checkpoint.sh`, a stand-in for a training job: it counts steps, and on TERM it writes its step to `checkpoint.txt` and exits with 0.
@@ -768,7 +768,7 @@ time dd if=/dev/zero of=/dev/null bs=1000000 count=1
 1000000 bytes (1.0 MB, 977 KiB) copied, 0.00156189 s, 1.0 GB/s
 ```
 
-Divide your first time by 2 000 000. The server above gives about 290 ns for a call. Of that, `sys` is the time spent inside the kernel, 0.421 s or about 210 ns a call, and `user` is `dd`'s own loop. Time it twice on a quiet machine: when `real` is much more than `user` and `sys` together, something else had the processor.
+(Do not check the rate on that line against its time: this `dd` reckons the two over slightly different intervals.) Divide your first time by 2 000 000. The server above gives about 290 ns for a call. Of that, `sys` is the time spent inside the kernel, 0.421 s or about 210 ns a call, and `user` is `dd`'s own loop. Time it twice on a quiet machine: when `real` is much more than `user` and `sys` together, something else had the processor.
 
 You need not take the two million on trust. On Linux the kernel counts every process's `read` and `write` calls in `/proc/<pid>/io`, and a shell's count includes the children it has waited for:
 
@@ -798,7 +798,7 @@ It prints a table with one row for each system call, and `read` and `write` stan
         "pages",
         "50 MiB is 51 200 KiB, and 51 200 / 4 = 12 800 pages.
 
-The asking costs almost nothing. The kernel notes that 200 MiB of addresses now belong to the process, so `VmSize` grows by 204 800 kB, and it maps no memory at all. The first write to a page finds nothing there: a **page fault**. The kernel takes a free page, fills it with zeros, maps it, and lets the write go on. It is a **minor** fault, since nothing had to come from a disk.
+The asking costs almost nothing. The kernel notes that 200 MiB of addresses now belong to the process, so `VmSize` grows by about 204 800 kB, and it maps no memory at all. The first write to a page finds nothing there: a **page fault**. The kernel takes a free page, fills it with zeros, maps it, and lets the write go on. It is a **minor** fault, since nothing had to come from a disk.
 
 So after the writes `VmRSS`, the memory that is really there, has grown by 12 800 × 4 kB = 51 200 kB, and `VmSize` has not grown at all. The other 150 MiB never existed outside the kernel's bookkeeping.
 
@@ -822,7 +822,7 @@ at the start             VmSize    3604 kB   VmRSS   1752 kB   minor faults    1
 holding for 60 s:  grep -E 'VmSize|VmRSS' /proc/41500/status
 ```
 
-Asking moved `VmSize` by 204 804 kB (the 200 MiB and one page more for the allocator's own note) and `VmRSS` by 8 kB. Writing moved `VmRSS` by some 52 000 kB and `VmSize` not at all. While it holds, read the same from outside:
+Asking moved `VmSize` by 204 804 kB (the 200 MiB and one page more for the allocator's own note) and `VmRSS` by 8 kB. Writing moved `VmRSS` by 52 800 kB and `VmSize` not at all. While it holds, read the same from outside:
 
 ```bash
 grep -E 'VmSize|VmRSS' /proc/$!/status
@@ -834,7 +834,7 @@ ps -o pid,vsz,rss,min_flt -p $!
 
 `top` shows these two columns as `VIRT` and `RES`. A process may show tens of gigabytes of `VIRT` and be small: what a machine runs out of, and what the out-of-memory killer weighs, is resident memory.
 
-Now the faults. The writes above caused 425, not 12 800. Ask how the memory was given:
+Now the faults. The writes above caused 425, not 12 800. (Your count will differ, anywhere from about 25 to about 540, for a reason that follows.) Ask how the memory was given:
 
 ```bash
 grep AnonHugePages /proc/$!/smaps_rollup
@@ -844,7 +844,7 @@ grep AnonHugePages /proc/$!/smaps_rollup
 AnonHugePages:     51200 kB
 ```
 
-51 200 kB came as huge pages: 25 of them, one fault each. The other 400 faults were small pages at the start of the block, before the first address that is a multiple of 2 MiB. (If your line says 0 kB, your kernel gave small pages and your count was near 12 800.) Huge pages save faults and page-table entries. Their price is that one byte written makes 2 MiB resident.
+51 200 kB came as huge pages: 25 of them, one fault each. The other 400 faults were small pages at the start of the block, before the first address that is a multiple of 2 MiB: the block starts at a different address on every run, so that number can be anything from none to 511, while the 51 200 kB stays. (If your line says 0 kB, your kernel gave small pages and your count was near 12 800.) Huge pages save faults and page-table entries. Their price is that one byte written makes 2 MiB resident.
 
 ```bash
 kill $!
