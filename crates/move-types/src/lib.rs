@@ -123,6 +123,9 @@ pub struct Workout {
 pub struct ExerciseDraft {
     pub date: String,
     pub exercise: Exercise,
+    /// The kind of session; names the day's workout while it has no name.
+    #[serde(default)]
+    pub kind: String,
 }
 
 /// The owner's answers to the gym questions, in their own words.
