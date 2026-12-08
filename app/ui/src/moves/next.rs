@@ -265,7 +265,7 @@ pub fn WhatNext(date: RwSignal<String>, next: Loaded<NextMeal>) -> impl IntoView
                 }}
                 <Refusal error />
                 <p class=HINT>
-                    "Your own foods and every figure are worked out from your log by fixed formulas: a food gives what its pack says, or a standard portion of its kinds. The nutritionist's sentence and ideas are a Mistral model's, told those figures; what an idea gives is the Dutch food table's when it has the food. General guidance for a healthy adult, not medical advice."
+                    "Your own foods and every figure are worked out from your log by fixed formulas: a food gives what its pack says (or, for a food no database has, what was found for it on the web), or a standard portion of its kinds. The nutritionist's sentence and ideas are a Mistral model's, told those figures; what an idea gives is the Dutch food table's when it has the food. General guidance for a healthy adult, not medical advice."
                 </p>
             </div>
         </Card>

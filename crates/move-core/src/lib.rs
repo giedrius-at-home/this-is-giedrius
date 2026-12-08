@@ -1174,8 +1174,9 @@ impl Service {
                                         product_checked, english)
                      VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
                              ?5 IS NOT NULL, ?6, ?7, ?8, ?9, ?10, ?11,
-                             ?10 IS NOT NULL OR EXISTS (SELECT 1 FROM foods
-                               WHERE name = ?3 COLLATE NOCASE AND product_checked = 1),
+                             CASE WHEN ?10 IS NOT NULL THEN 1
+                                  ELSE COALESCE((SELECT MAX(product_checked) FROM foods
+                                                  WHERE name = ?3 COLLATE NOCASE), 0) END,
                              EXISTS (SELECT 1 FROM foods
                                WHERE name = ?3 COLLATE NOCASE AND english = 1))",
                     params![
@@ -1198,8 +1199,9 @@ impl Service {
                 let changed = db(conn.execute(
                     "UPDATE foods SET date = ?1, meal = ?2, name = ?3, drinks = ?4, kinds = ?5,
                        parted = ?5 IS NOT NULL, amount = ?7, unit = ?8, grams = ?9, dish = ?10,
-                       product_checked = CASE WHEN ?11 IS NOT NULL OR product_source IS NOT NULL
-                                              THEN 1 ELSE product_checked END,
+                       product_checked = CASE WHEN ?11 IS NOT NULL THEN 1
+                                              WHEN product_source IS NOT NULL THEN 2
+                                              ELSE product_checked END,
                        product_source = ?11, product_code = ?12
                      WHERE id = ?6",
                     params![
@@ -1467,7 +1469,7 @@ impl Service {
             .map(|i| format!("instr(p_search, ?{i}) > 0"))
             .collect();
         let mut statement = db(conn.prepare(&format!(
-            "SELECT {}, p_search FROM products WHERE {}",
+            "SELECT {}, p_search FROM products WHERE p_source <> 'web' AND ({})",
             Self::PRODUCT_COLUMNS,
             clause.join(" OR ")
         )))?;
@@ -1728,12 +1730,28 @@ impl Service {
     /// A whole pack weighs what the product's pack does. Either way the
     /// foods are not looked for again.
     pub fn match_food(&self, name: &str, product: Option<&Product>) -> Res<()> {
+        self.give_product(name, product, 0)
+    }
+
+    /// The outcome of looking on the web for what the foods called `name`
+    /// give, after no database had them: `estimate`, or none. They are
+    /// not looked up again. A food with no weight weighs the estimate's
+    /// portion.
+    pub fn estimate_food(&self, name: &str, estimate: Option<&Product>) -> Res<()> {
+        self.give_product(name, estimate, 1)
+    }
+
+    /// Give the foods called `name` that are at step `from` of the search
+    /// (0: not looked for, 1: in no database) `product`, or nothing, and
+    /// move them a step on.
+    fn give_product(&self, name: &str, product: Option<&Product>, from: i64) -> Res<()> {
         let conn = self.conn();
         let Some(product) = product else {
             return db(conn.execute(
-                "UPDATE foods SET product_checked = 1
-                  WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL",
-                [name],
+                "UPDATE foods SET product_checked = ?2 + 1
+                  WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL
+                    AND product_checked <= ?2",
+                params![name, from],
             ))
             .map(|_| ());
         };
@@ -1743,11 +1761,11 @@ impl Service {
             let mut statement = db(conn.prepare(
                 "SELECT id, amount, unit, grams FROM foods
                   WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL
-                    AND product_checked = 0",
+                    AND product_checked = ?2",
             ))?;
-            let rows =
-                db(statement
-                    .query_map([name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))))?;
+            let rows = db(statement.query_map(params![name, from], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            }))?;
             db(rows.collect())?
         };
         for (id, amount, unit, grams) in waiting {
@@ -1759,13 +1777,16 @@ impl Service {
                         .filter(|_| p.source == "nevo" || grams.is_none() || unit == "pack")
                         .map(|each| (each * amount).round())
                 }
+                // An estimate says what a portion weighs, for a food
+                // that was written without an amount.
+                None if p.source == "web" && grams.is_none() => p.serving_g,
                 _ => None,
             };
             db(conn.execute(
-                "UPDATE foods SET product_source = ?2, product_code = ?3, product_checked = 1,
+                "UPDATE foods SET product_source = ?2, product_code = ?3, product_checked = ?5 + 1,
                    grams = COALESCE(?4, grams)
                   WHERE id = ?1",
-                params![id, p.source, p.code, weighed],
+                params![id, p.source, p.code, weighed, from],
             ))?;
         }
         Ok(())
@@ -1815,6 +1836,10 @@ impl Service {
                 add(self.known_products(&shop)?);
                 add(find(&query)?);
             }
+            // Bought at a shop, it is never another shop's own pack.
+            if let Some(shop) = products::shop_named(&store) {
+                found.retain(|product| !products::of_another_shop(product, shop));
+            }
             found.truncate(products::SHOWN);
             if found.is_empty() {
                 self.match_food(&name, None)?;
@@ -1841,6 +1866,57 @@ impl Service {
             matched += u32::from(pick.is_some());
         }
         Ok(matched)
+    }
+
+    /// The foods no database had (the newest `limit` names), each once:
+    /// sorted, looked for, without a product, and not yet looked up on
+    /// the web.
+    pub fn unfound_foods(&self, limit: usize) -> Res<Vec<products::Unfound>> {
+        let conn = self.conn();
+        let mut statement = db(conn.prepare(
+            "SELECT name, COALESCE(typed, ''), COALESCE(shop, ''), store FROM foods
+              WHERE id IN (SELECT MAX(id) FROM foods
+                            WHERE kinds IS NOT NULL AND parted = 1 AND product_source IS NULL
+                              AND product_checked = 1
+                            GROUP BY name COLLATE NOCASE)
+              ORDER BY id DESC LIMIT ?1",
+        ))?;
+        let rows = db(statement.query_map([limit as i64], |r| {
+            Ok(products::Unfound {
+                name: r.get(0)?,
+                typed: r.get(1)?,
+                shop: r.get(2)?,
+                store: r.get(3)?,
+            })
+        }))?;
+        db(rows.collect())
+    }
+
+    /// Look up on the web what the foods no database had give (the newest
+    /// [`products::ESTIMATE`] names) with one call of the model:
+    /// `ask(model, prompt)` answers its text, from a model that can
+    /// search the web or, failing that, one that estimates. Each gets
+    /// the figures as a product of source "web", or stays without when
+    /// the model gave none; either way it is not asked about again. How
+    /// many foods got figures; 0 when none wait.
+    pub fn estimate_waiting_foods(&self, ask: impl FnOnce(&str, &str) -> Res<String>) -> Res<u32> {
+        let foods = self.unfound_foods(products::ESTIMATE)?;
+        if foods.is_empty() {
+            return Ok(0);
+        }
+        let answer = ask(
+            &self.settings()?.text_model,
+            &products::estimate_prompt(&foods),
+        )?;
+        let mut done = 0;
+        for (food, estimate) in foods
+            .iter()
+            .zip(products::parse_estimates(&answer, &foods)?)
+        {
+            self.estimate_food(&food.name, estimate.as_ref())?;
+            done += u32::from(estimate.is_some());
+        }
+        Ok(done)
     }
 
     pub fn delete_food(&self, id: &str) -> Res<()> {

@@ -239,6 +239,58 @@ impl Mistral {
             .ok_or(BackendError::Protocol)
     }
 
+    /// One question the model may search the web for (the Conversations
+    /// API with its `web_search` tool, which chat completions do not
+    /// have); the answer's text, without the references between it. The
+    /// conversation is not kept at Mistral.
+    pub fn search(
+        &self,
+        model: &str,
+        system: Option<&str>,
+        prompt: &str,
+        temperature: f64,
+    ) -> Result<String, BackendError> {
+        if !valid_model(model) {
+            return Err(BackendError::Invalid("Enter a Mistral model."));
+        }
+        let mut body = json!({
+            "model": model.trim(),
+            "inputs": prompt,
+            "tools": [{"type": "web_search"}],
+            "completion_args": {"temperature": temperature},
+            "store": false,
+            "stream": false,
+        });
+        if let Some(system) = system {
+            body["instructions"] = json!(system);
+        }
+        let document = self.json("/v1/conversations", Some(&body), MAX_CHAT_BYTES)?;
+        let content = document
+            .get("outputs")
+            .and_then(Value::as_array)
+            .and_then(|outputs| {
+                outputs
+                    .iter()
+                    .rev()
+                    .find(|o| o.get("type").and_then(Value::as_str) == Some("message.output"))
+            })
+            .and_then(|message| message.get("content"))
+            .ok_or(BackendError::Protocol)?;
+        let text = match content {
+            Value::String(text) => text.clone(),
+            Value::Array(chunks) => chunks
+                .iter()
+                .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|c| c.get("text").and_then(Value::as_str))
+                .collect(),
+            _ => return Err(BackendError::Protocol),
+        };
+        if text.trim().is_empty() {
+            return Err(BackendError::Protocol);
+        }
+        Ok(text)
+    }
+
     /// `mistral-embed` vectors, in the order of `inputs`.
     pub fn embeddings(&self, inputs: &[String]) -> Result<Vec<Vec<f64>>, BackendError> {
         check_embedding_inputs(inputs)?;
