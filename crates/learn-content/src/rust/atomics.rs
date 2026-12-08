@@ -129,7 +129,7 @@ Every failure is paid for by a success somewhere else, so the three threads toge
         .text(
             "What does the processor do to make an operation indivisible?
 
-- **x86-64** has instructions that read, change and write memory in one go, and a `lock` prefix that makes one of them indivisible: `lock xadd` for `fetch_add`, `lock cmpxchg` for compare-exchange. The core holds the cache line for itself for the length of the instruction.
+- **x86-64** has instructions that read, change and write memory in one go, and a `lock` prefix that makes one of them indivisible: `lock xadd` for `fetch_add` (`lock add` when the old value is not used), `lock cmpxchg` for compare-exchange. The core holds the cache line for itself for the length of the instruction.
 - **ARM** started with a pair of instructions instead. `ldxr` (load exclusive) reads a value and marks the address; `stxr` (store exclusive) writes only if nothing has touched the address since, and reports whether it did. `fetch_add` is then a small loop: load, add, try to store, go round again if the store was refused. ARMv8.1 added single instructions for the same jobs, the **LSE** extension: `ldadd`, `cas`, `swp`.
 
 Your server has LSE. It is the flag called `atomics`:
@@ -204,7 +204,7 @@ It has a price. On x86 a `SeqCst` store is compiled to `xchg`, an instruction th
             "pairs",
             "Three: (0, 1) when thread 1 runs first, (1, 0) when thread 2 does, and (1, 1) when both stores come before both loads. With `Relaxed` there are four, the fourth being (0, 0).
 
-`Release` stores with `Acquire` loads also allow all four. As the next step shows, that pair ties a store to a load *of the same atomic*, and here each thread loads the atomic that the other one stores. Nothing but `SeqCst` puts a store before a later load of something else. \"Raise my flag, then look at yours\" is the pattern that needs it; it is how two threads agree which of them may go first.",
+`Release` stores with `Acquire` loads also allow all four. That pair orders what comes before a store and what comes after the load that reads it, never a thread's own store before its own later load. In the (0, 0) run neither load reads the other's store, so no happens-before forms at all. Nothing but `SeqCst` puts a store before a later load of something else. \"Raise my flag, then look at yours\" is the pattern that needs it; it is how two threads agree which of them may go first.",
         )
         .with(fig("atom-buffer").set("order", "seqcst"))
         .hint("Try thread 1 first, thread 2 first, and both stores before both loads.")
@@ -263,7 +263,7 @@ If `DATA` were ordinary memory in place of an atomic, a buffer the writer fills 
                 "Nothing weaker than SeqCst on both",
             ],
             2,
-            "It takes both ends. `Release` alone keeps the flag's store behind the data's, but the reader's core may still load `DATA` ahead of the flag. `Acquire` alone keeps the reader's loads in order, but the flag may become visible before the data. Only a `Release` store read by an `Acquire` load makes a happens-before. `SeqCst` would work too, and would pay for a promise this code does not use: nobody here stores one thing and then loads another. The operations on `DATA` itself can stay `Relaxed`; their order comes from the flag.
+            "It takes both ends. `Release` alone keeps the flag's store behind the data's, but the reader's core may still load `DATA` ahead of the flag. `Acquire` alone keeps the reader's loads in order, but the flag may become visible before the data. Only a `Release` store read by an `Acquire` load makes a happens-before. `SeqCst` would work too, and on x86 would pay for a promise this code does not use: nobody here stores one thing and then loads another. The operations on `DATA` itself can stay `Relaxed`; their order comes from the flag.
 
 Switch the figure to x86: no setting fails, because that hardware keeps stores and loads in order anyway. That is exactly how a wrong `Relaxed` survives every test on an Intel laptop and then fails on an ARM server. (Even on x86 the compiler remains free to reorder two `Relaxed` stores, so the code is wrong there as well, only quieter.)",
         )
@@ -332,7 +332,7 @@ if self.inner().strong.fetch_sub(1, Release) != 1 {
     return;
 }
 atomic::fence(Acquire);
-// now drop the value and free the allocation
+// now drop the value; the allocation goes when the last Weak has gone too
 ```
 
 - The increment is `Relaxed`: whoever clones already holds a reference, so the count cannot reach zero meanwhile, and the increment announces nothing.
