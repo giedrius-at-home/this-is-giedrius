@@ -444,7 +444,7 @@ getent hosts localhost
 curl -sv http://localhost:28080/
 ```
 
-`getent` asks the same resolver every program uses, and on Ubuntu it answers `::1 localhost`: the IPv6 loopback, from `/etc/hosts`. So curl tries that first and you can watch it fall back:
+`getent hosts` asks for an IPv6 address first, and on Ubuntu the answer is `::1 localhost`, the IPv6 loopback. curl does not even ask: it treats the name `localhost` as both loopbacks, `::1` and 127.0.0.1, and tries `::1` first, so you can watch it fall back:
 
 ```text
 *   Trying [::1]:28080...
@@ -614,7 +614,7 @@ exit
 journalctl --user -u learn-lab-box.scope -n 3
 ```
 
-systemd noted it as well: `The kernel OOM killer killed some processes in this unit.` The kernel's own report is in the kernel log, which needs root to read on this kind of server.
+systemd noted it as well: `The kernel OOM killer killed some processes in this unit.` The kernel's own report is in the kernel log: `sudo dmesg`, or `journalctl -k` if you are in the group `adm`.
 
 Two of the properties were there for the experiment. Without `MemorySwapMax=0` a machine with swap would move the pages out before killing anything. Without `OOMPolicy=continue` systemd would stop the whole scope once one process in it was killed, your shell included, and leave the unit `failed`: sensible for a service, where half a service is worse than none. If a scope is left behind that way, `systemctl --user reset-failed learn-lab-box.scope` clears it.",
     )
@@ -672,7 +672,7 @@ nr_throttled 100
 throttled_usec 3640700
 ```
 
-About a hundred periods, throttled in nearly every one. `throttled_usec` is the time it stood waiting for the next period although it wanted to run; that figure depends on what else the machine was doing.
+About a hundred periods, throttled in nearly every one. `throttled_usec` is the time it stood waiting for the next period although it wanted to run; that figure need not equal the 5 s the loop lost (here it came out lower), so trust `nr_throttled` and the clock.
 
 ```bash
 exit
@@ -723,7 +723,7 @@ unshare: write failed /proc/self/uid_map: Operation not permitted
 sysctl kernel.apparmor_restrict_unprivileged_userns
 ```
 
-This prints `= 1`. Recent Ubuntu releases let only programs with an AppArmor profile that allows it use user namespaces without root, because the kernel code they open up to ordinary users has had many security bugs. It is a deliberate control: leave it as it is. On a machine without it (the setting is 0 or absent, as on Debian or Fedora), `unshare --user --map-root-user` put in front of the options of the next task does that task with no `sudo` at all, and rootless Podman and Docker work the same way.
+This prints `= 1`. Since Ubuntu 24.04 that is the default: a program without an AppArmor profile that allows it may still make a user namespace, but has no rights inside it, so mapping yourself to root there fails. The reason is that the kernel code user namespaces open up to ordinary users has had many security bugs. It is a deliberate control: leave it as it is. On a machine without it (the setting is 0 or absent, as on Debian or Fedora), `unshare --user --map-root-user` put in front of the options of the next task does the namespace half of that task with no `sudo` at all, and rootless Podman and Docker work the same way.
 
 On this server, then, the last task needs root.",
     )
@@ -779,7 +779,7 @@ It prints `box`. In the second terminal `hostname` still gives the server's name
 ip link
 ```
 
-One interface, `lo`, with `state DOWN`.
+One interface, `lo`, with `state DOWN` (a machine with tunnel modules loaded adds their fallback devices, such as `sit0`, also down).
 
 ```bash
 curl http://127.0.0.1:28080/
@@ -843,7 +843,7 @@ ls -l upper
 
 `lower/a.txt` still holds its one line. `upper` now has a full copy of `a.txt` with both lines, the copy-up, and an entry `b.txt` whose line starts with `c` and has `0, 0` where a size would be: a character device numbered 0, 0, which is how overlayfs writes a whiteout. `ls merged` shows only `a.txt`, and `ls lower` still shows both files.
 
-Clean up, with `sudo` because the mount left root's own files in `work` and `upper`:
+Clean up, with `sudo` because the mount left a directory of root's own inside `work`:
 
 ```bash
 cd
@@ -894,7 +894,7 @@ systemctl --user list-timers
 ss -tln
 ```
 
-The first ends with `0 loaded units listed.`, the second no longer has the tick, and the third has no line with 28080. Keep `~/container-lab` if you like: nothing in it runs by itself.",
+The first says `0 loaded units listed.`, the second no longer has the tick, and the third has no line with 28080. Keep `~/container-lab` if you like: nothing in it runs by itself.",
     )
     .text(
         "**What you can do now**
