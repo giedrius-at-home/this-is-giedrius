@@ -87,7 +87,7 @@ The efficiency is 9.14 ÷ 16 = 57%, and the limit is 1 ÷ 0.05 = 20. Sixteen cor
 
 In general p = (1 − s) ÷ (1/S − s), and that formula shows what the last stretch costs. The limit of this program is 50. A speed-up of 20 took 33 cores. 40 takes 196. 49 takes 2 401.
 
-There is a rule of thumb in the efficiency. E = 1 ÷ (1 + s·(p − 1)) is one half when s·(p − 1) = 1, at p = 1 + 1/s. Here that is 51 cores, and they give 25.5. So 1/s is two numbers in one: the speed-up you can never pass, and about the number of cores at which half of them are wasted and half of the limit is reached. Put the figure there: in the lower bar the parallel part has shrunk to the length of the serial part. Every core beyond that works on the smaller part of the run.",
+There is a rule of thumb in the efficiency. E = 1 ÷ (1 + s·(p − 1)) is one half when s·(p − 1) = 1, at p = 1 + 1/s. Here that is 51 cores, and they give 25.5. So 1/s is two numbers in one: the speed-up you can never pass, and about the number of cores at which half of them are wasted and half of the limit is reached. Put the figure there: in the lower bar the parallel part has shrunk to about the length of the serial part (exactly so at 49 cores). Every core beyond that works on the smaller part of the run.",
         )
         .hint("Step the cores up one at a time near 32 and read the speed-up in the heading.")
         .text(
@@ -203,7 +203,7 @@ From this one row you cannot tell a program that is 8.57% serial from a perfectl
             "One of the four jobs has nothing wrong with it but a serial part. Find it. Then give that job a cost for each added core, and raise it until 32 cores are slower than 16.",
             fig("law-karp").set("job", "c"),
             "job=a&slower=1",
-            "Job A: e is 5.0% in every row, so Amdahl's law fits it with s = 5% and a limit of 20. (Job B's e climbs from 1.5% to 9.0%: a cost per core. Job C's is zero until the time stops at 31.25 s: a full memory bus. Job D's is negative: a baseline that did not fit the cache.)
+            "Job A: e is 5.0% in every row, so Amdahl's law fits it with s = 5% and a limit of 20. (Job B's e climbs from 1.5% to 9.0%: a cost per core. Job C's is zero until the time stops at 31.25 s: a full memory bus. Job D's turns negative at 4 cores, down to −8.6%: a baseline that did not fit the cache.)
 
 With 0.19 s for every added core, job A takes 13.79 s on 16 cores and 13.86 s on 32. Now read the two columns. The speed-up still rises down to the 16-core row, and only the last row shows that something is wrong. The e column shows it from the top: 5.4%, 5.8%, 6.5%, 8.0%, 11.1%. That is the use of the measure: it warns at 4 cores of what the time shows at 32. The rise per core is c ÷ T(1) = 0.19 ÷ 100, which is 0.19 points, so two rows of the table are enough to read off both s and c.
 
@@ -312,7 +312,7 @@ Now set the deadline to 1 hour. The serial part alone takes 48 × 0.02 = 0.96 ho
             r#"A scaling claim is a measurement, so everything in the measuring lesson applies, and a scaling study adds a few rules of its own.
 
 1. **Fix the input and the build**, and decide what is timed: the whole job with its start-up, or the steady state of its main loop. Say which.
-2. **Pin the threads**, so that p threads have p cores to themselves and the scheduler cannot move them elsewhere.
+2. **Pin the threads**, so that p threads have p cores to themselves and the scheduler cannot move them elsewhere. Check with `lscpu -e` that the CPUs you name are distinct cores and not two hardware threads of one.
 3. **Double the cores** from 1 to all you have, with **several runs of each**, warmed up. Take the minimum or the median as the measuring lesson says, and keep the spread.
 4. **Choose the baseline honestly.** T(1) is the best one-core program you have. A parallel program run on one thread still pays for its locks and atomics, and makes every speed-up look better.
 5. **Make the table**: cores, time, speed-up, efficiency, e.
