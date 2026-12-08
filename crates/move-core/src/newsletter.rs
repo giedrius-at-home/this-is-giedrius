@@ -220,6 +220,28 @@ fn standing(score: f64) -> &'static str {
     }
 }
 
+/// The two weeks' score for the goal, in words.
+fn goal_line(needs: &move_types::Nutrition) -> Option<String> {
+    needs.score.map(|score| {
+        format!(
+            "Two weeks of food for your goal ({}): {score} of 100, {}.",
+            needs.goal.label(),
+            standing(f64::from(score))
+        )
+    })
+}
+
+/// The kinds of food to have more of that are where they should be.
+fn well_line(needs: &move_types::Nutrition) -> Option<String> {
+    let well: Vec<String> = needs
+        .kinds
+        .iter()
+        .filter(|k| k.more && k.verdict == move_types::Verdict::OnTrack)
+        .map(|k| food_kind_label(&k.kind).to_lowercase())
+        .collect();
+    (!well.is_empty()).then(|| format!("Going well: {}.", well.join(", ")))
+}
+
 /// How the habits are going, the good first: the week's day scores
 /// against the week before (`history` is the fourteen days up to the
 /// newsletter's day), the two weeks' score for the goal, the kinds of
@@ -260,22 +282,8 @@ fn how_you_did(
         }
         lines.push(line + ".");
     }
-    if let Some(score) = needs.score {
-        lines.push(format!(
-            "Two weeks of food for your goal ({}): {score} of 100, {}.",
-            needs.goal.label(),
-            standing(f64::from(score))
-        ));
-    }
-    let well: Vec<String> = needs
-        .kinds
-        .iter()
-        .filter(|k| k.more && k.verdict == move_types::Verdict::OnTrack)
-        .map(|k| food_kind_label(&k.kind).to_lowercase())
-        .collect();
-    if !well.is_empty() {
-        lines.push(format!("Going well: {}.", well.join(", ")));
-    }
+    lines.extend(goal_line(needs));
+    lines.extend(well_line(needs));
     let down = needs
         .kinds
         .iter()
@@ -304,6 +312,74 @@ fn how_you_did(
 }
 
 impl Service {
+    /// How the gym and food habits stand on the morning of `date`, for the
+    /// persona's daily brief: the week's gym against the plan, yesterday's
+    /// food with what it had in full and what was furthest off, and the
+    /// two weeks for the goal. Empty when nothing was ever logged.
+    pub fn habit_lines(&self, date: &str) -> Res<Vec<String>> {
+        let today = self.today(date)?;
+        let yesterday = day(date)?.saturating_sub(1.days()).to_string();
+        let food = self.food_day(&yesterday)?;
+        let needs = self.nutrition(&yesterday)?;
+        let mut lines = Vec::new();
+        if today.days_since_gym.is_some() {
+            let mut line = format!(
+                "Gym: {} of {} planned sessions this week",
+                today.week_sessions, today.week_target
+            );
+            if today.planned_today {
+                line.push_str(", and today is a gym day");
+            }
+            lines.push(line + ".");
+            match today.days_since_gym {
+                Some(days) if days >= 3 => {
+                    lines.push(format!("{days} days since the last gym session."));
+                }
+                _ => {}
+            }
+            if today.streak_weeks > 1 {
+                lines.push(format!(
+                    "{} weeks on the gym plan in a row before this one.",
+                    today.streak_weeks
+                ));
+            }
+        }
+        if let Some(score) = &food.score {
+            lines.push(format!(
+                "Yesterday's food scored {} of 100: {}.",
+                score.score,
+                standing(f64::from(score.score))
+            ));
+            let share = |p: &move_types::ScorePart| p.points / p.max.max(1.0);
+            let full: Vec<String> = score
+                .parts
+                .iter()
+                .filter(|p| !matches!(p.key.as_str(), "treats" | "alcohol") && share(p) >= 1.0)
+                .map(|p| p.label.to_lowercase())
+                .collect();
+            if !full.is_empty() {
+                lines.push(format!("In full yesterday: {}.", full.join(", ")));
+            }
+            if let Some(worst) = score
+                .parts
+                .iter()
+                .filter(|p| share(p) < 0.8)
+                .min_by(|a, b| share(a).total_cmp(&share(b)))
+            {
+                lines.push(format!(
+                    "Furthest off yesterday: {} ({}).",
+                    worst.label.to_lowercase(),
+                    worst.detail
+                ));
+            }
+        } else if food.history.iter().any(|d| d.logged) {
+            lines.push("No food logged yesterday.".to_owned());
+        }
+        lines.extend(goal_line(&needs));
+        lines.extend(well_line(&needs));
+        Ok(lines)
+    }
+
     /// The newsletter of the seven days that end on `date`.
     pub fn newsletter(&self, date: &str) -> Res<Issue> {
         let to = day(date)?;
@@ -750,6 +826,28 @@ mod tests {
 
         let issue = s.newsletter("2026-12-06").unwrap();
         assert_eq!(issue.period, "Mon 30 Nov – Sun 6 Dec");
+        // The daily brief's lines on the Monday after: the gym week is
+        // new, yesterday is Sunday, and the two weeks stand as above.
+        assert_eq!(
+            s.habit_lines("2026-12-07").unwrap(),
+            [
+                "Gym: 0 of 2 planned sessions this week, and today is a gym day.",
+                "4 days since the last gym session.",
+                "No food logged yesterday.",
+                "Two weeks of food for your goal (Stay as I am): 53 of 100, close.",
+            ]
+        );
+        // The Sunday's: the plan met, and Saturday's pizza and beer.
+        assert_eq!(
+            s.habit_lines("2026-12-06").unwrap(),
+            [
+                "Gym: 2 of 2 planned sessions this week.",
+                "3 days since the last gym session.",
+                "Yesterday's food scored 6 of 100: off.",
+                "Furthest off yesterday: vegetables (0 of 2 portions).",
+                "Two weeks of food for your goal (Stay as I am): 53 of 100, close.",
+            ]
+        );
         // How the habits are going comes first, the good before the bad.
         assert_eq!(issue.sections[0].heading, "⭐ How you did");
         assert_eq!(

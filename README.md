@@ -322,6 +322,14 @@ the server (`app/server/README.md`).
   with a digit in it is dropped, and the sections go out alone); it comes
   from that persona's Telegram bot, set up in Settings → Money → Daily voice
   brief. Only the newsletter's own lines are sent to Mistral.
+- **Move in the daily brief**: Money's daily voice brief also says how
+  the gym and food habits are going, in a sentence or two, what goes well
+  first: the week's gym against the plan, yesterday's food score with
+  what it had in full and what was furthest off, and the two weeks for
+  the goal. The lines are Move's own (`habit_lines` in
+  `crates/move-core/src/newsletter.rs`), handed to the brief as facts;
+  with nothing logged in Move the brief is about money alone. The persona
+  speaks to the habits, never the body or the weight.
 - **Watch data**: Samsung Health has no login a server can use, so the
   phone sends the watch's data itself. Samsung Health syncs to Health
   Connect, and the HC Webhook app (Google Play,

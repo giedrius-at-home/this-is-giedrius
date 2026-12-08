@@ -1316,15 +1316,33 @@ fn brief_status(app: &App, voices: bool) -> Result<BriefStatus, String> {
     })
 }
 
+/// How the gym and food habits are going on `date`, for the daily brief:
+/// Move's own lines, or none when Move is not open or has nothing to say.
+fn move_habits(app: &App, date: &str) -> Vec<String> {
+    app.moves
+        .as_ref()
+        .and_then(|moves| {
+            moves
+                .habit_lines(date)
+                .inspect_err(|why| eprintln!("brief: no Move habits ({why})"))
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
 /// "Make today's brief now": written, spoken and pushed, outside the
 /// schedule.
 fn brief_now(app: &App) -> Result<BriefStatus, String> {
     let maker = brief_maker(app);
     let now = jiff::Timestamp::now();
-    app.service
-        .make_brief(now, &maker, &maker, &|| voices(app), &|b| {
-            deliver_brief(app, b, now)
-        })?;
+    app.service.make_brief(
+        now,
+        &maker,
+        &maker,
+        &|| voices(app),
+        &|d| move_habits(app, d),
+        &|b| deliver_brief(app, b, now),
+    )?;
     brief_status(app, false)
 }
 
@@ -1332,11 +1350,14 @@ fn brief_now(app: &App) -> Result<BriefStatus, String> {
 /// stands (unsaved), with its audio inline; nothing is saved or sent.
 fn brief_preview(app: &App, settings: &BriefSettings) -> Result<BriefPreview, String> {
     let maker = brief_maker(app);
-    let (brief, audio) =
-        app.service
-            .preview_brief(jiff::Timestamp::now(), settings, &maker, &maker, &|| {
-                voices(app)
-            })?;
+    let (brief, audio) = app.service.preview_brief(
+        jiff::Timestamp::now(),
+        settings,
+        &maker,
+        &maker,
+        &|| voices(app),
+        &|d| move_habits(app, d),
+    )?;
     Ok(BriefPreview {
         brief,
         audio: audio.map(|a| base64::engine::general_purpose::STANDARD.encode(a)),
@@ -1551,11 +1572,14 @@ fn schedule(app: &'static App) {
                 Err(e) => eprintln!("day summary failed: {e}"),
             }
             let maker = brief_maker(app);
-            match app
-                .service
-                .run_brief(now, &maker, &maker, &|| voices(app), &|b| {
-                    deliver_brief(app, b, now)
-                }) {
+            match app.service.run_brief(
+                now,
+                &maker,
+                &maker,
+                &|| voices(app),
+                &|d| move_habits(app, d),
+                &|b| deliver_brief(app, b, now),
+            ) {
                 Ok(true) => eprintln!("brief made"),
                 Ok(false) => {}
                 Err(e) => eprintln!("brief failed: {e}"),

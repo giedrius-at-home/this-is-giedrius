@@ -491,6 +491,10 @@ pub struct BriefFacts {
     pub habits: Vec<BriefHabit>,
     /// Avoidable spending as a whole (eating out, coffee, shopping...).
     pub avoidable: Option<BriefHabit>,
+    /// How the gym and food habits are going, as Move's own lines
+    /// (`move_core::newsletter`); empty when Move has nothing to say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub move_habits: Vec<String>,
 }
 
 /// One day's brief, without the audio.
