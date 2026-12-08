@@ -44,6 +44,9 @@ const FOOD_ROW: &str =
 
 const MEALS: [&str; 5] = ["Breakfast", "Lunch", "Dinner", "Snack", "Drink"];
 
+/// The hour from which today's score is read as a whole day's.
+const DAY_OVER_HOUR: u8 = 21;
+
 /// The meal it most likely is at `hour` on the clock, until the owner's
 /// own hours are known ([`NextMeal`]).
 pub(super) fn meal_at(hour: u8) -> &'static str {
@@ -529,8 +532,9 @@ fn food_row(
 }
 
 /// The day at a glance: its score with what earned and lost it, the
-/// portions by group of kinds, and where the energy comes from.
-fn day_figures(d: &FoodDay) -> AnyView {
+/// portions by group of kinds, and where the energy comes from. `so_far`:
+/// the day is today and not over, so its score is not judged yet.
+fn day_figures(d: &FoodDay, so_far: bool) -> AnyView {
     let Some(score) = d.score.clone() else {
         let why = if d.entries.is_empty() {
             "Nothing logged on this day."
@@ -618,7 +622,7 @@ fn day_figures(d: &FoodDay) -> AnyView {
         <div class="grid gap-6">
             <div class="grid items-start gap-x-8 gap-y-4 md:grid-cols-[auto_minmax(0,1fr)]">
                 <div class="grid gap-3">
-                    <ScoreRing score=score.score label="Day score" />
+                    <ScoreRing score=score.score label=if so_far { "Today so far" } else { "Day score" } so_far />
                     <div class=CHIPS>
                         <Badge tone=Tone::Outline>{count}</Badge>
                         {drinks.map(|drinks| view! { <Badge tone=Tone::Outline>{drinks}</Badge> })}
@@ -1117,7 +1121,12 @@ pub fn FoodPage() -> impl IntoView {
                     </div>
                 </CardHeader>
                 {move || match day.data.get() {
-                    Some(Ok(d)) => day_figures(&d),
+                    Some(Ok(d)) => {
+                        // Today counts as a whole day from the evening on.
+                        let so_far = d.date == app.today.get_value()
+                            && super::js::local_hour() < DAY_OVER_HOUR;
+                        day_figures(&d, so_far)
+                    }
                     _ => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
                 }}
             </Card>

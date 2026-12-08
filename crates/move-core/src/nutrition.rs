@@ -398,20 +398,24 @@ pub fn drinks<'a>(entries: impl IntoIterator<Item = &'a Food>) -> f64 {
 }
 
 /// The standard portions `food` counts as, kind by kind. With a weight it
-/// is the weight over the kind's portion (shared evenly when the food is
-/// several kinds); written in portions it is that many; with no amount it
-/// is one portion of each kind. Alcohol is its drinks. Never less than a
+/// is the weight over the kind's portion (shared evenly between the kinds
+/// that are counted by weight, so not with a shake or a drink of alcohol);
+/// written in portions it is that many; with no amount it is one portion
+/// of each kind. Alcohol is its drinks. Never less than a
 /// twentieth or more than eight of anything in one entry.
 pub fn portions(food: &Food) -> Vec<(&str, f64)> {
     let kinds = food.kinds.as_deref().unwrap_or_default();
-    let weighed = kinds.iter().filter(|k| *k != "alcohol").count().max(1) as f64;
+    let standard_of = |kind: &str| {
+        PORTIONS
+            .iter()
+            .find(|(key, ..)| *key == kind)
+            .map_or(0.0, |p| p.1)
+    };
+    let weighed = kinds.iter().filter(|k| standard_of(k) > 0.0).count().max(1) as f64;
     kinds
         .iter()
         .map(|kind| {
-            let standard = PORTIONS
-                .iter()
-                .find(|(key, ..)| key == kind)
-                .map_or(0.0, |p| p.1);
+            let standard = standard_of(kind);
             let count = if kind == "alcohol" {
                 food.drinks.unwrap_or(1.0)
             } else if let Some(grams) = food.grams.filter(|g| *g > 0.0 && standard > 0.0) {
@@ -1617,6 +1621,29 @@ mod tests {
         // The kinds alone: their scores together.
         assert_eq!(score(&checks, &[], None).map(|s| s.0), Some(59));
         assert_eq!(score(&[], &[], None), None);
+    }
+
+    #[test]
+    fn a_shake_takes_no_share_of_a_weight() {
+        // 100 g of oats with protein powder: the oats are all 100 g, the
+        // shake is a shake.
+        let oats = Food {
+            grams: Some(100.0),
+            ..food(&["whole_grains", "protein_supplement"], None)
+        };
+        assert_eq!(
+            portions(&oats),
+            vec![("whole_grains", 1.25), ("protein_supplement", 1.0)]
+        );
+        // Two kinds counted by weight still share it.
+        let plate = Food {
+            grams: Some(240.0),
+            ..food(&["poultry", "vegetables"], None)
+        };
+        assert_eq!(
+            portions(&plate),
+            vec![("poultry", 1.0), ("vegetables", 0.8)]
+        );
     }
 
     #[test]

@@ -179,7 +179,8 @@ the server (`app/server/README.md`).
   kept and wait ("Cut them now").
   The screen is figures, not sentences. A portion is a standard serving
   of a kind (`PORTIONS` in `crates/move-core/src/nutrition.rs`): a food
-  with a weight counts by it, anything else as one. The day shows its
+  with a weight counts by it (shared between its kinds, but not with a
+  shake, which is never counted by weight), anything else as one. The day shows its
   score as a ring, each part of the score as a bar against its aim, the
   portions by group and by kind, and where the energy comes from; the
   last two weeks show the score a day, the portions a day by group, a
@@ -192,7 +193,8 @@ the server (`app/server/README.md`).
   10 (one), treats kept down 10 (none left at two portions), alcohol kept
   down 5 (all at one drink, none at three). Without the body's figures
   there are no targets: the energy is left out, three portions of protein
-  foods stand in for the grams, and the rest is brought to 100. Alcohol is counted in standard drinks (about
+  foods stand in for the grams, and the rest is brought to 100. Today, until nine in the evening, the ring reads
+  "so far" and is not judged as a whole day. Alcohol is counted in standard drinks (about
   10 g of alcohol each; estimated when left empty) with a weekly limit.
   Every food is looked up as what it is by itself (retrieval, then a
   choice): the cut also gives what to search a Dutch shop for
@@ -309,7 +311,10 @@ the server (`app/server/README.md`).
   of days off, or on a planned gym day, once a day at the chosen hour.
 - **The week on Telegram**: a newsletter of the last seven days, on the
   chosen day and hour (Move → Plan & watch; off until turned on, with "Send
-  it now"): gym against the plan and new bests, the kinds of food against
+  it now"): how the habits are going (the week's day scores against the
+  week before, the two weeks' score for the goal, the kinds of food that
+  are where they should be and what is furthest off), gym against the
+  plan and new bests, the kinds of food against
   the week before, alcohol against the limit, weight and measurements, the
   watch's averages, and next week's gym days. Every figure is the log's
   own. Gisel or Rafael, whoever speaks Money's daily brief, writes an

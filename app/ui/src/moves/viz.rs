@@ -74,12 +74,22 @@ pub fn ScoreRing(
     #[prop(into)]
     label: String,
     #[prop(default = 104)] size: u32,
+    /// The day is still going: the score is what is earned so far, and is
+    /// not judged as a whole day would be.
+    #[prop(optional)]
+    so_far: bool,
 ) -> impl IntoView {
     let verdict = score_verdict(score);
     let stroke = match verdict {
+        _ if so_far => "stroke-accent",
         Verdict::OnTrack => "stroke-positive",
         Verdict::Close => "stroke-warning",
         Verdict::Off => "stroke-negative",
+    };
+    let (standing, tone) = if so_far {
+        ("So far", Tone::Outline)
+    } else {
+        (verdict.label(), verdict_tone(verdict))
     };
     let radius = 42.0_f64;
     let around = 2.0 * std::f64::consts::PI * radius;
@@ -90,7 +100,7 @@ pub fn ScoreRing(
                 class="relative shrink-0"
                 style=format!("width:{size}px;height:{size}px")
                 role="img"
-                aria-label=format!("{label}: {score} of 100, {}", verdict.label().to_lowercase())
+                aria-label=format!("{label}: {score} of 100, {}", standing.to_lowercase())
             >
                 <svg viewBox="0 0 100 100" class="size-full -rotate-90">
                     <circle cx="50" cy="50" r="42" fill="none" stroke-width="9" class="stroke-soft"></circle>
@@ -112,7 +122,7 @@ pub fn ScoreRing(
             </div>
             <div class="grid min-w-0 justify-items-start gap-1.5">
                 <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{label}</span>
-                <Badge tone=verdict_tone(verdict)>{verdict.label()}</Badge>
+                <Badge tone=tone>{standing}</Badge>
             </div>
         </div>
     }

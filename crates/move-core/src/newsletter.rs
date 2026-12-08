@@ -21,6 +21,8 @@ const SHIFT: i64 = 2;
 pub const SYSTEM: &str = "You are {name}, from Spain, and you write the opening and the closing \
 of {owner}'s weekly newsletter about their own gym, food and body log. You are a warm, direct \
 friend with opinions: tease a skipped gym session or a week of takeaway, cheer what went well. \
+Say plainly how well their habits are going, from \"How you did\" when it is there: what they \
+do well first, by name, then what slipped. \
 Never comment on the body, weight or looks, and give no medical or diet advice. English with one \
 or two natural Spanish words (vale, venga, ojo, madre mía), never whole Spanish sentences. The \
 figures are printed under your words, so write no digits and no numbers at all, and invent \
@@ -209,6 +211,98 @@ fn alcohol_lines(drinks: f64, before: f64, limit: Option<f64>) -> Vec<String> {
     lines
 }
 
+/// A score out of 100 in words, as the rings on Food & drink read it.
+fn standing(score: f64) -> &'static str {
+    match score {
+        s if s >= 80.0 => "on track",
+        s if s >= 50.0 => "close",
+        _ => "off",
+    }
+}
+
+/// How the habits are going, the good first: the week's day scores
+/// against the week before (`history` is the fourteen days up to the
+/// newsletter's day), the two weeks' score for the goal, the kinds of
+/// food that are where they should be, and the part of the score that is
+/// furthest off.
+fn how_you_did(
+    history: &[move_types::FoodHistoryDay],
+    needs: &move_types::Nutrition,
+) -> Vec<String> {
+    let mean = |days: &[move_types::FoodHistoryDay]| {
+        let scores: Vec<f64> = days.iter().filter_map(|d| d.score).map(f64::from).collect();
+        (!scores.is_empty()).then(|| {
+            (
+                (scores.iter().sum::<f64>() / scores.len() as f64).round(),
+                scores.len(),
+            )
+        })
+    };
+    let (before, week) = history.split_at(history.len().saturating_sub(7));
+    let mut lines = Vec::new();
+    if let Some((score, days)) = mean(week) {
+        let mut line = format!(
+            "Your days scored {} of 100 on average over {}: {}",
+            number(score),
+            if days == 1 {
+                "1 logged day".to_owned()
+            } else {
+                format!("{days} logged days")
+            },
+            standing(score)
+        );
+        if let Some((was, _)) = mean(before) {
+            line.push_str(&match score - was {
+                d if d > 0.0 => format!(", up {} from the week before", number(d)),
+                d if d < 0.0 => format!(", down {} from the week before", number(-d)),
+                _ => ", the same as the week before".to_owned(),
+            });
+        }
+        lines.push(line + ".");
+    }
+    if let Some(score) = needs.score {
+        lines.push(format!(
+            "Two weeks of food for your goal ({}): {score} of 100, {}.",
+            needs.goal.label(),
+            standing(f64::from(score))
+        ));
+    }
+    let well: Vec<String> = needs
+        .kinds
+        .iter()
+        .filter(|k| k.more && k.verdict == move_types::Verdict::OnTrack)
+        .map(|k| food_kind_label(&k.kind).to_lowercase())
+        .collect();
+    if !well.is_empty() {
+        lines.push(format!("Going well: {}.", well.join(", ")));
+    }
+    let down = needs
+        .kinds
+        .iter()
+        .filter(|k| !k.more && k.verdict == move_types::Verdict::OnTrack)
+        .count();
+    let to_keep_down = needs.kinds.iter().filter(|k| !k.more).count();
+    if down > 0 {
+        lines.push(format!(
+            "Kept down as they should be: {down} of the {to_keep_down} kinds to keep down."
+        ));
+    }
+    let share = |p: &move_types::ScorePart| if p.max > 0.0 { p.points / p.max } else { 1.0 };
+    if let Some(worst) = needs
+        .score_parts
+        .iter()
+        .filter(|p| share(p) < 0.8)
+        .min_by(|a, b| share(a).total_cmp(&share(b)))
+    {
+        lines.push(format!(
+            "Furthest off: {} ({}).",
+            worst.label.to_lowercase(),
+            worst.detail
+        ));
+    }
+    lines
+}
+
 impl Service {
     /// The newsletter of the seven days that end on `date`.
     pub fn newsletter(&self, date: &str) -> Res<Issue> {
@@ -218,7 +312,9 @@ impl Service {
         let today = self.today(date)?;
         let settings = self.settings()?;
         // What the fortnight's food says to skip, add or swap.
-        let changes = crate::nutrition::week_changes(&self.nutrition(date)?.kinds);
+        let needs = self.nutrition(date)?;
+        let changes = crate::nutrition::week_changes(&needs.kinds);
+        let did = how_you_did(&self.food_day(date)?.history, &needs);
         let between = |a: Date, b: Date| [a.to_string(), b.to_string()];
 
         let (workouts, foods, unsorted, measured, watch) = {
@@ -434,6 +530,7 @@ impl Service {
             lines,
         };
         let mut sections = vec![
+            section("⭐ How you did", did),
             section("🏋️ Gym", gym),
             section("🥗 Food", food_lines(&week, &before, unsorted)),
             section("🔁 Skip, add or swap", changes),
@@ -653,6 +750,17 @@ mod tests {
 
         let issue = s.newsletter("2026-12-06").unwrap();
         assert_eq!(issue.period, "Mon 30 Nov – Sun 6 Dec");
+        // How the habits are going comes first, the good before the bad.
+        assert_eq!(issue.sections[0].heading, "⭐ How you did");
+        assert_eq!(
+            lines(&issue, "How you did"),
+            [
+                "Your days scored 23 of 100 on average over 4 logged days: off, up 10 from the week before.",
+                "Two weeks of food for your goal (Stay as I am): 53 of 100, close.",
+                "Kept down as they should be: 5 of the 7 kinds to keep down.",
+                "Furthest off: kinds of food (5 of 13 on track).",
+            ]
+        );
         let gym = lines(&issue, "Gym");
         assert_eq!(gym[0], "2 of 2 planned sessions: plan met.");
         assert!(gym.contains(&"Thu 3 Dec: Pull, 1 exercise.".to_owned()));
