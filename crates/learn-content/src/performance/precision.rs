@@ -293,7 +293,7 @@ For `f16`, whose largest value is 65 504, it gives 11.09: `exp(12)` is already i
         "scale=1&naive=nan&stable=ok",
         "At c = 90 the logits are 92, 91 and 90. All three exponentials are ∞, and ∞ ÷ ∞ is NaN three times. At c = −110 the exponentials are all 0, and 0 ÷ 0 is NaN again: an underflow does the same harm as an overflow.
 
-Stop at c = −100 as well. There is no NaN there, and something quieter: the exponentials are subnormal, about 10⁻⁴³, where an `f32` has only a few bits left, and the naive probabilities are right to two or three digits only. Nothing warns you.
+Stop at c = −100 as well. There is no NaN there, and something quieter: the exponentials are subnormal, about 10⁻⁴³, where an `f32` has only a few bits left, and the naive probabilities are right to between two and three digits at best, the smallest to fewer than two. Nothing warns you.
 
 The stable table never changes. Once the largest logit is taken away, the three exponents are 0, −1 and −2, whatever c is.",
     )
@@ -304,7 +304,7 @@ The stable table never changes. Once the largest logit is taken away, the three 
 - **`f16`** (IEEE half): 1 sign bit, 5 exponent bits and 10 mantissa bits, so **11 significant bits** with the implicit 1. ε = 2⁻¹⁰ ≈ 0.00098. Its largest value is (2 − 2⁻¹⁰) × 2¹⁵ = 65 504, its smallest normal one 2⁻¹⁴ ≈ 6.1 × 10⁻⁵, and its subnormals end at 2⁻²⁴ ≈ 6 × 10⁻⁸. Fair precision, a tiny range.
 - **`bf16`** (bfloat16): 1, 8 and 7 bits, so **8 significant bits**. ε = 2⁻⁷ ≈ 0.0078. It is an `f32` with the low 16 bits cut off, so it keeps the range of `f32`: up to 3.4 × 10³⁸ and down to 2⁻¹²⁶ ≈ 1.2 × 10⁻³⁸. A huge range, two to three digits.
 
-**Precision: the update that vanishes.** Gradient descent computes `w ← w − lr·g`. On a weight near 1 the update registers only if it is more than half an ulp of the weight: more than 2⁻⁸ ≈ 0.0039 in `bf16`, 2⁻¹¹ ≈ 0.00049 in `f16`, 2⁻²⁴ ≈ 6 × 10⁻⁸ in `f32`. A learning rate of 10⁻³ times a gradient of 10⁻² is 10⁻⁵: invisible to both 16-bit formats, at every step, for ever. So mixed-precision training keeps the **master weights in `f32`**. In PyTorch, `torch.autocast` runs the matrix products and convolutions of the forward pass in 16 bits, while the parameters and the optimiser's update of them stay `f32`.
+**Precision: the update that vanishes.** Gradient descent computes `w ← w − lr·g`. On a weight near 1 the update registers only if it is more than half the gap to the weight's neighbour: going up from 1, more than 2⁻⁸ ≈ 0.0039 in `bf16`, 2⁻¹¹ ≈ 0.00049 in `f16`, 2⁻²⁴ ≈ 6 × 10⁻⁸ in `f32`. (Going down it is half that, since the gap below 1 is half as wide.) A learning rate of 10⁻³ times a gradient of 10⁻² is 10⁻⁵: invisible to both 16-bit formats, at every step, for ever. So mixed-precision training keeps the **master weights in `f32`**. In PyTorch, `torch.autocast` runs the matrix products and convolutions of the forward pass in 16 bits, while the parameters and the optimiser's update of them stay `f32`.
 
 **Range: the gradient that underflows.** `f16` has a second problem, which `bf16` does not have. In the backward pass the gradients themselves are computed in 16 bits, and gradients are often tiny. An `f16` rounds anything under 2⁻²⁵ ≈ 3 × 10⁻⁸ to 0, and under 2⁻¹⁴ it is subnormal, with fewer than 11 bits. A gradient of zero is not a small update: it stops everything upstream of it.
 
@@ -371,7 +371,7 @@ Rust fuses only where you write `mul_add`. A C compiler may fuse `a * b + c` by 
 
 **Fast math.** `-ffast-math`, in gcc and clang, lets the compiler treat floats as real numbers: regroup sums and products, turn x ÷ y into x × (1 ÷ y), assume that no NaN and no infinity ever occurs, and ignore the sign of zero. That is the leave a vectorised sum needs, and it is given to the whole program, including code that relied on the rules. Rust has no such switch. As *Vectorisation: what the compiler does and what stops it* showed, you regroup by hand, or mark single operations with `algebraic_add` and its relatives.
 
-**Subnormals.** Below the smallest normal number, 2⁻¹²⁶ in `f32`, the format goes on with fewer and fewer bits. On some processors, Intel's x86 cores among them, an operation that meets a subnormal leaves the fast path and takes about a hundred cycles in place of a handful. Audio code and some ML libraries therefore switch the processor to flush subnormals to zero, which PyTorch offers as `torch.set_flush_denormal(True)`: faster, and once more other bits.",
+**Subnormals.** Below the smallest normal number, 2⁻¹²⁶ in `f32`, the format goes on with fewer and fewer bits. On some processors, Intel's x86 cores among them, an operation that produces or consumes a subnormal (a multiplication, above all) can leave the fast path and take on the order of a hundred cycles in place of a handful. Audio code and some ML libraries therefore switch the processor to flush subnormals to zero, which PyTorch offers as `torch.set_flush_denormal(True)`: faster, and once more other bits.",
     )
     .choice(
         "fastmath",
@@ -394,7 +394,7 @@ The result is still defined, a float sum in some order, so it is not undefined b
     .text(
         r#"Two habits to finish with.
 
-**NaN breaks ordering.** Every comparison with a NaN is false: it is not less than, equal to or greater than anything, and code that assumes one of the three must hold goes quietly wrong.
+**NaN breaks ordering.** Every comparison with a NaN is false, except `!=`, which is true: a NaN is not less than, equal to or greater than anything, itself included, and code that assumes one of the three must hold goes quietly wrong.
 
 ```python
 >>> sorted([3.0, float("nan"), 1.0, 2.0])
