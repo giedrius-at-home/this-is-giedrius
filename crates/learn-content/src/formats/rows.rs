@@ -258,16 +258,16 @@ Read it line by line. The two orders hold the same characters, and the column or
 
 JSON lines spell the eight names in every row: 174 bytes a row against 63 for CSV. Compression hides most of that on disk, but a reader must still decompress and parse every one of those bytes.
 
-The last two lines are the point. `trip_id` alone still costs 216 677 bytes after zlib, about 2 bytes a value. Written as the difference from the value before, it is a hundred thousand ones, and the same compressor needs 224 bytes. Only a layout that keeps a column together can do that.
+The last two lines are the point. `trip_id` alone still costs 216 677 bytes after zlib, about 2 bytes a value. Written as the difference from the value before, it is the first id and then 99 999 ones, and the same compressor needs 224 bytes. Only a layout that keeps a column together can do that.
 
-Another version of zlib may give sizes that differ by a few bytes.
+Another zlib, such as the zlib-ng that Python 3.14 uses on Windows, gives other sizes; the order of the lines stays the same.
 "#,
         )
         .text(
             r#"
 CSV and JSON lines are row layouts with a second cost: they are **text**.
 
-**Parsing.** To use `263` as a number, a reader must find where the field ends, by looking at every byte for a comma, a quote or a newline. Then it cuts the field out and converts decimal digits to binary. The conversion alone is slow next to a copy. The fast_float library publishes its own benchmark of parsing decimal floating-point numbers: 190 MB/s for the C library's `strtod`, and 1 042 MB/s for fast_float. So reckon with about 0.2 to 1 GB/s for one core, against the roughly 10 GB/s at which a core scans binary values in memory, the working number of the lesson on memory bandwidth. A reader of a column file decodes as well, but from binary to binary.
+**Parsing.** To use `263` as a number, a reader must find where the field ends, by looking at every byte for a comma, a quote or a newline. Then it cuts the field out and converts decimal digits to binary. The conversion alone is slow next to a copy. The fast_float library publishes its own benchmark of parsing decimal floating-point numbers: 190 MB/s for the C library's `strtod`, and 1 042 MB/s for fast_float, on a machine its README does not name. So reckon with about 0.2 to 1 GB/s for one core, against the roughly 10 GB/s at which a core scans binary values in memory, the working number of the lesson on memory bandwidth. A reader of a column file decodes as well, but from binary to binary.
 
 **No types.** Is `0612345678` a number, or a telephone number that must keep its zero? Is `7.8` a float or an exact amount of money? The file does not say. Either you hand the reader a schema, or it guesses: Spark's CSV option `inferSchema` "requires one extra pass over the data" (Spark 4.3 documentation), so the file is read twice.
 
@@ -332,12 +332,12 @@ Then slide **Insert row** to 16 rows: both files write 8 pages. The column file'
         .hint("Which operations need every column of a row?")
         .number(
             "inserts",
-            "A table has 30 columns. A service inserts 1 000 rows, one `INSERT` at a time, and each must be on storage before the next begins. Count a page write for every page that changes, as in the figure: the last page of the row file, or the last page of each column. How many page writes does the column layout need for the 1 000 inserts?",
+            "A table has 30 columns of 8-byte values. A service inserts 1 000 rows, one `INSERT` at a time, and each must be on storage before the next begins. Count a page write for every page that changes, as in the figure: the last page of the row file, or the last page of each column. How many page writes does the column layout need for the 1 000 inserts?",
             30_000.0,
             "page writes",
             "Each insert adds one value at the end of each of the 30 columns: 30 page writes, so 30 000 for the thousand, against 1 000 for the row layout. With pages of 8 kB that is about 240 MB written to store 1 000 × 30 × 8 = 240 000 bytes of values.
 
-Collected into one batch, the same thousand rows are 8 000 bytes for each column: one page each, 30 writes.
+Collected into one batch, the same thousand rows are 8 000 bytes for each column: about one page each, some 30 writes.
 
 A real database adds a write-ahead log and its indexes to both counts. The ratio stays.",
         )
