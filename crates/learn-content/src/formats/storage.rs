@@ -69,7 +69,7 @@ Content-Length: 65536
 - **Azure Blob Storage and ADLS Gen2.** Range reads. `List Blobs` returns up to 5 000 a page. Strongly consistent. With a flat namespace a rename is again a copy and a delete for each blob. With the hierarchical namespace of ADLS Gen2, which is what Databricks on Azure reaches through `abfss://`, directories are real: renaming one updates a single entry, whatever it holds. Spark's documentation rates directory rename there as safe and O(1), and on S3 as unsafe and O(data).
 - **Google Cloud Storage.** Range reads. Pages of up to 1 000 are recommended. Strong consistency for read-after-write and for listing. Renaming a directory is not atomic in an ordinary bucket (Spark rates it O(files)); a bucket with a hierarchical namespace renames a folder atomically.
 
-S3's guide states the rule to remember in two sentences: \"Updates to a single key are atomic\", so a reader gets the old bytes or the new and never a mixture, and \"There is no way to make atomic updates across keys.\" The other two stores give you the same two halves. The last part of this lesson is about the second.",
+S3's guide states the rule to remember in two sentences: \"Updates to a single key are atomic\", so a reader gets the old bytes or the new and never a mixture, and \"There is no way to make atomic updates across keys.\" Azure and Google give you the same two halves in an ordinary (flat) bucket; with a hierarchical namespace a whole directory can also be renamed atomically. The last part of this lesson is about the second half.",
     )
     .multi(
         "offers",
@@ -189,7 +189,7 @@ Larger files gain little after this, because each row group of 128 MiB still cos
     .hint("Halve the number of files until the first bar is a tenth of the second.")
     .about(
         "bill",
-        "A dashboard job scans the version with 102 400 files once an hour: 204 800 read requests a scan, a footer and a range from every file. Reads cost €0.0039 for 10 000. What do those requests cost over a month of 30 days, in euros?",
+        "A dashboard job scans the version with 102 400 files once an hour: 204 800 read requests a scan, a footer and a range from every file. The table is in a Blob Storage account, where reads cost €0.0039 for 10 000. What do those requests cost over a month of 30 days, in euros?",
         57.5,
         0.5,
         "euros",
@@ -237,7 +237,7 @@ Each of those tasks makes at least 16 requests, one after the other: eight foote
 
 - **A stream that commits every minute.** 1 440 commits a day, each writing at least one file for every partition it touched. Commit less often where the freshness allows it, with `.trigger(processingTime=\"10 minutes\")`, and compact afterwards.
 - **A table partitioned too finely.** `partitionBy(\"station\", \"dt\")` with 400 stations is 146 000 directories a year, each holding at least one file however few journeys the station had that day. The rule of the skipping lesson applies: partition only on a column whose every value holds a file's worth of data.
-- **Shuffle partitions written out as they are.** After a join or a `groupBy` the rows sit in `spark.sql.shuffle.partitions` partitions, 200 by default, and each of those tasks writes a file of its own into every `dt=` directory it has rows for: up to 200 files a day. Adaptive execution, on by default since Spark 3.2.0, merges small shuffle partitions towards 64 MB, which helps and does not cure it.
+- **Shuffle partitions written out as they are.** After a join or a `groupBy` the rows sit in `spark.sql.shuffle.partitions` partitions, 200 by default, and each of those tasks writes a file of its own into every `dt=` directory it has rows for: up to 200 files a day. Adaptive execution, on by default since Spark 3.2.0, merges small shuffle partitions, but by default only up to 1 MB each: the 64 MB target (`spark.sql.adaptive.advisoryPartitionSizeInBytes`) applies only once `spark.sql.adaptive.coalescePartitions.parallelismFirst` is set to `false`. It helps and does not cure it.
 
 The cure for the third is to bring each directory's rows together before writing:
 
@@ -309,7 +309,7 @@ Now let the job die while committing and step again: the half table stays, with 
         "A nightly job writes 800 files of 128 MiB and commits them by rename on S3. How many GiB does the store copy during the commit?",
         100.0,
         "GiB",
-        "800 × 128 MiB = 102 400 MiB = 100 GiB. Every byte the job wrote is written a second time, by 800 `CopyObject` requests followed by 800 deletes. Hadoop's documentation puts it this way: \"Commit time is still proportional to the amount of data created.\"
+        "800 × 128 MiB = 102 400 MiB = 100 GiB. The job's commit copies every byte the job wrote, by 800 `CopyObject` requests followed by 800 deletes, and with Hadoop's default (version 1) algorithm each task's commit has already copied its file once inside `_temporary/`. Hadoop's documentation puts it this way: \"Commit time is still proportional to the amount of data created.\"
 
 On ADLS Gen2 the same commit copies nothing, and on HDFS neither. The algorithm did not change. The store under it did.",
     )
