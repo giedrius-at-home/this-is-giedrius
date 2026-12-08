@@ -216,7 +216,7 @@ journalctl -k | grep -i 'killed process'
 
 Look for a line that starts `Out of memory: Killed process 4242 (python)` and goes on with the sizes of the victim. On Ubuntu `dmesg` needs `sudo`, and `journalctl -k` shows kernel messages only to root and to members of the `adm` or `systemd-journal` group.
 
-In a container or a Slurm job the limit is not the machine's RAM but the job's **cgroup** (lesson 8). The kernel kills inside the group as soon as the group passes its limit, however much memory the node has free, and logs `Memory cgroup out of memory`. Docker then reports `OOMKilled`, and Slurm gives the job the state `OUT_OF_MEMORY`.",
+In a container or a Slurm job the limit is not the machine's RAM but the job's **cgroup** (the containers lesson). The kernel kills inside the group as soon as the group passes its limit, however much memory the node has free, and logs `Memory cgroup out of memory`. Docker then reports `OOMKilled`, and Slurm gives the job the state `OUT_OF_MEMORY`.",
         )
         .number(
             "status",
