@@ -218,7 +218,7 @@ Compare the steps. As plain strings, each a 4-byte length and its text, the chun
     )
     .hint("Bits a value times values, and 8 bits to a byte.")
     .text(
-        "What does each idea cost in time? The Zstandard project keeps a table in its README that includes its rivals. These rows are from the README for zstd 1.5.7. They were measured with lzbench, a benchmark that works in memory, compiled with gcc 14.2.0, on a Core i7-9700K at 4.9 GHz under Ubuntu 24.04, over the **Silesia corpus**: about 200 MB of mixed files (books, a database, programs, medical images) that the field uses as a common yardstick. The speeds count uncompressed bytes.
+        "What does each idea cost in time? The Zstandard project keeps a table in its README that includes its rivals. These rows are from the README for zstd 1.5.7. They were measured with lzbench, a benchmark that works in memory, compiled with gcc 14.2.0, on a Core i7-9700K at 4.9 GHz under Ubuntu 24.04, over the **Silesia corpus**: about 200 MB of mixed files (books, a database, programs, medical images) that the field uses as a common yardstick. The speeds count uncompressed bytes, and lzbench runs each codec on one thread, so they are the speeds of one core.
 
 ```
 codec                 ratio   compress   decompress
@@ -232,7 +232,7 @@ snappy 1.2.1          2.089   520 MB/s   1500 MB/s
 
 Read it three ways.
 
-- **Down the ratio column** there are two families. The codecs that add entropy coding reach 2.7 to 2.9. Snappy and LZ4, repeats only, stop at 2.1.
+- **Down the ratio column** there are two families. The codecs that add entropy coding reach 2.7 to 2.9. Snappy and LZ4, repeats only, stop at 2.1. zstd's `--fast` levels sit between: they give up part of the entropy coding for speed.
 - **Along a row**, the LZ codecs decompress far faster than they compress: about 3 times for zstd and Snappy, nearly 4 for zlib, nearly 6 for LZ4. The encoder searches, the decoder follows pointers.
 - **zlib against zstd.** zlib is the library inside gzip. For a slightly worse ratio it compresses nearly 5 times slower than zstd and decompresses 4 times slower. gzip is from 1992 and zstd 1.0 from 2016; for a table you write yourself there is no reason left to choose gzip.
 
@@ -409,19 +409,19 @@ The codecs a page may use are fixed by the format: `UNCOMPRESSED`, `SNAPPY`, `GZ
     )
     .choice(
         "split",
-        "A supplier delivers `events.csv.gz`, 12 GB, to your object store. Your cluster has 64 cores. With `spark.read.csv`, how many tasks read the file?",
+        "A supplier delivers `events.csv.gz`, 12 GiB, to your object store. Your cluster has 64 cores. With `spark.read.csv`, how many tasks read the file?",
         &[
             "1",
             "64: one for each core",
-            "96: one for every 128 MB of the file",
+            "96: one for every 128 MiB of the file",
             "It depends on the level gzip was run with",
         ],
         0,
         "One. To decode a gzip stream from byte N a reader needs what came before: the copies point back into the last 32 KiB of output, and the Huffman tables are defined earlier in the stream at positions that only decoding finds. Spark knows that the format cannot be split and gives the whole file to one task.
 
-96 is what Spark does with a file it can split: one task for every `spark.sql.files.maxPartitionBytes`, 128 MB by default in Spark 4.3.0. That holds for the same CSV uncompressed, and for a Parquet file with any codec.
+96 is what Spark does with a file it can split: one task for every `spark.sql.files.maxPartitionBytes`, 128 MiB by default in Spark 4.3.0. That holds for the same CSV uncompressed, and for a Parquet file with any codec.
 
-The cost is real. If the 12 GB hold 60 GB of text, one core spends about 150 seconds on decompression alone at zlib's 390 MB/s, and then parses the CSV, while 63 cores wait. Ask for many smaller files, or convert the file to Parquet once, as the first step of the pipeline.",
+The cost is real. If the file holds 60 GB of text, one core spends about 150 seconds on decompression alone at zlib's 390 MB/s, and then parses the CSV, while 63 cores wait. Ask for many smaller files, or convert the file to Parquet once, as the first step of the pipeline.",
     )
     .hint("What does a reader need before it can decode the middle of a gzip stream?")
     .text(
