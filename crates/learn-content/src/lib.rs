@@ -6,13 +6,23 @@
 
 pub mod bits;
 pub mod kit;
+pub mod linux;
 pub mod map;
+pub mod performance;
+pub mod rust;
 
 use learn_types::{Build, FigureSpec, Lesson};
 
 /// The figure `spec` names, started as it says.
 pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
-    bits::figure(spec)
+    [
+        bits::figure,
+        linux::figure,
+        rust::figure,
+        performance::figure,
+    ]
+    .into_iter()
+    .find_map(|course| course(spec))
 }
 
 /// The lesson `id` (`course.name`), with the lesson after it.
