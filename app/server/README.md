@@ -43,6 +43,7 @@ the ledger and no bank secrets: syncs report `missing_config`.
 | `/opt/this-is-giedrius/this-is-giedrius-server`, `/opt/this-is-giedrius/ui/` | The program and the built UI |
 | `/var/lib/this-is-giedrius/this-is-giedrius/finance.sqlite3` | The ledger; `backups/` next to it |
 | `/var/lib/this-is-giedrius/this-is-giedrius/move.sqlite3`, `move-photos/` | Move's data and pictures (made on first start) |
+| `/var/lib/this-is-giedrius/this-is-giedrius/learn.sqlite3` | Learn's progress: lessons reached, answers, review dates, builds (made on first start) |
 | `/var/lib/this-is-giedrius/this-is-giedrius/food-tables/` | The RIVM's food tables for Move, when the owner has fetched them (below) |
 | `/var/lib/this-is-giedrius/secrets/` | `server-token`, later the bank and mail secrets (0600) |
 | `/etc/this-is-giedrius-server.env` | `FINANCE_LISTEN=<tailnet ip>:8443` |

@@ -14,6 +14,8 @@
 //! - `MOVE_DB` (optional): Move's data; default `<data dir>/Finance/move.sqlite3`,
 //!   with its pictures in `move-photos/` beside it, and RIVM's food tables,
 //!   when the owner has downloaded them, in `food-tables/` beside it.
+//! - `LEARN_DB` (optional): Learn's progress; default
+//!   `<data dir>/Finance/learn.sqlite3`.
 //! - `FINANCE_MODEL_DIR` (optional): the TimesFM weights; default
 //!   `<data dir>/Finance/models/timesfm-3.0`.
 
