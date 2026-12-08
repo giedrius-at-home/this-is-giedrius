@@ -240,12 +240,16 @@ undo them, but the place for this is a machine you can throw away:
   directory on most shared folders.
 - **A server**, if you have `sudo` on it and nothing else runs there.
 
+The crate needs Rust 1.88 or later. The `cargo` that a distribution
+packages is usually older (Ubuntu 24.04 has 1.75), so install Rust in
+the virtual machine with rustup, from <https://rustup.rs>.
+
 Cargo should keep building as you. Only the test's executable needs to
 be root, and Cargo can start it through `sudo`:
 
 ```bash
-cargo test --test m7_namespaces --config "target.'cfg(unix)'.runner = 'sudo'"
-cargo test --test m8_run --config "target.'cfg(unix)'.runner = 'sudo'"
+cargo test --test m7_namespaces --config "target.'cfg(unix)'.runner = 'sudo --preserve-env=RUST_BACKTRACE'"
+cargo test --test m8_run --config "target.'cfg(unix)'.runner = 'sudo --preserve-env=RUST_BACKTRACE'"
 ```
 
 One test of milestone 8, the memory limit, needs root itself and cgroup
@@ -265,7 +269,9 @@ root in a virtual machine.
 The tests need `sh`, `kill`, `readlink`, `unshare` and, for milestone 3,
 `tar` on the machine. They keep their files under `target/tmp` and
 remove them. If a test finds a mount left behind in its directory it
-does not remove anything, and says what to unmount first.
+does not remove anything, and says what to unmount first. What it
+leaves then belongs to root, and `cargo clean` as you will fail: once
+`findmnt -R target/tmp` shows nothing, `sudo rm -rf target/tmp`.
 
 ## What has not been run
 
@@ -440,6 +446,20 @@ None of this is tested. Each is a good paragraph in the write-up.
   the second mount of a read-only bind when the directory lies on a file
   system mounted `nosuid`, `nodev` or `noexec`: the call must repeat
   those flags. Read them with `statfs(2)` and repeat them.
+- **Read-only all the way down.** The second mount of a read-only bind
+  changes one mount. `--bind-ro /:/host` leaves `/host/boot`,
+  `/host/home` and every other file system mounted below the source
+  writable, as root, from inside. `mount_setattr(2)` with
+  `AT_RECURSIVE` and `MOUNT_ATTR_RDONLY` covers the whole tree.
+- **Signals at the edges.** Three cases the runtime gets wrong. A
+  `SIGTERM` that arrives while the container is still being set up is
+  lost: it waits, blocked, and when it is unblocked the kernel drops
+  it, because process 1 of a namespace has no handler for it yet. At
+  a terminal, Ctrl-C reaches the command directly and once more through
+  the runtime, so a command that takes a second `SIGINT` as an order
+  to quit at once gets one on the first press. And a `box` started with
+  `SIGCHLD` ignored never sees its child end: reset it to the default
+  before anything else.
 - **Binds that cannot be led astray.** The kernel resolves a bind's
   target before the root is entered, so a symbolic link inside the root
   filesystem can send the mount to a directory of the host. Resolve the

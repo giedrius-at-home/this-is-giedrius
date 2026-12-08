@@ -201,7 +201,8 @@ fn the_command_starts_with_no_signal_blocked() {
     // The init holds its signals back, and a mask is inherited through
     // fork and exec. A command that started with SIGTERM blocked could
     // not be stopped, and one with SIGCHLD blocked would miss its own
-    // children.
+    // children. This checks the outcome only: std's `exec` empties the
+    // mask itself, so it passes even where the init forgot to.
     let output = run_box(&["init", "--", "sh", "-c", READ_STATUS, "SigBlk"]);
     assert_eq!(code(&output), 0, "stderr: {}", err(&output));
     assert_eq!(out(&output).trim(), "0000000000000000");

@@ -51,8 +51,8 @@ somebody runs
 
 ```bash
 cd learn/builds/.reference/container-runtime
-cargo test --test m7_namespaces --config "target.'cfg(unix)'.runner = 'sudo'"
-cargo test --test m8_run --config "target.'cfg(unix)'.runner = 'sudo'"
+cargo test --test m7_namespaces --config "target.'cfg(unix)'.runner = 'sudo --preserve-env=RUST_BACKTRACE'"
+cargo test --test m8_run --config "target.'cfg(unix)'.runner = 'sudo --preserve-env=RUST_BACKTRACE'"
 ```
 
 on a Linux machine that can be thrown away. If a test fails there, the

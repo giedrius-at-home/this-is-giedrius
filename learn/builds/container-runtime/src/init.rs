@@ -124,9 +124,12 @@ pub fn supervise(main: i32) -> io::Result<i32> {
 /// will itself have.
 ///
 /// The unblocking matters. The mask of blocked signals is inherited
-/// through `fork` and `exec`, and the standard library leaves it alone:
-/// a command that started with `SIGTERM` blocked could not be stopped,
-/// and one with `SIGCHLD` blocked would miss its own children.
+/// through `fork` and `exec`: a command that started with `SIGTERM`
+/// blocked could not be stopped, and one with `SIGCHLD` blocked would
+/// miss its own children. The standard library's `exec` happens to
+/// empty the mask today, which is why the test of this passes even
+/// without your call. That is a detail of its implementation and no
+/// promise: unblock the signals yourself.
 ///
 /// If the command cannot be started, print `box: COMMAND: REASON` to
 /// the standard error and end this process at once

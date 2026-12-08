@@ -224,7 +224,9 @@ fn inside(root: &Path, target: &Path) -> Result<PathBuf, PlanError> {
 ///    changes the first: no source, the same target, no type, flags
 ///    `MS_BIND | MS_REMOUNT | MS_RDONLY`, nothing to make. The kernel
 ///    ignores `MS_RDONLY` on the call that makes a bind, so one call
-///    cannot do it.
+///    cannot do it. The second call changes that one mount only: a
+///    file system mounted below the source stays writable (see
+///    "Going further" in the README).
 ///
 /// Where nothing else is said the data is `None` and there is nothing
 /// to make. The plan's `symlinks` are [`DEV_SYMLINKS`], each link at

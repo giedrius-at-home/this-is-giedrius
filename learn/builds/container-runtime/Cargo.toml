@@ -2,6 +2,7 @@
 name = "container-runtime"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "A container runtime: namespaces, a root filesystem, a cgroup and an init, from the system calls up"
 default-run = "box"
 publish = false
