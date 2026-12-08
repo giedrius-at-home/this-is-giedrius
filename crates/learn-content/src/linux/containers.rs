@@ -320,7 +320,7 @@ A page is charged when it is first touched, not when `malloc` returns, which is 
 
 - **Capabilities.** Root's power is split into about 40 separate rights: `CAP_NET_ADMIN` configures interfaces and firewalls, `CAP_SYS_ADMIN` mounts filesystems and much else. The runtime drops most of them before `exec`, so root in a container cannot reconfigure the host even where a namespace leaves a gap.
 - **seccomp.** A filter the kernel runs on every system call the process makes, the boundary the system calls lesson drew. Docker's default refuses a few dozen calls that an ordinary program never needs, `reboot` and `kexec_load` among them.
-- **A network.** A new net namespace has only a dead loopback. The runtime makes a **veth pair**, a virtual cable, puts one end inside as `eth0` and plugs the other into a **bridge** on the host. The next lesson builds this by hand.
+- **A network.** A new net namespace has only a dead loopback. The runtime makes a **veth pair**, a virtual cable, puts one end inside as `eth0` and plugs the other into a **bridge** on the host. The next lesson comes back to it.
 
 The names you meet are layers of one stack:
 
