@@ -135,7 +135,7 @@ You never work this out by hand when writing code. You declare the types truthfu
             "bytes",
             "`kind` is at offset 0. `score` needs a multiple of 8, so 7 bytes of padding follow `kind` and `score` sits at 8. `id` is at 16 and ends at 20. The size must be a multiple of the largest alignment, 8, so 4 more bytes of padding make 24.
 
-Without `repr(C)` Rust reorders the fields and the same struct is 16 bytes. That is exactly why a struct shared with C carries the attribute: C would look for `id` at offset 16 and find something else.",
+Without `repr(C)` Rust is free to reorder the fields, and today's rustc makes the same struct 16 bytes. That is exactly why a struct shared with C carries the attribute: C would look for `id` at offset 16 and find something else.",
         )
         .hint("Lay the fields out in the order written, each at the next multiple of its alignment, then round the total up to a multiple of 8.")
         .text(
@@ -502,14 +502,15 @@ fn main() {
 
 **Errors.** `Result` has no C layout, and C has no exceptions. An exported function reports failure the C way: an integer status as its return value, 0 for success, and the real result written through a pointer the caller passed in.
 
-**Panics.** Unwinding, from the Errors, panics and unwinding lesson, walks Rust frames. C frames are not built for it, so a panic must not travel into them, and Rust enforces that bluntly: a panic that reaches the edge of an `extern "C" fn` aborts the process. Put a `panic!` inside `add_to` and the program prints the panic's message, then
+**Panics.** Unwinding, from the Errors, panics and unwinding lesson, walks Rust frames. C frames are not built for it, so a panic must not travel into them, and Rust enforces that bluntly: a panic that reaches the edge of an `extern "C" fn` aborts the process. Put a `panic!` inside `add_to` and the program prints the panic's message, then a second panic from inside the standard library with a backtrace, and a last line:
 
 ```
 panic in a function that cannot unwind
+...
 thread caused non-unwinding panic. aborting.
 ```
 
-and dies of SIGABRT, exit status 134. A library that must survive wraps the body of each exported function in `std::panic::catch_unwind` and turns a caught panic into one more error code."#,
+It dies of SIGABRT, exit status 134. A library that must survive wraps the body of each exported function in `std::panic::catch_unwind` and turns a caught panic into one more error code."#,
         )
         .text(
             r#"Whether foreign code is linked **statically** (copied into your binary: one file to ship, a rebuild to update) or **dynamically** (found at run time, with `ldd`, `LD_LIBRARY_PATH` and the *cannot open shared object file* error of the Reading C lesson) is the same choice as in C, made in `#[link]` or in `build.rs`.
