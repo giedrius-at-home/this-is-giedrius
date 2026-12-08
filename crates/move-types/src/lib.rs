@@ -274,7 +274,13 @@ pub struct Product {
 }
 
 /// The food databases a product can be from: key and name.
-pub const PRODUCT_SOURCES: [(&str, &str); 2] = [("nevo", "NEVO"), ("off", "Open Food Facts")];
+/// "web" is not a database: figures a model looked up on the web, or
+/// estimated, for a food no database had.
+pub const PRODUCT_SOURCES: [(&str, &str); 3] = [
+    ("nevo", "NEVO"),
+    ("off", "Open Food Facts"),
+    ("web", "Web estimate"),
+];
 
 pub fn product_source_label(key: &str) -> &'static str {
     PRODUCT_SOURCES
