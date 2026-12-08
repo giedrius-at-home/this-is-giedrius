@@ -111,7 +111,7 @@ The second condition is why a package update can replace a library while program
 - `df` asks the filesystem how many blocks are in use. It says the disk is full.
 - `du` walks the directories and adds up the files it can reach by name. It finds nothing big.
 
-Here it is with a 20 MiB file. `exec 3< app.log` makes the shell itself open the file, as descriptor 3, and keep it open:
+Here it is with a 20 MiB file, in a scratch directory on the disk. `exec 3< app.log` makes the shell itself open the file, as descriptor 3, and keep it open:
 
 ```
 $ head -c 20M /dev/zero > app.log
@@ -122,7 +122,7 @@ $ rm app.log
 $ du -sh .
 4.0K    .
 $ ls -l /proc/$$/fd | grep deleted
-lr-x------ 1 dev dev 64 Dec  8 18:09 3 -> /tmp/tmp.u6UEcUgeOa/app.log (deleted)
+lr-x------ 1 dev dev 64 Dec  8 18:09 3 -> /home/dev/scratch/app.log (deleted)
 ```
 
 `/proc/<pid>/fd` lists what a process has open (`$$` is the shell's own pid), and the kernel marks a file that has lost its last name. To search every process at once, `sudo lsof +L1` lists the open files whose link count is below 1.
@@ -174,7 +174,7 @@ Filesystem      Inodes  IUsed   IFree IUse% Mounted on
 /dev/sda1      6422528 239350 6183178    4% /
 ```
 
-When `IFree` is 0, creating a file fails with `No space left on device`, however many gigabytes `df -h` shows free. XFS makes inodes as it needs them, but a shared cluster usually puts a quota on the number of files you may have, and that runs out the same way.
+(This 48 GB disk has one inode for about every 8 KiB: the ratio is whatever was chosen when the filesystem was made.) When `IFree` is 0, creating a file fails with `No space left on device`, however many gigabytes `df -h` shows free. XFS makes inodes as it needs them, but a shared cluster usually puts a quota on the number of files you may have, and that runs out the same way.
 
 This is what goes wrong with a dataset of ten million small files: each wastes the tail of a block, each takes an inode, and each `open` is a walk through directories for a few kilobytes of data. It is why training data is packed into **shards**. WebDataset keeps the samples in ordinary tar files, and Parquet keeps many rows in one file: a few thousand large files in place of ten million small ones.",
         )
@@ -186,7 +186,7 @@ This is what goes wrong with a dataset of ten million small files: each wastes t
             "GB",
             "Each file takes one whole block: 10 000 000 × 4 096 bytes = 40.96 GB, for 10 GB of data. Three quarters of the space is empty block tails.
 
-The files also take 10 000 000 inodes. An ext4 filesystem of 100 GB made with the default of one inode per 16 KiB has 100 × 10⁹ ÷ 16 384 ≈ 6.1 million of them, so this dataset does not fit on it at all, though it needs only 41 of the 100 GB. Packed into ten tar shards of 1 GB it would take ten inodes and waste almost nothing.",
+The files also take 10 000 000 inodes. An ext4 filesystem of 100 GB made with the default of one inode per 16 KiB has 100 × 10⁹ ÷ 16 384 ≈ 6.1 million of them, so this dataset does not fit on it at all, though it needs only 41 of the 100 GB. Packed into tar shards of 1 GB it would take sixteen inodes and about 15 GB: tar spends a 512-byte header on each file and rounds its data up to a multiple of 512 bytes, so a file of 1 000 bytes takes 1 536.",
         )
         .hint("A file of 1 000 bytes still takes a whole block of 4 096 bytes.")
         .goal(

@@ -302,7 +302,7 @@ rsync -a photos/ hpc:/backup/
             1,
             "Without the slash the source is the directory itself, so it arrives as a directory: `/backup/photos/a.jpg`. With the slash the source is the directory's *contents*, and they land directly in the destination: `/backup/a.jpg`. A slash at the end of the destination changes nothing.
 
-The dangerous case is `--delete`. `rsync -a --delete data hpc:/scratch/sdevries/data/` makes the destination hold `data/data/` and nothing else, and deletes whatever was there before. Rehearse with `-n` first.",
+The dangerous case is `--delete`, which removes from the destination everything the source does not have. `rsync -a --delete data hpc:/scratch/sdevries/data/`, without the slash, only leaves a stray `data/data/` beside the old files. `rsync -a --delete data/ hpc:/scratch/sdevries/`, with the slash and the destination one level too high, makes `/scratch/sdevries/` a copy of `data` and deletes everything else you had there. Rehearse with `-n` first.",
         )
         .about(
             "uplink",
