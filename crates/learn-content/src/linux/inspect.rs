@@ -349,7 +349,7 @@ procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu----
 ```
 
 - `r`: tasks runnable, on a core or queued for one. `b`: tasks blocked in uninterruptible sleep.
-- `swpd`, `free`, `buff`, `cache`: swap in use, `MemFree`, `Buffers` and `Cached`, in KiB.
+- `swpd`, `free`, `buff`, `cache`: swap in use, `MemFree`, `Buffers`, and `Cached` plus the reclaimable slab (`SReclaimable`), in KiB.
 - `si`, `so`: KiB swapped in and out per second. `bi`, `bo`: KiB read from and written to disks per second.
 - `in`, `cs`: interrupts and context switches per second.
 - `us sy id wa st`: the shares of `/proc/stat` that you computed above. Newer versions add `gu`, time spent running virtual machines.
