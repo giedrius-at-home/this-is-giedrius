@@ -77,7 +77,7 @@ fn count(lines: &[String]) -> usize {
                 "`lines.len()` runs on another thread, so its result cannot come back through `join`.",
             ],
             1,
-            "`move` moves what the closure captures, and here that is a reference: the closure now owns a borrow of the caller's slice, which is not `'static`. The compiler says so as `E0521: borrowed data escapes outside of function`, with the note `argument requires that '1 must outlive 'static`. You can see that the join comes before the return; the signature of `spawn` cannot. Sending the reference would be fine in itself: `&[String]` is `Send`, and a shared reference lets nobody change the strings. What is missing is a way to promise that the thread ends in time, and that is the next tool.",
+            "`move` moves what the closure captures, and here that is a reference: the closure now owns a borrow of the caller's slice, which is not `'static`. The compiler says so as `E0521: borrowed data escapes outside of function`, pointing at the argument: `argument requires that '1 must outlive 'static`. You can see that the join comes before the return; the signature of `spawn` cannot. Sending the reference would be fine in itself: `&[String]` is `Send`, and a shared reference lets nobody change the strings. What is missing is a way to promise that the thread ends in time, and that is the next tool.",
         )
         .hint("What exactly does the closure capture, and for how long is that thing valid?")
         .text(
