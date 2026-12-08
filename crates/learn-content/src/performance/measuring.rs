@@ -142,7 +142,7 @@ warning: unused variable: `total`
 80ns in all, 0.000 ns per element
 ```
 
-Ten million additions in 80 ns, two steps of the clock. Nothing was summed: `total` is never read, so the loop is gone. The cure is `std::hint::black_box`, a function that returns its argument and that the optimiser has to treat as if it could do anything with it:
+Ten million additions in 80 ns, two steps of the clock. Nothing was summed: `total` is never read, so the loop is gone. The cure is `std::hint::black_box`, a function that returns its argument and that the optimiser is asked to treat as if it could do anything with it:
 
 ```rust
 use std::hint::black_box;
@@ -155,7 +155,7 @@ use std::hint::black_box;
 
 Around an input it hides what the compiler knows about the value, so nothing can be folded. Around a result it counts as a use, so the work stays. With the two calls the same program printed `8.192577ms in all, 0.819 ns per element` on the server (again: a timing, yours will differ).
 
-The check that catches a deleted benchmark needs no knowledge of the compiler: turn the answer into cycles. On a 3 GHz core, 0.819 ns is about 2.5 cycles per element, which is believable for one floating-point add each. **Less than one cycle per element** means that every instruction handled several elements (SIMD, later in this course), or that the work was not done. Far less than one, and it was not done.
+The check that catches a deleted benchmark needs no knowledge of the compiler: turn the answer into cycles. On a 3 GHz core, 0.819 ns is about 2.5 cycles per element, which is believable for one floating-point add each. **Less than one cycle per element** means that the core handled several elements per cycle (several instructions at once, or SIMD, later in this course), or that the work was not done. Far less than one, and it was not done.
 
 > `black_box` is a best effort, as its documentation says, and it does not stop a clever rewrite. A loop adding i × i for every i below n, with `black_box` around both n and the result, still finished within two steps of the clock on the server for n = 100 million: the compiler had replaced the loop by a formula. The same check catches it.
 
@@ -193,7 +193,7 @@ In this unit the filter can be set beside the hardware. One core can pull roughl
 - **Frequency and heat.** A laptop may run slower on battery, and runs slower once it is hot (**thermal throttling**), so a benchmark that runs for a minute can end slower than it began. An Apple silicon Mac also has two kinds of core, and a run that lands on an efficiency core takes much longer.
 - **Where things landed in memory.** The kernel puts the stack, the heap and the libraries at random addresses on every run, so data falls differently on cache lines and cache sets. Even the size of the environment variables shifts the stack. Mytkowicz and his co-authors showed in 2009, in a paper called \"Producing wrong data without doing anything obviously wrong!\", that this alone could decide whether `-O3` looked faster or slower than `-O2`.
 
-Notice the direction. Nearly all of these make a run *slower* than the code could go. None makes it faster.",
+Notice the direction. Most of these only make a run *slower* than the code could go. The exceptions are the last two kinds: a lucky layout, or a core still cool enough to boost, can make a run faster than usual.",
         )
         .text(
             "So a measurement is not a number but a **distribution**: run it n times and describe what came out.
@@ -210,7 +210,7 @@ standard error       = s ÷ √n
 rough 95% interval   = mean ± 2 × s ÷ √n
 ```
 
-Repeat the whole experiment and the new mean falls inside that interval about 19 times in 20. (The rule is rough for a handful of runs and for lopsided distributions.) The √n is the expensive part: to halve the interval you need **four times** the runs.",
+Repeat the whole experiment many times, building an interval each time, and about 19 intervals in 20 contain the true mean: the time the program takes on this machine, averaged over its noise. (The rule is rough for a handful of runs and for lopsided distributions.) The √n is the expensive part: to halve the interval you need **four times** the runs.",
         )
         .figure(
             fig("meas-runs").set("noise", 4),
@@ -250,13 +250,13 @@ With the ten runs you have, the interval is 2 × 10 ÷ √10 = ± 6.3 ms. Gettin
                 "The 99th percentile",
             ],
             2,
-            "The minimum. Every disturbance in the list adds time and none takes any away, so when the work is the same on every run, the fastest run is the one closest to the function's own cost. In the figure, another job hit 3 of the 30 runs. They lift the mean from 209.6 to 219.5 ms. The median moves from 208.4 to 209.6 ms. The minimum stays at 200.2 ms, next to the undisturbed 200 (switch the other job off and on to see it).
+            "The minimum. Every disturbance from other work on the machine adds time and none takes any away, so when the work is the same on every run, the fastest run is the one closest to the function's own cost. In the figure, another job hit 3 of the 30 runs. They lift the mean from 209.6 to 219.5 ms. The median moves from 208.4 to 209.6 ms. The minimum stays at 200.2 ms, next to the undisturbed 200 (switch the other job off and on to see it).
 
 The median is the tempting answer, and it is the right one when the variation belongs to the program: I/O, allocation, paths that depend on the data. Then a typical run is the honest number and the minimum describes a lucky one. The 99th percentile answers another question, how bad the slow runs are, which is the one a service has to ask.",
         )
         .with(fig("meas-runs").set("noise", 4).set("runs", 30).set("outliers", 1))
         .text(
-            "Most measurements are comparisons: is version B faster than version A? Each has a distribution, so compare intervals, never two single runs. If A comes out at 200 ± 3 ms and B at 196 ± 3 ms, the intervals overlap, and the runs do not show a difference. That is not proof that the two are equal. It says you cannot tell yet, and the remedy is more runs or less noise. When the intervals stand clear of each other, report the difference together with them.
+            "Most measurements are comparisons: is version B faster than version A? Each has a distribution, so compare intervals, never two single runs. If A comes out at 200 ± 3 ms and B at 196 ± 3 ms, the intervals overlap, and the runs do not show a difference. That is not proof that the two are equal. It says you cannot tell yet, and the remedy is more runs or less noise. When the intervals stand clear of each other, report the difference together with them. That is a strict test: a difference is already shown when it exceeds 2 × √(SE_A² + SE_B²), which for two equal intervals is about 0.7 of their half-widths added together, so a slight overlap can still be a real difference.
 
 An interval covers only the noise that varies from run to run. It cannot see a **bias**: something that pushes all of A's runs one way and all of B's the other. The commonest one is time. Run A ten times and then B ten times, and A met the cold caches while B found them warm: B wins without being faster. Or the laptop heated up in between, and B loses without being slower. A bias does not shrink with more runs. More runs give a narrower interval around the wrong number.
 
@@ -290,7 +290,7 @@ The same mistake in the other direction is the common one: B runs second, on cac
             "gain=3&verdict=faster",
             "As the session stands, the hot machine cancels B's 3%: B runs second, takes 206.4 ms against A's 204.4 ms, and looks 1% *slower*. More runs do not rescue it: at 40 of each the two means are half a millisecond apart.
 
-Take A and B in turn and the difference comes back: 1.8% at 10 runs of each, where the intervals still overlap, and 3.3% at 15, where they stand apart. Removing the bias was not enough by itself. The intervals also had to shrink until their two half-widths together were smaller than the difference.
+Take A and B in turn and the difference comes back: 1.8% at 10 runs of each, where the intervals still overlap, and 3.3% at 15, where they stand apart. Removing the bias was not enough by itself. The intervals also had to shrink until their two half-widths together were smaller than the difference, the strict form of the test.
 
 Switching the heating off works too, in either order, from 15 runs of each. That is the same comparison on a machine that holds its speed: a server in place of a laptop.
 
@@ -342,7 +342,7 @@ criterion_main!(benches);
 
 `cargo bench` builds it optimised, warms up, chooses how many calls go into one timed region, and prints a line such as `time:   [818.72 µs 820.15 µs 821.79 µs]`: the estimate in the middle, between the two ends of a 95% interval. On the next run it also says whether the time changed, and by how much. `b.iter` passes the closure's result through `black_box` for you.
 
-**`perf stat -r 5 ./prog`** runs a program five times and gives the mean and the spread of its time, and of whatever counters the machine lets it read. Its last line on the server, for the sum above:
+**`perf stat -r 5 ./prog`** runs a program five times and gives the mean of its time and, after `+-`, the standard error of that mean (not the standard deviation of the runs: double it for the rough interval), and of whatever counters the machine lets it read. Its last line on the server, for the sum above:
 
 ```
        0.016016337 +- 0.000030912 seconds time elapsed  ( +-  0.19% )
