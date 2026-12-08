@@ -213,12 +213,30 @@ fn kind_meters(rows: &[KindCheck], more: bool, title: &'static str, aim: &'stati
     .into_any()
 }
 
-fn report(n: Nutrition) -> AnyView {
+fn report(mut n: Nutrition) -> AnyView {
     let app = state();
     let judged = !n.kinds.is_empty();
-    let score = n
-        .score
-        .map(|score| view! { <ScoreRing score label="Two weeks of food" /> });
+    let parts = std::mem::take(&mut n.score_parts);
+    let score = n.score.map(|score| {
+        let parts = parts
+            .into_iter()
+            .map(|p| {
+                view! {
+                    <Meter
+                        label=p.label
+                        value=format!("{} of {} · {}", number(p.points), number(p.max), p.detail)
+                        share=share_of(p.points, p.max)
+                    />
+                }
+            })
+            .collect_view();
+        view! {
+            <div class="grid gap-3">
+                <ScoreRing score label="Two weeks of food" />
+                <div class=METERS>{parts}</div>
+            </div>
+        }
+    });
     let kinds = if judged {
         view! {
             {kind_meters(&n.kinds, true, "Good for you: days a week, of 7", "at least")}

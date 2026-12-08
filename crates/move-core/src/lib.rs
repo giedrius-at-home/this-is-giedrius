@@ -940,6 +940,12 @@ impl Service {
 
     pub fn food_day(&self, date: &str) -> Res<FoodDay> {
         let today = day(date)?;
+        // What a day is scored against: the targets as they stand on it.
+        let needs = self.nutrition(date)?;
+        let aims = needs
+            .energy
+            .as_ref()
+            .and_then(|energy| nutrition::DayAims::of(energy, &needs.nutrients));
         let conn = self.conn();
         // In the order typed: the foods of a line stay where the line was.
         let entries = Self::foods_where(
@@ -973,7 +979,7 @@ impl Service {
                             .iter()
                             .map(|k| hundredth(nutrition::portions_of(of_day.clone(), k)))
                             .collect(),
-                        score: nutrition::day_score(of_day).map(|s| s.score),
+                        score: nutrition::day_score(of_day, aims).map(|s| s.score),
                         kinds,
                         date,
                     }
@@ -1034,7 +1040,7 @@ impl Service {
         Ok(FoodDay {
             date: today.to_string(),
             drinks: Self::drinks(&entries),
-            score: nutrition::day_score(&entries),
+            score: nutrition::day_score(&entries, aims),
             mix: FOOD_KINDS
                 .iter()
                 .map(|(key, _, _)| KindPortion {
@@ -2064,6 +2070,8 @@ impl Service {
             .as_ref()
             .zip(weight.as_ref())
             .map(|(e, w)| nutrition::balance(e, w));
+        let (score, score_parts) = nutrition::score(&kinds, &nutrients, weight.as_ref())
+            .map_or((None, Vec::new()), |(score, parts)| (Some(score), parts));
         Ok(Nutrition {
             date: until,
             goal: settings.goal,
@@ -2090,7 +2098,8 @@ impl Service {
             nutrients,
             logged_days,
             needed_days: nutrition::NEEDED_DAYS,
-            score: nutrition::score(&kinds),
+            score,
+            score_parts,
             kinds,
             weight,
         })

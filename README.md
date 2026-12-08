@@ -185,10 +185,14 @@ the server (`app/server/README.md`).
   last two weeks show the score a day, the portions a day by group, a
   kinds × days grid and what is eaten most. The day score (0 to 100) is
   the app's own index, built like the diet quality indexes but not one of
-  them: vegetables 20 (two portions), fruit 15 (two), whole grains 10
-  (one), protein foods 20 (three), beans, nuts or fish 10 (one), treats
-  kept down 15 (none left at two portions), alcohol kept down 10 (all at
-  one drink, none at three). Alcohol is counted in standard drinks (about
+  them, with the day held against the goal's targets: energy 20 (all
+  within a tenth of the target, none from half off it, under or over),
+  protein 20 (by the gram against the target), vegetables 15 (two
+  portions), fruit 10 (two), whole grains 10 (one), beans, nuts or fish
+  10 (one), treats kept down 10 (none left at two portions), alcohol kept
+  down 5 (all at one drink, none at three). Without the body's figures
+  there are no targets: the energy is left out, three portions of protein
+  foods stand in for the grams, and the rest is brought to 100. Alcohol is counted in standard drinks (about
   10 g of alcohol each; estimated when left empty) with a weekly limit.
   Every food is looked up as what it is by itself (retrieval, then a
   choice): the cut also gives what to search a Dutch shop for
@@ -284,7 +288,12 @@ the server (`app/server/README.md`).
   vegetables and fruit daily, whole grains, beans, nuts and fish weekly;
   red and processed meat, sweets, fried food, snacks, sugary drinks and
   alcohol kept down, the treats more strictly when losing fat. A kind
-  counts on a day from a quarter of a portion. What the food gives is
+  counts on a day from a quarter of a portion. The two weeks' score (0
+  to 100) is half the kinds together, a quarter the protein's share of
+  the energy against its aim, and a quarter the weight's course against
+  the goal's band (on course all, close half), which is how the energy is
+  read; a part that cannot be judged yet is left out and the rest brought
+  to 100. What the food gives is
   estimated from the portions of each kind (a standard portion's protein,
   carbohydrates, fat and fibre) and only compared as a share of the
   energy. The weight's course is a line fitted to four weeks of weighings
