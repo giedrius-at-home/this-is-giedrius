@@ -351,9 +351,9 @@ pub fn Today() -> impl IntoView {
                         {workout.map(|w| view! {
                             <ul class=cn_list()>
                                 {w.exercises.into_iter().map(|e| view! {
-                                    <li class="flex items-baseline justify-between gap-3 border-t border-line py-2 text-sm first:border-t-0">
-                                        <span class="font-medium">{e.name.clone()}</span>
-                                        <span class="tabular-nums text-fg-muted">{sets_text(e.load, &e.sets)}</span>
+                                    <li class=super::gym::SET_ROW>
+                                        <span class="min-w-0 font-medium break-words">{e.name.clone()}</span>
+                                        <span class=super::gym::SET_ROW_SETS>{sets_text(e.load, &e.sets)}</span>
                                     </li>
                                 }).collect_view()}
                             </ul>

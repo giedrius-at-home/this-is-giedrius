@@ -25,6 +25,7 @@ fn pull_ups(date: &str) -> ExerciseDraft {
             sets: vec![Set { reps: 8, kg: 40.0 }; 3],
             ..Exercise::default()
         },
+        ..ExerciseDraft::default()
     }
 }
 
@@ -59,6 +60,24 @@ fn an_exercise_makes_the_days_workout_and_is_remembered() {
         s.delete_exercise(&e.id).unwrap();
     }
     assert_eq!(s.workouts(10).unwrap().len(), 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_kind_names_a_workout_that_has_no_name() {
+    let (s, dir) = service();
+    let of_kind = |kind: &str| ExerciseDraft {
+        kind: kind.into(),
+        ..pull_ups("2026-12-01")
+    };
+    assert_eq!(s.save_exercise(of_kind("")).unwrap().title, "");
+    let named = s.save_exercise(of_kind(" Pull ")).unwrap();
+    assert_eq!(named.title, "Pull");
+    // A set more of an exercise already there, on another kind's chip.
+    let mut more = of_kind("Legs");
+    more.exercise.id = named.exercises[0].id.clone();
+    let kept = s.save_exercise(more).unwrap();
+    assert_eq!((kept.title.as_str(), kept.exercises.len()), ("Pull", 2));
     std::fs::remove_dir_all(dir).ok();
 }
 
