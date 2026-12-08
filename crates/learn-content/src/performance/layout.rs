@@ -141,7 +141,7 @@ Shrinking the struct cannot get there. Even at 16 bytes an array of structs hold
             r"
 A **columnar** format is the struct of arrays written down as a standard. **Arrow** keeps each column of a table as one contiguous buffer in memory. **Parquet** stores each column's values together on disk, so a query over 3 columns of 50 reads the bytes of 3. A **NumPy** array is one such buffer with a shape. A scan of a column loads that column only, in order.
 
-The opposite is a Python `list`. It is an array of 8-byte pointers, and each points to an object somewhere on the heap. For an `int` below 2³⁰ that object is 28 bytes: 8 of reference count, 8 pointing to its type, 8 for the sign and the number of digits, and 4 of digits.
+The opposite is a Python `list`. It is an array of 8-byte pointers, and each points to an object somewhere on the heap. For an `int` whose absolute value is below 2³⁰ that object is 28 bytes: 8 of reference count, 8 pointing to its type, 8 for the sign and the number of digits, and 4 of digits.
 
 ```python
 import sys
@@ -225,7 +225,7 @@ struct Node {
 
 Until the load of a node has returned, nothing in the machine knows where the next node is. Every hop waits for the hop before, and if the nodes are scattered, every hop is a miss paid in full. This is **pointer chasing**. A tree walked from its root does it, and so does a hash table that hangs a list on each bucket.
 
-Anything that stores a pointer per element is a milder case: a `Vec<Box<T>>`, a `Vec<String>`, the Python list above. The pointers sit in an array, so the core can fetch several objects at once, but their addresses follow no pattern that a prefetcher can extend.
+Anything that stores a pointer per element is a milder case: a `Vec<Box<T>>`, a `Vec<String>`, the Python list above. The pointers sit in an array, so the core can fetch several objects at once, but their addresses follow no stride that a prefetcher can extend. (Some recent cores, Apple's among them, can prefetch through an array of pointers; do not count on it.)
 "#,
         )
         .figure(
@@ -305,7 +305,7 @@ impl Tree {
 
 The nodes are neighbours in one allocation, the whole tree is freed in one call, and the borrow checker has no web of owners to object to. A search is still a chain of loads that depend on each other. What changed is how many nodes share a line and a page.
 
-**A hash table that probes its own array.** A table built by **chaining** hangs a linked list on each bucket, so a lookup hops from the bucket to a node and on to the next. **Open addressing** keeps the entries in the table's own array, and on a collision tries the slots that follow, which are neighbours in memory. Rust's `HashMap` is of the second kind, a port of Google's SwissTable: beside the slots it keeps one byte for each, with 7 bits of the hash, and a lookup compares a whole group of those bytes in one SIMD operation before it touches a slot.",
+**A hash table that probes its own array.** A table built by **chaining** hangs a linked list on each bucket, so a lookup hops from the bucket to a node and on to the next. **Open addressing** keeps the entries in the table's own array, and on a collision tries other slots of the same array. Rust's `HashMap` is of the second kind, a port of Google's SwissTable: beside the slots it keeps one byte for each, with 7 bits of the hash, and a lookup compares a whole group of those bytes, 8 or 16 neighbours, in one SIMD operation before it touches a slot, and only then moves to another group.",
         )
         .number(
             "indices",
@@ -415,15 +415,15 @@ It needs 128 MiB for its largest table and a few seconds. One run on the server 
   131072 KiB    93.1 ns per hop
 ```
 
-Read it against the model. Flat at about 1.3 ns up to 64 KiB: an L1 of 64 KiB, where the model has 32. A second level of 3 to 5 ns that ends near 1 MiB, a third of 20 to 35 ns up to about 8 MiB, and about 90 ns after that: main memory. Other programs share the server's two cores, and another run gave times up to twice as long with the edges in the same places. On your laptop both the heights and the edges will be different.
+Read it against the model. Flat at about 1.3 ns up to 64 KiB: an L1 of 64 KiB, where the model has 32. A second level of 3 to 5 ns that ends near 1 MiB, a third of 20 to 35 ns up to about 8 MiB, and about 90 ns after that: main memory. The third level is a cache shared with the chip's other cores, and the reach of this core's TLB (about 5 MiB with 4 KiB pages) falls in the same range, so the edge near 8 MiB is not the size of any one cache. Other programs share the server's two cores, and another run gave times up to twice as long with the edges in the same places. On your laptop both the heights and the edges will be different.
 
-Measuring is sometimes the only way to know. On the server, a virtual machine, `lscpu --caches` lists L1d, L1i and L2 with the sizes left empty: a hypervisor does not always pass them on. On a Mac, `sysctl hw.cachelinesize hw.l1dcachesize hw.l2cachesize` prints the line and the sizes.
+Measuring is sometimes the only way to know. On the server, a virtual machine, `lscpu --caches` lists L1d, L1i and L2 with the sizes left empty: a hypervisor does not always pass them on. On a Mac, `sysctl hw.cachelinesize hw.perflevel0.l1dcachesize hw.perflevel0.l2cachesize` prints the line and the sizes for the performance cores (`perflevel1` for the efficiency cores). Apple silicon reports a line of 128 bytes, not 64: every count of values to a line doubles there, and none of the ratios in this lesson change.
 "#,
         )
         .text(
             "When the working set cannot shrink, change the order of the accesses. **Sort or batch by key.** 64 million lookups into a table of 256 MiB, taken as they arrive, are 64 million random probes. Sorted by key first, they sweep the table once from front to back: neighbouring lookups share lines and pages, and the sweep is a stream that the prefetcher follows. The sort has a cost, but it works on a compact array of keys.
 
-A sort-merge join is this idea, and so is a database that sorts row ids before it fetches the rows. A partitioned hash join is the other half of it: split both inputs by a few bits of the hash until each part's table fits in the cache, then join part by part. That join comes from the people who built MonetDB, the column store from CWI in Amsterdam.
+A sort-merge join is this idea, and so is a database that sorts row ids before it fetches the rows. A partitioned hash join is the other half of it: split both inputs by a few bits of the hash until each part's table fits in the cache, then join part by part. Its best-known form, the radix join, which partitions in several passes so that each pass also stays within the TLB's reach, comes from the people who built MonetDB, the column store from CWI in Amsterdam.
 
 The same count explains things you have met in PyTorch and pandas:
 
@@ -447,7 +447,7 @@ The same count explains things you have met in PyTorch and pandas:
             &[2, 3, 4, 6],
             "The boxes, the list, the `object` column and the gather each reach every element through an address that is data: a pointer or an index. No stride connects one to the next.
 
-Every third element is a constant stride of 24 bytes, less than a line: the loop still walks the lines in order and the prefetcher follows. An Arrow string column gives the lengths without touching a string, as the differences of neighbouring offsets, which are one contiguous array.
+Every third element is a constant stride of 24 bytes, less than a line: the loop still walks the lines in order and the prefetcher follows. An Arrow string column gives the lengths in bytes without touching a string, as the differences of neighbouring offsets, which are one contiguous array.
 
 Among the four there is one more difference. In the gather, the boxes and the `object` column, the addresses are all sitting in an array, so the core overlaps several misses. In the linked list each address is hidden inside the node before, and the misses come strictly one at a time.",
         )
