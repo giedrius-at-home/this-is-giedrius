@@ -1099,12 +1099,16 @@ impl Service {
         // food under its English name ("Cheese"), with nothing to ask.
         let like = match like {
             None if food.id.is_empty() && food.kinds.is_none() => {
+                // A line that names a shop is only the food it was when it
+                // was that shop's: one sorted before shops were kept, or
+                // matched to another shop's pack, is looked up afresh.
+                let store = products::shop_said(&food.name).map_or("", |shop| shop.name);
                 let typed = Self::foods_where(
                     &conn,
                     "WHERE typed = ?1 COLLATE NOCASE AND line IS NULL AND english = 1
-                       AND kinds IS NOT NULL
+                       AND kinds IS NOT NULL AND (?2 = '' OR store = ?2 COLLATE NOCASE)
                      ORDER BY id DESC LIMIT 1",
-                    &[&food.name],
+                    &[&food.name, &store],
                 )?
                 .pop();
                 if let Some(typed) = &typed {
@@ -1660,7 +1664,9 @@ impl Service {
             return Ok(tables::weight_of(unit, &measures, guess));
         }
         Ok(match unit {
-            "pack" => product.pack_g.or(product.serving_g),
+            // Without the pack's weight on the label, what such a pack
+            // was estimated to weigh says more than one serving of it.
+            "pack" => product.pack_g.or(guess).or(product.serving_g),
             "portion" | "piece" => product.serving_g,
             _ => None,
         })

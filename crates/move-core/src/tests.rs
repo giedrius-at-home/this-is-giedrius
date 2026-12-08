@@ -1403,6 +1403,83 @@ fn a_looked_up_product_gives_the_packs_figures() {
 }
 
 #[test]
+fn a_line_naming_a_shop_is_not_the_food_it_was_from_another_shop() {
+    let (s, dir) = service();
+    let line = "mozzarella salademaaltijd from lidl";
+    let log = |date: &str| {
+        s.save_food(Food {
+            date: date.into(),
+            meal: "Lunch".into(),
+            name: line.into(),
+            ..Food::default()
+        })
+        .unwrap()
+    };
+    let pack = |code: &str, brand: &str, shops: &str, pack_g: Option<f64>| move_types::Product {
+        source: "off".into(),
+        code: code.into(),
+        name: "Maaltijdsalade mozzarella".into(),
+        brand: brand.into(),
+        kcal: Some(120.0),
+        serving_g: Some(100.0),
+        pack_g,
+        shops: shops.into(),
+        ..move_types::Product::default()
+    };
+    // Sorted before shops were kept: no shop, no amount, and matched to
+    // another shop's pack.
+    log("2026-12-06");
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Mozzarella meal salad", "kinds": ["vegetables", "cheese"],
+             "shop": "Maaltijdsalade mozzarella"}]}]}"#
+            .to_owned())
+    })
+    .unwrap();
+    s.match_food(
+        "Mozzarella meal salad",
+        Some(&pack("11", "Albert Heijn", "Albert Heijn", Some(450.0))),
+    )
+    .unwrap();
+    // The same line again waits to be sorted, instead of being that food.
+    let again = log("2026-12-08");
+    assert_eq!(again.name, line);
+    assert_eq!(again.product, None);
+    assert_eq!(s.unsorted_foods(10).unwrap(), [line]);
+    // A ready meal with no amount is its pack; a pack whose label does
+    // not say what it weighs weighs what such a pack was estimated to.
+    s.sort_waiting_foods(|_, prompt| {
+        assert!(prompt.contains("\"ready\""));
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Mozzarella meal salad", "amount": null, "unit": null, "grams": 400,
+             "kinds": ["vegetables", "cheese"], "shop": "Maaltijdsalade mozzarella",
+             "store": "Lidl", "ready": true}]}]}"#
+            .to_owned())
+    })
+    .unwrap();
+    assert_eq!(s.unmatched_foods(10).unwrap()[0].store, "Lidl");
+    s.match_food(
+        "Mozzarella meal salad",
+        Some(&pack("21", "Chef Select", "Lidl", None)),
+    )
+    .unwrap();
+    let foods = s.food_day("2026-12-08").unwrap().entries;
+    assert_eq!(foods.len(), 1);
+    assert_eq!(
+        (foods[0].amount, foods[0].unit.as_str()),
+        (Some(1.0), "pack")
+    );
+    assert_eq!(foods[0].grams, Some(400.0));
+    assert_eq!(foods[0].product.as_ref().unwrap().code, "21");
+    // Typed once more, it is the Lidl food, with nothing to ask.
+    let third = log("2026-12-09");
+    assert_eq!(third.name, "Mozzarella meal salad");
+    assert_eq!(third.product.as_ref().unwrap().code, "21");
+    assert_eq!(third.grams, Some(400.0));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_ready_meal_from_a_shop_is_looked_for_in_that_shop_and_weighs_its_pack() {
     let (s, dir) = service();
     s.save_food(Food {

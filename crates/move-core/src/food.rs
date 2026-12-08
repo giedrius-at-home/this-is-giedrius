@@ -76,7 +76,7 @@ pub fn prompt(names: &[String]) -> String {
         "Cut each diary entry below into its foods and sort them. Answer a JSON object \
          {{\"items\": [{{\"n\": 1, \"foods\": [{{\"food\": \"…\", \"amount\": null, \"unit\": null, \
          \"grams\": null, \"dish\": null, \"kinds\": [\"…\"], \"drinks\": null, \"shop\": null, \
-         \"store\": null}}]}}, …]}} \
+         \"store\": null, \"ready\": false}}]}}, …]}} \
          with one item per entry, \"n\" being its number.\n\
          \"foods\": every food and drink the entry names, in its order. \"9g of chocolate\" is one \
          food; \"oats with a banana and honey\" is three; \"chicken curry with rice and two beers\" \
@@ -94,11 +94,14 @@ pub fn prompt(names: &[String]) -> String {
          \"amount\" and \"unit\": the amount as the entry writes it, the unit one of {}. \
          \"9g\" is 9 g; \"half a litre\" is 500 ml; \"two eggs\" is 2 piece; \"a banana\" is \
          1 piece; \"a bowl of soup\" is 1 portion; \"a pack of\", \"a tub of\" or \"a whole bag \
-         of\" is 1 pack. Both null when the entry gives no amount; never make one up. The one \
-         exception: a meal bought ready in its pack and eaten as it is, with no amount \
-         written, is 1 pack, since such a pack is one meal.\n\
+         of\" is 1 pack. Both null when the entry gives no amount; never make one up.\n\
+         \"ready\": true for a meal bought ready in its pack and eaten as it is (a meal \
+         salad, a ready meal, a wrap, a sandwich or a sushi box from a shop), since such a \
+         pack is one meal; false for anything else.\n\
          \"grams\": what that amount weighs in grams (a millilitre is a gram; two eggs are about \
-         120; a slice of bread about 35), or null when there is no amount. The diary is kept in \
+         120; a slice of bread about 35), or null when there is no amount. For a food that \
+         is \"ready\" with no amount written, what its whole pack usually weighs (a meal \
+         salad about 400). The diary is kept in \
          the Netherlands, in Dutch or English: weigh a piece, a slice or a glass as it usually \
          is in Dutch and European shops and kitchens, not by American servings.\n\
          \"dish\": when two or more foods of the entry were eaten together as one plate or bowl, \
@@ -209,7 +212,11 @@ fn item(food: &Value) -> Option<Item> {
         .get("amount")
         .and_then(Value::as_f64)
         .zip(food.get("unit").and_then(Value::as_str))
-        .and_then(|(amount, unit)| in_unit(amount, unit));
+        .and_then(|(amount, unit)| in_unit(amount, unit))
+        // A meal bought ready in its pack, with no amount, is its pack.
+        .or_else(|| {
+            (food.get("ready").and_then(Value::as_bool) == Some(true)).then_some((1.0, "pack"))
+        });
     // Grams and millilitres weigh what they say; anything else weighs
     // what the model says it does, within what a person eats at once.
     let grams = written.and_then(|(amount, unit)| match unit {

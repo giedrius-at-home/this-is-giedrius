@@ -164,6 +164,18 @@ pub fn shop_named(text: &str) -> Option<&'static Shop> {
         .map(|(shop, _)| shop)
 }
 
+/// The shop a diary line names anywhere in it ("salad from Lidl", "AH
+/// wrap"), the longest name when several fit.
+pub fn shop_said(line: &str) -> Option<&'static Shop> {
+    let said = words(line);
+    SHOPS
+        .iter()
+        .flat_map(|shop| shop.said.iter().map(move |way| (shop, words(way))))
+        .filter(|(_, way)| !way.is_empty() && said.windows(way.len()).any(|w| w == &way[..]))
+        .max_by_key(|(_, way)| way.len())
+        .map(|(shop, _)| shop)
+}
+
 /// The shops among `payments` (who was paid, and how many times), the
 /// one paid most often first: the food shops the owner goes to.
 pub fn shops_visited(payments: &[(String, u32)]) -> Vec<&'static Shop> {
@@ -564,6 +576,14 @@ pub fn parse_picks(answer: &str, counts: &[usize]) -> Res<Vec<Option<usize>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shop_is_found_anywhere_in_a_line() {
+        let named = |line| shop_said(line).map(|shop| shop.name);
+        assert_eq!(named("mozzarella salademaaltijd from lidl"), Some("Lidl"));
+        assert_eq!(named("AH wrap"), Some("Albert Heijn"));
+        assert_eq!(named("two eggs and a coffee"), None);
+    }
 
     #[test]
     fn a_search_fits_whole_words_and_plurals_before_letters() {
