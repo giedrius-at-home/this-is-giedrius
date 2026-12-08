@@ -79,7 +79,7 @@ In *Many at once* you met SIMD: one instruction, several lanes, and lanes = regi
 
 First the registers you will meet:
 
-- **NEON** (Arm's own name is Advanced SIMD): 32 registers of **128 bits**, `v0` to `v31`. This lesson's ARM server, a Neoverse N1, has it, and so does every Apple silicon Mac. Neither has anything wider.
+- **NEON** (Arm's own name is Advanced SIMD): 32 registers of **128 bits**, `v0` to `v31`. This lesson's ARM server, a Neoverse N1, has it, and so does every Apple silicon Mac. For ordinary code neither has anything wider.
 - **SSE2**: 128 bits, the `xmm` registers. Every 64-bit x86 processor has it.
 - **AVX2**: 256 bits, `ymm`. Most x86 laptops and servers since about 2015.
 - **AVX-512**: 512 bits, `zmm`. Intel's server processors since 2017, AMD's since Zen 4.
@@ -221,13 +221,13 @@ Now the order is yours: element i goes to accumulator i mod 4, and nothing has t
 
 The remainder loop is the one you wrote. The result is the same on every machine, and it is not the result of the plain loop.
 
-**Allow regrouping, add by add.** On rustc 1.99, `f32` and `f64` have the methods `algebraic_add`, `algebraic_mul` and their relatives. They compute what `+` and `*` compute and tell the compiler that this one operation may be regrouped:
+**Allow regrouping, add by add.** On rustc 1.99, `f32` and `f64` have the methods `algebraic_add`, `algebraic_mul` and their relatives. They stand for `+` and `*`, and allow the compiler to treat this one operation as arithmetic on real numbers: to regroup and combine it with others, to multiply by a reciprocal in place of a division, and to ignore the sign of zero:
 
 ```rust
 sum = sum.algebraic_add(x);
 ```
 
-With that one change the plain loop compiles to four `fadd` on `.4s` registers a trip, the shape of the integer sum. The price is that the grouping is now the compiler's choice, so the result may differ between compiler versions, flags and machines.
+With that one change the plain loop compiles to four `fadd` on `.4s` registers a trip, the shape of the integer sum. The price is that the result is no longer pinned down. The documentation promises only some valid float: the rounding may differ between compiler versions, flags and machines, and even between two calls in one run.
 
 What still needs a nightly compiler is `std::simd`, vectors as ordinary Rust types such as `f32x4`. On stable, `use std::simd::f32x4;` is refused:
 
@@ -295,7 +295,7 @@ for ((o, x), y) in out.iter_mut().zip(a).zip(b.iter().rev()) {
 
 A `return` or `break` that depends on the data is the same blocker: `v.iter().any(|x| x.is_nan())` compiles to a compare and a branch for each element. If you do not need to stop early, do not: `v.iter().fold(false, |found, x| found | x.is_nan())` looks at every element and vectorises.
 
-**Possible aliasing.** If `out` might overlap `a`, storing `out[i]` could change an `a` that a later iteration reads: a dependence again. In C any two pointers may overlap. For `void add(float *out, const float *a, const float *b, size_t n)` gcc says `loop versioned for vectorization because of possible aliasing`: it emits a vector loop, a scalar loop, and a test of the addresses that picks one of them each time the function runs. Declaring the pointers `restrict` is your promise that they do not overlap, and the test goes away. In Rust the promise is in the types: a `&mut [f32]` cannot overlap any other reference, by the rule of the ownership lesson, so the test is never needed.
+**Possible aliasing.** If `out` might overlap `a`, storing `out[i]` could change an `a` that a later iteration reads: a dependence again. In C any two pointers to the same type may overlap. For `void add(float *out, const float *a, const float *b, size_t n)` gcc says `loop versioned for vectorization because of possible aliasing`: it emits a vector loop, a scalar loop, and a test of the addresses that picks one of them each time the function runs. Declaring the pointers `restrict` is your promise that they do not overlap, and the test goes away. In Rust the promise is in the types: a `&mut [f32]` cannot overlap any other reference, by the rule of the ownership lesson, so the test is never needed.
 
 **A call the compiler cannot see into.** `*x = x.sqrt()` vectorises, because NEON has a square root, `fsqrt v0.4s, v0.4s`. `*x = x.exp()` does not: there is no such instruction, so every element is a call, `bl expf`, into the C library. A function of your own is no obstacle as long as it is inlined, which a call through `dyn` never is. Libraries such as NumPy and PyTorch carry vector versions of `exp` and `log` that they wrote themselves, for exactly this reason.
 
@@ -341,7 +341,7 @@ When the other side is not zero, as in a leaky ReLU, `if x > 0.0 { x } else { 0.
 
 NumPy's `x[x > t]` and a data-frame engine's `WHERE x > t` work the same way one level up: first a mask for the whole column, then the selection.
 
-Two things follow. The time no longer depends on the data: there is no branch for the predictor of the pipeline lesson to get wrong, which makes masked code the fast way through unpredictable values. And both sides are always computed, so the side that is not taken must be harmless to compute. A side that **stores** is not: `if *x < 0.0 { *x = 0.0; }` asks for a store that happens in some lanes only, which NEON does not have, and on this server the loop stayed scalar, a compare and a branch for each element. Written as a value that is stored every time, `*x = if *x < 0.0 { 0.0 } else { *x };`, it computes the same and vectorises (`fcmlt`, then `bic`). AVX-512 and SVE have stores that take a mask, and registers that hold nothing but masks (`k1` to `k7` on x86).
+Two things follow. The time no longer depends on the data: there is no branch for the predictor of the pipeline lesson to get wrong, which makes masked code the fast way through unpredictable values. And both sides are always computed, so the side that is not taken must be harmless to compute. A side that **stores** is not: `if *x < 0.0 { *x = 0.0; }` asks for a store that happens in some lanes only, which NEON does not have, and on this server the loop stayed scalar, a compare and a branch for each element. Written as a value that is stored every time, `*x = if *x < 0.0 { 0.0 } else { *x };`, it computes the same and vectorises (`fcmlt`, then `bic`). AVX-512 and SVE have stores that take a mask, and registers that hold nothing but masks (`k0` to `k7` on x86, of which `k1` to `k7` can mask an instruction).
 ",
     )
     .figure(
