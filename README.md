@@ -462,6 +462,10 @@ every course; one that is not written yet shows its plan.
   machine. Its starter and tests are under `learn/builds/<name>/`, to be
   copied out to a repository of the owner's own; a reference solution
   that shows the tests can pass is under `learn/builds/.reference/`.
+  CI runs each reference against the starter's tests. Where part of a
+  build could not be run on the server it was written on (the container
+  runtime's tests that need root, an x86 kernel, Miri), the README of
+  the build or of its reference says which part.
 
 Learn's data is its own file, `learn.sqlite3`, beside `finance.sqlite3`
 on the server (`LEARN_DB` points it elsewhere). The lessons' text comes
