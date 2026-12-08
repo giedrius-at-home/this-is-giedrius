@@ -1,0 +1,14 @@
+[package]
+name = "riscv-emu"
+version = "0.1.0"
+edition = "2024"
+description = "An RV32I emulator, and a cache simulator fed by the programs it runs"
+
+[lib]
+name = "riscv_emu"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]

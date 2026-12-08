@@ -1,0 +1,50 @@
+[package]
+name = "riscv-emu"
+version = "0.1.0"
+edition = "2024"
+description = "The reference solution of the RISC-V emulator build: it proves the starter's tests can pass"
+publish = false
+
+[lib]
+name = "riscv_emu"
+
+[dependencies]
+
+# This crate stands alone, whatever workspace the folders above it hold.
+[workspace]
+
+# The tests and the bench are the starter's own files, so there is one copy
+# of each. `tests/hex_words.rs` is this crate's own: it checks every
+# instruction word in those files against the assembly written beside it.
+
+[[test]]
+name = "m1_decode"
+path = "../../riscv-emu/tests/m1_decode.rs"
+
+[[test]]
+name = "m2_arithmetic"
+path = "../../riscv-emu/tests/m2_arithmetic.rs"
+
+[[test]]
+name = "m3_memory"
+path = "../../riscv-emu/tests/m3_memory.rs"
+
+[[test]]
+name = "m4_control"
+path = "../../riscv-emu/tests/m4_control.rs"
+
+[[test]]
+name = "m5_programs"
+path = "../../riscv-emu/tests/m5_programs.rs"
+
+[[test]]
+name = "m6_elf"
+path = "../../riscv-emu/tests/m6_elf.rs"
+
+[[test]]
+name = "m7_cache"
+path = "../../riscv-emu/tests/m7_cache.rs"
+
+[[example]]
+name = "bench"
+path = "../../riscv-emu/examples/bench.rs"
