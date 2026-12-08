@@ -71,12 +71,12 @@ and each says at its top what is given and what is yours to write.
   fixed. On a machine that collects crash reports each such run makes
   one. Run them once, as the lab says, and not in a loop.
 - `unwind.log` is written by exercise 4 into the folder, and
-  `target/libexport.a` (about 25 MB) and `target/from_c` by exercise 6.
+  `target/libexport.a` (about 24 MB) and `target/from_c` by exercise 6.
   `.gitignore` lists what is not under `target`. To start again from
   nothing, delete the folder and copy it out anew.
 - Nothing here needs root, changes a system setting or signals a process.
   The largest things it does: a build folder of a few hundred megabytes,
   and four threads counting for under a second.
-- On macOS everything works except the two `nm` commands of exercise 3
-  that ask for sizes (`-S`): a Mach-O program does not record them. The
+- On macOS everything works except the commands of exercise 3 that ask
+  for sizes (`nm -S` and `size`): a Mach-O program does not record them. The
   count of symbols works on both.

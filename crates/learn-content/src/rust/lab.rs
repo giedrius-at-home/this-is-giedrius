@@ -234,7 +234,7 @@ Check each line against your paper, and explain every one you had wrong before y
 
 - A reference to a slice, a `str` or a `dyn` is two words: the address and a length, or the address and a vtable. A `Box` follows the same rule.
 - `Vec<u64>` is 24 bytes, as `Vec<u8>` is: the three words do not depend on what the heap block holds.
-- `Option<u32>` needs a tag beside the number and is 8 bytes. `Option<NonZeroU32>`, `Option<&u8>` and `Option<Box<u8>>` keep `None` in a value the payload can never have, and cost nothing. So does `Option<String>`: a capacity can never be more than `isize::MAX`, today's standard library tells the compiler so, and `None` is kept among the capacities that cannot be.
+- `Option<u32>` needs a tag beside the number and is 8 bytes. `Option<NonZeroU32>`, `Option<&u8>` and `Option<Box<u8>>` keep `None` in a value the payload can never have, and cost nothing. So does `Option<String>`: a capacity can never be more than `isize::MAX`, today's standard library tells the compiler so, and `None` is kept among the capacities that cannot be. (The non-null pointer would do by itself; the capacity has room for many more, so even `Option<Option<String>>` is 24 bytes.)
 - `AsWritten` and `Reordered`, further down, have the same three fields. The first is `repr(C)` and takes 12 bytes. The second was reordered by the compiler and takes 8.
 
 The last lines are the `Record` of the question, with the offset of each field:
@@ -347,7 +347,7 @@ size target/release/mono target/release/dynamic
  318497   12144     248  330889   50c89 target/release/dynamic
 ```
 
-`text` is code: `dynamic` has 136 bytes less of it. `data` holds the vtables: 160 bytes more, four tables of 40. For a function this small and four types the two ways cost the same, in a program whose 320 KB are nearly all standard library. These are one server's figures; yours will be near them and not equal.
+`text` is everything read-only: `dynamic` has 336 bytes less code and 192 bytes more relocations, the instructions to the loader that fill in the vtables' addresses, 136 bytes less in all. `data` holds the vtables themselves: 160 bytes more, four tables of 40. For a function this small and four types the two ways cost the same, in a program whose 320 KB are nearly all standard library. These are one server's figures; yours will be near them and not equal.
 
 The saving grows with the function and with the number of types. A generic function of 2 KB used with 50 types is 100 KB of code and 50 passes through the optimiser. Behind `dyn` it is 2 KB and one pass. The price is on the other side: an indirect call for every method, and the inlining that `mono` got for nothing.",
     )
@@ -525,7 +525,7 @@ rustup +nightly component add miri
 cargo +nightly miri test --test e5
 ```
 
-Miri interprets the tests one operation at a time and checks each against the rules. On the function as shipped it stops at the call and names the rule that was broken, with no test that had to ask the right question. On your repaired function it has nothing to report.",
+Miri interprets the tests one operation at a time and checks each against the rules. Its rules include ones a debug build cannot check, such as a slice that reaches past the end of its buffer. On your repaired function it has nothing to report.",
     )
 }
 
@@ -544,7 +544,7 @@ cargo::rerun-if-changed=ffi/stats.h
 
 You change one line of `src/bin/sizes.rs` and run `cargo build`. Is the C library compiled again?",
         &[
-            "No: Cargo runs the script again only when one of the two files it named has changed",
+            "No: Cargo runs the script again only when it or one of the two files it named has changed",
             "Yes: Cargo runs a build script before every build",
             "Yes: a change to any file of the package runs the script again",
             "No: a build script runs once, and never again until `cargo clean`",
@@ -607,7 +607,7 @@ cc ffi/main.c target/libexport.a -o target/from_c
 ```
 
 ```
-/usr/bin/ld: /tmp/ccAbCdEf.o: in function `main':
+/usr/bin/aarch64-linux-gnu-ld.bfd: /tmp/ccAbCdEf.o: in function `main':
 main.c:(.text+0x24): undefined reference to `lab_fnv1a'
 collect2: error: ld returned 1 exit status
 ```
@@ -636,7 +636,7 @@ fnv1a("foobar") = bf9cf968
 
 `bf9cf968` is the published FNV-1a hash of that word, so a C `main` called Rust and got the right answer. Look at the two files with `ls -l target/libexport.a target/from_c`. The library is about 24 MB, because it carries Rust's standard library. The program is about 70 KB: the linker took the one function and what it needs.
 
-If the linker on your machine complains of other missing names, ask rustc which system libraries a static library wants: add `--print native-static-libs` to the `rustc` line, and add what it prints to the end of the `cc` line. `-C panic=abort` is there because nobody in a C program can catch a Rust panic."#,
+If the linker on your machine complains of other missing names, ask rustc which system libraries a static library wants: add `--print native-static-libs` to the `rustc` line, and add what it prints to the end of the `cc` line. `-C panic=abort` says for the whole library what happens anyway at the edge of an `extern "C"` function: a panic cannot cross into C, and the process aborts."#,
     )
 }
 
@@ -676,7 +676,7 @@ thread 'main' (41500) panicked at src/e7_counter.rs:41:5:
 not yet implemented: e7: one fetch_add for each increment
 ```
 
-The first two lines are the experiment. The panic is the first function you have not written yet. Run it a few times. On the two-core ARM server the count was 2 000 000, or a little more, on nearly every run: half of all the increments gone. That is worse than chance, and the likely cause is one you have met. A core's own loads see its own store while that store still waits in the store buffer (the atomics lesson's figure), and in a loop this tight one always waits. So each thread counted by itself from the value it first loaded, and the last store of the last thread stood. Your Mac may lose another share.
+The first two lines are the experiment. The panic is the first function you have not written yet. Run it a few times. On the two-core ARM server, which was busy with other work, the count was 2 000 000, or a little more, on nearly every run: half of all the increments gone. The likely cause is the scheduler, which often stops a thread between its load and its store. The other thread runs on, and when the first resumes it stores its stale value over everything done meanwhile and counts on from there. If the other has finished by then, exactly two million are left. On idle cores the loss is smaller and varies more. Your Mac may lose another share.
 
 Now write the three cures in `src/e7_counter.rs`, each with `thread::scope` as `racy` has it:
 
@@ -706,7 +706,7 @@ locked  counted  4000000   lost        0     157.1 ms
 
 Explain your own four lines. On this server:
 
-- `racy` is the fastest, and wrong: its plain loads and stores never wait for the cache line.
+- `racy` is the fastest, and wrong: nothing in it makes the core wait for the cache line, since a store waits in the store buffer while the loop runs on.
 - `atomic` must own the line for every increment, so the line travels between the two cores for the whole run. The bits course called that false sharing. Here the sharing is real.
 - `cas` pays the same, and tries again each time the other thread got in between.
 - `locked` makes two atomic operations on the lock's own word for every increment, one to lock and one to unlock, and a thread that finds the lock taken may be put to sleep by the kernel.

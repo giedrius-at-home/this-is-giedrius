@@ -18,9 +18,9 @@ use std::slice;
 ///
 /// # Safety
 ///
-/// `bytes` must point at `len` bytes that can be read.
+/// `bytes` must not be null, even when `len` is 0, and must point at `len` bytes that can be read and that nothing changes during the call.
 pub unsafe fn lab_fnv1a(bytes: *const u8, len: usize) -> u32 {
-    // SAFETY: the caller promises `len` readable bytes at `bytes`.
+    // SAFETY: the caller promises a non-null `bytes` with `len` readable, unchanging bytes.
     let bytes = unsafe { slice::from_raw_parts(bytes, len) };
     let mut hash: u32 = 0x811C_9DC5;
     for byte in bytes {
