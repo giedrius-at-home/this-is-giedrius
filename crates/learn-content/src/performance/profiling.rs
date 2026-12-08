@@ -102,7 +102,7 @@ The formula assumes that when a sample falls has nothing to do with what the pro
             1.26,
             0.05,
             "points",
-            "√(0.2 × 0.8 ÷ 1 000) = √0.00016 = 0.0126, which is 1.26 points. So a function that truly takes 20% will usually show as something between 19% and 21%, and nearly always between 17.5% and 22.5%.
+            "√(0.2 × 0.8 ÷ 1 000) = √0.00016 = 0.0126, which is 1.26 points. So a function that truly takes 20% will usually show as something between 18.7% and 21.3%, and nearly always between 17.5% and 22.5%.
 
 Note what the formula does not contain: the rate, or the length of the run. Only the number of samples matters. A thousand samples taken in 10 s say as much as a thousand taken in an hour.",
         )
@@ -290,7 +290,7 @@ IPC compares runs of the same code. It is not a score: a version that does the w
 
 Hardware counters need two things that you may not have.
 
-**Permission.** The kernel setting `kernel.perf_event_paranoid` decides what an ordinary user may do. At 2, the kernel's own default, you may count and sample your own processes. Ubuntu adds stricter levels, and on your server `cat /proc/sys/kernel/perf_event_paranoid` prints 4: every `perf record` by an ordinary user is refused with `Access to performance monitoring and observability operations is limited.`, and a plain `perf stat` prints `<not supported>` where the cycles should be. Use `sudo perf`, or lower the setting until the next boot with `sudo sysctl kernel.perf_event_paranoid=2`. On a machine you share, ask first: it changes what every user may observe.
+**Permission.** The kernel setting `kernel.perf_event_paranoid` decides what an ordinary user may do. At 2, the kernel's own default, you may count and sample your own processes. Ubuntu adds stricter levels, and on your server `cat /proc/sys/kernel/perf_event_paranoid` prints 4: every `perf record` by an ordinary user is refused with `Access to performance monitoring and observability operations is limited.`, and a plain `perf stat` prints `<not supported>` where the cycles should be and none of its other counters, not even the ones the kernel keeps without the PMU: only the elapsed, user and sys times are left. Use `sudo perf`, or lower the setting until the next boot with `sudo sysctl kernel.perf_event_paranoid=2`. On a machine you share, ask first: it changes what every user may observe.
 
 **A PMU the kernel can reach.** A virtual machine has one only if its hypervisor passes it through. Where it does not, the hardware lines read `<not supported>` for root as well, and `perf record` falls back to a plain timer, the `cpu-clock` event: you still get a profile, but no counts of cycles or misses. Your server is a virtual machine that does have one (`ls /sys/bus/event_source/devices` lists `armv8_pmuv3_0`), so permission should be all that stands in the way. A rented cloud machine may have none.",
         )
