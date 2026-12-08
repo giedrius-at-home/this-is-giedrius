@@ -109,7 +109,7 @@ Note what had to fit: not the whole array (32 lines) but the lines one column pa
 
 - **Lines.** A column passes through 4 096 lines. An L1 cache of 32 KiB holds 512.
 - **Sets.** That L1 has 8 ways, so one way covers 4 096 bytes, and 32 768 is a whole number of times that, so every element of a column lands in the same set, as the caches lesson warned. Powers of two are the worst sizes a matrix can have.
-- **Pages.** With 4 KiB pages a row covers 8 pages, so every step lands on a new page: 4 096 pages for one column. A TLB holds a few dozen translations at its first level and, on most current cores, between one and two thousand at its second. A column does not fit there either, and a TLB miss adds a walk of the page table to the cache miss.
+- **Pages.** With 4 KiB pages a row covers 8 pages, so every step lands on a new page: 4 096 pages for one column. A TLB holds a few dozen to about a hundred translations at its first level and, on current cores, one to a few thousand at its second. A column does not fit there either, and a TLB miss adds a walk of the page table to the cache miss.
 
 The row walk has none of these problems: one miss per line, in a stride the prefetcher runs ahead of, and a new page only every 512 elements.",
         )
@@ -318,7 +318,7 @@ The curve shows two things the rule does not. First, it is not smooth. b = 8 bea
         )
         .hint("Slide b and watch the current point. The lowest point of the curve is the answer.")
         .text(
-            "The model counts misses. A machine also has a prefetcher and a clock. One run on the server at n = 1 024: `multiply_blocked` with tiles of 64 took about 0.45 s, no better than the 0.34 s of `multiply_ikj`. At n = 2 000, one run took about 3.7 s with tiles of 80 against 4.6 s without. These are single runs on a shared machine, so read them as a direction only: the i, k, j order already reads memory in streams the prefetcher keeps up with, and blocking starts to pay when memory traffic becomes the limit. That happens sooner once SIMD makes the inner loop several times faster, and once several cores share one memory bus. The roofline and memory bandwidth lessons put numbers on both, and the build has you measure every step.
+            "The model counts misses. A machine also has a prefetcher and a clock. One run on the server at n = 1 024: `multiply_blocked` with tiles of 64 took about 0.45 s, no better than the 0.34 s of `multiply_ikj`. At n = 2 000, one run took about 3.7 s with tiles of 80 against 4.6 s without. These are single runs on a shared machine, so read them as a direction only. A likely reason is that the i, k, j order already reads memory in streams the prefetcher keeps up with. And n = 1 024 is a power of two, so the rows of a tile crowd into a few sets of the cache, as the warning about sets said. Blocking starts to pay when memory traffic becomes the limit. That happens sooner once SIMD makes the inner loop several times faster, and once several cores share one memory bus. The roofline and memory bandwidth lessons put numbers on both, and the build has you measure every step.
 
 A BLAS library goes further than tiles. It **packs** each tile into a small contiguous buffer first, so that the tile fills whole lines and few pages whatever n is, and it runs a hand-vectorised kernel on the packed tiles.
 
@@ -331,7 +331,7 @@ Interchange and blocking belong to a small family of **loop transformations**:
 - **Unrolling**: do several iterations per turn of the loop, to spend less on counting and branching.
 - **Hoisting**: move a computation that does not change inside the loop to just before it, as `a_ik` was above.
 
-Hoisting and unrolling the compiler does without being asked, when it can prove them safe. The ones that change the order in which memory is visited are yours: on the server, rustc 1.99 compiled `multiply_ijk` exactly as written, column walk included.",
+Hoisting and unrolling the compiler does without being asked, when it can prove them safe. The ones that change the order in which memory is visited are, in practice, yours. LLVM, under rustc, has interchange and fusion passes that are off by default, and GCC at `-O3` will interchange or split some simple nests, but you cannot count on any of them: on the server, rustc 1.99 compiled `multiply_ijk` exactly as written, column walk included.",
         )
         .choice(
             "fusion",
@@ -345,7 +345,7 @@ Interchange needs a nest of two loops to swap. Fission goes the other way. Unrol
         .text(
             "The same story covers every loop nest over a grid. A **stencil** computes each cell from its neighbours: a blur, or a step of a heat or weather simulation. Its inner loop should run along the storage order, and when the grid is larger than the cache it is tiled, so that a tile is finished while its rows are still cached.
 
-A **convolution** is a stencil with learned weights, seven loops deep: over images, output channels, output rows and columns, input channels, and the kernel's rows and columns. There are hundreds of orders and tilings. Rather than tune them all, deep-learning libraries often turn the problem into the one that has been tuned for decades. The method called **im2col** copies every input patch into a column of a big matrix, after which the whole convolution is one matrix multiply, handed to a BLAS. On a GPU, cuDNN chooses among several algorithms, and matrix multiply is among them.
+A **convolution** is a stencil with learned weights, seven loops deep: over images, output channels, output rows and columns, input channels, and the kernel's rows and columns. There are thousands of orders (7! = 5 040), before any tiling. Rather than tune them all, deep-learning libraries often turn the problem into the one that has been tuned for decades. The method called **im2col** copies every input patch into a column of a big matrix, after which the whole convolution is one matrix multiply, handed to a BLAS. On a GPU, cuDNN chooses among several algorithms, and matrix multiply is among them.
 
 So the n³ loop of this lesson, blocked, packed, vectorised and threaded, is where much of the time of a training run goes. That is why the course's build is a matrix multiply, taken from the naive order to near a BLAS one measured step at a time.",
         )
