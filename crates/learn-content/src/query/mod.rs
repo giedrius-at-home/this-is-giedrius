@@ -43,7 +43,7 @@ pub fn course() -> CourseDef {
         ],
         build: (
             "A small vectorised query engine",
-            "Scan, filter, project, hash join and aggregate over Arrow batches, checked against DataFusion on the same queries.",
+            "Scan, filter, project, hash join and aggregate over column batches in Arrow's layout, checked against a slow engine that is plainly right, and timed against DuckDB.",
         ),
         lessons,
         project: build::READY.then_some(build::project as fn() -> learn_types::Build),
