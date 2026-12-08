@@ -147,7 +147,7 @@ The place matters because the linker reads its inputs once, from left to right, 
 - a **static library** (`.a`, an archive of object files, made with `ar rcs libstats.a stats.o`) gives up a member only if that member defines a symbol that is undefined *at that moment*;
 - a shared library such as `libm` is kept, on Ubuntu, only if it defines a symbol that is undefined at that moment.
 
-So a library goes *after* the files that need it.
+So a library goes *after* the files that need it. This is the rule of GNU `ld`, the default on Linux. LLVM's `lld` and `mold` remember every archive they have read, so an order that fails with `ld` can link with them: write the order `ld` needs, and it links everywhere.
 
 > On macOS `sqrt` lives in the system library, so `-lm` is not needed, and Apple's linker searches a library again when a later file needs it. A command that links on your Mac can fail on the server."##,
         )
@@ -354,7 +354,7 @@ free(x);
 - **out of bounds**: `x[1000]`. Rust checks the index.
 - **uninitialised read**: using `x[1]` before writing it. Rust will not compile a read of a variable that has no value yet.
 
-A fifth, the **leak** (never calling `free`), `Drop` makes rare rather than impossible. In C you hunt these with tools: built with `-g -fsanitize=address`, a program stops at the first bad access and reports the line.
+A fifth, the **leak** (never calling `free`), `Drop` makes rare rather than impossible. In C you hunt these with tools: built with `-g -fsanitize=address`, a program stops at the first access out of bounds, use after free or double free and reports the line, and lists its leaks when it exits. Uninitialised reads need Valgrind or clang's `-fsanitize=memory`.
 
 Functions can be passed too. A **function pointer** is the address of a function, and its type is read from the name outwards:
 
@@ -397,7 +397,7 @@ You can now read a whole **prototype**:
 ssize_t read(int fd, void *buf, size_t count);
 ```
 
-Read up to `count` bytes from the file descriptor `fd` into the memory at `buf`, and return how many were read, 0 at the end of the file, or −1 with `errno` set. What the types do not say is in the manual: `man 2 read` (section 2 is system calls, section 3 library functions) opens with a **synopsis**, the `#include` lines and the prototype, and has the sections RETURN VALUE and ERRORS. Recent Linux pages write the parameter as `void buf[.count]`, the manual's own notation for "at least `count` bytes", not C. A minimised server image has no manual pages, and `man` says so; read them on man7.org, or on the Mac, whose BSD pages differ in small ways.
+Read up to `count` bytes from the file descriptor `fd` into the memory at `buf`, and return how many were read, 0 at the end of the file, or −1 with `errno` set. What the types do not say is in the manual: `man 2 read` (section 2 is system calls, section 3 library functions) opens with a **synopsis**, the `#include` lines and the prototype, and has the sections RETURN VALUE and ERRORS. Recent Linux pages mark the length in the prototype as well, as `void buf[.count]` or `void buf[count]` depending on the release: both say that `buf` has room for at least `count` bytes. A minimised server image has no manual pages, and `man` says so; read them on man7.org, or on the Mac, whose BSD pages differ in small ways.
 
 Rust's `fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>` puts into types what C leaves to the manual: the slice carries the length, `&mut` says who may write, and a `Result` cannot be dropped without the compiler remarking on it.
 
@@ -444,7 +444,7 @@ stats.o: stats.c stats.h
 \t$(CC) $(CFLAGS) -c stats.c
 ```
 
-A rule is a **target** (the file to make), a colon, its **prerequisites** (the files it is made from), and under it a **recipe**: shell commands, each line starting with a tab character. Spaces there give `*** missing separator.  Stop.`
+A rule is a **target** (the file to make), a colon, its **prerequisites** (the files it is made from), and under it a **recipe**: shell commands, each line starting with a tab character. Spaces there give `*** missing separator.  Stop.` (with a hint about the tab when there are exactly eight).
 
 `make` builds the first target, `app`. For a target it first brings each prerequisite up to date, in the order listed, and then applies one test: **run the recipe if the target does not exist, or if any prerequisite was modified later than it**. Otherwise it leaves the target alone, and when nothing at all needed doing it prints `make: 'app' is up to date.` It compares times only, never contents.
 
