@@ -49,7 +49,7 @@ fn main() {
 - The **size** is how many bytes one value takes.
 - The **alignment** is a power of two that the address of every such value must be a multiple of. A `u32` has alignment 4: it may start at address 0x1000 or 0x1004, never at 0x1002.
 
-Alignment exists for the processor. A value at a multiple of its own size never straddles two cache lines or two pages, so one load fetches it. For the integers and floats on your machines the alignment is the size: 1, 2, 4 or 8. An array has the alignment of its element.
+Alignment exists for the processor. A value at a multiple of its own size never straddles two cache lines or two pages, so one load fetches it. For the integers and floats on your machines the alignment is the size: 1, 2, 4 or 8 (and 16 for `u128`). An array has the alignment of its element.
 "#,
         )
         .text(
@@ -111,7 +111,7 @@ So in Rust the order you declare fields in costs nothing, and you write `#[repr(
             "As written, this struct takes 24 bytes in `repr(C)`. Keep `repr(C)` and reorder the fields until it takes 16.",
             fig("lay-struct").set("fields", "a:u8,b:u64,c:u16,d:u32"),
             "repr=c&size=16",
-            "Largest alignment first always works: `b: u64` at 0, `d: u32` at 8, `c: u16` at 12, `a: u8` at 14. Each field starts where the one before ended, because every size so far is a multiple of the next, smaller alignment. That is 15 bytes, rounded up to 16, with the one byte of padding at the end. It is the order rustc picks for itself. Other orders reach 16 too, for example a, c, d, b: the three small fields fill exactly the eight bytes in front of the `u64`.",
+            "Largest alignment first always works: `b: u64` at 0, `d: u32` at 8, `c: u16` at 12, `a: u8` at 14. Each field starts where the one before ended, because every size so far is a multiple of the next, smaller alignment. That is 15 bytes, rounded up to 16, with the one byte of padding at the end. It is the order rustc 1.99 happens to pick for itself. Other orders reach 16 too, for example a, c, d, b: the three small fields fill exactly the eight bytes in front of the `u64`.",
         )
         .hint("Sort by alignment, largest first: the u64, then the u32, the u16 and the u8.")
         .number(
@@ -326,7 +326,7 @@ In a debug build on the ARM server its frame is 1 104 bytes: the buffer, and 80 
             1899.0,
             1.0,
             "calls",
-            "2 097 152 ÷ 1 104 = 1 899.6, so 1 899 whole frames fit and the next call reaches the guard page. On the server it did overflow at 1 900 deep. On the main thread, with 8 MiB, the same function gets four times as far, about 7 600 calls. Count on \"about\": a little of each stack is in use before your function starts, a release build may shrink the frame or remove the buffer, and another processor saves other registers.",
+            "2 097 152 ÷ 1 104 = 1 899.6, so 1 899 whole frames fit and the next call reaches the guard page. On the server it overflowed a little sooner, at 1 893 deep: a few KiB of a spawned thread's stack are taken before your function starts, by the thread's own bookkeeping and its start-up frames. On the main thread, with 8 MiB, the same function gets four times as far, about 7 600 calls. Count on \"about\": a little of each stack is in use before your function starts, a release build may shrink the frame or remove the buffer, and another processor saves other registers.",
         )
         .hint("Divide the stack's bytes by the bytes of one frame, and round down.")
         .goal(
@@ -334,7 +334,7 @@ In a debug build on the ARM server its frame is 1 104 bytes: the buffer, and 80 
             "Here is that function, asked to go 5 000 calls deep on a spawned thread. It overflows. Keep the depth and stay on the spawned thread, and make it fit.",
             fig("lay-stack").set("thread", "spawned").set("local", 1024).set("depth", 5000),
             "depth=5000&thread=spawned&overflow=0",
-            "The frame is what must shrink. Without the buffer a frame is about 80 bytes, and 5 000 of them are 400 000 bytes, a fifth of the 2 MiB. In code you move the buffer to the heap, `let buf = vec![0u8; 1024];`, so that the frame holds only the 24-byte header, or better, you turn the recursion into a loop that keeps its own `Vec` as the stack.
+            "The frame is what must shrink. Without the buffer the figure counts a frame as its 80 bytes of overhead (the real one on the server is 64), and 5 000 of them are 400 000 bytes, a fifth of the 2 MiB. In code you move the buffer to the heap, `let buf = vec![0u8; 1024];`, so that the frame holds only the 24-byte header, or better, you turn the recursion into a loop that keeps its own `Vec` as the stack.
 
 The other way out is a bigger stack: `std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(...)`. That is right for a parser or a tree walk whose depth follows the input. One trap remains: in a debug build `Box::new([0u8; 16 * 1024 * 1024])` still overflows, because the array is built in the frame before it is moved to the heap. `vec![0u8; n]` allocates on the heap directly.",
         )

@@ -173,7 +173,7 @@ twice_dyn:                    // s: &dyn Shape; x0 = data, x1 = vtable
     ret
 ```
 
-The load and the call are cheap in themselves: a few cycles, when the processor guesses the destination. An indirect call is a branch whose *target* must be predicted, and the predictor goes by where this call went before. A loop over shapes of one type is predicted almost always. Shapes of mixed types in no order are not, and each wrong guess costs the 15 to 20 cycles of the pipeline lesson.
+The load and the call are cheap in themselves: a few cycles, when the processor guesses the destination. An indirect call is a branch whose *target* must be predicted, and the predictor goes by where this call went before. A loop over shapes of one type is predicted almost always. Shapes of mixed types in no order are not, and each wrong guess costs the ten to twenty cycles of the pipeline lesson.
 
 The larger loss is what the compiler can no longer do. It cannot inline a function it cannot name, so it cannot merge the method into the loop around it, keep values in registers across it, or use SIMD. Summing the areas of a `&[Square]` compiles to a loop with no call in it that multiplies two squares in one instruction; over a `&[Box<dyn Shape>]` it is one call for each element.
 
@@ -193,7 +193,7 @@ Two neighbours, for comparison. Python looks `area` up by name while the program
         .hint("Count copies by type for the generic version. The `dyn` version has one copy, and one table for each type.")
         .text(
             "
-Not every trait can be used as `dyn`. The vtable holds one fixed address for each method, and the caller knows nothing about the type. So a trait is **dyn compatible** (older texts say *object safe*) only if each of its methods is called on a value (it has a `self`), has no type parameters of its own (each would need a slot for every type there is), and does not use `Self` anywhere else in its arguments or its result (the caller could not know its size). This is why there is no `dyn Clone`: `clone` returns `Self`. Add `fn scaled(&self, by: f64) -> Self;` to `Shape`, and every `dyn Shape` in the program is refused, with the method that is in the way named:
+Not every trait can be used as `dyn`. The vtable holds one fixed address for each method, and the caller knows nothing about the type. So a trait is **dyn compatible** (older texts say *object safe*) only if each of its methods is called on a value (it has a `self`), has no type parameters of its own (each would need a slot for every type there is), and does not use `Self` anywhere else in its arguments or its result (the caller does not know which type that is). A method marked `where Self: Sized` is excused from all three: it is kept out of the vtable. This is why there is no `dyn Clone`: `clone` returns `Self`. Add `fn scaled(&self, by: f64) -> Self;` to `Shape`, and every `dyn Shape` in the program is refused, with the method that is in the way named:
 
 ```
 error[E0038]: the trait `Shape` is not dyn compatible
@@ -272,7 +272,7 @@ map 4
 `kept` is `[6, 12]`, and 5 and 6 were never looked at. Leave out `collect` and nothing is printed at all. The compiler sees it coming:
 
 ```
-warning: unused `Map` that must be used
+warning: unused `std::iter::Take` that must be used
   = note: iterators are lazy and do nothing unless consumed
 ```
 ",
@@ -332,7 +332,7 @@ pub fn by_hand(v: &[u32]) -> u32 {
 
 Compare NumPy's `b = a * 3; b[b % 2 == 0].sum()`. Each step is a fast compiled loop, but each runs to the end of the array and allocates a whole temporary before the next begins: several passes over memory where the Rust chain makes one and allocates nothing.
 
-The collapse depends on how closures are typed. A **closure** such as `|x| x * factor` is not a pointer to a function. For each closure you write, the compiler invents a struct with one field for every outside variable the body uses (its **captures**), and implements the call for that struct. Every closure has a type of its own with no name, even two that read the same. That is exactly what monomorphisation wants: `map` is compiled for *this* closure and can inline its body. A closure that captures nothing is a struct with no fields: zero bytes.
+The collapse depends on how closures are typed. A **closure** such as `|x| x * factor` is not a pointer to a function. For each closure you write, the compiler invents a struct with one field for every outside variable, or field of one, that the body uses (its **captures**), and implements the call for that struct. Every closure has a type of its own with no name, even two that read the same. That is exactly what monomorphisation wants: `map` is compiled for *this* closure and can inline its body. A closure that captures nothing is a struct with no fields: zero bytes.
 ",
         )
         .text(
@@ -380,7 +380,7 @@ let label = move || format!(\"{name}-{layers}{}\", if half { \"-fp16\" } else { 
             "Build a closure of 4 bytes that counts its own calls. Call it three times, so that the count inside it is 3 while `hits` outside is still 0.",
             fig("trait-closure"),
             "size=4&inner=3&outer=0",
-            "The body is `hits += 1`, `name` is not used, and the closure is `move`. A `u32` is `Copy`, so `move` copies `hits` into the closure, whose only field is then a `u32`: 4 bytes. `hits += 1` now changes that field and not the variable outside, which stays 0. The closure changes its own state, so it is `FnMut` and not `Fn`, and it must be bound with `let mut`. When nothing reads the outer variable afterwards, rustc even asks: `did you mean to capture by reference instead?` Without `move` the field would be a `&mut u32` of 8 bytes, and the outer `hits` would count. This closure borrows nothing, so it may be returned from its function or handed to another thread.",
+            "The body is `hits += 1`, `name` is not used, and the closure is `move`. A `u32` is `Copy`, so `move` copies `hits` into the closure, whose only field is then a `u32`: 4 bytes. `hits += 1` now changes that field and not the variable outside, which stays 0. The closure changes its own state, so it is `FnMut` and not `Fn`, and it must be bound with `let mut`. rustc even warns that the `value captured by hits is never read` and asks: `did you mean to capture by reference instead?` Without `move` the field would be a `&mut u32` of 8 bytes, and the outer `hits` would count. This closure borrows nothing, so it may be returned from its function or handed to another thread.",
         )
         .hint("A closure of 4 bytes holds a `u32` and nothing else: no reference, and no `String`.")
         .text(
@@ -394,7 +394,7 @@ A few standard traits are the vocabulary of every Rust interface. Most you get b
 - `PartialOrd` and `Ord`: `<` and sorting. `Ord` is a total order, which `sort` and the keys of a `BTreeMap` need. Floats have only `PartialOrd`.
 - `Default`: a value from nothing, `T::default()`.
 
-Others you write yourself: `From<T>` (a conversion that cannot fail), `AsRef<T>` (a cheap borrow as another type: `fn open(p: impl AsRef<Path>)` takes a `&str`, a `String` or a `PathBuf`), `Deref` (what lets a `&String` pass where a `&str` is wanted), `Drop` (the destructor). One you get without asking: `Sized`, meaning the size is known at compile time. It is a silent bound on every type parameter, and `dyn Shape` and `[T]` are the types that lack it, which is why they live behind pointers.
+Others you write yourself: `From<T>` (a conversion that cannot fail), `AsRef<T>` (a cheap borrow as another type: `fn open(p: impl AsRef<Path>)` takes a `&str`, a `String` or a `PathBuf`), `Deref` (what lets a `&String` pass where a `&str` is wanted), `Drop` (the destructor). One you get without asking: `Sized`, meaning the size is known at compile time. It is a silent bound on every type parameter, and `dyn Shape`, `[T]` and `str` are types that lack it, which is why they live behind pointers.
 
 One `impl` can cover types without end. The standard library has `impl<T: Display> ToString for T`, so whatever can be printed has `to_string()`, and an `impl` of `Into<U>` for every `T` where `U: From<T>`, so writing `From` gives you `.into()` as well. These are **blanket implementations**.
 

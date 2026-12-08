@@ -33,13 +33,15 @@ fn unsafe_rust() -> Lesson {
         .text(
             r#"Safe Rust makes one promise: whatever you write, the program has no **undefined behaviour**. No use after free, no read past the end of a buffer, no data race. The compiler keeps the promise by refusing every program it cannot prove.
 
-Some correct programs cannot be proved. A `Vec` owns a block of memory of which only a part holds values yet. A call into CUDA or BLAS runs code the compiler never saw. The keyword `unsafe` is for those. It allows exactly five things that are refused everywhere else:
+Some correct programs cannot be proved. A `Vec` owns a block of memory of which only a part holds values yet. A call into CUDA or BLAS runs code the compiler never saw. The keyword `unsafe` is for those. Inside code it allows five things that are refused everywhere else:
 
 1. dereference a raw pointer;
 2. call an `unsafe` function;
 3. read or write a mutable static (`static mut`);
 4. implement an `unsafe` trait;
 5. read a field of a `union`.
+
+(Edition 2024 also asks for the word on `extern` blocks and on attributes such as `#[unsafe(no_mangle)]`, which the lesson on calling C meets.)
 
 It switches nothing off. Types are still checked, and so are borrows:
 
@@ -118,7 +120,7 @@ Neither 1 nor 2 is the right answer, because the program has none: it broke the 
         .text(
             r#"A wrong number leaves no stack trace. Three tools make UB loud.
 
-A **debug build** checks a little at run time: each dereference of a raw pointer is tested for null and for alignment. A misaligned read stopped here with
+A **debug build** checks a little at run time: each `*p` on a raw pointer is tested for null and for alignment, and some library functions such as `slice::from_raw_parts` test their own preconditions. (`p.read()` is not tested.) A misaligned `*p` stopped here with
 
 ```
 misaligned pointer dereference: address must be a multiple of 0x4 but is 0xffffc924d85d
@@ -138,7 +140,7 @@ cargo +nightly miri test
 
 It is much slower than a normal run, it does not run foreign code such as a C library, and it sees only the paths your tests take. Every crate with `unsafe` in it should have its tests run under Miri.
 
-**AddressSanitizer** compiles its checks into the real binary, so it also covers the C you link to: reads and writes out of bounds, use after free, double free. It is a nightly flag too, `-Zsanitizer=address`.
+**AddressSanitizer** compiles its checks into the real binary, so the program runs with the C you link to, and when that C is compiled with `-fsanitize=address` as well it is checked too: reads and writes out of bounds, use after free, double free. It is a nightly flag too, `-Zsanitizer=address`.
 
 None of them proves that UB is absent. They find the UB that a run actually commits."#,
         )
@@ -192,7 +194,7 @@ On a big-endian machine the same line gives 0x3344. A cast reads memory as it ha
 
 In the figure the read at 0x1008 passes two checks and fails the third: it is aligned and in bounds, and it takes in the slot nobody wrote.
 
-A misaligned read is the UB that seems to work: both architectures can load from any address, so the release build runs until the day the compiler picks an instruction that cannot. When the data is unaligned by nature, a packed file header or bytes off a socket, read it with `ptr.read_unaligned()` or `u64::from_le_bytes`.",
+A misaligned read is the UB that seems to work: both architectures can load from any address, so the release build runs until the day the compiler picks an instruction that cannot, or optimises on the alignment it was promised. When the data is unaligned by nature, a packed file header or bytes off a socket, read it with `ptr.read_unaligned()` or `u64::from_le_bytes`.",
         )
         .with(fig("unsafe-ptr").set("type", "u8").set("at", 5))
         .hint("Which is the next multiple of 8 after 0x1005?")
@@ -311,7 +313,7 @@ Every `SAFETY` comment leans on the **invariant**, the sentence above the struct
 
 So what you audit is not the block. It is the **module**: everything that can reach the private fields. Privacy is what makes that enough. Code outside cannot touch `len`, so if every function inside keeps the invariant, no caller can break it. The standard `Vec` is this at heart: a pointer, a capacity and a length, under the same invariant.
 
-`grow` asks the allocator for a bigger block. The request is a `Layout`, a size and an alignment: `Layout::array::<u32>(cap)` is cap × 4 bytes, aligned to 4. `realloc` returns a block of the new size holding the old bytes, at the same address or a new one, and the old block is gone."#,
+`grow` asks the allocator for a bigger block. The request is a `Layout`, a size and an alignment: `Layout::array::<u32>(cap)` is cap × 4 bytes, aligned to 4. `realloc` returns a block of the new size holding the old bytes, at the same address or a new one, and the old block is gone. (If it fails it returns null and the old block stays as it was.)"#,
         )
         .number(
             "grow",

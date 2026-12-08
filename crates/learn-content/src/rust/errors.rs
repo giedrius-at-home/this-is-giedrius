@@ -95,7 +95,7 @@ fn read_port(path: &str) -> Result<u16, ConfigError> {
 }
 ```
 
-Take the first `impl` away and the first `?` no longer compiles (error E0277): `the trait From<std::io::Error> is not implemented for ConfigError`. On an `Option`, `?` does the same with `None`.",
+Take the first `impl` away and the first `?` no longer compiles. The error is E0277: the `?` could not convert the error to `ConfigError`, and under the `?` the compiler says why: `the trait From<std::io::Error> is not implemented for ConfigError`. On an `Option`, `?` does the same with `None`.",
         )
         .choice(
             "toobig",
@@ -225,7 +225,7 @@ fn main() {
 }
 ```
 
-prints this to stderr (the number in brackets is the thread's id, different on every run):
+prints this to stderr (the number in brackets is the kernel's id for the thread, different on every run; for the main thread it is the process id):
 
 ```
 thread 'main' (1403793) panicked at src/main.rs:4:21:
@@ -328,7 +328,7 @@ Catch one frame further out, in `run`, and the unwinding passes through `epoch`:
         )
         .hint("The guard is a local of `epoch`. The mutex is poisoned only if that frame is unwound.")
         .text(
-            r#"Unwinding is the default, not a law. Four things end the process at once, with **no destructor run**.
+            r#"Unwinding is the default, not a law. Four things end the process at once, and **no further destructor runs**.
 
 **A panic while panicking.** If a `drop` panics while the stack is already unwinding, the runtime gives up: `panic in a destructor during cleanup`, then `abort()`. So a `Drop` must never panic.
 
@@ -339,7 +339,7 @@ Catch one frame further out, in `run`, and the unwinding passes through `epoch`:
 panic = "abort"
 ```
 
-Every panic then prints its message and calls `abort()`. The compiler leaves out the code that unwinds, so the binary is a little smaller, and a bug cannot leave a half-dead process behind. The price: nothing is cleaned up, and `catch_unwind` catches nothing, so one panicking job takes the whole server down.
+Every panic then prints its message and calls `abort()`. The compiler leaves out the unwinding code in your own crates, so the binary is a little smaller, and a bug cannot leave a half-dead process behind. The price: nothing is cleaned up, and `catch_unwind` catches nothing, so one panicking job takes the whole server down.
 
 **A panic that reaches the edge of an `extern "C"` function.** C knows nothing of unwinding, and a panic travelling through C frames would be undefined behaviour. Rust aborts instead: `panic in a function that cannot unwind`. A Rust function that C calls must catch its panics and return an error code, as the lesson on calling C shows.
 

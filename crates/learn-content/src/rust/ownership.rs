@@ -30,7 +30,7 @@ fn ownership() -> Lesson {
         .text(
             "Every program that puts data on the heap has to answer one question: **who frees this memory, and when?**
 
-- In **C** you do, by hand. Free too early and some pointer still reads the block (**use after free**); free twice (**double free**) and the allocator's own records are corrupted; never free and the program **leaks**. Microsoft and the Chromium project have each reported that about 70% of their serious security bugs are memory bugs of this kind.
+- In **C** you do, by hand. Free too early and some pointer still reads the block (**use after free**); free twice (**double free**) and the allocator's own records are corrupted; never free and the program **leaks**. Microsoft has reported that about 70% of the vulnerabilities it fixes each year are memory-safety bugs, and the Chromium project about 70% of its high-severity security bugs: these, together with reads and writes past the end of a block.
 - In **Python** the runtime does. Every object carries a reference count that is adjusted on every assignment, and a garbage collector looks for cycles. It is safe, and it is paid for while the program runs.
 - In **Rust** the compiler does. **Every value has exactly one owner**: a variable, or a field of another value. When the owner goes out of scope the value is **dropped** on that line and its memory is freed. There is no count and no collector: where each free goes is decided at compile time.
 
@@ -235,13 +235,13 @@ Had you taken the reference straight away, the next push would have been harmles
 
 - **Use after free.** A value cannot be dropped or moved while a borrow of it is alive (E0505), and a reference cannot leave the scope of its owner (E0597).
 - **Double free.** One owner means one `drop`, and a variable that was moved from is not dropped.
-- **Iterator invalidation.** `for x in &v { v.push(*x); }` is E0502 again: the loop holds a shared borrow of `v` until it ends, and `push` needs an exclusive one. Python finds this while the program runs, and only for some types: a `dict` raises `RuntimeError: dictionary changed size during iteration`, and a list says nothing.
+- **Iterator invalidation.** `for x in &v { v.push(*x); }` is E0502 again: the loop holds a shared borrow of `v` until it ends, and `push` needs an exclusive one. Python finds this while the program runs, and only for some types: a `dict` raises `RuntimeError: dictionary changed size during iteration`, and a list says nothing: appending inside the loop simply never ends.
 - **Data races.** Two threads that touch one value, with at least one of them writing, would need a `&mut` in one thread and some reference in another. Rule 1 makes no exception for threads. The threads lesson builds on this.
 
 What the rules do not remove: leaks, deadlocks and plain wrong logic. An index out of range is caught while the program runs, by a check that stops it with a panic before any wrong memory is read.",
         )
         .text(
-            "The stretch of code a reference is alive for is its **lifetime**: the bars you moved a moment ago. They end at the last use and not at the closing brace, which is called **non-lexical lifetimes** and has been so since Rust 2018. Older tutorials that wrap borrows in extra braces were written before it.
+            "The stretch of code a reference is alive for is its **lifetime**: the bars you moved a moment ago. They end at the last use and not at the closing brace, which is called **non-lexical lifetimes** and has been so since Rust 1.31 in 2018. Older tutorials that wrap borrows in extra braces were written before it.
 
 Inside one function the compiler sees every line, and you never write a lifetime. Across a call it looks only at the **signature**, so the signature must say which input a returned reference borrows from. Three **elision** rules fill that in for most functions: each reference parameter gets a lifetime of its own; if there is exactly one, the result gets it; and if one parameter is `&self` or `&mut self`, the result gets that one's.
 
@@ -276,7 +276,7 @@ One lifetime has a name of its own: **`'static`**, the whole run of the program.
         .text(
             "A tree of single owners covers most programs. Where it does not, the standard library has types that each relax one part of the rule, and say so in the type.
 
-- **`Box<T>`** is one owner with the value on the heap: an 8-byte pointer on the stack. For large values, recursive types and trait objects.
+- **`Box<T>`** is one owner with the value on the heap: an 8-byte pointer on the stack (16 bytes for a trait object or a slice, which also carry a vtable pointer or a length). For large values, recursive types and trait objects.
 - **`Rc<T>`** is several owners. Its heap block holds a **strong count**, a weak count and the value. `Rc::clone` adds 1 to the strong count and copies nothing else; dropping an `Rc` takes 1 away; at 0 the value is dropped. It is Python's model, asked for one value at a time. **`Arc<T>`** is the same with atomic counts, so it may be shared between threads. `Rc` may not, and the compiler enforces that.
 - Two `Rc` that point at each other keep each other's count above 0 for ever: a **cycle** leaks. A **`Weak<T>`** is a pointer that does not own. It counts in the weak count, does not keep the value alive, and `upgrade()` gives `Some(Rc)` while the value exists and `None` afterwards.
 - An `Rc` hands out only `&T`, since it cannot know that you are alone. To change shared data you add **`RefCell<T>`**: the borrow rule, checked while the program runs. `borrow()` and `borrow_mut()` keep count, and a second `borrow_mut()` panics with `RefCell already borrowed`. Between threads the same job is done by **`Mutex<T>`**, whose `lock()` waits where `RefCell` panics.
@@ -328,7 +328,7 @@ The types spell out the answer:
 - `String` owns text. `&str` looks: a pointer and a length, 16 bytes, at all of a `String`, at part of one, or at a literal.
 - `Vec<T>` owns elements. `&[T]`, a **slice**, looks at all or part of them, and `&mut [T]` may change elements but cannot grow the vector.
 
-`&v[2..5]` copies no element. It is a NumPy view, `a[2:5]`, with the difference that the compiler has proved the view cannot outlive the array.
+`&v[2..5]` copies no element. It is like a NumPy view, `a[2:5]`, except that a NumPy view keeps its array alive by holding a counted reference to it, while a Rust slice holds nothing and the compiler proves it cannot outlive the vector.
 
 Rules that hold up:
 
