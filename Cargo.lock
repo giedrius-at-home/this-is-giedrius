@@ -2543,6 +2543,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
+name = "learn-content"
+version = "0.3.0"
+dependencies = [
+ "learn-types",
+]
+
+[[package]]
+name = "learn-core"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "learn-content",
+ "learn-types",
+ "rusqlite",
+]
+
+[[package]]
+name = "learn-types"
+version = "0.3.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "leptos"
 version = "0.8.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5450,6 +5474,7 @@ name = "this-is-giedrius-devserver"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "learn-core",
  "move-core",
  "serde_json",
  "this-is-giedrius-ai",
@@ -5515,6 +5540,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "jiff",
+ "learn-core",
  "move-core",
  "move-types",
  "reqwest",

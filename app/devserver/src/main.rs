@@ -14,6 +14,7 @@ use serde_json::Value;
 use this_is_giedrius_core::service::Service;
 use this_is_giedrius_server::commands::{self, ok};
 use this_is_giedrius_server::http::{self, respond};
+use this_is_giedrius_server::learn_commands;
 use this_is_giedrius_server::move_commands;
 
 /// One AI runner for the server's lifetime, without secret store access.
@@ -94,7 +95,17 @@ static MOVES: std::sync::LazyLock<Result<move_core::Service, String>> =
         move_commands::db_path().and_then(|path| move_core::Service::open(&path))
     });
 
+/// Learn's data: `LEARN_DB`, or the real file beside the ledger.
+static LEARN: std::sync::LazyLock<Result<learn_core::Service, String>> =
+    std::sync::LazyLock::new(|| {
+        learn_commands::db_path().and_then(|path| learn_core::Service::open(&path))
+    });
+
 fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
+    if cmd.starts_with("learn_") {
+        return learn_commands::run(LEARN.as_ref().map_err(Clone::clone)?, cmd, args)
+            .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
+    }
     if cmd == "move_read_scan" {
         return Err("Scan sheets are read on the server only.".to_owned());
     }

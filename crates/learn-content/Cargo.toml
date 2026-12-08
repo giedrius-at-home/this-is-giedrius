@@ -1,0 +1,14 @@
+[package]
+name = "learn-content"
+description = "Learn's curriculum: the map of courses, every lesson's text and questions, the builds, and the figures the lessons are played on (pure Rust that draws SVG, for the browser and for tests)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+learn-types.workspace = true
+
+[lints]
+workspace = true

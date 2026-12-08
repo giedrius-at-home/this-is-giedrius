@@ -5,4 +5,5 @@ pub mod access;
 pub mod auth;
 pub mod commands;
 pub mod http;
+pub mod learn_commands;
 pub mod move_commands;
