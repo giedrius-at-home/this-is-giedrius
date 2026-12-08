@@ -212,7 +212,7 @@ Spark does not store `dt` in the files: the directory name is its only copy. An 
 
 The price is one directory for every distinct value, or for every combination of values when you partition on two columns, and at least one file in a directory for every task that writes rows there. Partition a year of `trips` by day and by 400 stations and you have 365 × 400 = 146 000 directories. If the year is 1 TiB, each holds 7 MiB. A file costs a listing entry, a footer to fetch and often a task to start, however small it is; the lesson on object storage adds up that bill.
 
-Databricks' documentation (December 2026) gives the rule in numbers: do not partition a table of less than 1 TB, and make sure every partition holds at least 1 GB. Spark's own guide warns that `partitionBy` has limited applicability to columns with high cardinality.
+Databricks' documentation (December 2026) gives the rule in numbers: do not partition a table of less than 1 TB, prefer liquid clustering to partitioning up to 100 TB, and make sure every partition holds at least 1 GB. Spark's own guide warns that `partitionBy` has limited applicability to columns with high cardinality.
 
 So the two tools share the work. Partition on a column with few values that nearly every query filters on, which is usually a date. Inside a partition, sort on the next one.
 "#,
@@ -244,7 +244,7 @@ Each of the others fails on one count. Unpartitioned but sorted, the data fetche
         .text(
             "Min and max say little about an equality on a scattered column. `station = 'Leiden Centraal'` lies between the first and the last station of the alphabet, and nearly every row group holds a station from each end. Two more structures answer a different question: is this value in this chunk at all?
 
-**The dictionary.** A dictionary-encoded chunk starts with a page that lists every distinct value in it (the lesson on encodings). If 'Leiden Centraal' is not in the list, no row of the chunk has it: an exact answer, for the price of fetching one dictionary page. parquet-java checks this for `=` and `IN` (`parquet.filter.dictionary.enabled`, `true` by default), provided every page of the chunk is dictionary-encoded. A writer that gave up on the dictionary half-way through the chunk leaves pages whose values are in no list.
+**The dictionary.** A dictionary-encoded chunk starts with a page that lists every distinct value in it (the lesson on encodings). If 'Leiden Centraal' is not in the list, no row of the chunk has it: an exact answer, for the price of fetching one dictionary page. parquet-java checks this for `=` and `IN`, and for ranges too, against the values in the list (`parquet.filter.dictionary.enabled`, `true` by default), provided every page of the chunk is dictionary-encoded. A writer that gave up on the dictionary half-way through the chunk leaves pages whose values are in no list.
 
 That is what happens to a column with many distinct values, such as `trip_id` in a file that was sorted on `station`: no dictionary, and ranges that span everything. For such a column Parquet has an optional **Bloom filter**, one for a column chunk.
 
@@ -265,7 +265,7 @@ For a given number of bits a value, m/n, the best k is (m/n) × ln 2, and then p
             "16 values are in the filter. Bring the expected false-positive rate under 2% with as few bits as the slider allows.",
             fig("skip-bloom"),
             "values=16&rate_max=2&bits_max=144",
-            "144 bits with 6 hash functions: 9 bits a value and an expected rate of 1.35%. (5 or 7 pass as well.) At 128 bits, 8 bits a value, no k gets under 2%: the best is 2.19% with k = 6.
+            "144 bits with 6 hash functions: 9 bits a value and an expected rate of 1.35%. (Any k from 4 to 8 passes as well.) At 128 bits, 8 bits a value, no k gets under 2%: the best is 2.19% with k = 6.
 
 The formula's optimum is k = (m/n) × ln 2 = 9 × 0.693 ≈ 6.2. More hash functions are not better without end. Each one is one more test that an absent value must pass, but each also sets one more bit for every value added, and a fuller filter passes more. With only 2 hash functions the same 144 bits give 4%; with too few bits no k helps at all.",
         )
@@ -319,7 +319,7 @@ Statistics can let you down in three ways, and none of them gives a wrong result
 
 **The bounds are not exact.** `min_value` and `max_value` need only be bounds. A writer may shorten a long string: in the specification's own example, a writer stores the bounds 'B' and 'C' for the value 'Blart Versenwald III'. parquet-java cuts the values in the page index to 64 bytes (`parquet.columnindex.truncate.length`). For a column of URLs that share their first 64 bytes, every page then has the same minimum and maximum, and the index skips nothing.
 
-**The order is not the one you think.** Strings are compared byte by byte, as unsigned bytes: 'Zwolle' sorts before 'amsterdam', because `Z` is 0x5A and `a` is 0x61. Floats have NaN, which is neither above nor below anything. A writer leaves NaN out of the minimum and the maximum, a reader ignores a bound that is NaN, and a chunk that holds nothing but NaN has no bounds at all.
+**The order is not the one you think.** Strings are compared byte by byte, as unsigned bytes: 'Zwolle' sorts before 'amsterdam', because `Z` is 0x5A and `a` is 0x61. Floats have NaN, which is neither above nor below anything. Under the default type order a writer leaves NaN out of the minimum and the maximum, a reader ignores a bound that is NaN, and a chunk that holds nothing but NaN has no bounds at all.
 
 **They are not there, or cannot be used.** Statistics are optional in the format, and a file may come from a writer with statistics switched off (`write_statistics=False` in pyarrow). And the predicate must be about the column itself. Wrap the column in a function and no file holds the bounds of the result:
 
