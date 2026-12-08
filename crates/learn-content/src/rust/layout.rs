@@ -474,6 +474,26 @@ fn listed(items: &[String]) -> String {
 }
 
 /// The tint of the `i`th thing of a kind.
+/// A run of bytes with one owner: one box, with a tick at each byte
+/// boundary top and bottom, so that a name in its middle crosses no line.
+fn run(svg: &mut Svg, (x, y): (f64, f64), count: f64, (cell, high): (f64, f64), class: &str) {
+    svg.rect(
+        (x + 1.0, y + 1.0, count * cell - 2.0, high - 2.0),
+        3.0,
+        class,
+    );
+    let mut at = x + cell;
+    while at < x + count * cell - 0.5 {
+        svg.line((at, y + 1.0), (at, y + 5.0), "lf-line lf-thin");
+        svg.line(
+            (at, y + high - 5.0),
+            (at, y + high - 1.0),
+            "lf-line lf-thin",
+        );
+        at += cell;
+    }
+}
+
 fn tint(i: usize) -> &'static str {
     ["lf-c1", "lf-c2", "lf-c3", "lf-c4", "lf-c5", "lf-c6"][i % 6]
 }
@@ -688,18 +708,13 @@ impl Figure for StructLayout {
                 end += 1;
             }
             let y = top + (byte / 8) as f64 * row;
-            for b in byte..end {
-                svg.rect(
-                    (
-                        left + (b % 8) as f64 * cell + 1.0,
-                        y + 1.0,
-                        cell - 2.0,
-                        row - 2.0,
-                    ),
-                    3.0,
-                    owner.map_or("lf-soft", tint),
-                );
-            }
+            run(
+                &mut svg,
+                (left + (byte % 8) as f64 * cell, y),
+                (end - byte) as f64,
+                (cell, row),
+                owner.map_or("lf-soft", tint),
+            );
             let middle = left + ((byte % 8) as f64 + (end - byte) as f64 / 2.0) * cell;
             let one = end - byte == 1;
             match owner {
@@ -1101,18 +1116,13 @@ impl Figure for EnumLayout {
                     Role::Unused => "lf-box",
                     Role::Spare => "lf-c4",
                 };
-                for b in byte..end {
-                    svg.rect(
-                        (
-                            left + b as f64 * cell + 1.0,
-                            y + 1.0,
-                            cell - 2.0,
-                            high - 2.0,
-                        ),
-                        3.0,
-                        class,
-                    );
-                }
+                run(
+                    &mut svg,
+                    (left + byte as f64 * cell, y),
+                    (end - byte) as f64,
+                    (cell, high),
+                    class,
+                );
                 let width = (end - byte) as f64 * cell;
                 let middle = left + byte as f64 * cell + width / 2.0;
                 let (text, class) = match role {

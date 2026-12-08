@@ -687,7 +687,8 @@ impl Figure for Law {
                 &label,
             );
         }
-        svg.text((8.0, 90.0), "lf-tiny lf-muted", "speed-up");
+        // Above the top mark of the axis, clear of its number.
+        svg.text((8.0, 84.0), "lf-tiny lf-muted", "speed-up");
         svg.text((216.0, 311.0), "lf-mid lf-tiny lf-muted", "cores");
         svg.line((x0, y0), (x1, Self::y(128.0)), "lf-line lf-thin lf-dash");
         svg.path(&self.path(!self.scaled), "lf-none lf-line lf-thin");

@@ -545,12 +545,20 @@ impl Memory {
             left + width * ((doublings - 15.0) / 26.0).clamp(0.0, 1.0)
         };
         svg.text((left, 36.0), "lf-small lf-bold", "All of them");
+        // The marks run through the bars only: each stops short of the
+        // line of text that names the next row.
+        const BANDS: [(f64, f64); 3] = [(60.0, 86.0), (102.0, 128.0), (144.0, 168.0)];
         for (name, mark) in [("1 MiB", MIB), ("1 GiB", 1024 * MIB), ("1 TiB", MIB * MIB)] {
-            svg.line((at(mark), 44.0), (at(mark), 168.0), "lf-rule");
+            for (from, to) in BANDS {
+                svg.line((at(mark), from), (at(mark), to), "lf-rule");
+            }
             svg.text((at(mark), 180.0), "lf-mid lf-tiny lf-muted", name);
         }
         let bound = at(100 * MIB);
-        svg.line((bound, 44.0), (bound, 184.0), "lf-line lf-thin lf-dash");
+        for (row, (from, to)) in BANDS.into_iter().enumerate() {
+            let to = if row == 2 { 184.0 } else { to };
+            svg.line((bound, from), (bound, to), "lf-line lf-thin lf-dash");
+        }
         svg.text((bound, 196.0), "lf-mid lf-tiny", "100 MiB");
         let (reserved, touched) = self.memory(self.tasks);
         let (_, other) = self.memory(!self.tasks);

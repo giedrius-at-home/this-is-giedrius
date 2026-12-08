@@ -1699,7 +1699,7 @@ impl PathWalk {
             });
         }
         let need = match needs {
-            0 => "asks nothing here".to_owned(),
+            0 => "asks nothing".to_owned(),
             bits => format!("needs {}", named(bits, " and ")),
         };
         svg.text((388.0, y + 17.0), "lf-end lf-small", &need);

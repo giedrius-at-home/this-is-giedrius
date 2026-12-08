@@ -1581,7 +1581,8 @@ impl Figure for Grace {
         let mut svg = Svg::new();
         // The axis runs a little past whichever comes last.
         let span = self.grace.max(self.save).div_ceil(10) * 10 + 10;
-        let x = |second: u32| 14.0 + 372.0 * f64::from(second) / f64::from(span);
+        // It starts far enough in for TERM to be centred under its mark.
+        let x = |second: u32| 18.0 + 368.0 * f64::from(second) / f64::from(span);
         let (term, kill) = (x(0), x(self.grace));
         // The two rows: what the scheduler does, and what the job does.
         const ROWS: [f64; 2] = [19.0, 63.0];

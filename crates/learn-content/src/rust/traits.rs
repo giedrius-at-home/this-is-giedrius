@@ -972,7 +972,8 @@ impl Figure for Dispatch {
                 &format!("0x{value:x}"),
             );
         }
-        svg.arrow((30.0, 110.0), (30.0, 84.0), "lf-line");
+        // To the right of the caption above the pointer, not through it.
+        svg.arrow((160.0, 110.0), (160.0, 84.0), "lf-line");
         svg.arrow((188.0, 148.0), (203.0, 80.0), "lf-line");
         svg.text((8.0, 178.0), "lf-small lf-muted", "registers");
         let x8 = if self.step >= 1 {
