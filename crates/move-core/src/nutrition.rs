@@ -28,7 +28,9 @@
 //!   owner wrote weighs, or one when no amount was written ([`portions`]).
 //!   It is only ever compared as a share of the energy, never as grams.
 //! - A single day has a score of its own ([`day_score`]): this app's sum
-//!   over the same things, not a published index.
+//!   over the same things and the day's energy and protein against their
+//!   targets, not a published index. The two weeks' score ([`score`]) is
+//!   the kinds of food with the protein and the weight's course.
 
 use move_types::{
     BodyGoal, DayMet, DayScore, Energy, EnergyBalance, EnergyShares, FOOD_KINDS, Food, KindCheck,
@@ -396,20 +398,24 @@ pub fn drinks<'a>(entries: impl IntoIterator<Item = &'a Food>) -> f64 {
 }
 
 /// The standard portions `food` counts as, kind by kind. With a weight it
-/// is the weight over the kind's portion (shared evenly when the food is
-/// several kinds); written in portions it is that many; with no amount it
-/// is one portion of each kind. Alcohol is its drinks. Never less than a
+/// is the weight over the kind's portion (shared evenly between the kinds
+/// that are counted by weight, so not with a shake or a drink of alcohol);
+/// written in portions it is that many; with no amount it is one portion
+/// of each kind. Alcohol is its drinks. Never less than a
 /// twentieth or more than eight of anything in one entry.
 pub fn portions(food: &Food) -> Vec<(&str, f64)> {
     let kinds = food.kinds.as_deref().unwrap_or_default();
-    let weighed = kinds.iter().filter(|k| *k != "alcohol").count().max(1) as f64;
+    let standard_of = |kind: &str| {
+        PORTIONS
+            .iter()
+            .find(|(key, ..)| *key == kind)
+            .map_or(0.0, |p| p.1)
+    };
+    let weighed = kinds.iter().filter(|k| standard_of(k) > 0.0).count().max(1) as f64;
     kinds
         .iter()
         .map(|kind| {
-            let standard = PORTIONS
-                .iter()
-                .find(|(key, ..)| key == kind)
-                .map_or(0.0, |p| p.1);
+            let standard = standard_of(kind);
             let count = if kind == "alcohol" {
                 food.drinks.unwrap_or(1.0)
             } else if let Some(grams) = food.grams.filter(|g| *g > 0.0 && standard > 0.0) {
@@ -572,8 +578,8 @@ pub fn shares(eaten: &Eaten) -> Option<EnergyShares> {
 /// portions at which nothing is left). The good parts follow what the
 /// week's aims ask of a single day; the two to keep down start full.
 const DAY_PARTS: [(&str, &str, f64, &[&str], f64); 7] = [
-    ("vegetables", "Vegetables", 20.0, &["vegetables"], 2.0),
-    ("fruit", "Fruit", 15.0, &["fruit"], 2.0),
+    ("vegetables", "Vegetables", 15.0, &["vegetables"], 2.0),
+    ("fruit", "Fruit", 10.0, &["fruit"], 2.0),
     ("whole_grains", "Whole grains", 10.0, &["whole_grains"], 1.0),
     (
         "protein",
@@ -602,7 +608,7 @@ const DAY_PARTS: [(&str, &str, f64, &[&str], f64); 7] = [
     (
         "treats",
         "Treats kept down",
-        15.0,
+        10.0,
         &[
             "sweets",
             "fried",
@@ -612,56 +618,129 @@ const DAY_PARTS: [(&str, &str, f64, &[&str], f64); 7] = [
         ],
         2.0,
     ),
-    ("alcohol", "Alcohol kept down", 10.0, &["alcohol"], 3.0),
+    ("alcohol", "Alcohol kept down", 5.0, &["alcohol"], 3.0),
 ];
 
-/// A day's food as a score of 0 to 100: this app's own sum over the same
-/// things the week's aims look at, so that a single day can be read. Two
-/// portions of vegetables and of fruit, one of whole grains, three of
-/// protein foods and one of beans, nuts or fish earn their points in
-/// full, less in proportion; treats lose theirs by two portions, and
-/// alcohol from the second drink to the third. `None` with nothing sorted.
-pub fn day_score<'a>(entries: impl IntoIterator<Item = &'a Food> + Clone) -> Option<DayScore> {
+/// The points of a day's energy against its target.
+const ENERGY_POINTS: f64 = 20.0;
+
+/// How far from the energy target still earns all its points, and how far
+/// earns none, as shares of the target.
+const ENERGY_NEAR: f64 = 0.1;
+const ENERGY_FAR: f64 = 0.5;
+
+/// What a day is held against for the owner's goal: the kilocalories to
+/// eat and the grams of protein.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DayAims {
+    pub kcal: f64,
+    pub protein: f64,
+}
+
+impl DayAims {
+    /// From the targets worked out for the goal; `None` without a protein
+    /// target or an energy target to hold a day against.
+    pub fn of(energy: &Energy, nutrients: &[NutrientCheck]) -> Option<Self> {
+        let protein = nutrients.iter().find(|n| n.key == "protein")?.grams;
+        (energy.target > 0.0 && protein > 0.0).then_some(Self {
+            kcal: energy.target,
+            protein,
+        })
+    }
+}
+
+/// A day's food as a score of 0 to 100: this app's own sum, so that a
+/// single day can be read against the goal. With `aims`, the energy earns
+/// its points within a tenth of the target and none from half off it,
+/// under or over, and the protein earns its points by the gram. Then the
+/// things the week's aims look at: two portions of vegetables and of
+/// fruit, one of whole grains and one of beans, nuts or fish earn their
+/// points in full, less in proportion; treats lose theirs by two portions,
+/// and alcohol from the second drink to the third. Without `aims` (the
+/// body's figures are missing) the energy is left out, three portions of
+/// protein foods stand in for the grams, and the rest is brought to 100.
+/// `None` with nothing sorted.
+pub fn day_score<'a>(
+    entries: impl IntoIterator<Item = &'a Food> + Clone,
+    aims: Option<DayAims>,
+) -> Option<DayScore> {
     if !entries.clone().into_iter().any(|f| f.kinds.is_some()) {
         return None;
     }
-    let parts: Vec<ScorePart> = DAY_PARTS
-        .iter()
-        .map(|&(key, label, max, kinds, full)| {
-            let had = kinds
-                .iter()
-                .fold(0.0, |sum, kind| sum + portions_of(entries.clone(), kind));
-            let (share, detail) = match key {
-                "alcohol" => (
-                    1.0 - ((had - 1.0) / (full - 1.0)).clamp(0.0, 1.0),
-                    format!("{} drinks, 1 at most", number(round_to(had, 0.1))),
+    let given = eaten(entries.clone());
+    let part = |key: &str, label: &str, max: f64, share: f64, detail: String| ScorePart {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        points: round_to(max * share.clamp(0.0, 1.0), 0.1),
+        max,
+        detail,
+    };
+    let mut parts: Vec<ScorePart> = Vec::new();
+    if let Some(aims) = aims {
+        let off = ((given.kcal() - aims.kcal) / aims.kcal).abs();
+        parts.push(part(
+            "energy",
+            "Energy",
+            ENERGY_POINTS,
+            1.0 - (off - ENERGY_NEAR) / (ENERGY_FAR - ENERGY_NEAR),
+            format!(
+                "{} of {} kcal",
+                number(round_to(given.kcal(), 10.0)),
+                number(aims.kcal)
+            ),
+        ));
+    }
+    parts.extend(DAY_PARTS.iter().map(|&(key, label, max, kinds, full)| {
+        let had = kinds
+            .iter()
+            .fold(0.0, |sum, kind| sum + portions_of(entries.clone(), kind));
+        let (label, share, detail) = match (key, aims) {
+            ("protein", Some(aims)) => (
+                "Protein",
+                given.protein / aims.protein,
+                format!(
+                    "{} of {} g",
+                    number(given.protein.round()),
+                    number(aims.protein)
                 ),
-                "treats" => (
-                    1.0 - (had / full).clamp(0.0, 1.0),
-                    format!("{} portions", number(round_to(had, 0.1))),
+            ),
+            ("alcohol", _) => (
+                label,
+                1.0 - (had - 1.0) / (full - 1.0),
+                format!("{} drinks, 1 at most", number(round_to(had, 0.1))),
+            ),
+            ("treats", _) => (
+                label,
+                1.0 - had / full,
+                format!("{} portions", number(round_to(had, 0.1))),
+            ),
+            _ => (
+                label,
+                had / full,
+                format!(
+                    "{} of {} portions",
+                    number(round_to(had, 0.1)),
+                    number(full)
                 ),
-                _ => (
-                    (had / full).clamp(0.0, 1.0),
-                    format!(
-                        "{} of {} portions",
-                        number(round_to(had, 0.1)),
-                        number(full)
-                    ),
-                ),
-            };
-            ScorePart {
-                key: key.to_owned(),
-                label: label.to_owned(),
-                points: round_to(max * share, 0.1),
-                max,
-                detail,
-            }
-        })
-        .collect();
+            ),
+        };
+        part(key, label, max, share, detail)
+    }));
     Some(DayScore {
-        score: parts.iter().map(|p| p.points).sum::<f64>().round() as u32,
+        score: out_of_100(&parts),
         parts,
     })
+}
+
+/// The parts' points over what they could give, as 0 to 100.
+fn out_of_100(parts: &[ScorePart]) -> u32 {
+    let max: f64 = parts.iter().map(|p| p.max).sum();
+    let points: f64 = parts.iter().map(|p| p.points).sum();
+    if max > 0.0 {
+        (points / max * 100.0).round() as u32
+    } else {
+        0
+    }
 }
 
 /// The good parts of a day's score that `entries` have not filled: (key,
@@ -816,11 +895,71 @@ pub fn kinds(
     checks
 }
 
-/// The scores together, 0 to 100.
-pub fn score(kinds: &[KindCheck]) -> Option<u32> {
-    (!kinds.is_empty()).then(|| {
-        (kinds.iter().map(|k| k.score).sum::<f64>() / kinds.len() as f64 * 10.0).round() as u32
-    })
+/// The two weeks as a score of 0 to 100, with its parts: half of it the
+/// kinds of food (their scores together), a quarter the protein against
+/// its share of the energy, a quarter the weight's course against the
+/// goal's band, which is how the energy is read. A part that cannot be
+/// judged yet (no targets, too few weighings) is left out and the rest
+/// brought to 100. `None` without kinds.
+pub fn score(
+    kinds: &[KindCheck],
+    nutrients: &[NutrientCheck],
+    weight: Option<&WeightCheck>,
+) -> Option<(u32, Vec<ScorePart>)> {
+    if kinds.is_empty() {
+        return None;
+    }
+    let part = |key: &str, label: &str, max: f64, share: f64, detail: String| ScorePart {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        points: round_to(max * share.clamp(0.0, 1.0), 0.1),
+        max,
+        detail,
+    };
+    let on_track = kinds
+        .iter()
+        .filter(|k| k.verdict == Verdict::OnTrack)
+        .count();
+    let mut parts = vec![part(
+        "kinds",
+        "Kinds of food",
+        50.0,
+        kinds.iter().map(|k| k.score).sum::<f64>() / kinds.len() as f64 / 10.0,
+        format!("{on_track} of {} on track", kinds.len()),
+    )];
+    let protein = nutrients
+        .iter()
+        .find(|n| n.key == "protein" && n.aim > 0.0)
+        .and_then(|n| Some((n.eaten?, n.aim)));
+    if let Some((eaten, aim)) = protein {
+        parts.push(part(
+            "protein",
+            "Protein",
+            25.0,
+            eaten / aim,
+            format!("{}% of your energy, aim {}%", number(eaten), number(aim)),
+        ));
+    }
+    if let Some(w) = weight {
+        parts.push(part(
+            "weight",
+            "Weight's course",
+            25.0,
+            match w.verdict {
+                Verdict::OnTrack => 1.0,
+                Verdict::Close => 0.5,
+                Verdict::Off => 0.0,
+            },
+            format!(
+                "{} kg a week, aim {} to {}",
+                number(w.per_week),
+                number(w.aim_low),
+                number(w.aim_high)
+            )
+            .replace('-', "−"),
+        ));
+    }
+    Some((out_of_100(&parts), parts))
 }
 
 /// The middle value (the mean of the two middle ones); 0 for none.
@@ -1479,8 +1618,116 @@ mod tests {
             (2.0, 8.8)
         );
         assert!(kinds(BodyGoal::Maintain, 0, days, 0.0, None).is_empty());
-        assert_eq!(score(&checks), Some(59));
-        assert_eq!(score(&[]), None);
+        // The kinds alone: their scores together.
+        assert_eq!(score(&checks, &[], None).map(|s| s.0), Some(59));
+        assert_eq!(score(&[], &[], None), None);
+    }
+
+    #[test]
+    fn a_shake_takes_no_share_of_a_weight() {
+        // 100 g of oats with protein powder: the oats are all 100 g, the
+        // shake is a shake.
+        let oats = Food {
+            grams: Some(100.0),
+            ..food(&["whole_grains", "protein_supplement"], None)
+        };
+        assert_eq!(
+            portions(&oats),
+            vec![("whole_grains", 1.25), ("protein_supplement", 1.0)]
+        );
+        // Two kinds counted by weight still share it.
+        let plate = Food {
+            grams: Some(240.0),
+            ..food(&["poultry", "vegetables"], None)
+        };
+        assert_eq!(
+            portions(&plate),
+            vec![("poultry", 1.0), ("vegetables", 0.8)]
+        );
+    }
+
+    #[test]
+    fn a_day_is_scored_against_its_energy_and_protein() {
+        let weighed = |kind: &str, grams: f64| Food {
+            grams: Some(grams),
+            ..food(&[kind], None)
+        };
+        // 967 kcal and 101 g of protein, every kind of food in full.
+        let day = vec![
+            weighed("vegetables", 300.0),
+            weighed("fruit", 260.0),
+            weighed("whole_grains", 80.0),
+            weighed("poultry", 240.0),
+            weighed("fish", 120.0),
+        ];
+        let part = |s: &DayScore, key: &str| s.parts.iter().find(|p| p.key == key).unwrap().clone();
+        // On target for both: everything.
+        let aims = |kcal, protein| Some(DayAims { kcal, protein });
+        let met = day_score(&day, aims(1000.0, 100.0)).unwrap();
+        assert_eq!(met.score, 100);
+        assert_eq!(part(&met, "energy").detail, "970 of 1000 kcal");
+        assert_eq!(part(&met, "protein").detail, "101 of 100 g");
+        // Against 2400 kcal and 160 g it is 60% short of the energy, which
+        // earns nothing, and has 63% of the protein.
+        let short = day_score(&day, aims(2400.0, 160.0)).unwrap();
+        assert_eq!(part(&short, "energy").points, 0.0);
+        assert_eq!(part(&short, "protein").points, 12.6);
+        assert_eq!(short.score, 73);
+        // Far over the target loses the energy's points as well.
+        let over = day_score(&day, aims(500.0, 100.0)).unwrap();
+        assert_eq!(part(&over, "energy").points, 0.0);
+        // 30% off is halfway between all and nothing.
+        let between = day_score(&day, aims(967.0 / 0.7, 100.0)).unwrap();
+        assert_eq!(part(&between, "energy").points, 10.0);
+        // Only water: no more than the treats and alcohol left alone.
+        let water = day_score(&[food(&["water"], None)], aims(2400.0, 160.0)).unwrap();
+        assert_eq!(water.score, 15);
+        // Without targets the energy is left out and the rest brought to 100.
+        let bare = day_score(&day, None).unwrap();
+        assert_eq!(bare.score, 100);
+        assert_eq!(bare.parts.len(), 7);
+        assert_eq!(day_score(&[Food::default()], aims(2400.0, 160.0)), None);
+    }
+
+    #[test]
+    fn two_weeks_count_the_protein_and_the_weight() {
+        let kind = |score: f64| KindCheck {
+            kind: "fruit".into(),
+            more: true,
+            per_week: 7.0,
+            aim: 7.0,
+            score,
+            verdict: verdict_of(score),
+        };
+        let p = profile();
+        let mut nutrients = nutrients(&p, &energy(&p).unwrap());
+        // Unjudged nutrients and no weighings: the kinds alone.
+        let (alone, parts) = score(&[kind(10.0), kind(6.0)], &nutrients, None).unwrap();
+        assert_eq!((alone, parts.len()), (80, 1));
+        assert_eq!(parts[0].detail, "1 of 2 on track");
+        // Half the protein aimed for, and a weight off its course.
+        nutrients[0].eaten = Some(nutrients[0].aim / 2.0);
+        let off = WeightCheck {
+            per_week: -0.5,
+            aim_low: -0.2,
+            aim_high: 0.2,
+            weighings: 5,
+            verdict: Verdict::Off,
+        };
+        let (both, parts) = score(&[kind(10.0), kind(6.0)], &nutrients, Some(&off)).unwrap();
+        // 40 of 50, 12.5 of 25, 0 of 25.
+        assert_eq!(both, 53);
+        assert_eq!(parts[2].detail, "−0.5 kg a week, aim −0.2 to 0.2");
+        // More protein than aimed for earns no more than all of it.
+        nutrients[0].eaten = Some(nutrients[0].aim * 2.0);
+        let on = WeightCheck {
+            verdict: Verdict::OnTrack,
+            ..off
+        };
+        assert_eq!(
+            score(&[kind(10.0)], &nutrients, Some(&on)).map(|s| s.0),
+            Some(100)
+        );
     }
 
     #[test]

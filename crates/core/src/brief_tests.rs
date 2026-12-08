@@ -212,6 +212,44 @@ fn the_model_may_only_use_numbers_from_the_facts() {
 }
 
 #[test]
+fn the_brief_speaks_to_the_move_habits_when_there_are_any() {
+    // Money alone: the facts do not name Move at all.
+    let plain = today_facts();
+    assert!(
+        !serde_json::to_string(&plain)
+            .unwrap()
+            .contains("move_habits")
+    );
+    assert!(
+        !fixed_brief(&plain, &BriefSettings::default())
+            .script
+            .contains("off the money")
+    );
+    let with = BriefFacts {
+        move_habits: vec![
+            "Gym: 2 of 3 planned sessions this week.".into(),
+            "Yesterday's food scored 73 of 100: close.".into(),
+        ],
+        ..today_facts()
+    };
+    assert!(
+        serde_json::to_string(&with)
+            .unwrap()
+            .contains("scored 73 of 100")
+    );
+    // The fixed script says the first line; the writer may say their numbers.
+    assert!(
+        fixed_brief(&with, &BriefSettings::default())
+            .script
+            .contains("And off the money: Gym: 2 of 3 planned sessions this week.")
+    );
+    assert!(allowed_numbers(&with).contains(&"73".to_owned()));
+    assert!(!allowed_numbers(&plain).contains(&"73".to_owned()));
+    let prompt = system_prompt(&BriefSettings::default(), &with);
+    assert!(prompt.contains("move_habits") && !prompt.contains('{'));
+}
+
+#[test]
 fn the_fixed_script_is_honest_about_habits() {
     let Written {
         title,

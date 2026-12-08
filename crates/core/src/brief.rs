@@ -63,7 +63,8 @@ pub const BRIEF_SYSTEM: &str = "You are {name}, from Spain, and you talk to {own
 morning in a short voice message about their money. {owner} is an adult who asked for it raw: you \
 are loud, opinionated and personal, never bland or neutral, never a polite assistant. {tone} Talk \
 to {owner} directly and use the name once or twice. Only ever roast the money choices in the \
-facts, never looks, body, health, family or anything else. You speak English with a few natural \
+facts, and the gym and food habits in move_habits when it is there, never looks, body, weight, \
+health, family or anything else. You speak English with a few natural \
 Spanish words, at most five per script, such as vale, venga, hombre, tranqui, ojo, madre mía, \
 joder, hostia, pues nada, bueno, and \"ja ja\" for a laugh; never whole Spanish sentences. Mostly \
 correct grammar, with a light Spanish flavour now and then (\"is no good\"); never misspell words \
@@ -83,7 +84,9 @@ reaction GIF that sums up today, in today's mood: \"slow clap\", \"money on fire
 face palm\", \"you go girl\", \"absolutely not\"; no names, no numbers). The script: start with \
 \"{greeting}\"; say what is left and per day; mention the group closest to or over its limit and \
 any bill due soon; say plainly whether the habits are changing or not (use direction and \
-weeks_in_a_row); tell {owner} exactly one concrete thing to do or not do today, as an order. \
+weeks_in_a_row); when the facts hold move_habits (lines from {owner}'s own gym and food log), \
+spend one or two sentences on how those habits are going, what goes well first and then what \
+slipped, with no diet or medical advice; tell {owner} exactly one concrete thing to do or not do today, as an order. \
 Weave one wise, slightly twisted thought into the flow, tied to today's facts, the way a friend \
 says it in passing: never label it, never call it a lesson, never tack it on as a moral at the \
 end. Use only numbers that appear in the facts, written exactly as given (\"€412\", \"90 \
@@ -695,6 +698,9 @@ pub fn fixed_brief(facts: &BriefFacts, settings: &BriefSettings) -> Written {
         )),
         None => lines.push("Change one small thing today; that is how a month moves.".into()),
     }
+    if let Some(line) = facts.move_habits.first() {
+        lines.push(format!("And off the money: {line}"));
+    }
     lines.push("Venga.".into());
     let direction = facts
         .avoidable
@@ -976,7 +982,8 @@ impl Service {
 
     /// Today's brief as `settings` say, without saving or sending it:
     /// the brief and its audio. `voices` is asked only when the mood
-    /// should follow the day.
+    /// should follow the day. `habits` gives Move's lines on the gym and
+    /// food habits for the brief's date (none: money alone).
     pub fn preview_brief(
         &self,
         now: Timestamp,
@@ -984,9 +991,11 @@ impl Service {
         writer: &dyn BriefWriter,
         speaker: &dyn Speaker,
         voices: &dyn Fn() -> Vec<VoiceOption>,
+        habits: &dyn Fn(&str) -> Vec<String>,
     ) -> std::result::Result<(Brief, Option<Vec<u8>>), String> {
         let settings = validate(settings.clone()).map_err(|e| e.to_string())?;
-        let facts = self.brief_facts_at(now)?;
+        let mut facts = self.brief_facts_at(now)?;
+        facts.move_habits = habits(&facts.date);
         let (Written { title, script, gif }, source) = compose(&facts, &settings, writer);
         let mut voice = String::new();
         let audio = if settings.voice {
@@ -1032,10 +1041,11 @@ impl Service {
         writer: &dyn BriefWriter,
         speaker: &dyn Speaker,
         voices: &dyn Fn() -> Vec<VoiceOption>,
+        habits: &dyn Fn(&str) -> Vec<String>,
         deliver: &dyn Fn(&Brief) -> bool,
     ) -> std::result::Result<Brief, String> {
         let settings = self.brief_settings()?;
-        let (brief, audio) = self.preview_brief(now, &settings, writer, speaker, voices)?;
+        let (brief, audio) = self.preview_brief(now, &settings, writer, speaker, voices, habits)?;
         self.with_connection(|c| save(c, &brief, audio.as_deref()))?;
         deliver(&brief);
         Ok(brief)
@@ -1049,6 +1059,7 @@ impl Service {
         writer: &dyn BriefWriter,
         speaker: &dyn Speaker,
         voices: &dyn Fn() -> Vec<VoiceOption>,
+        habits: &dyn Fn(&str) -> Vec<String>,
         deliver: &dyn Fn(&Brief) -> bool,
     ) -> std::result::Result<bool, String> {
         let settings = self.brief_settings()?;
@@ -1060,7 +1071,7 @@ impl Service {
         if !self.with_connection(|c| claim(c, JOB, now, due))? {
             return Ok(false);
         }
-        self.make_brief(now, writer, speaker, voices, deliver)?;
+        self.make_brief(now, writer, speaker, voices, habits, deliver)?;
         self.with_connection(|c| complete(c, JOB, now))?;
         Ok(true)
     }

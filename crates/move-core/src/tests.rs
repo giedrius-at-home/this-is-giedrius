@@ -1182,14 +1182,20 @@ fn a_line_is_cut_into_foods_with_their_amounts() {
     let part = |key: &str| score.parts.iter().find(|p| p.key == key).unwrap().clone();
     assert_eq!(
         (part("vegetables").points, part("vegetables").max),
-        (20.0, 20.0)
+        (15.0, 15.0)
     );
     assert_eq!(part("fruit").detail, "0.9 of 2 portions");
     // Two drinks: half of the alcohol's points are gone.
-    assert_eq!(part("alcohol").points, 5.0);
+    assert_eq!(part("alcohol").points, 2.5);
+    // No weight yet, so no targets: the energy is left out, the protein
+    // counts by the portion, and what is left is brought to 100.
+    assert!(score.parts.iter().all(|p| p.key != "energy"));
+    assert!(part("protein").detail.ends_with("of 3 portions"));
+    let sum = |of: fn(&move_types::ScorePart) -> f64| score.parts.iter().map(of).sum::<f64>();
+    assert_eq!(sum(|p| p.max), 80.0);
     assert_eq!(
         score.score,
-        score.parts.iter().map(|p| p.points).sum::<f64>().round() as u32
+        (sum(|p| p.points) / 80.0 * 100.0).round() as u32
     );
     let last = day.history.last().unwrap();
     assert_eq!(last.score, Some(score.score));

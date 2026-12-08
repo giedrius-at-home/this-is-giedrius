@@ -511,7 +511,7 @@ pub struct DayScore {
     pub parts: Vec<ScorePart>,
 }
 
-/// One part of a day's score: what it could give and what it gave.
+/// One part of a score: what it could give and what it gave.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScorePart {
     pub key: String,
@@ -1189,8 +1189,12 @@ pub struct Nutrition {
     pub needed_days: u32,
     /// Empty with fewer than `needed_days` logged.
     pub kinds: Vec<KindCheck>,
-    /// The kinds' scores together, 0 to 100.
+    /// The two weeks as a score of 0 to 100: the kinds of food, the
+    /// protein and the weight's course (`move_core::nutrition::score`).
     pub score: Option<u32>,
+    /// What `score` is made of.
+    #[serde(default)]
+    pub score_parts: Vec<ScorePart>,
     pub weight: Option<WeightCheck>,
     /// Where the weight is heading, when forecasts are on and one was
     /// made in the last week.
