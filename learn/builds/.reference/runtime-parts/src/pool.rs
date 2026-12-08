@@ -3,11 +3,12 @@
 //! thread.
 
 use std::collections::VecDeque;
+use std::fmt;
+use std::mem::{self, MaybeUninit};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::{fmt, mem};
 
 use crate::queue::Mpmc;
 
@@ -27,7 +28,8 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 ///   does not spin and it does not poll.
 /// - **Panics.** A job that panics does not take its worker with it. The
 ///   panic is caught, counted ([`ThreadPool::panicked`]), and the worker
-///   takes the next job.
+///   takes the next job. That holds even when the value the job
+///   panicked with panics again as it is dropped.
 /// - **Shutdown.** Dropping the pool lets the workers finish every job
 ///   that was submitted, the queued ones included, then joins them. When
 ///   `drop` returns, no thread of the pool is left. You write the `Drop`.
@@ -145,10 +147,17 @@ impl ThreadPool {
     ///
     /// "The queue is empty" is not "idle": the last jobs are still
     /// running when the queue empties.
+    ///
+    /// When it returns, the caller sees everything those jobs did, as
+    /// after a `join`: every job's end must happen before the return, not
+    /// only the last one's. A count of running jobs that is read and
+    /// written with `Relaxed` does not give that, even where a lock makes
+    /// sure that no wake-up is lost.
     pub fn wait(&self) {
         let mut state = self.shared.lock();
-        // The count is read with the lock held; see `Shared::finished`.
-        while self.shared.pending.load(Ordering::Relaxed) > 0 {
+        // The count is read with the lock held, and with `Acquire`; see
+        // `Shared::finished` for both.
+        while self.shared.pending.load(Ordering::Acquire) > 0 {
             state = self
                 .shared
                 .idle
@@ -180,6 +189,14 @@ impl ThreadPool {
     /// last thing a job does before the caller may go on must not be a
     /// use of the caller's stack.
     ///
+    /// Miri may ask for more than that. A job that still holds the
+    /// borrowed closure and item as plain captured fields at that last
+    /// moment holds references that the rules it checks want valid until
+    /// the job's call ends, used or not. `std::thread::scope` meets the
+    /// same rule by keeping its closure in a wrapper that promises
+    /// nothing about its contents; a `MaybeUninit` that the job empties
+    /// as its first step does the same here.
+    ///
     /// - An empty `items` answers an empty `Vec`.
     /// - If `f` panics for an item, every other item is still processed,
     ///   and then the panic is resumed on the caller with the payload of
@@ -205,13 +222,28 @@ impl ThreadPool {
         let f = &f;
         for (index, item) in items.into_iter().enumerate() {
             let batch = Arc::clone(&batch);
+            // The borrows travel inside a `MaybeUninit`. A closure that
+            // held `f` and `item` as plain fields would still hold them,
+            // as arguments of its own call, in the moment after it has
+            // released the batch's lock, when the caller may already have
+            // returned. It would never use them there, but the rules that
+            // Miri checks (Stacked and Tree Borrows) ask a reference that
+            // came in as an argument to stay valid until the call ends.
+            // A `MaybeUninit` promises nothing about its contents, and
+            // std's scoped threads hide their closure the same way.
+            let work = MaybeUninit::new((f, item));
             let job: Box<dyn FnOnce() + Send + '_> = Box::new(move || {
-                let result = panic::catch_unwind(AssertUnwindSafe(|| f(item)));
+                // SAFETY: initialised two lines above and read once, here:
+                // a job is an `FnOnce`. (A job that never ran would leak
+                // its item; the pool runs every job.)
+                let (f, item) = unsafe { work.assume_init() };
+                let result = panic::catch_unwind(AssertUnwindSafe(move || f(item)));
                 // From here on the job touches only the batch, which
                 // lives on the heap for as long as any job holds it. The
                 // caller is woken under the lock and cannot go on before
                 // the lock is released, and after that this job uses
-                // nothing that the caller's stack owns.
+                // nothing that the caller's stack owns, and holds no
+                // reference to it that the compiler may assume is valid.
                 let mut slots = batch.lock();
                 slots.results[index] = Some(result);
                 slots.left -= 1;
@@ -267,8 +299,8 @@ impl Drop for ThreadPool {
         self.shared.lock().shutdown = true;
         self.shared.work.notify_all();
         for worker in self.workers.drain(..) {
-            // A worker catches the panics of its jobs, so it does not
-            // end in one.
+            // A worker catches the panics of its jobs, and of the values
+            // they panicked with, so it does not end in one.
             let _ = worker.join();
         }
     }
@@ -293,8 +325,16 @@ impl Shared {
     /// A worker's life: take a job, run it, and again.
     fn work(&self) {
         while let Some(job) = self.next() {
-            if panic::catch_unwind(AssertUnwindSafe(job)).is_err() {
+            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(job)) {
                 self.panicked.fetch_add(1, Ordering::Relaxed);
+                // Dropping what the job panicked with runs code that is
+                // not ours, and it may panic too. Uncaught, that would end
+                // this worker with the job still counted as pending, and
+                // `wait` would never return. What a second panic carries
+                // is not dropped at all: it could go on like this.
+                if let Err(second) = panic::catch_unwind(AssertUnwindSafe(move || drop(payload))) {
+                    mem::forget(second);
+                }
             }
             self.finished();
         }
@@ -313,9 +353,17 @@ impl Shared {
         loop {
             // The lock-free queue is looked at once more with the lock
             // held. `submit` takes the lock between its push and its
-            // wake-up call, so either that push is seen here, or the
-            // call comes after this thread is waiting. Without this, a
-            // job pushed between the look and the wait would be missed.
+            // wake-up call, so that call comes either before this look
+            // or after this thread is waiting, never in between. Without
+            // this, a job pushed between the look and the wait would be
+            // missed.
+            //
+            // The look may still answer `None` with a finished push in
+            // the queue: `Mpmc::pop` stops at an earlier push that has
+            // its place and has not written its value yet. That job is
+            // not lost. The earlier push will pass the lock and make its
+            // own wake-up call, and a worker that wakes pops until the
+            // queue answers `None`.
             let job = match &self.lock_free {
                 Some(queue) => queue.pop(),
                 None => state.queue.pop_front(),
@@ -357,12 +405,22 @@ impl Shared {
 
     /// A job has ended. Wake those in `wait` if it was the last.
     fn finished(&self) {
-        // `Relaxed` is enough for the count because the lock orders the
-        // two sides. `wait` reads the count with the lock held, and this
-        // thread takes the lock after its subtraction and before its
-        // call: so either `wait` reads the new count, or it is already
-        // waiting when the call comes.
-        if self.pending.fetch_sub(1, Ordering::Relaxed) == 1 {
+        // Two things are needed, and they have two answers.
+        //
+        // No lost wake-up: that is the lock. `wait` reads the count with
+        // the lock held, and this thread takes the lock after its
+        // subtraction and before its call: so either `wait` reads the
+        // new count, or it is already waiting when the call comes.
+        //
+        // What the jobs did must be visible after `wait`: that is the
+        // ordering. Only the last job passes the lock, so the lock orders
+        // only the last job before the return. With `AcqRel` each
+        // subtraction acquires what the one before it released, and the
+        // `Acquire` load in `wait` that reads zero acquires the last: a
+        // chain from every job's end to the caller. With `Relaxed` a
+        // caller could read a stale `panicked`, or a stale counter of
+        // its own, after `wait` returned.
+        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
             drop(self.lock());
             self.idle.notify_all();
         }

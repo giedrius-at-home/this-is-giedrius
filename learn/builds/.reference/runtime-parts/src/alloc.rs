@@ -624,7 +624,9 @@ impl<T> SpinLock<T> {
 #[derive(Debug)]
 pub struct SpinGuard<'a, T> {
     lock: &'a SpinLock<T>,
-    /// A guard is `Send` and `Sync` when a `&mut T` would be.
+    /// Makes the guard `Send` only when a `&mut T` would be. (It is
+    /// `Sync` when `T` is `Send` and `Sync`: the `&SpinLock<T>` beside
+    /// this field asks for the `Send`.)
     _exclusive: PhantomData<&'a mut T>,
 }
 

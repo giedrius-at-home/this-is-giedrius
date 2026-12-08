@@ -14,7 +14,8 @@
 ///   does not spin and it does not poll.
 /// - **Panics.** A job that panics does not take its worker with it. The
 ///   panic is caught, counted ([`ThreadPool::panicked`]), and the worker
-///   takes the next job.
+///   takes the next job. That holds even when the value the job
+///   panicked with panics again as it is dropped.
 /// - **Shutdown.** Dropping the pool lets the workers finish every job
 ///   that was submitted, the queued ones included, then joins them. When
 ///   `drop` returns, no thread of the pool is left. You write the `Drop`.
@@ -88,6 +89,12 @@ impl ThreadPool {
     ///
     /// "The queue is empty" is not "idle": the last jobs are still
     /// running when the queue empties.
+    ///
+    /// When it returns, the caller sees everything those jobs did, as
+    /// after a `join`: every job's end must happen before the return, not
+    /// only the last one's. A count of running jobs that is read and
+    /// written with `Relaxed` does not give that, even where a lock makes
+    /// sure that no wake-up is lost.
     pub fn wait(&self) {
         todo!("milestone 4: sleep until every job that was submitted has ended")
     }
@@ -114,6 +121,14 @@ impl ThreadPool {
     /// So it waits for every job even when one of them panics, and the
     /// last thing a job does before the caller may go on must not be a
     /// use of the caller's stack.
+    ///
+    /// Miri may ask for more than that. A job that still holds the
+    /// borrowed closure and item as plain captured fields at that last
+    /// moment holds references that the rules it checks want valid until
+    /// the job's call ends, used or not. `std::thread::scope` meets the
+    /// same rule by keeping its closure in a wrapper that promises
+    /// nothing about its contents; a `MaybeUninit` that the job empties
+    /// as its first step does the same here.
     ///
     /// - An empty `items` answers an empty `Vec`.
     /// - If `f` panics for an item, every other item is still processed,

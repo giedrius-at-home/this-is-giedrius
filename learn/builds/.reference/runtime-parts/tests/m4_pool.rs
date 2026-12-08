@@ -357,6 +357,33 @@ fn a_panicking_job_is_counted_and_costs_no_worker() {
     });
 }
 
+/// Panics when it is dropped.
+struct Bomb;
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        panic!("the value a job panicked with panics on purpose as it is dropped");
+    }
+}
+
+#[test]
+fn a_panic_whose_value_panics_when_dropped_costs_no_worker() {
+    within(30, "a job after one that panicked with a bomb", || {
+        // One worker: if the bomb takes it, nothing runs the second job
+        // and `wait` never returns.
+        let pool = ThreadPool::new(1);
+        let done = Arc::new(AtomicUsize::new(0));
+        pool.execute(|| std::panic::panic_any(Bomb));
+        let after = Arc::clone(&done);
+        pool.execute(move || {
+            after.fetch_add(1, Ordering::SeqCst);
+        });
+        pool.wait();
+        assert_eq!(done.load(Ordering::SeqCst), 1);
+        assert_eq!(pool.panicked(), 1);
+    });
+}
+
 #[test]
 fn jobs_are_submitted_from_several_threads_at_once() {
     within(30, "four threads submitting to one pool", || {
