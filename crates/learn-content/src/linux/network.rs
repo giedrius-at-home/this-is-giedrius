@@ -328,7 +328,7 @@ This is why listing and opening thousands of small files on remote storage is sl
             "A dataset of 10 TB has to reach the cluster within the hour. The link is 10 Gbit/s and you get 80% of it. Change what you must, and leave the data as it is.",
             fig("net-transfer").set("gb", 10_000).set("mbit", 10_000).set("percent", 80),
             "gb=10000&under=3600",
-            "10 TB is 8 × 10¹³ bits. Moving them in 3 600 s takes 8 × 10¹³ ÷ 3 600 ≈ 22.2 Gbit/s of real throughput. The 10 Gbit/s link cannot do it even at 100%, which takes 8 000 s. A 25 Gbit/s link does it only at 90% or better, 40 Gbit/s needs 56%, and 100 Gbit/s needs 23%, at which point the disks are the limit and not the network. Sizing a link starts from this one division.",
+            "10 TB is 8 × 10¹³ bits. Moving them in 3 600 s takes 8 × 10¹³ ÷ 3 600 ≈ 22.2 Gbit/s of real throughput. The 10 Gbit/s link cannot do it even at 100%, which takes 8 000 s. A 25 Gbit/s link does it only at 89% or better, 40 Gbit/s needs 56%, and 100 Gbit/s needs 23%, at which point the disks are the limit and not the network. Sizing a link starts from this one division.",
         )
         .hint("Work out the rate first: the bits to move, divided by 3 600 seconds.")
         .text(
