@@ -77,7 +77,7 @@ Exclusive exists for the commonest case, data that only one thread uses. Its cor
         "state0=i&state1=s&state2=s",
         "Two presses: write on core 1, then read on core 2 (or the two cores the other way round).
 
-A copy becomes Invalid only when another core writes. So one of the two must write first: a read for ownership, which moves the line out of core 0 and leaves core 0 Invalid. Then the other reads. The writer holds the line Modified, so it supplies the data, memory is brought up to date, and both copies end Shared.
+In the protocol a copy becomes Invalid only when another core writes (a real cache also loses a line by evicting it, which the figure leaves out). So one of the two must write first: a read for ownership, which moves the line out of core 0 and leaves core 0 Invalid. Then the other reads. The writer holds the line Modified, so it supplies the data, memory is brought up to date, and both copies end Shared.
 
 Reads alone cannot do it. If core 1 and core 2 only read, core 0 drops from Modified to Shared and stays there: a read never takes a copy away from anyone. That is why data that is only read can be used by any number of threads at no cost.",
     )
@@ -127,7 +127,7 @@ It reads like the right design: no lock, and no counter that two threads touch. 
         "transfers=4&presses_max=4",
         "Each press must come from a core whose copy is Invalid: only then does the line have to travel. The simplest way is two cores writing in turn: write on core 1, on core 0, on core 1, on core 0. Every one of them is a read for ownership that finds the line Modified in the other cache.
 
-Presses that move nothing: a read by a core that already holds the line, a write by the owner, and a write to a Shared copy, which sends invalidations but needs no data. Two reads would have cost you the goal as well. Each moves the line once, but after them every copy is Shared, and the next press moves nothing, whoever makes it.
+Presses that move nothing: a read by a core that already holds the line, a write by the owner, and a write to a Shared copy, which sends invalidations but needs no data. Two reads would have cost you the goal as well. Each brings the line in once, but after them every copy is Shared, and the next press moves nothing, whoever makes it.
 
 This is the cost model of the lesson. A line that one core writes alone stays where it is, however often it is written. A line that two cores write moves at nearly every change of writer.",
     )
@@ -214,7 +214,7 @@ perf c2c record ./counters
 perf c2c report --stdio
 ```
 
-The report lists the cache lines that were most often found Modified in another core's cache (it calls such an access a **HITM**). For each line it shows the offsets that were touched, and which thread and function touched each. One offset written by several threads is true sharing. Different offsets written by different threads is false sharing.
+The report lists the cache lines that were most often found Modified in another core's cache (it calls such an access a **HITM**; on ARM, perf calls it a Peer access). For each line it shows the offsets that were touched, the function at each, and the CPUs it ran on. Add `-c tid,iaddr` to split the rows by thread. One offset written by several threads is true sharing. Different offsets written by different threads is false sharing.
 
 `perf c2c` needs a processor that can sample data addresses and a kernel that may use it. A virtual machine rarely passes that on: on your server it stops with `failed: no PMU supports the memory events`. macOS has nothing like it. There you have the scaling test.
 
@@ -342,7 +342,7 @@ False sharing is one of a family: the program is correct, the speed-up is missin
 
 **More runnable threads than cores.** The scheduler of "Processes, signals and the scheduler" gives them turns. Nothing is gained, each switch costs microseconds and a cold cache, and now and then the thread that is switched out is the one holding a lock. A common way to get there: eight worker processes that each start a BLAS or OpenMP pool of eight threads, 64 threads for 8 cores. Set `OMP_NUM_THREADS=1` in the workers. In a container with a CPU quota it is sharper, as "What a container is made of" worked out: the threads spend the quota in the first milliseconds of each period, and all of them stall for the rest. Signatures: a load average above the number of cores, and `nr_throttled` rising in the group's `cpu.stat`.
 
-**The allocator.** `malloc` and `free` work on state that all the threads share. A simple allocator, like the free-list allocator of the Rust course's build, has one list for the whole process, so threads that allocate must take turns at it. Production allocators give every thread a cache of free blocks of its own, and most calls take no lock. What a thread's cache cannot serve still goes to shared structures, and fresh pages come from the kernel, which changes an address space that all the threads share. Signature: `malloc`, `free` or page-fault handling high in the profile of a loop that looked like pure arithmetic, and `sys` time that grows with the threads. The cure is to allocate outside the hot loop and reuse the buffer: `clear()` keeps a `Vec`'s capacity.
+**The allocator.** `malloc` and `free` work on state that all the threads share. A simple allocator, like the free-list allocator of the Rust course's build, has one list for the whole process, so threads that allocate must take turns at it. Production allocators give every thread (or, in tcmalloc, every CPU) a cache of free blocks of its own, and most calls take no lock. What a thread's cache cannot serve still goes to shared structures, and fresh pages come from the kernel, which changes an address space that all the threads share. Signature: `malloc`, `free` or page-fault handling high in the profile of a loop that looked like pure arithmetic, and `sys` time that grows with the threads. The cure is to allocate outside the hot loop and reuse the buffer: `clear()` keeps a `Vec`'s capacity.
 "#,
     )
     .text(
@@ -378,7 +378,7 @@ fn sum(data: &[u32], threads: usize, grain: usize) -> u64 {
 }
 ```
 
-`grain` is the **grain size**: how many items make one task. Each thread returns its total, so no counter is shared. What is shared is `next`, which every worker writes once for each task: true sharing, tens of nanoseconds a task when the cores fight over it (the figure below takes 50). A pool with a queue behind a lock and a sleeping worker to wake costs about a microsecond a task. A task sent to another *process*, as Python's `multiprocessing` does by pickling it into a pipe, costs tens of microseconds.
+`grain` is the **grain size**: how many items make one task. Each thread returns its total, so no counter is shared. What is shared is `next`, which every worker writes once for each task: true sharing, tens of nanoseconds a task when the cores fight over it (the figure below takes 50). A pool with a queue behind a lock and a sleeping worker to wake costs one to a few microseconds a task. A task sent to another *process*, as Python's `multiprocessing` does by pickling it into a pipe, costs tens of microseconds.
 
 Compare that with the work inside the task. With a grain of 1, adding one `u32` is under 1 ns of work bought with tens of nanoseconds of handing out. On the server this function took about 8 ns an item at a grain of 1 and 0.3 ns at a grain of 4 096 (one run): with tiny tasks, two threads were more than twenty times slower than a plain loop on one.
 
@@ -422,7 +422,7 @@ Turn the formula round to choose a grain. For an overhead of 5%, the work in a t
         r"
 Three more surprises come from the machine and not from the program.
 
-**Two hardware threads are not two cores.** Most x86 processors show each core to the operating system as two CPUs. The two share one core's arithmetic units, so the second adds typically 10 to 30%, and for some loops nothing. `lscpu` prints `Thread(s) per core`. It is 1 on your server, and Apple silicon has no such threads either, but on most x86 cloud machines a vCPU is one hardware thread: 16 vCPUs are 8 cores. Signature: the speed-up bends at half the number of CPUs the system reports.
+**Two hardware threads are not two cores.** Most x86 server processors, and many desktop ones, show each core to the operating system as two CPUs. The two share one core's arithmetic units, so the second adds typically 10 to 30%, and for some loops nothing. `lscpu` prints `Thread(s) per core`. It is 1 on your server, and Apple silicon has no such threads either, but on most x86 cloud machines a vCPU is one hardware thread: 16 vCPUs are 8 cores. Signature: the speed-up bends at half the number of CPUs the system reports.
 
 **The clock slows when every core works.** A chip has a budget of power and heat. With one core busy it can run that core at its highest frequency, and with all of them busy it runs lower: on laptop and desktop chips the gap can be a fifth or more. So the one-thread baseline was measured on a faster machine than the eight-thread run, and the speed-up looks worse than the program is. A Mac adds a twist: threads beyond the number of performance cores land on the slower efficiency cores. To tell the machine from the program, start n copies of the *serial* program at once. If they slow each other down, sharing nothing, it is the machine.
 
@@ -465,7 +465,7 @@ Three things make such a table honest.
 - **The machine is stated**: cores, hardware threads for each core, sockets, whether the threads were pinned, and whether other work was running.
 - **Each time is a statistic of several runs**, as in "Measuring without fooling yourself", with the input size given.
 
-Then read it. Efficiency that stays near 100% needs no explanation. Efficiency that falls as threads are added means something is shared, and this lesson is the list of suspects: a line, a lock, the cores themselves, the allocator, the hand-out of work, the clock and the memory bus. What such a table says about the part of a program that is not parallel at all is the subject of the course's last lesson.
+Then read it. Efficiency that stays near 100% needs no explanation. Efficiency that falls as threads are added means something is shared, and this lesson is the list of suspects: a line, a lock, the cores themselves, the allocator, the hand-out of work, the clock and the memory bus. What such a table says about the part of a program that is not parallel at all is the subject of the lesson on scaling laws.
 "#,
     )
     .number(
