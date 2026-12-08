@@ -63,7 +63,7 @@ The other design uses a few threads. Each asks the kernel one question, *which o
             "Ten thousand connections, a thread each. Change what you must so that they touch less than 100 MiB of memory.",
             fig("async-memory").set("conns", 10000),
             "conns=10000&touched_max=100",
-            "No stack setting gets there with threads: even an idle one touches about 8 KiB of stack and has its 16 KiB kernel stack, so 10 000 of them cost 10 000 × 24 KiB = 234 MiB, and threads that do work touch more. A task is one heap allocation: Tokio's header of 128 bytes and the future itself. With a 1 KiB future that is 10 000 × 1 152 bytes, 11 MiB.
+            "No stack setting gets there with threads: even an idle one touches about 8 KiB of stack and has its 16 KiB kernel stack, so 10 000 of them cost 10 000 × 24 KiB = 234 MiB, and threads that do work touch more. A task is a heap allocation holding about 100 bytes of Tokio's bookkeeping and the future itself, rounded up to a multiple of 128 bytes: 128 bytes for an empty future, in effect 128 bytes on top of a small one. With a 1 KiB future that is 10 000 × 1 152 bytes, 11 MiB.
 
 A task is not small by decree, though. Slide the future up to 16 KiB and the same 10 000 tasks touch 157.5 MiB. What decides a future's size is the next thing to understand.",
         )
@@ -210,7 +210,7 @@ So one task that does not return starves every other task on that thread. Two th
 The ways out:
 
 - `tokio::task::spawn_blocking(|| work())` runs the closure on a separate pool of threads kept for the purpose and returns a handle to `.await`. It is meant for blocking calls that finish; for heavy computation a Rayon pool with a channel back does the same job with one thread per core;
-- `tokio::task::yield_now().await` inside a long loop returns `Pending` once and wakes itself at once, so the task goes to the back of the queue and the others get a turn. It bounds the stall to one slice of the work. It does not take the work off the thread.
+- `tokio::task::yield_now().await` inside a long loop returns `Pending` once and hands its waker to the scheduler, which wakes it after the other ready tasks have had their turn. It bounds the stall to one slice of the work. It does not take the work off the thread.
 
 Measured with Tokio 1.54 on one thread of a small ARM server: while another task sat in `std::thread::sleep` for 50 ms, a task's `sleep(Duration::from_millis(5)).await` took 50 ms. With the same call inside `spawn_blocking` it took 6 ms.",
         )
@@ -239,7 +239,7 @@ Measured with Tokio 1.54 on one thread of a small ARM server: while another task
 
 **`Pin`.** Look at await 1 in `handle`: the read future holds `&mut head`, and `head` is stored in the same state machine. The future contains a pointer into itself. An ordinary move copies the bytes to a new address (the ownership lesson), and that pointer would go on aiming at the old one. So `poll` takes `Pin<&mut Self>`: a pointer wrapped in a promise that the value will not be moved again before it is dropped. Before its first poll a future has no such pointers and moves freely, which is why you can return one, store it or hand it to `spawn`.
 
-You meet `Pin` in three places. `pin!(fut)` pins a future in the current stack frame, as `block_on` did. `Box::pin(fut)` pins it on the heap, and `Pin<Box<dyn Future<Output = T> + Send>>` is how a future is stored when its type has to be erased. Types with no pointers into themselves are `Unpin`, and for them `Pin` restricts nothing; the compiler error that a future `cannot be unpinned` is cured by one of the first two.
+You meet `Pin` in three places. `pin!(fut)` pins a future in the current stack frame, as `block_on` did. `Box::pin(fut)` pins it on the heap, and `Pin<Box<dyn Future<Output = T> + Send>>` is how a future is stored when its type has to be erased. Most types are `Unpin`, and for them `Pin` restricts nothing. The futures that `async fn` and async blocks build are not, whatever they hold, and the compiler error that a future `cannot be unpinned` is cured by one of the first two.
 
 **`Send`.** Tokio's default runtime has a worker thread per core, and an idle worker steals ready tasks from a busy one (the threads lesson), so a task can stop at an `.await` on one thread and carry on on another. `tokio::spawn` therefore asks for `F: Future + Send + 'static`. A future is `Send` when everything it holds across an `.await` is, since that is what is stored in the state machine:
 
@@ -317,7 +317,7 @@ For backpressure the tool is the one the threads lesson used, in its async form:
             100.0,
             10.0,
             "ms",
-            "About 100 ms: the three waits overlap, and the whole is as long as the longest. Measured with Tokio on a small server, 308 ms in turn against 103 ms with the three started together; Python's `asyncio.gather` gave 301 ms against 100 ms on the same machine. The gain is in the waiting only. Were each call 100 ms of computation, `join!` would still take 300 ms, because the three share one task and so one thread; only `spawn` on a runtime with several workers, or a thread pool, runs them at once.",
+            "About 100 ms: the three waits overlap, and the whole is as long as the longest. Measured with Tokio on a small server, 308 ms in turn against 103 ms with the three spawned as tasks (`join!` overlaps the waits in the same way); Python's `asyncio.gather` gave 301 ms against 100 ms on the same machine. The gain is in the waiting only. Were each call 100 ms of computation, `join!` would still take 300 ms, because the three share one task and so one thread; only `spawn` on a runtime with several workers, or a thread pool, runs them at once.",
         )
         .hint("What are the three futures doing for most of those 100 ms, and does one of them waiting stop another?")
         .text(
@@ -334,7 +334,7 @@ loop {
 
 `select!` polls its branches inside the current task, runs the handler of the first that is ready, and **drops the others**. That is all cancellation is in Rust: a future is cancelled by dropping it. Its destructors run (the errors lesson), so buffers are freed and locks released, but none of its remaining code does: it stops for good at the `.await` it was suspended on. `timeout` cancels in the same way. A spawned task is the exception: dropping its `JoinHandle` only lets it go on alone, and `abort()` is what cancels it.
 
-Whatever the dropped future had done *halfway* goes with it. Say `read_msg` reads a 4-byte message with `read_exact`, which keeps the bytes it has taken so far inside its own future. If the ticker fires when two bytes have been taken, those two have left the socket and now vanish, and the next `read_msg` starts in the middle of a message. A future is **cancel safe** when dropping it unfinished and making a fresh one loses nothing. Tokio's documentation says which of its own are: `mpsc::Receiver::recv` and `AsyncReadExt::read` are cancel safe; `read_exact` and `write_all` are not.
+Whatever the dropped future had done *halfway* goes with it. Say `read_msg` reads a 4-byte message into a buffer of its own with `read_exact`: the buffer and the count of bytes filled so far both live inside `read_msg`'s future. If the ticker fires when two bytes have been taken, those two have left the socket and now vanish, and the next `read_msg` starts in the middle of a message. A future is **cancel safe** when dropping it unfinished and making a fresh one loses nothing. Tokio's documentation says which of its own are: `mpsc::Receiver::recv` and `AsyncReadExt::read` are cancel safe; `read_exact` and `write_all` are not.
 
 Python differs here. `task.cancel()` raises `CancelledError` inside the coroutine at its `await`, so the coroutine can catch it and its `finally` blocks run. A Rust future gets no such notice, only its `Drop`.",
         )
