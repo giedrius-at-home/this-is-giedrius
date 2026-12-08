@@ -15,8 +15,8 @@ use crate::api::load;
 use crate::ds::charts::{BarChart, Series};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, ROW_LIST, SECTION_GRID};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, Field, Heading, Icon, Input,
-    METRIC_STRIP, Metric, Popup, Size, Skeleton, Variant,
+    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, METRIC_STRIP,
+    Metric, Popup, Size, Skeleton, Variant,
 };
 
 /// Where this device keeps the day the measuring box was last answered.
@@ -26,13 +26,7 @@ const MEASURE_SAID: &str = "move.measure_said";
 /// has no Move; it lives on the server.
 #[component]
 pub fn Unavailable(why: String) -> impl IntoView {
-    view! {
-        <EmptyState
-            title="Move is not available here"
-            icon=Icon::CircleAlert
-            description=format!("Move's data lives on the server. {why}")
-        />
-    }
+    view! { <crate::shell::ServerOnly app="Move" why /> }
 }
 
 fn metrics(t: Report) -> impl IntoView + use<> {

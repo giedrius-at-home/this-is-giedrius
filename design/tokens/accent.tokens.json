@@ -32,6 +32,22 @@
         "fg-on-accent":  { "$value": "{primitive.neutral.925}" },
         "ring":          { "$value": "{primitive.pink.300}" }
       }
+    },
+    "learn": {
+      "light": {
+        "accent":        { "$value": "{primitive.violet.700}" },
+        "accent-strong": { "$value": "{primitive.violet.500}" },
+        "accent-soft":   { "$value": "{primitive.violet.100}" },
+        "fg-on-accent":  { "$value": "{primitive.neutral.900}" },
+        "ring":          { "$value": "{primitive.violet.700}" }
+      },
+      "dark": {
+        "accent":        { "$value": "{primitive.violet.300}" },
+        "accent-strong": { "$value": "{primitive.violet.300}" },
+        "accent-soft":   { "$value": "{primitive.violet.900}" },
+        "fg-on-accent":  { "$value": "{primitive.neutral.925}" },
+        "ring":          { "$value": "{primitive.violet.300}" }
+      }
     }
   }
 }

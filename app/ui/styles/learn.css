@@ -1,0 +1,112 @@
+/* Learn: the look of lesson text and of the figures `learn-content` draws.
+   A figure is SVG built as text in Rust, so it is styled by these classes
+   (`lf-…`), which read the design system's colours and follow the theme.
+   The list is the figures' whole vocabulary: `crates/learn-content/src/kit.rs`
+   names every class a figure may use. */
+@layer components {
+  .lesson-prose {
+    font-size: 1rem;
+    line-height: 1.65;
+    color: var(--ds-fg);
+    max-width: 68ch;
+  }
+  .lesson-code {
+    border-radius: 6px;
+    background: var(--ds-soft);
+    padding: 0.1em 0.35em;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.9em;
+  }
+  .lesson-pre {
+    overflow-x: auto;
+    border-radius: var(--radius-md);
+    background: var(--ds-contrast);
+    color: var(--ds-fg-on-contrast);
+    padding: 0.9rem 1.1rem;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.55;
+    max-width: none;
+  }
+
+  .lf-stage {
+    display: flex;
+    justify-content: center;
+  }
+  .lf-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* Text */
+  .lf-text {
+    fill: var(--ds-fg);
+    font-size: 13px;
+    font-family: var(--font-sans);
+  }
+  .lf-mid { text-anchor: middle; }
+  .lf-end { text-anchor: end; }
+  .lf-tiny { font-size: 9.5px; }
+  .lf-small { font-size: 11px; }
+  .lf-big { font-size: 17px; font-weight: 600; }
+  .lf-digit {
+    font-size: 20px;
+    font-weight: 600;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  .lf-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .lf-bold { font-weight: 700; }
+  .lf-muted { fill: var(--ds-fg-muted); }
+  .lf-on-ink { fill: var(--ds-fg-on-contrast); }
+  .lf-good { fill: var(--ds-positive-fg); }
+  .lf-bad { fill: var(--ds-negative-fg); }
+  .lf-warn { fill: var(--ds-warning-fg); }
+  .lf-accent { fill: var(--ds-accent); }
+
+  /* Shapes */
+  .lf-box { fill: var(--ds-card); stroke: var(--ds-border); stroke-width: 1.5; }
+  .lf-bit { fill: var(--ds-card-strong); stroke: var(--ds-fg-muted); stroke-width: 1.5; }
+  .lf-soft { fill: var(--ds-soft); stroke: none; }
+  .lf-clear { fill: transparent; stroke: none; }
+  .lf-dot { fill: var(--ds-fg-muted); stroke: none; }
+  .lf-on { fill: var(--ds-contrast); stroke: var(--ds-contrast); }
+  .lf-chosen { stroke: var(--ds-accent); stroke-width: 2.5; }
+  .lf-flash { stroke: var(--ds-accent); stroke-width: 3; animation: lf-flash 0.5s ease-out; }
+  .lf-c1 { fill: color-mix(in oklab, var(--ds-chart-1) 26%, transparent); stroke: var(--ds-chart-1); stroke-width: 1.5; }
+  .lf-c2 { fill: color-mix(in oklab, var(--ds-chart-2) 26%, transparent); stroke: var(--ds-chart-2); stroke-width: 1.5; }
+  .lf-c3 { fill: color-mix(in oklab, var(--ds-chart-3) 26%, transparent); stroke: var(--ds-chart-3); stroke-width: 1.5; }
+  .lf-c4 { fill: color-mix(in oklab, var(--ds-chart-4) 26%, transparent); stroke: var(--ds-chart-4); stroke-width: 1.5; }
+  .lf-c5 { fill: color-mix(in oklab, var(--ds-chart-5) 26%, transparent); stroke: var(--ds-chart-5); stroke-width: 1.5; }
+  .lf-c6 { fill: color-mix(in oklab, var(--ds-chart-6) 26%, transparent); stroke: var(--ds-chart-6); stroke-width: 1.5; }
+  .lf-fill-good { fill: color-mix(in oklab, var(--ds-positive) 28%, transparent); stroke: var(--ds-positive); stroke-width: 1.5; }
+  .lf-fill-bad { fill: color-mix(in oklab, var(--ds-negative) 28%, transparent); stroke: var(--ds-negative); stroke-width: 1.5; }
+  .lf-fill-warn { fill: color-mix(in oklab, var(--ds-warning) 28%, transparent); stroke: var(--ds-warning); stroke-width: 1.5; }
+  .lf-fill-accent { fill: var(--ds-accent-soft); stroke: var(--ds-accent); stroke-width: 1.5; }
+
+  /* Lines. Each sets `color` too, so an arrow head takes its line's colour. */
+  .lf-none { fill: none; }
+  .lf-line { stroke: var(--ds-fg-muted); color: var(--ds-fg-muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .lf-rule { stroke: var(--ds-line); stroke-width: 1; }
+  .lf-wire { stroke: var(--ds-chart-limit); color: var(--ds-chart-limit); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .lf-live { stroke: var(--ds-accent); color: var(--ds-accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .lf-good-line { stroke: var(--ds-positive); color: var(--ds-positive); stroke-width: 2.5; stroke-linecap: round; }
+  .lf-bad-line { stroke: var(--ds-negative); color: var(--ds-negative); stroke-width: 2.5; stroke-linecap: round; }
+  .lf-accent-line { stroke: var(--ds-accent); color: var(--ds-accent); stroke-width: 2.5; stroke-linecap: round; }
+  .lf-thin { stroke-width: 1; }
+  .lf-dash { stroke-dasharray: 5 4; }
+  .lf-head { fill: currentColor; stroke: none; }
+
+  /* A part of a drawing that takes a press. */
+  .lf-hit { cursor: pointer; outline: none; }
+  .lf-hit:hover > rect, .lf-hit:hover > circle { stroke: var(--ds-accent); stroke-width: 2.5; }
+  .lf-hit:focus-visible > rect, .lf-hit:focus-visible > circle { stroke: var(--ds-ring); stroke-width: 3; }
+
+  @keyframes lf-flash {
+    from { stroke-width: 7; }
+    to { stroke-width: 3; }
+  }
+}

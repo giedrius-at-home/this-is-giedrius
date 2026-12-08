@@ -1,20 +1,25 @@
 //! "This is Giedrius": the owner's apps in one window. A home screen picks
 //! Money (the finance app: this file's shell, shared state and navigation,
 //! after the owner's web finance UI, personal-site `integrated-finance.tsx`)
-//! Move (`moves`: gym, food and body) or Settings (`settings`: what every
-//! app shares, and what Money and Move each need).
+//! Move (`moves`: gym, food and body), Learn (`learn`: the courses) or
+//! Settings (`settings`: what every app shares, and what Money and Move
+//! each need). `shell` is the frame they are all drawn in.
 
 mod api;
+mod browser;
+mod dates;
 // The whole design system is ported so screens can follow the site; not
 // every screen uses every part.
 #[allow(dead_code)]
 mod ds;
 mod format;
 mod layout;
+mod learn;
 mod moves;
 mod pages;
 mod plots;
 mod settings;
+mod shell;
 
 use leptos::ev;
 use leptos::prelude::*;
@@ -28,10 +33,11 @@ use crate::ds::arrange::{
 use crate::ds::patterns::{ERROR_LINE, PHONE_TAB_BAR, TAB_ROW, TAB_SCROLL};
 use crate::ds::{
     Button, Eyebrow, Heading, Icon, Lucide, SegmentedControl, Size, TABS_LIST, TABS_TRIGGER,
-    TabChip, Variant, button_class, cn,
+    TabChip, Variant, cn,
 };
 use crate::layout::edit::{self, PageRef, TabView};
 use crate::layout::{LayoutState, PageView};
+use crate::shell::{AppFrame, header_button};
 
 /// The seven primary sections (the site's top tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +212,7 @@ enum Which {
     Home,
     Money,
     Move,
+    Learn,
     Settings,
 }
 
@@ -216,6 +223,7 @@ impl Which {
             Self::Home => "",
             Self::Money => "#money",
             Self::Move => "#move",
+            Self::Learn => "#learn",
             Self::Settings => "#settings",
         }
     }
@@ -226,6 +234,8 @@ impl Which {
         match hash {
             "#money" => Self::Money,
             "#move" => Self::Move,
+            // Learn keeps its own place after the name (`#learn/lesson/…`).
+            h if h == "#learn" || h.starts_with("#learn/") => Self::Learn,
             "#settings" => Self::Settings,
             "#home" => Self::Home,
             _ if host.starts_with("move.") => Self::Move,
@@ -247,34 +257,38 @@ pub fn open_settings(section: settings::Section) {
 
 #[component]
 fn App() -> impl IntoView {
-    let host = moves::js::host_name();
-    let which = RwSignal::new(Which::from_address(&moves::js::hash(), &host));
+    let host = browser::host_name();
+    let which = RwSignal::new(Which::from_address(&browser::hash(), &host));
     provide_context(Apps(which));
     provide_context(RwSignal::new(settings::Section::General));
     // Back and forward, and a notification's link while the app is open.
     let on_hash = window_event_listener(ev::hashchange, {
         let host = host.clone();
-        move |_| which.set(Which::from_address(&moves::js::hash(), &host))
+        move |_| which.set(Which::from_address(&browser::hash(), &host))
     });
     on_cleanup(move || on_hash.remove());
     Effect::new(move |_| {
         let now = which.get();
         // On its own site an app is the address itself; "#home" leaves it.
         let own = Which::from_address("", &host);
-        moves::js::set_hash(match now {
-            Which::Home if own != Which::Home => "#home",
-            _ if now == own => "",
-            _ => now.hash(),
+        // Learn's own place in the address stays as it is.
+        if now != Which::Learn || Which::from_address(&browser::hash(), "") != Which::Learn {
+            browser::set_hash(match now {
+                Which::Home if own != Which::Home => "#home",
+                _ if now == own => "",
+                _ => now.hash(),
+            });
+        }
+        browser::set_accent(match now {
+            Which::Move => "personal",
+            Which::Learn => "learn",
+            _ => "finance",
         });
-        moves::js::set_accent(if now == Which::Move {
-            "personal"
-        } else {
-            "finance"
-        });
-        moves::js::set_title(match now {
+        browser::set_title(match now {
             Which::Home => "This is Giedrius",
             Which::Money => "Money · This is Giedrius",
             Which::Move => "Move · This is Giedrius",
+            Which::Learn => "Learn · This is Giedrius",
             Which::Settings => "Settings · This is Giedrius",
         });
     });
@@ -288,6 +302,10 @@ fn App() -> impl IntoView {
         Which::Money => view! { <Money /> }.into_any(),
         Which::Move => {
             view! { <moves::Move on_home=Callback::new(move |()| which.set(Which::Home)) /> }
+                .into_any()
+        }
+        Which::Learn => {
+            view! { <learn::Learn on_home=Callback::new(move |()| which.set(Which::Home)) /> }
                 .into_any()
         }
         Which::Settings => {
@@ -327,6 +345,7 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
                 <div class="mt-8 grid gap-4 sm:grid-cols-2">
                     {card(Which::Money, Icon::Wallet, "Money", "Spending, plans, wishes and the banks.")}
                     {card(Which::Move, Icon::Activity, "Move", "Gym, food and drink, body and the watch.")}
+                    {card(Which::Learn, Icon::GraduationCap, "Learn", "Courses, labs and builds towards ML and data infrastructure.")}
                     {card(Which::Settings, Icon::Settings, "Settings", "The Mistral key, notifications and updates, and what Money and Move each need.")}
                 </div>
             </main>
@@ -409,53 +428,13 @@ fn Money() -> impl IntoView {
     });
     on_cleanup(move || handle.remove());
 
+    let on_home = Callback::new(|()| expect_context::<Apps>().0.set(Which::Home));
     view! {
-        <div class="app-surface h-full overflow-y-auto font-sans text-fg">
-            // The window's drag strip: only in the app window, or it would take taps on a phone's tab bar.
-            <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
-            <div class="w-full min-w-0 px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(3rem+env(safe-area-inset-top))] sm:px-8 sm:pt-[calc(3.5rem+env(safe-area-inset-top))] xl:px-12">
-                <Header />
-                <Tabs tabs visible />
-                {move || (layout.editing().get() && layout.save_failed().get()).then(|| view! {
-                    <p role="alert" class=ERROR_LINE>"Could not save the layout. Your changes are kept until you close the app."</p>
-                })}
-                <div role="tabpanel" class="page-stack mt-0 min-w-0">
-                    {move || {
-                        owned(|| match app.own_tab.get() {
-                            Some(id) => {
-                                let name = tabs.with_untracked(|t| {
-                                    t.iter().find(|v| v.id == id).map(|v| v.name.clone())
-                                });
-                                let name = name.unwrap_or_default();
-                                view! { <PageView tab=id.clone() tab_name=name page=id /> }.into_any()
-                            }
-                            None => match app.tab.get() {
-                                Tab::Overview => pages::overview::Overview().into_any(),
-                                Tab::Transactions => pages::transactions::Transactions().into_any(),
-                                Tab::Spending => view! { <SpendingTabs /> }.into_any(),
-                                Tab::Plan => pages::plan::Plan().into_any(),
-                                Tab::Wishes => pages::wishes::Wishes().into_any(),
-                                Tab::Events => pages::events::Events().into_any(),
-                                Tab::Manage => view! { <ManageTabs /> }.into_any(),
-                            },
-                        })
-                    }}
-                </div>
-            </div>
-            <pages::brief_popup::BriefPopup />
-        </div>
-    }
-}
-
-#[component]
-fn Header() -> impl IntoView {
-    let app = state();
-    view! {
-        <div class="mb-6 flex items-start justify-between gap-4 sm:mb-7 sm:items-center" data-tauri-drag-region="">
-            <div class="min-w-0" data-tauri-drag-region="">
-                <Eyebrow level=Heading::P>"Money"</Eyebrow>
-                <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">"Your money"</h1>
-                <p class="mt-2 flex items-center gap-2 text-xs text-fg-muted">
+        <AppFrame
+            name="Money"
+            title="Your money"
+            note=move || view! {
+                <span class="flex items-center gap-2">
                     <span
                         aria-hidden="true"
                         class=move || cn([
@@ -464,21 +443,13 @@ fn Header() -> impl IntoView {
                         ])
                     ></span>
                     <span>{move || app.updated.get().map(|u| format!("Updated {}", format::stamp(&u))).unwrap_or_else(|| "Loading…".into())}</span>
-                </p>
-            </div>
-            <div class="flex shrink-0 items-center gap-2">
+                </span>
+            }
+            on_home
+            actions=Box::new(move || view! {
                 <button
                     type="button"
-                    class=cn([button_class(Variant::Secondary, Size::Md).as_str(), "size-9 px-0 sm:size-auto sm:h-10 sm:px-4"])
-                    aria-label="All apps"
-                    on:click={move |_| expect_context::<Apps>().0.set(Which::Home)}
-                >
-                    <Lucide icon=Icon::House size=15 />
-                    <span class="sr-only sm:not-sr-only">"All apps"</span>
-                </button>
-                <button
-                    type="button"
-                    class=cn([button_class(Variant::Secondary, Size::Md).as_str(), "size-9 px-0 sm:size-auto sm:h-10 sm:px-4"])
+                    class=header_button()
                     disabled=move || app.busy.get()
                     aria-label=move || if app.busy.get() { "Refreshing finance report" } else { "Refresh finance report" }
                     on:click=move |_| app.refresh()
@@ -488,8 +459,36 @@ fn Header() -> impl IntoView {
                     </span>
                     <span class="sr-only sm:not-sr-only">{move || if app.busy.get() { "Refreshing…" } else { "Refresh" }}</span>
                 </button>
+            }.into_any())
+        >
+            <Tabs tabs visible />
+            {move || (layout.editing().get() && layout.save_failed().get()).then(|| view! {
+                <p role="alert" class=ERROR_LINE>"Could not save the layout. Your changes are kept until you close the app."</p>
+            })}
+            <div role="tabpanel" class="page-stack mt-0 min-w-0">
+                {move || {
+                    owned(|| match app.own_tab.get() {
+                        Some(id) => {
+                            let name = tabs.with_untracked(|t| {
+                                t.iter().find(|v| v.id == id).map(|v| v.name.clone())
+                            });
+                            let name = name.unwrap_or_default();
+                            view! { <PageView tab=id.clone() tab_name=name page=id /> }.into_any()
+                        }
+                        None => match app.tab.get() {
+                            Tab::Overview => pages::overview::Overview().into_any(),
+                            Tab::Transactions => pages::transactions::Transactions().into_any(),
+                            Tab::Spending => view! { <SpendingTabs /> }.into_any(),
+                            Tab::Plan => pages::plan::Plan().into_any(),
+                            Tab::Wishes => pages::wishes::Wishes().into_any(),
+                            Tab::Events => pages::events::Events().into_any(),
+                            Tab::Manage => view! { <ManageTabs /> }.into_any(),
+                        },
+                    })
+                }}
             </div>
-        </div>
+            <pages::brief_popup::BriefPopup />
+        </AppFrame>
     }
 }
 

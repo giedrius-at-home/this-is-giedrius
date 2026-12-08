@@ -87,6 +87,29 @@ pub async fn invoke<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Re
     }
 }
 
+/// Run a write: on success `done` gets the answer and `revision` is bumped
+/// so screens reload; a refusal shows in `error`.
+pub fn send<T: DeserializeOwned + 'static>(
+    cmd: &'static str,
+    args: impl Serialize + 'static,
+    revision: RwSignal<u32>,
+    error: RwSignal<Option<String>>,
+    done: impl FnOnce(T) + 'static,
+) {
+    spawn_local(async move {
+        match invoke::<T>(cmd, &args).await {
+            Ok(value) => {
+                error.try_set(None);
+                done(value);
+                revision.try_update(|n| *n += 1);
+            }
+            Err(why) => {
+                error.try_set(Some(why));
+            }
+        }
+    });
+}
+
 #[derive(Serialize)]
 pub struct NoArgs {}
 

@@ -13,10 +13,11 @@ use serde_json::json;
 use crate::api::{self, load};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, SECTION_GRID, TAB_SCROLL};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Eyebrow, Field, Heading, Icon, Input,
-    Lucide, SegmentedControl, Select, Size, Skeleton, Switch, Variant, button_class, cn,
+    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, SegmentedControl,
+    Select, Skeleton, Switch, Variant,
 };
 use crate::moves::Refusal;
+use crate::shell::AppFrame;
 use crate::{AppState, layout, pages};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,48 +50,29 @@ pub fn Settings(on_home: Callback<()>) -> impl IntoView {
     // The preferences list the report's categories, so they wait for it.
     let report_read = Memo::new(move |_| app.report.data.with(Option::is_some));
     view! {
-        <div class="app-surface h-full overflow-y-auto font-sans text-fg">
-            <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
-            <div class="w-full min-w-0 px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(3rem+env(safe-area-inset-top))] sm:px-8 sm:pt-[calc(3.5rem+env(safe-area-inset-top))] xl:px-12">
-                <div class="mb-6 flex items-start justify-between gap-4 sm:mb-7 sm:items-center" data-tauri-drag-region="">
-                    <div class="min-w-0" data-tauri-drag-region="">
-                        <Eyebrow level=Heading::P>"Settings"</Eyebrow>
-                        <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">"Your settings"</h1>
-                        <p class="mt-2 text-xs text-fg-muted">"For every app, for Money and for Move."</p>
-                    </div>
-                    <button
-                        type="button"
-                        class=cn([button_class(Variant::Secondary, Size::Md).as_str(), "size-9 px-0 sm:size-auto sm:h-10 sm:px-4"])
-                        aria-label="All apps"
-                        on:click=move |_| on_home.run(())
-                    >
-                        <Lucide icon=Icon::House size=15 />
-                        <span class="sr-only sm:not-sr-only">"All apps"</span>
-                    </button>
-                </div>
-                <div class=TAB_SCROLL>
-                    <SegmentedControl
-                        label="Settings for"
-                        class="w-max"
-                        value=Signal::derive(move || section.get().label().to_owned())
-                        on_change=Callback::new(move |v: String| {
-                            if let Some(s) = Section::ALL.into_iter().find(|s| s.label() == v) {
-                                section.set(s);
-                            }
-                        })
-                        items=Section::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
-                    />
-                </div>
-                <div class="page-stack mt-0 min-w-0">
-                    {move || match section.get() {
-                        Section::Move => view! { <MoveSection /> }.into_any(),
-                        _ if !report_read.get() => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                        Section::General => pages::manage::GeneralSettings().into_any(),
-                        Section::Money => pages::manage::MoneySettings().into_any(),
-                    }}
-                </div>
+        <AppFrame name="Settings" title="Your settings" note=|| "For every app, for Money and for Move." on_home>
+            <div class=TAB_SCROLL>
+                <SegmentedControl
+                    label="Settings for"
+                    class="w-max"
+                    value=Signal::derive(move || section.get().label().to_owned())
+                    on_change=Callback::new(move |v: String| {
+                        if let Some(s) = Section::ALL.into_iter().find(|s| s.label() == v) {
+                            section.set(s);
+                        }
+                    })
+                    items=Section::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
+                />
             </div>
-        </div>
+            <div class="page-stack mt-0 min-w-0">
+                {move || match section.get() {
+                    Section::Move => view! { <MoveSection /> }.into_any(),
+                    _ if !report_read.get() => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
+                    Section::General => pages::manage::GeneralSettings().into_any(),
+                    Section::Money => pages::manage::MoneySettings().into_any(),
+                }}
+            </div>
+        </AppFrame>
     }
 }
 

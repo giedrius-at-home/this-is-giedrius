@@ -5602,6 +5602,8 @@ version = "0.3.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
+ "learn-content",
+ "learn-types",
  "leptos",
  "move-types",
  "rust_decimal",
