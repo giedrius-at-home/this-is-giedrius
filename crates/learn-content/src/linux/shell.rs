@@ -40,7 +40,7 @@ const ARGCOUNT_LINE: &str = r#"touch "$d".csv log-$d.txt '$d' {a,b}$d"#;
 const PROCS_LINE: &str = "find . -name '*.gz' -print0 | xargs -0 -n 1 zcat | wc -l";
 
 fn shell() -> Lesson {
-    Lesson::new("linux", "shell", "The shell is a language", 15)
+    Lesson::new("linux", "shell", "The shell is a language", 20)
         .summary("Predict what the shell will do with a line before you run it: the arguments a program receives, where its output goes, what a pipeline does when one end stops, and what its exit status will be.")
         .text(
             r#"You type into a **shell**. On your server that is `bash`: a program like any other, whose job is to read a line, work out which programs to start and with what, and start them. It is also a programming language, with rules as strict as Python's but less visible. Most surprises at the command line come from one of those rules: **the shell rewrites your line before any program sees it**.
@@ -173,7 +173,7 @@ python train.py 2>&1 > out.log     # errors still on the terminal
             "1=file&2=file",
             r#"`> out.txt` must come first, so that 1 already points to the file when `2>&1` copies it. In the other order, `2>&1` copies 1 while it still points to the terminal, and only then is 1 moved.
 
-Under the syntax these are system calls, which lesson 4 takes apart: `> out.txt` is `open` followed by `dup2(fd, 1)`, and `2>&1` is `dup2(1, 2)`. The swapped order has a use of its own. `cmd 2>&1 > out.txt | less` sends only the errors to `less`: 1 pointed to the pipe when it was copied, and was moved to the file afterwards."#,
+Under the syntax these are system calls, which the system calls lesson takes apart: `> out.txt` is `open` followed by `dup2(fd, 1)`, and `2>&1` is `dup2(1, 2)`. The swapped order has a use of its own. `cmd 2>&1 > out.txt | less` sends only the errors to `less`: 1 pointed to the pipe when it was copied, and was moved to the file afterwards."#,
         )
         .hint("Start again, then think about what 1 points to at the moment 2>&1 copies it.")
         .text(
@@ -315,7 +315,7 @@ Then there is the end of the terminal. When the window closes or the ssh connect
 - `nohup cmd &` starts `cmd` with SIGHUP ignored, and sends its output to the file `nohup.out` if it would have gone to the terminal.
 - `disown` takes a job that is already running off the shell's table, so that bash does not send it the SIGHUP. Its output must already go to a file: a write to a terminal that no longer exists fails.
 
-Lesson 3 explains signals properly, and lesson 6 gives you `tmux`, which makes both tricks unnecessary."#,
+The processes lesson explains signals properly, and the ssh lesson gives you `tmux`, which makes both tricks unnecessary."#,
         )
         .figure(
             fig("sh-jobs"),
@@ -328,7 +328,7 @@ Lesson 3 explains signals properly, and lesson 6 gives you `tmux`, which makes b
             "terminal=closed&alive=1&starts=0",
             r#"Ctrl-Z stops the job and gives you the prompt back. `bg` lets it run on in the background. `disown` takes it off bash's table. When the terminal closes, the kernel sends SIGHUP to bash, bash has no job to pass it on to, and the job runs on, writing to `out.log`.
 
-Each step is needed. A job left stopped is killed when bash exits, and one left on the table gets the SIGHUP. Had you started it as `nohup python train.py > out.log 2>&1 &`, none of this would have been needed. It is fragile all the same: you can no longer bring the job back to a terminal, which is what `tmux` in lesson 6 is for."#,
+Each step is needed. A job left stopped is killed when bash exits, and one left on the table gets the SIGHUP. Had you started it as `nohup python train.py > out.log 2>&1 &`, none of this would have been needed. It is fragile all the same: you can no longer bring the job back to a terminal, which is what `tmux` is for, later in this course."#,
         )
         .hint("You need the prompt back first, with the job still running. Then take it off bash's table.")
         .text(
