@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo run --release --bin e7_triad          # 3 arrays of 4 million f64
-//! cargo run --release --bin e7_triad -- 16    # 3 arrays of 16 million
+//! cargo run --release --bin e7_triad -- 8     # 3 arrays of 8 million
 //! ```
 //!
 //! `a[i] = b[i] + q * c[i]` over arrays far larger than the caches, on

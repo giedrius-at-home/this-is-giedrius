@@ -106,9 +106,9 @@ Built with `--release`, the program reports `80ns in all, 0.000 ns per element` 
             "A real time, shorter than an honest release run: a debug build skips the optimiser's passes, and those are what take the time",
         ],
         1,
-        "In the release build the optimiser sees a sum whose result nobody reads, and removes the loop. The 80 ns are two readings of the clock with nothing between them: the server's clock moves in steps of 40 ns, so you will see a step or two there, or none. It is the easiest wrong benchmark to write, and the check from the measuring lesson catches it: 4 000 000 elements in 80 ns would be a fifty-thousandth of a nanosecond for each, and no core adds two numbers in less than a fraction of a cycle.
+        "In the release build the optimiser sees a sum whose result nobody reads, and removes the loop. The 80 ns are two readings of the clock with nothing between them: the server's clock moves in steps of 40 ns, so you will see a step or two there, or none. It is the easiest wrong benchmark to write, and the check from the measuring lesson catches it: 4 000 000 elements in 80 ns would be a fifty-thousandth of a nanosecond for each, and no core adds a number in a ten-thousandth of a cycle.
 
-A debug build keeps every line as written. The sum is really done, by code that was not optimised: a call into the iterator for every element, and every value stored to the stack and loaded again. On the shared two-core server it took about 6.7 ns for each element, against about 0.8 for the release build's honest run.
+A debug build keeps every line as written. The sum is really done, by code that was not optimised: a function call for every element, to the closure that does the add, and every value stored to the stack and loaded again. On the shared two-core server it took about 6.7 ns for each element, against about 0.8 for the release build's honest run.
 
 So a debug build makes the wrong benchmark look right, and every right one look bad. The last answer mixes up two times: the optimiser's passes cost time when you compile, and save it when you run. Time release builds, and put `black_box` round the input and round the result, which is the third thing the program does.",
     )
@@ -293,7 +293,7 @@ sudo perf record -F 99 -g -- ./target/profiling/e3_hot
 sudo perf report --stdio --no-children
 ```
 
-Without root the first command is refused, and its last line is `Error: Failure to open any events for recording.` With root, neither command was run when the lab was written. You should see something like this: `perf record` lets the program print its lines and then says how many samples it wrote to `perf.data`, and the report lists the functions by their share of the samples, `checksum` at the top, each with the chain of callers that `-g` and the frame pointers made possible. Hold three things against your prediction: the number of samples, the share of `checksum`, and the order of `fill` and `tally`. A few samples will lie in the kernel and in the start of the program, which the program's own clock never saw.
+Without root the first command is refused. Its last two lines are `Error:` and `Failure to open any events for recording.`, after a notice that suggests lowering `perf_event_paranoid`: leave that setting as it is. With root, neither command was run when the lab was written. You should see something like this: `perf record` lets the program print its lines and then says how many samples it wrote to `perf.data`, and the report lists the functions by their share of the samples, `checksum` at the top, each with the chain of callers that `-g` and the frame pointers made possible. Hold three things against your prediction: the number of samples, the share of `checksum`, and the order of `fill` and `tally`. A few samples will lie in the kernel and in the start of the program, which the program's own clock never saw.
 
 ```bash
 rm -f perf.data
@@ -400,7 +400,7 @@ cargo run --release --bin e5_walk -- 4000
  4000  125000 KiB    0.81 ns      5.41 ns   for each element
 ```
 
-1.8 times as fast, for 5% less data. No counter was read for this, so take the reason as likely and not as shown. With n = 4 096 one step down a column is 32 768 bytes, a power of two, and all the lines of a column compete for the same few sets of each cache: the warning about sets in the loop-order lesson. Eight columns share those lines, and each of the eight has to fetch them from memory again. With n = 4 000 the lines of a column spread over the sets and stay in the second-level cache, and seven columns in eight find them there. What remains is a new page at every step.
+1.8 times as fast, for 5% less data. No counter was read for this, so take the reason as likely and not as shown. With n = 4 096 one step down a column is 32 768 bytes, a power of two, and all the lines of a column compete for the same few sets of each cache: the warning about sets in the loop-order lesson. Eight columns share those lines, and each of the eight has to fetch them again from further out. With n = 4 000 the lines of a column spread over the sets and stay in the second-level cache, and seven columns in eight find them there. What remains is a new page at every step.
 
 A size that is a power of two is the worst case for a walk like this, and the size people reach for first. When a benchmark looks too bad, time the size beside it as well. Your Mac has larger caches, pages of 16 KiB and lines of 128 bytes, so its two tables will differ from these: explain your own.",
     )
@@ -549,7 +549,7 @@ Read the shared two-core server's curve from the top.
 - At a grain of 1 an item costs 12 ns, against 0.28 for the plain loop: two threads are some forty times slower than one. Every item pays for a `fetch_add` on a counter that both cores write, so the counter's cache line travels between them for the whole run.
 - Each row has a quarter of the tasks of the row above it, and at first the time falls by nearly as much: 12.01, 3.15, 1.03. The handing out is still almost all of the time.
 - Near a grain of 1 024 the two threads draw level with the plain loop, at 0.29. Every row above that one is a parallel program that loses to a serial one.
-- From 16 384 on the curve is flat at 0.15 or 0.16, which is 1.9 times the plain loop on two cores. Coarser tasks buy nothing more.
+- From 16 384 on the curve is flat at 0.15 or 0.16, which is 1.8 to 1.9 times the plain loop on two cores. Coarser tasks buy nothing more.
 
 Find the same four places in your own curve. Two of them move with the machine. The grain at which the curve goes flat is higher where the hand-out is dearer, and more threads at one counter make it dearer. And the last row, one task for each thread, is the one that cannot be shared out again. On the Mac its tasks are equal and its cores are not, so if that row is slower than the rows above it, say why.",
     )
@@ -566,7 +566,7 @@ fn numbers_part(lab: Lesson) -> Lesson {
 
 The total is the same on every machine that follows IEEE 754, which is why this question can ask for it.
 
-The program also does the sum with Kahan's four lines from the lesson on floating-point error, and gets 20 000 000 exactly, with the same 24 bits. When the total sticks, the 1.0 that was lost goes into the compensation, the next term is 2.0, and 2.0 is a step this total can take.",
+The program also does the sum with Kahan's four lines from the lesson on floating-point error, and gets 20 000 000 exactly, with the same 24 bits. When the total sticks, the 1.0 that was lost goes into the compensation, the next term is 2.0, and 2.0 is a step this total can take. (When a tie rounds up instead, the compensation holds the excess and the next term is 0. Either way nothing is lost for good.)",
     )
     .hint("How many significant bits does an `f32` have, and what is the gap between neighbouring values just above 2²⁴?")
     .task(

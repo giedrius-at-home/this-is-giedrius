@@ -49,7 +49,7 @@ Run each from the lab's folder. Read the source first: every file under
 | 5 | `cargo run --release --bin e5_walk` | A matrix summed by rows and by columns, at a size inside the cache and at one far outside |
 | 6 | `cargo run --release --bin e6_sum` | An `f32` sum with one accumulator and with eight |
 | 7 | `cargo run --release --bin e7_triad` | The STREAM triad in GB/s, on one thread and on all |
-| 8 | `cargo run --release --bin e8_grain` | A parallel sum at every grain size from one item to half the data |
+| 8 | `cargo run --release --bin e8_grain` | A parallel sum at every grain size from one item to one task for each thread |
 | 9 | `cargo run --release --bin e9_precision` | A plain `f32` sum, Kahan's, and an `f64` one, with what each costs |
 | 10 | `cargo run --release --bin e10_scaling` | A job with a serial part, timed on 1, 2, 4, ... threads: the table is yours to work out |
 
@@ -71,7 +71,7 @@ caches or more cores than the defaults were chosen for:
 | `e4_layout 4_000_000` | the events of the large case |
 | `e5_walk 8192` | the side of the large matrix |
 | `e6_sum 64_000_000` | the elements of the large case |
-| `e7_triad 16` | millions of elements in each of the three arrays |
+| `e7_triad 8` | millions of elements in each of the three arrays |
 | `e8_grain 64` | millions of items |
 | `e10_scaling 25` | the serial part in percent; a second argument `table` prints the worked table |
 
@@ -83,9 +83,11 @@ memory is taken by `e5_walk` (128 MiB), `e7_triad` (96 MB) and `e4_layout`,
 
 - Time a **release** build. The first experiment shows what a debug build
   does to a time.
-- Every timed figure is the best of a few runs after one warm-up run: the
-  run least disturbed by whatever else the machine was doing. Only the
-  first experiment prints all its runs.
+- The figures of experiments 4 to 8 and 10 are the best of a few runs
+  after one warm-up run: the run least disturbed by whatever else the
+  machine was doing. The first experiment prints all its runs and warms
+  nothing up. Experiments 2 and 9 time each case once, and the third
+  uses its own clock.
 - Look at `uptime` before you time anything. On a machine that is busy
   with other work the times move by tens of percent, and the experiments
   with threads (7, 8 and 10) need the cores to be free.
