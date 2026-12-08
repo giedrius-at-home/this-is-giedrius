@@ -103,7 +103,7 @@ The formula does not care which factor you raise, and that is how machines are c
     )
     .hint("The peak is a product: halve one factor and you must double another. Which factors can still grow?")
     .text(
-        "The second ceiling is the **memory bandwidth** B: the bytes a second that main memory can deliver to the cores and take back. You met it in How bits move. The next lesson shows where the number comes from and how to measure it, with a small benchmark called STREAM. For now take round figures: about 10 to 20 GB/s for one core alone, and about 100 to 200 GB/s for all the cores of a server socket together.
+        "The second ceiling is the **memory bandwidth** B: the bytes a second that main memory can deliver to the cores and take back. You met it in How bits move. The next lesson shows where the number comes from and how to measure it, with a small benchmark called STREAM. For now take round figures: about 10 to 20 GB/s for one core alone, and about 100 to 400 GB/s for all the cores of a server socket together, the high end on the newest chips.
 
 Whether B matters depends on the loop, through one number. The **arithmetic intensity** I of a loop is the operations it does for each byte it moves between memory and the processor:
 
@@ -233,7 +233,7 @@ This is why an elementwise NumPy expression over large arrays is hardly faster o
 b[i][j] = 0.25 * (a[i - 1][j] + a[i + 1][j] + a[i][j - 1] + a[i][j + 1]);
 ```
 
-Three adds and a multiply: 4 FLOP. The statement reads four values of `a`, but each element of `a` comes from memory only once, as long as three rows of the grid fit in the cache: a value is then still there when the next two rows need it. That makes 8 bytes for `a` and, by rule 3, 16 for the new `b`: I = 4 ÷ 24 ≈ 0.17. A convolution is the same loop with other weights.
+Three adds and a multiply: 4 FLOP. The statement reads four values of `a`, but each element of `a` comes from memory only once, as long as three rows of the grid fit in the cache: a value is then still there when the next two rows need it. That makes 8 bytes for `a` and, by rule 3, 16 for the new `b`: I = 4 ÷ 24 ≈ 0.17. An image filter on one channel is the same loop with other weights. The convolutions of a neural network, over many channels, reuse every value many times and behave like the matrix multiply below.
 
 **Sparse matrix times vector.** In the usual compressed-row format each stored entry is a value and the column it stands in:
 
@@ -241,7 +241,7 @@ Three adds and a multiply: 4 FLOP. The statement reads four values of `a`, but e
 y[r] += val[k] * x[col[k] as usize];
 ```
 
-2 FLOP for 8 bytes of `val`, 4 bytes of `col` (a `u32`), and one element of `x`, fetched through the index. When neighbouring entries use neighbouring columns, that element is 8 more bytes at best: I = 2 ÷ 20 = 0.1. When the columns are scattered, every `x[col[k]]` pulls in a whole 64-byte line for one value: 2 ÷ 76 ≈ 0.026. Graph algorithms and embedding lookups have this shape: a low intensity, and an order of access that the prefetcher cannot follow.
+2 FLOP for 8 bytes of `val`, 4 bytes of `col` (a `u32`), and one element of `x`, fetched through the index. When neighbouring entries use neighbouring columns and `x` is read once for each entry, that element is 8 more bytes: I = 2 ÷ 20 = 0.1. (An `x` that stays in the cache costs almost nothing, and I approaches 2 ÷ 12 ≈ 0.17. The row pointers and `y` are paid once a row, which is small beside the row's entries.) When the columns are scattered, every `x[col[k]]` pulls in a whole 64-byte line for one value: 2 ÷ 76 ≈ 0.026. Graph algorithms and embedding lookups have this shape: a low intensity, and an order of access that the prefetcher cannot follow.
 
 **Dense matrix multiply**, C = A · B with n × n matrices: 2 FLOP in the innermost statement, 2n³ in all. Unblocked, in the `ikj` order of the loops lesson, each row of C needs every element of B once: 8n² bytes for 2n² FLOP, so I = 2n² ÷ 8n² = 0.25, however large n is. (The rows of A and C add n times less.) Memory bound, like everything else on this list.
 
@@ -271,7 +271,7 @@ A larger block gains nothing more from the memory side: at b = 64 the loop is co
 **Under the slope, memory bound: move fewer bytes for each operation.** Nothing else helps.
 
 - **Smaller elements.** `f32` in place of `f64` halves the bytes. Weights quantised to `int8` are a quarter of that again.
-- **Fused loops.** NumPy is the usual offender: `z = a * x + y` runs as two loops. The first writes `a * x` to a temporary array (8 bytes in, 16 for the new array), the second adds `y` (16 bytes in, 8 out at best). That is at least 48 bytes for 2 FLOP, where one in-place loop needs 24. `np.multiply(x, a, out=t)`, the `numexpr` package and PyTorch's `y.add_(x, alpha=a)` exist to avoid the temporary.
+- **Fused loops.** NumPy is the usual offender: `z = a * x + y` runs as two loops. The first writes `a * x` to a temporary array (8 bytes in, 16 for the new array), the second adds `y` (16 bytes in, 8 out at best). That is at least 48 bytes for 2 FLOP, where one in-place loop needs 24. (The 48 counts on NumPy adding into its own temporary in place, which it does for large arrays; otherwise it is 56.) The `numexpr` package and PyTorch's `y.add_(x, alpha=a)` do it in one pass. `np.multiply(x, a, out=t)` only saves allocating the temporary, and still makes two passes.
 - **Blocking**, as above, when the algorithm uses its data more than once.
 - **Compression.** A column stored in fewer bytes and unpacked in the cache trades arithmetic, which the loop has to spare, for bandwidth, which it does not. That is part of why dictionary and bit-packed encodings scan fast.
 
@@ -695,7 +695,7 @@ impl Kernel {
             Self::Dot => of(DOT),
             Self::Stencil => of(STENCIL),
             Self::Naive => of(NAIVE),
-            // A value, its column index, and at best one element of x.
+            // A value, its column index, and one element of x read afresh.
             Self::Sparse => (2, 8 + 4 + 8),
             // 2b³ operations; A's and B's tiles in, C's in and out.
             Self::Blocked => {
