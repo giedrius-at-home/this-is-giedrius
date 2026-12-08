@@ -2,6 +2,7 @@
 name = "runtime-parts"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "The reference solution of the runtime-parts build: it proves the starter's tests can pass"
 publish = false
 
