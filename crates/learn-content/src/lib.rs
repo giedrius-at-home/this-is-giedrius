@@ -99,8 +99,8 @@ mod tests {
         let mut plain: Vec<(String, String)> = Vec::new();
         let mut add = |place: &str, text: &str| plain.push((place.to_owned(), text.to_owned()));
         for stage in map::stages() {
-            add("a stage", &stage.title);
-            add("a stage", &stage.about);
+            add("a stage", stage.title);
+            add("a stage", stage.about);
             for course in stage.courses {
                 add(course.id, course.title);
                 add(course.id, course.about);
