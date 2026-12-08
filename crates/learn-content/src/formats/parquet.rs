@@ -89,7 +89,7 @@ with open("trips.parquet", "rb") as f:
 print(length, magic, start)
 ```
 
-This prints `773 b'PAR1' 715`. Taking off only the 4 bytes of the length gives 719, four bytes into the footer, where nothing decodes.
+This prints `773 b'PAR1' 715`. Taking off only the 4 bytes of the length gives 719, four bytes into the footer, where the bytes make no `FileMetaData` and a reader gives up.
 "#,
         )
         .hint("Count back from the end: the magic number, the length, and then the footer itself.")
@@ -171,7 +171,7 @@ A struct is a run of fields, each a **header byte** and then a value, and it end
 dddd tttt
 ```
 
-`dddd` is the **delta**: the id of this field less the id of the field before it in the same struct, counting from 0. (When the gap is more than 15, `dddd` is 0 and the id follows as a varint.) `tttt` is the type of the value:
+`dddd` is the **delta**: the id of this field less the id of the field before it in the same struct, counting from 0. (When the gap is not between 1 and 15, `dddd` is 0 and the id follows as a zigzag varint.) `tttt` is the type of the value:
 
 ```
  1  bool, true        6  i64
@@ -186,7 +186,7 @@ Fields travel under their ids, not their names. The names are in the definition,
 The values:
 
 - **Integers** (`i16`, `i32`, `i64`, and an enum, which travels as an `i32`) are the varints of the encodings lesson, with zigzag applied first, so that small negative numbers stay short: 0, −1, 1, −2 are written as 0, 1, 2, 3. A positive number is half its varint.
-- A **bool** has no byte of its own. It is in the header: type 1 is true, type 2 is false.
+- A **bool** field has no byte of its own. It is in the header: type 1 is true, type 2 is false.
 - **Binary** is a varint length, then the bytes.
 - A **list** starts with one byte, `ssss tttt`: the number of elements and their type. A list of 15 or more has `1111` there, and its size follows as a varint. The elements come after it with no headers.
 - A **struct** in a struct has its header byte and no length. Its own fields follow, their ids counted from 0 again, up to its own stop byte.
@@ -233,7 +233,7 @@ Forget the zigzag and you get 238, twice the offset, and a seek into the middle 
             "path=FileMetaData.num_rows",
             "Field 3 of `FileMetaData`, at byte 825. The header `16` is delta 1 from `schema` and type 6, and the value `20` is the varint 32, zigzag for 16 rows.
 
-The list before it, `schema`, takes 108 bytes for its 6 structs, and nothing in the header of the list says so. A reader of Thrift can pass a field only by walking through it. That is why a footer is always decoded whole, and why a table with thousands of columns has a footer that takes real time to read.
+The field before it, `schema`, takes 108 bytes for its 6 structs, and nothing in the header of the list says so. A reader of Thrift can pass a field only by walking through it. That is why a footer is always decoded whole, and why a table with thousands of columns has a footer that takes real time to read.
 
 Each row group has a `num_rows` of its own, field 3 of `RowGroup`: 12 and 4 here.",
         )
@@ -280,14 +280,14 @@ a reader does three things. It fetches the last 8 bytes. It fetches and decodes 
             "bytes",
             "8 + 773 + 120 + 65 + 71 + 33 = 1 070 bytes of 1 496. A poor bargain: 72% of the file for 2 columns of 5, and the footer alone is more than half of the file.
 
-That is the fault of the file's size and not of the format. A footer grows with the number of row groups and of columns, not with the number of rows: a footer a few bytes longer than these 773 would describe two row groups of a million rows each. Take a file of 1 GiB of this shape, 5 columns of about equal size: the two columns are about 410 MiB and the footer is still under a kilobyte.
+That is the fault of the file's size and not of the format. A footer grows with the number of row groups and of columns, not with the number of rows: a footer some hundred bytes longer than these 773 would describe two row groups of a million rows each, because only its counts, sizes and offsets grow, by a few varint bytes apiece. Take a file of 1 GiB of this shape, 5 columns of about equal size: the two columns are about 410 MiB and this writer's footer is still under a kilobyte. A real writer adds a little metadata of its own.
 
 Run the same sum the other way and you have the small-file problem. Write a table as a million files of this size, and most of what a query reads is footers.",
         )
         .hint("Add the six parts: the tail, the footer and four chunks.")
         .goal(
             "three",
-            "With chunks that touch fetched in one request, `station` and `fare_cents` come in 2 ranges, and most pairs of columns need 4. Find the pair of columns that is fetched in exactly 3 ranges.",
+            "With chunks that touch fetched in one request, `station` and `fare_cents` come in 2 ranges, and half of all pairs need 4. Find the pair of columns that is fetched in exactly 3 ranges.",
             fig("pq-file"),
             "count=2&ranges=3&join=1",
             "`trip_id` and `note`: the first column and the last. A row group is its column chunks end to end, in the schema's order, and the row groups follow each other with nothing between them. So the last chunk of one row group touches the first chunk of the next: `note` of row group 0 ends at byte 489 and `trip_id` of row group 1 starts at byte 490. The ranges are bytes 4 to 118, bytes 419 to 538 and bytes 692 to 714, and with the tail and the footer the query takes 5 requests.
