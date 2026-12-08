@@ -53,7 +53,7 @@ The levels are small numbers with long runs, so they go through the hybrid of ru
     )
     .figure(
         fig("lvl-flat"),
-        "Sixteen rows of `note`. Press a row to make it null or to give its note back. The writer follows parquet-java's rule: it takes the levels eight at a time, writes a level seen eight or more times in a row as a run, and bit-packs anything else as a group of eight. Find a pattern whose levels cost 4 bytes.",
+        "Sixteen rows of `note`. Press a row to make it null or to give its note back. The writer follows parquet-java's rule: it takes the levels eight at a time, writes a level that repeats eight or more times from the start of a group as a run, and bit-packs anything else as a group of eight. Find a pattern whose levels cost 4 bytes.",
     )
     .goal(
         "twobytes",
@@ -375,7 +375,7 @@ df.select('trip_id', sf.explode('leg'))
         "rows",
         "One row for each element: 2 400 000. The 50 000 trips with an empty array return no row, so they are gone from the result. With `explode_outer` each of them returns one row with a NULL: 2 450 000.
 
-The file says the same. The leaves under `leg` hold 2 450 000 entries each: 2 400 000 that reach an element, and 50 000 with d = 1 for the empty lists. And `trip_id`, 8 bytes that were stored a million times, is now carried 2.4 million times through everything downstream.",
+The file says the same. The leaves of `leg`'s own fields, those with no list inside them, hold 2 450 000 entries each: 2 400 000 that reach an element, and 50 000 with d = 1 for the empty lists (the list is nullable, so its outer group adds a level). And `trip_id`, 8 bytes that were stored a million times, is now carried 2.4 million times through everything downstream.",
     )
     .hint("`explode` returns a row for each element. What does an empty array contribute?")
     .text(
@@ -477,8 +477,9 @@ impl Run {
 
 /// The hybrid encoder as parquet-java writes it
 /// (`RunLengthBitPackingHybridEncoder`): levels are buffered eight at a
-/// time; a level seen eight or more times in a row becomes a run, and a
-/// full buffer of anything else is bit-packed as one more group.
+/// time; a level that repeats eight or more times from the start of a
+/// group becomes a run, and a full buffer of anything else is bit-packed
+/// as one more group (which starts the count of repeats again).
 #[derive(Debug, Default)]
 struct Hybrid {
     runs: Vec<Run>,
