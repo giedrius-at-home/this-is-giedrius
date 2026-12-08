@@ -46,7 +46,7 @@ pub fn course() -> CourseDef {
         ],
         build: (
             "An allocator, a thread pool and a lock-free queue",
-            "Three pieces every runtime has, each written, tested under a race detector and measured against the standard one.",
+            "Three pieces every runtime has, each written, tested and measured against the standard one.",
         ),
         lessons,
         project: build::READY.then_some(build::project as fn() -> learn_types::Build),
