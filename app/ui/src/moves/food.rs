@@ -132,6 +132,7 @@ impl Form {
             portions: 0.0,
             product: self.product.get_untracked(),
             kcal: None,
+            kcal_about: None,
         })
     }
 
@@ -209,13 +210,29 @@ impl Row {
         self.entries.iter().fold(0.0, |sum, f| sum + f.portions)
     }
 
-    /// The kilocalories by the packs, when every entry has them.
-    fn kcal(&self) -> Option<f64> {
+    /// The kilocalories as the day counts them, when every entry has
+    /// them, and whether any of it is an estimate (not by a pack).
+    fn kcal(&self) -> Option<(f64, bool)> {
         self.entries
             .iter()
-            .map(|f| f.kcal)
+            .map(|f| f.kcal.or(f.kcal_about))
             .sum::<Option<f64>>()
             .filter(|_| !self.entries.is_empty())
+            .map(|kcal| (kcal, self.entries.iter().any(|f| f.kcal.is_none())))
+    }
+}
+
+/// "129 kcal" by the pack, "about 75 kcal" by the kinds.
+fn kcal_text(kcal: f64, about: bool) -> String {
+    let about = if about { "about " } else { "" };
+    format!("{about}{} kcal", number(kcal))
+}
+
+fn kcal_title(about: bool) -> &'static str {
+    if about {
+        "An estimate, by standard portions of its kinds"
+    } else {
+        "By the product's pack and this amount"
     }
 }
 
@@ -477,9 +494,9 @@ fn food_row(
             </div>
             <span class="grid justify-items-end">
                 <span class=amount_class>{amount}</span>
-                {row.kcal().map(|kcal| view! {
-                    <span class="text-xs tabular-nums text-fg-muted" title="By the product's pack and this amount">
-                        {format!("{} kcal", number(kcal))}
+                {row.kcal().map(|(kcal, about)| view! {
+                    <span class="text-xs tabular-nums text-fg-muted" title=kcal_title(about)>
+                        {kcal_text(kcal, about)}
                     </span>
                 })}
             </span>
@@ -1268,7 +1285,13 @@ mod tests {
         packed.entries[0].kcal = Some(70.0);
         assert_eq!(packed.kcal(), None);
         packed.entries[1].kcal = Some(105.0);
-        assert_eq!(packed.kcal(), Some(175.0));
+        assert_eq!(packed.kcal(), Some((175.0, false)));
+        // One of them by its kinds: the sum is an estimate.
+        packed.entries[1].kcal = None;
+        packed.entries[1].kcal_about = Some(110.0);
+        assert_eq!(packed.kcal(), Some((180.0, true)));
+        assert_eq!(kcal_text(180.0, true), "about 180 kcal");
+        assert_eq!(kcal_text(175.0, false), "175 kcal");
     }
 
     #[test]
