@@ -64,7 +64,7 @@ pub struct Profile {
 
 /// `value` to the nearest `step` (0.1, 0.5, 5…), without the float dust a
 /// multiplication by a fraction leaves.
-fn round_to(value: f64, step: f64) -> f64 {
+pub(crate) fn round_to(value: f64, step: f64) -> f64 {
     if step >= 1.0 {
         (value / step).round() * step
     } else {
@@ -607,6 +607,31 @@ pub fn day_score<'a>(entries: impl IntoIterator<Item = &'a Food> + Clone) -> Opt
         score: parts.iter().map(|p| p.points).sum::<f64>().round() as u32,
         parts,
     })
+}
+
+/// The good parts of a day's score that `entries` have not filled: (key,
+/// label, the portions had, the portions that earn all its points, the
+/// kinds that count for it). Not the two parts to keep down.
+pub fn day_short(
+    entries: &[Food],
+) -> Vec<(
+    &'static str,
+    &'static str,
+    f64,
+    f64,
+    &'static [&'static str],
+)> {
+    DAY_PARTS
+        .iter()
+        .filter(|(key, ..)| !matches!(*key, "treats" | "alcohol"))
+        .map(|&(key, label, _, kinds, full)| {
+            let had = kinds
+                .iter()
+                .fold(0.0, |sum, kind| sum + portions_of(entries, kind));
+            (key, label, round_to(had, 0.1), full, kinds)
+        })
+        .filter(|(_, _, had, full, _)| had < full)
+        .collect()
 }
 
 /// Fill what the food gives into `nutrients`, with the verdicts.
