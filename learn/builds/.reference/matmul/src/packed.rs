@@ -94,7 +94,8 @@ impl Default for Blocking {
 ///
 /// # Panics
 ///
-/// When the block is not inside `a`.
+/// When the block is not inside `a`. (An empty block packs nothing and
+/// is not checked.)
 pub fn pack_a(a: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut Vec<f64>) {
     let depth = cols.len();
     packed.clear();
@@ -108,7 +109,9 @@ pub fn pack_a(a: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut V
     {
         // The micro-panel as steps of `[f64; MR]`, one for each column.
         let (steps, _) = panel.as_chunks_mut::<MR>();
-        for (r, row) in (first..rows.end.min(first + MR)).enumerate() {
+        // The count of rows is taken before it is added: `first + MR`
+        // could overflow for a range near `usize::MAX`.
+        for (r, row) in (first..first + MR.min(rows.end - first)).enumerate() {
             let values = &a.row(row)[cols.clone()];
             for (step, value) in steps.iter_mut().zip(values) {
                 step[r] = *value;
@@ -136,7 +139,8 @@ pub fn pack_a(a: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut V
 ///
 /// # Panics
 ///
-/// When the block is not inside `b`.
+/// When the block is not inside `b`. (An empty block packs nothing and
+/// is not checked.)
 pub fn pack_b(b: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut Vec<f64>) {
     let depth = rows.len();
     packed.clear();
@@ -148,7 +152,8 @@ pub fn pack_b(b: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut V
         .chunks_exact_mut(NR * depth)
         .zip(cols.clone().step_by(NR))
     {
-        let wanted = first..cols.end.min(first + NR);
+        // As in `pack_a`: the count first, so that nothing overflows.
+        let wanted = first..first + NR.min(cols.end - first);
         // The micro-panel as steps of `[f64; NR]`, one for each row.
         let (steps, _) = panel.as_chunks_mut::<NR>();
         for (step, row) in steps.iter_mut().zip(rows.clone()) {

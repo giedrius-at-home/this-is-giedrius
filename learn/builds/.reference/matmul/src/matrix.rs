@@ -143,7 +143,8 @@ impl Matrix {
     ///
     /// # Panics
     ///
-    /// When the matrix has no row `row`.
+    /// When the matrix has no row `row`, with a message that contains
+    /// `is outside`.
     pub fn row(&self, row: usize) -> &[f64] {
         assert!(
             row < self.rows,

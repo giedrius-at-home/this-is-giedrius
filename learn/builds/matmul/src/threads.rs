@@ -55,7 +55,7 @@ pub fn bands(rows: usize, threads: usize) -> Vec<Range<usize>> {
 /// `threads` is 0 (a message that contains `at least one thread`), and
 /// as [`crate::multiply_packed`] does for a blocking with a size of 0
 /// and for a kernel that is not available. A panic on one of the
-/// threads is passed on to the caller.
+/// threads makes this function panic too.
 pub fn multiply_parallel(
     a: &Matrix,
     b: &Matrix,

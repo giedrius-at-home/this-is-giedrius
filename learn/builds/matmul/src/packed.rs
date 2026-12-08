@@ -90,7 +90,8 @@ impl Default for Blocking {
 ///
 /// # Panics
 ///
-/// When the block is not inside `a`.
+/// When the block is not inside `a`. (An empty block packs nothing and
+/// is not checked.)
 pub fn pack_a(a: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut Vec<f64>) {
     todo!()
 }
@@ -114,7 +115,8 @@ pub fn pack_a(a: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut V
 ///
 /// # Panics
 ///
-/// When the block is not inside `b`.
+/// When the block is not inside `b`. (An empty block packs nothing and
+/// is not checked.)
 pub fn pack_b(b: &Matrix, rows: Range<usize>, cols: Range<usize>, packed: &mut Vec<f64>) {
     todo!()
 }

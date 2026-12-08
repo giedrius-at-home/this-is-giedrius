@@ -309,7 +309,7 @@ fn a_simd_kernel_checks_its_panels_as_the_portable_one_does() {
             assert!(
                 refused.is_err(),
                 "the {} kernel took {a_len} values of A and {b_len} of B, which do not fit: \
-                 a safe function may not read past a slice",
+                 the kernel must refuse them",
                 kernel.name()
             );
         }

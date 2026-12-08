@@ -37,7 +37,7 @@ All of it is Rust with no dependencies, in one crate, and it comes to about seve
 
 **Why it is worth building**
 
-This is the loop under a neural network's linear layers, its attention and, through im2col, its convolutions. When you call `a @ b` or `torch.matmul`, a library called a BLAS runs it, and that library is some thirty to a hundred times faster than the three loops you would write yourself. The whole of that factor is this course: loop order, blocking, vectorisation, the roofline, threads. The build is where you earn the factor one piece at a time and find out how large each piece is on your own machine.
+This is the loop under a neural network's linear layers, its attention and, through im2col, its convolutions. When you call `a @ b` or `torch.matmul`, a library called a BLAS runs it, and on one core that library is some tens of times faster than the three loops you would write yourself, and more again on all cores. The whole of that factor is this course: loop order, blocking, vectorisation, the roofline, threads. The build is where you earn the factor one piece at a time and find out how large each piece is on your own machine.
 
 Every lesson of the course has its place in it. Measuring without fooling yourself is the harness. Loop order and blocking are milestones 2 to 4. Vectorisation is the micro-kernel, first left to the compiler and then written by hand. The roofline gives the peak you set your result against. False sharing, memory bandwidth and the algebra of scaling tell you what to expect from the threads, and floating-point error is why two correct versions differ in their last bits and why the tests still compare with `==`.
 
@@ -59,7 +59,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 
 **The rule for unsafe**
 
-This application forbids `unsafe` everywhere. Your build is a crate of its own and allows it in one module, the micro-kernels, because the intrinsics of `std::arch` need it: a register is loaded and stored through a pointer, and a function compiled for instructions the baseline does not have may only be called once the processor has been asked. The rule is the one from the lesson on unsafe Rust: every `unsafe` block is as small as it can be and carries a `// SAFETY:` comment that says why the operation is sound at that place, and safe code that calls your kernel must not be able to cause undefined behaviour, whatever slices it passes. The starter's `Cargo.toml` makes Clippy refuse a block without its comment.
+This application forbids `unsafe` everywhere. Your build is a crate of its own and allows it in one module, the micro-kernels, because the intrinsics of `std::arch` need it: a register is loaded and stored through a pointer, and a function compiled for instructions the baseline does not have may only be called once the processor has been asked. (On AArch64 NEON is in the baseline and the call is sound everywhere; Rust asks for the `unsafe` all the same.) The rule is the one from the lesson on unsafe Rust: every `unsafe` block is as small as it can be and carries a `// SAFETY:` comment that says why the operation is sound at that place, and safe code that calls your kernel must not be able to cause undefined behaviour, whatever slices it passes. The starter's `Cargo.toml` makes Clippy refuse a block without its comment.
 
 **The rules**
 
@@ -76,7 +76,7 @@ No test looks at a clock to decide whether it passes. A product that is correct 
 
 **What to measure**
 
-Measure with `--release` on a machine that is doing nothing else, and note which machine, which compiler and how many runs. The bench comes with the starter and stands on the harness you write in milestone 2. It runs each product several times and prints the best, which is the honest figure for a kernel like this one. Name the versions you have, and the size:
+Measure with `--release` on a machine that is doing nothing else, and note which machine, which compiler and how many runs. The bench comes with the starter and stands on the harness you write in milestone 2. It runs each product several times, or once where one run takes over half a second, and prints the best, which is the honest figure for a kernel like this one. Name the versions you have, and the size:
 
 ```bash
 cargo run --release --example bench -- 512 naive ikj
@@ -134,7 +134,7 @@ Afterwards you can cut any loop nest into tiles without losing or repeating an e
             "Packing and a micro-kernel",
             "Write the product the way a BLAS builds it. `pack_a` and `pack_b` copy a block of each matrix into a buffer in exactly the order the kernel will read it, padded with zeros to whole micro-panels. `Kernel::Portable` is the **micro-kernel**: it multiplies a micro-panel of A by a micro-panel of B and keeps the 4 × 8 tile of running sums in registers the whole time. `multiply_packed` is the five loops around them, with three block sizes you choose for your caches in `Blocking::default`.
 
-The tests go from the inside out. The two packed layouts are checked value by value, the padding included. The kernel must add its steps in order and overwrite its tile. Whole products are then run with blocks so small that even an 17 × 13 matrix is cut in every way: blocks of one element, blocks that are no multiple of the tile, blocks beyond any matrix. The result must be the sum of its runs exactly, whatever the blocks, and infinities placed right beside the padding must not leak a NaN into the result.
+The tests go from the inside out. The two packed layouts are checked value by value, the padding included. The kernel must add its steps in order and overwrite its tile. Whole products are then run with blocks so small that even a 17 × 13 matrix is cut in every way: blocks of one element, blocks that are no multiple of the tile, blocks beyond any matrix. The result must be the sum of its runs exactly, whatever the blocks, and infinities placed right beside the padding must not leak a NaN into the result.
 
 Afterwards you know why packing pays although it copies everything: the kernel reads two streams front to back, in whole cache lines and few pages, whatever the size and shape of the matrices, and a power of two is no longer a bad size. This is the end of the lesson on loop order, and the chains of the lesson on vectorisation: 32 running sums are 32 chains that do not wait for each other, so the compiler can vectorise your kernel without reordering a single addition. Look at its assembly, as that lesson taught you, and count the multiplies and adds of one step. From that count predict the rate before you measure it.",
         ),
@@ -145,7 +145,7 @@ Afterwards you know why packing pays although it copies everything: the kernel r
 
 This is where the build needs `unsafe`, and the tests hold the kernel to being safe to call: panels that do not fit are refused, never read past. A fused multiply-add rounds once where a multiply and an add round twice, so the result differs from the portable kernel's in its last bits. The tests show you the difference on one product, 2⁻⁶⁰ against 0, and then hold your kernel to the fused sum exactly. You can run only the kernel of the machine you are on. The other one is compiled only for its own architecture, and the README says how to run it.
 
-Afterwards you have written the explicit SIMD of the lesson on vectorisation: `#[target_feature]`, run-time detection, registers as values. You also know what the last factor was. The compiler had already vectorised the portable kernel, so the gain here is not lanes. Count the instructions of one step in both kernels, then the chains: with an add or a fused multiply-add of latency L and P units, the core starts the smaller of chains ÷ L and P a cycle. Predict your share of the peak from that, and then measure it.",
+Afterwards you have written the explicit SIMD of the lesson on vectorisation: `#[target_feature]`, run-time detection, registers as values. You also know what the last factor was. On AArch64 the compiler had already vectorised the portable kernel to NEON's full width, so the gain there is not lanes. On x86-64 the portable kernel is held to the two lanes of the SSE2 baseline, and AVX2 doubles them. Count the instructions of one step in both kernels, then the chains: with an add or a fused multiply-add of latency L and P units, the core starts the smaller of chains ÷ L and P a cycle. Predict your share of the peak from that, and then measure it.",
         ),
         milestone(
             "m6_threads",
@@ -161,7 +161,7 @@ Afterwards you can say why this parallel loop is safe without a lock, and why it
             "The study",
             "Write the report in `study`: a core's peak from its clock, its units and its lanes, the speed-up and the efficiency of a run, the serial fraction that Karp and Flatt read out of a measured speed-up, and the scaling table that sets every run against the run on one thread.
 
-The tests check that arithmetic with the numbers of the lessons, and then the six versions side by side with the settings you chose: all six must compute the same product, and your own tile and your own block sizes are run across their own edges, which the earlier milestones could not do while they were still yours to choose.
+The tests check that arithmetic with the numbers of the lessons, and then the six versions side by side with the settings you chose: all six must compute the same product, and your own block sizes are run across their own edges, as milestone 3 did for your tile.
 
 Then comes the study itself, which no test can do for you. Run the bench at n = 1 024 and at two or three other sizes, on one thread and on all. Set your best version against the peak, read the scaling table, and run the same product in NumPy. Then write it up: the table, your predictions beside it, and for every gap between a prediction and a measurement the reason you found. This is the roofline, the scaling laws and the lesson on measuring, applied to code that is yours.",
         ),

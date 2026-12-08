@@ -13,8 +13,8 @@ reason you can name.
 - **Threads**, one band of rows each.
 
 This is the loop under `a @ b` in NumPy and under the linear layers of a
-neural network. A tuned BLAS runs it some thirty to a hundred times
-faster than the three loops you would write first. When you have
+neural network. On one core a tuned BLAS runs it some tens of times faster than the
+three loops you would write first, and more again on all cores. When you have
 finished you know where that factor comes from, piece by piece, and how
 much of it you reached on your own machine.
 
@@ -76,7 +76,9 @@ intrinsics of `std::arch` need `unsafe` for two things:
 - loading and storing a register through a pointer;
 - calling a function compiled for instructions that the baseline of the
   target does not have (`#[target_feature(enable = "…")]`), which is
-  sound only when the processor has been asked first.
+  sound only when the processor has been asked first. (On AArch64 NEON
+  is in the baseline, so that call is sound on every processor. Rust
+  asks for the `unsafe` all the same.)
 
 The rule is the one of the lesson on unsafe Rust:
 
@@ -191,8 +193,9 @@ passes. A correct product passes every milestone however slow it is.
 The matrices are small, a few dozen rows at most, because a loop goes
 wrong at its edges and not in its middle: the block sizes in the tests
 are 1, 2, 3, 5 and the like, so that a 17 × 13 matrix is cut in every
-way a 2 000 × 2 000 one would be. Only milestone 7 goes further, with
-long thin matrices that cross the block sizes you chose yourself.
+way a 2 000 × 2 000 one would be. Milestone 3 runs your own `TILE` across its edges, and
+milestone 7 does the same for the block sizes you chose, with long thin
+matrices.
 
 **Equal, not close.** Wherever the documentation fixes the order of the
 additions, the tests compare with `==`. `tests/common/mod.rs` holds a
@@ -225,9 +228,11 @@ rustup target add x86_64-apple-darwin
 cargo test --target x86_64-apple-darwin --test m5_simd -- --nocapture
 ```
 
-Whether the AVX2 kernel then runs or is skipped depends on whether your
-version of Rosetta offers AVX2 and FMA, and the output says which. At
-the least the x86 code is compiled and type-checked. Say in your
+Rosetta has to be installed (`softwareupdate --install-rosetta`). It
+does not report AVX2 or FMA to the CPUID instruction that
+`is_x86_feature_detected!` asks, so expect the AVX2 tests to print
+`skipped:`. What you gain is that the x86 code is compiled and
+type-checked. To run it you need an x86 machine with AVX2. Say in your
 write-up which kernels you ran and where.
 
 ## Look at what the compiler made
@@ -242,9 +247,9 @@ cargo rustc --release --lib -- --emit asm
 
 The file is `target/release/deps/matmul-*.s`. On AArch64 search it for
 `fmla` (a fused multiply-add into a vector register) and for `fmul`
-next to `fadd`. On x86-64 search for `vfmadd` and for `vmulpd` next to
-`vaddpd`. A register name tells you the width: `v0.2d` is two doubles,
-`ymm0` is four. An inner loop is the run of instructions between a
+next to `fadd`. On x86-64 search for `vfmadd`, and for `mulpd` next to
+`addpd` (`vmulpd` and `vaddpd` where AVX is enabled). A register name
+tells you the width: `v0.2d` and `xmm0` are two doubles, `ymm0` is four. An inner loop is the run of instructions between a
 label and the branch back to it.
 
 The intrinsics are documented under `std::arch::aarch64` and
@@ -277,8 +282,8 @@ cargo run --release --example bench -- 512 1024 naive ikj
 
 **The naive loops, and your best version on one thread.** These are the
 first two figures, both at n = 1 024. Record the second again after each
-milestone, with a note saying what changed. Before milestone 3, find
-your `TILE`; before the figures of milestone 4, find your
+milestone, with a note saying what changed. Before you record the figure of
+milestone 3, find your `TILE`; before the figures of milestone 4, find your
 `Blocking::default`. The reasoning to start from is in their
 documentation, and the measuring is yours: try a few sizes each side.
 
@@ -338,7 +343,8 @@ python3 numpy_matmul.py
 ```
 
 Which variable counts depends on the BLAS that your NumPy was built
-with, and the last lines of the output name it. Predict how close you
+with, and the `blas` entry under Build Dependencies in the output names
+it. Predict how close you
 are before you run it. If the library's figure on one thread is above
 the peak you worked out, the peak left something out: wider registers
 than you counted, or hardware that is not the core's own SIMD units at
