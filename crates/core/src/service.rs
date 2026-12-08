@@ -567,6 +567,33 @@ impl Service {
         self.write(|w, _| crate::writes::wishes::save_wish_settings(w, settings))
     }
 
+    /// Who was paid in the last `days` days and how many times, by the
+    /// name on the payment, the one paid most often first. Other apps
+    /// read where the owner shops from this (Move: the food shops).
+    pub fn payees(&self, days: i64) -> Result<Vec<(String, u32)>, String> {
+        self.read(|_, snap| {
+            let now = Zoned::now().timestamp();
+            let since = now.as_second() - days.max(0) * 86_400;
+            let mut paid: std::collections::BTreeMap<&str, u32> = std::collections::BTreeMap::new();
+            for t in &snap.transactions {
+                let at = t.occurred_at.timestamp().as_second();
+                if t.kind == crate::model::Kind::Outflow
+                    && (since..=now.as_second()).contains(&at)
+                    && let Some(name) = t.counterparty_name.as_deref().map(str::trim)
+                    && !name.is_empty()
+                {
+                    *paid.entry(name).or_default() += 1;
+                }
+            }
+            let mut paid: Vec<(String, u32)> = paid
+                .into_iter()
+                .map(|(name, times)| (name.to_owned(), times))
+                .collect();
+            paid.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            Ok(paid)
+        })
+    }
+
     pub fn review(&self) -> Result<ReviewReport, String> {
         self.read(|_, snap| Ok(dashboard::review_report(snap, &Zoned::now())))
     }

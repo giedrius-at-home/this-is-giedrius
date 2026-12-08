@@ -10,6 +10,14 @@
 //! Database License. The search is kept to products sold in the
 //! Netherlands. Its figures are only as good as what was typed in there,
 //! so the owner sees them before picking.
+//!
+//! A food that was bought at a named shop ("a salad meal from Lidl") is
+//! looked for among what that shop sells and its own brands first
+//! ([`SHOPS`], [`off_shop_query`]). No Dutch supermarket publishes its
+//! labels as open data, and their sites forbid automated searching, so
+//! the shop's products are found in Open Food Facts too, as far as its
+//! users have entered them. The shops the owner goes to are told from
+//! the names on their payments ([`shops_visited`]).
 
 use move_types::{PRODUCT_SOURCES, Product, number};
 use serde_json::Value;
@@ -20,7 +28,157 @@ use crate::Res;
 pub const OFF_SEARCH: &str = "https://search.openfoodfacts.org/search";
 
 /// The fields asked for.
-pub const OFF_FIELDS: &str = "code,product_name,brands,serving_quantity,nutriments";
+pub const OFF_FIELDS: &str =
+    "code,product_name,brands,stores,serving_quantity,product_quantity,nutriments";
+
+/// Products shown to the model for one food, at most.
+pub const SHOWN: usize = 14;
+
+/// A shop that sells food, as the diary, a bank and the food database
+/// each name it.
+#[derive(Debug, PartialEq)]
+pub struct Shop {
+    /// Its name ("Albert Heijn").
+    pub name: &'static str,
+    /// How it is written in a diary line and at the start of a payment's
+    /// name, in lower case words ("ah", "ah to go").
+    pub said: &'static [&'static str],
+    /// Its spellings among Open Food Facts' stores, which are told apart
+    /// by their capitals.
+    pub stores: &'static [&'static str],
+    /// Its own brands, as Open Food Facts' brand tags.
+    pub brands: &'static [&'static str],
+}
+
+/// The supermarkets of the Netherlands.
+pub const SHOPS: [Shop; 14] = [
+    Shop {
+        name: "Albert Heijn",
+        said: &["albert heijn", "ah", "appie"],
+        stores: &["Albert Heijn", "albert heijn", "Ah", "AH", "ah"],
+        brands: &[
+            "albert-heijn",
+            "ah",
+            "ah-biologisch",
+            "ah-terra",
+            "albert-heijn-terra",
+        ],
+    },
+    Shop {
+        name: "Jumbo",
+        said: &["jumbo"],
+        stores: &["Jumbo", "jumbo"],
+        brands: &["jumbo"],
+    },
+    Shop {
+        name: "Lidl",
+        said: &["lidl"],
+        stores: &["Lidl", "lidl"],
+        brands: &["lidl", "Lidl", "chef-select", "milbona", "vemondo"],
+    },
+    Shop {
+        name: "Aldi",
+        said: &["aldi"],
+        stores: &["Aldi", "aldi", "ALDI"],
+        brands: &["aldi"],
+    },
+    Shop {
+        name: "Plus",
+        said: &["plus"],
+        stores: &["Plus", "plus", "PLUS"],
+        brands: &["plus"],
+    },
+    Shop {
+        name: "Dirk",
+        said: &[
+            "dirk",
+            "dirk van den broek",
+            "dirk vd broek",
+            "dirk vdbroek",
+        ],
+        stores: &["Dirk", "dirk", "Dirk van den Broek"],
+        brands: &["Dirk", "dirk", "1-de-beste"],
+    },
+    Shop {
+        name: "Coop",
+        said: &["coop"],
+        stores: &["Coop", "coop"],
+        brands: &["coop"],
+    },
+    Shop {
+        name: "Spar",
+        said: &["spar"],
+        stores: &["Spar", "spar", "SPAR"],
+        brands: &["spar"],
+    },
+    Shop {
+        name: "Vomar",
+        said: &["vomar"],
+        stores: &["Vomar", "vomar"],
+        brands: &["vomar"],
+    },
+    Shop {
+        name: "Hoogvliet",
+        said: &["hoogvliet"],
+        stores: &["Hoogvliet", "hoogvliet"],
+        brands: &["hoogvliet"],
+    },
+    Shop {
+        name: "DekaMarkt",
+        said: &["dekamarkt", "deka"],
+        stores: &["DekaMarkt", "Dekamarkt", "dekamarkt"],
+        brands: &["dekamarkt"],
+    },
+    Shop {
+        name: "Ekoplaza",
+        said: &["ekoplaza"],
+        stores: &["Ekoplaza", "ekoplaza"],
+        brands: &["ekoplaza"],
+    },
+    Shop {
+        name: "Picnic",
+        said: &["picnic"],
+        stores: &["Picnic", "picnic"],
+        brands: &["picnic"],
+    },
+    Shop {
+        name: "Nettorama",
+        said: &["nettorama"],
+        stores: &["Nettorama", "nettorama"],
+        brands: &["nettorama"],
+    },
+];
+
+/// The shop `text` names from its first word on: "Lidl", "AH to go",
+/// and a payment's name ("LIDL 302 AMSTERDAM", "CCV*Albert Heijn 1234":
+/// what stands before a `*` is who took the payment). The longest way of
+/// saying it counts, and a shop named further on ("Canal Plus") is not
+/// that shop.
+pub fn shop_named(text: &str) -> Option<&'static Shop> {
+    let said = words(text.rsplit('*').next().unwrap_or_default());
+    SHOPS
+        .iter()
+        .flat_map(|shop| shop.said.iter().map(move |way| (shop, words(way))))
+        .filter(|(_, way)| said.starts_with(way))
+        .max_by_key(|(_, way)| way.len())
+        .map(|(shop, _)| shop)
+}
+
+/// The shops among `payments` (who was paid, and how many times), the
+/// one paid most often first: the food shops the owner goes to.
+pub fn shops_visited(payments: &[(String, u32)]) -> Vec<&'static Shop> {
+    let mut visits: Vec<(&'static Shop, u32)> = Vec::new();
+    for (name, times) in payments {
+        if let Some(shop) = shop_named(name) {
+            match visits.iter_mut().find(|(s, _)| s.name == shop.name) {
+                Some(visit) => visit.1 += times,
+                None => visits.push((shop, *times)),
+            }
+        }
+    }
+    visits.sort_by_key(|(shop, times)| (std::cmp::Reverse(*times), shop.name));
+    visits.into_iter().map(|(shop, _)| shop).collect()
+}
 
 /// Products a search answers with, at most.
 pub const FOUND: usize = 8;
@@ -106,18 +264,50 @@ pub fn fit(searched: &[Vec<String>], name: &str, other: &str) -> (usize, u32) {
     (hit, score)
 }
 
-/// The search for `text` among products sold in the Netherlands: its
-/// letters and digits only, since the search reads signs as its own
-/// syntax. `None` when nothing is left to search for.
-pub fn off_query(text: &str) -> Option<String> {
+/// The words of `text` as the search takes them: its letters and digits
+/// only, since the search reads signs as its own syntax. `None` when
+/// nothing is left to search for.
+fn searched(text: &str) -> Option<String> {
     let words: Vec<String> = text
         .split(|c: char| !(c.is_alphanumeric() || c == '%'))
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect();
     let words: String = words.join(" ").chars().take(MAX_QUERY).collect();
-    (words.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
-        .then(|| format!("{words} countries:\"en:netherlands\""))
+    (words.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some(words)
+}
+
+/// The search for `text` among products sold in the Netherlands. A
+/// barcode (8 to 14 digits) is the search for that one product, wherever
+/// it is sold. `None` when nothing is left to search for.
+pub fn off_query(text: &str) -> Option<String> {
+    let code = text.trim();
+    if (8..=14).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit()) {
+        return Some(format!("code:\"{code}\""));
+    }
+    searched(text).map(|words| format!("{words} countries:\"en:netherlands\""))
+}
+
+/// The search for `text` among what `shop` sells in the Netherlands:
+/// the products Open Food Facts has from that shop, and those of the
+/// shop's own brands.
+pub fn off_shop_query(text: &str, shop: &Shop) -> Option<String> {
+    let places: Vec<String> = shop
+        .stores
+        .iter()
+        .map(|store| format!("stores:\"{store}\""))
+        .chain(
+            shop.brands
+                .iter()
+                .map(|brand| format!("brands:\"xx:{brand}\"")),
+        )
+        .collect();
+    searched(text).map(|words| {
+        format!(
+            "{words} ({}) countries:\"en:netherlands\"",
+            places.join(" OR ")
+        )
+    })
 }
 
 /// A figure per 100 g that can be one: not negative, not more than `most`.
@@ -154,6 +344,24 @@ fn brand(value: Option<&Value>) -> String {
     words.join(" ").chars().take(MAX_NAME).collect()
 }
 
+/// "Lidl, Aldi": the shops a product is sold at, each once, whether the
+/// database gives a list or one text.
+fn shops(value: Option<&Value>) -> String {
+    let named: Vec<&str> = match value {
+        Some(Value::Array(all)) => all.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(all)) => all.split(',').collect(),
+        _ => Vec::new(),
+    };
+    let mut once: Vec<String> = Vec::new();
+    for shop in named {
+        let shop = shop_named(shop).map_or(shop.trim(), |known| known.name);
+        if !shop.is_empty() && !once.iter().any(|s| s.eq_ignore_ascii_case(shop)) {
+            once.push(shop.to_owned());
+        }
+    }
+    once.join(", ").chars().take(MAX_NAME).collect()
+}
+
 /// The products in Open Food Facts' answer that have a name and at least
 /// their energy or their protein, carbohydrates and fat.
 pub fn parse_off(answer: &str) -> Res<Vec<Product>> {
@@ -187,6 +395,8 @@ pub fn parse_off(answer: &str) -> Res<Vec<Product>> {
                 fat: figure(nutriments, "fat_100g", 100.0),
                 fibre: figure(nutriments, "fiber_100g", 100.0),
                 serving_g: figure(hit, "serving_quantity", 2000.0).filter(|g| *g > 0.0),
+                pack_g: figure(hit, "product_quantity", 5000.0).filter(|g| *g > 0.0),
+                shops: shops(hit.get("stores")),
             };
             checked(product).ok().filter(|p| {
                 p.kcal.is_some() || (p.protein.is_some() && p.carbs.is_some() && p.fat.is_some())
@@ -220,17 +430,34 @@ pub fn checked(mut product: Product) -> Res<Product> {
     product.fat = within(product.fat, 100.0);
     product.fibre = within(product.fibre, 100.0);
     product.serving_g = within(product.serving_g, 2000.0).filter(|g| *g > 0.0);
+    product.pack_g = within(product.pack_g, 5000.0).filter(|g| *g > 0.0);
+    product.shops = product.shops.trim().chars().take(MAX_NAME).collect();
     Ok(product)
 }
 
-/// The question for `foods`: each a name, its kinds and the products
-/// found for it, all numbered from 1.
-pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
+/// A food whose product is asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asked {
+    pub name: String,
+    pub kinds: Vec<String>,
+    /// The shop it was bought at ("Lidl"); empty when the diary names
+    /// none.
+    pub store: String,
+    /// The products found for it.
+    pub found: Vec<Product>,
+}
+
+/// The question for `foods`: each a name, its kinds, the shop it is
+/// from and the products found for it, all numbered from 1. `visited`
+/// are the shops the owner goes to, the most visited first.
+pub fn pick_prompt(foods: &[Asked], visited: &[&str]) -> String {
     let listed: Vec<String> = foods
         .iter()
         .enumerate()
-        .map(|(i, (name, kinds, products))| {
-            let products: Vec<String> = products
+        .map(|(i, food)| {
+            let (name, kinds) = (&food.name, &food.kinds);
+            let products: Vec<String> = food
+                .found
                 .iter()
                 .enumerate()
                 .map(|(j, p)| {
@@ -239,8 +466,14 @@ pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
                     };
                     let from = if p.source == "nevo" {
                         "the general food, from the Dutch food table".to_owned()
-                    } else {
+                    } else if p.shops.is_empty() {
                         format!("a pack of {}", Value::from(p.brand.as_str()))
+                    } else {
+                        format!(
+                            "a pack of {}, sold at {}",
+                            Value::from(p.brand.as_str()),
+                            Value::from(p.shops.as_str())
+                        )
                     };
                     format!(
                         "   {}) {} | {from} | {} kcal, protein {}, carbohydrates {}, fat {} per 100 g",
@@ -253,8 +486,13 @@ pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
                     )
                 })
                 .collect();
+            let bought = if food.store.is_empty() {
+                String::new()
+            } else {
+                format!(", bought at {}", Value::from(food.store.as_str()))
+            };
             format!(
-                "{}. {} ({})\n{}",
+                "{}. {} ({}){bought}\n{}",
                 i + 1,
                 Value::from(name.as_str()),
                 kinds.join(", "),
@@ -262,6 +500,15 @@ pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
             )
         })
         .collect();
+    let visited = if visited.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " This person shops for food at {}, the first the most: among packs that fit \
+             equally, take one sold there or of that shop's own brand.",
+            visited.join(", ")
+        )
+    };
     format!(
         "For each food below, say which of the products listed under it is that food, or none. \
          Answer a JSON object {{\"picks\": [{{\"n\": 1, \"pick\": 2}}, {{\"n\": 2, \"pick\": null}}, …]}} \
@@ -273,11 +520,17 @@ pub fn pick_prompt(foods: &[(String, Vec<String>, Vec<Product>)]) -> String {
          a word with the food is not it, and a ready meal is not a dish cooked at home. A food \
          that names no brand is the general food from the Dutch food table when one fits \
          (\"Eggs\" is a boiled or raw hen's egg, \"Banana\" a banana), and a pack only when \
-         the food names its brand or no general food fits. The foods may be named in English \
+         the food names its brand or no general food fits. A food \"bought at\" a shop is a \
+         pack from that shop: sold there, or of the shop's own brand (Lidl's are Lidl, Chef \
+         Select, Milbona; Albert Heijn's are AH). Take that shop's pack of it, not the general \
+         food, and never the same thing from another shop: its recipe and its figures differ. \
+         A ready meal bought at a shop is the pack with the same main things in its name (a \
+         \"Mozzarella meal salad\" is a \"Maaltijdsalade mozzarella\", not a \"Maaltijdsalade \
+         kip\" and not a plain \"Maaltijdsalade\"). The foods may be named in English \
          and the products in Dutch. Among \
          products that fit equally, take the one with figures that look right for the food and \
-         none missing. When none fits, or you are not sure, answer null: no product is better \
-         than a wrong one.\n\nFoods:\n{}",
+         none missing.{visited} When none fits, or you are not sure, answer null: no product is \
+         better than a wrong one.\n\nFoods:\n{}",
         listed.join("\n")
     )
 }
@@ -355,14 +608,20 @@ mod tests {
             protein: Some(10.0),
             ..Product::default()
         };
-        let prompt = pick_prompt(&[
-            (
-                "Skyr".into(),
-                vec!["dairy".into()],
-                vec![skyr.clone(), skyr.clone()],
-            ),
-            ("Bread".into(), vec!["whole_grains".into()], vec![skyr]),
-        ]);
+        let asked = |name: &str, kind: &str, found: Vec<Product>| Asked {
+            name: name.into(),
+            kinds: vec![kind.into()],
+            found,
+            ..Asked::default()
+        };
+        let prompt = pick_prompt(
+            &[
+                asked("Skyr", "dairy", vec![skyr.clone(), skyr.clone()]),
+                asked("Bread", "whole_grains", vec![skyr]),
+            ],
+            &[],
+        );
+        assert!(!prompt.contains("bought at \"") && !prompt.contains("shops for food at"));
         assert!(prompt.contains("1. \"Skyr\" (dairy)"));
         assert!(prompt.contains(
             r#"   2) "Skyr \"naturel\"" | a pack of "Arla" | 60 kcal, protein 10 g, carbohydrates ?, fat ? per 100 g"#
@@ -381,11 +640,50 @@ mod tests {
     }
 
     #[test]
+    fn a_shop_is_told_from_a_diary_line_and_from_a_payment() {
+        let name = |text: &str| shop_named(text).map(|shop| shop.name);
+        assert_eq!(name("lidl"), Some("Lidl"));
+        assert_eq!(name("AH to go 5821 Utrecht"), Some("Albert Heijn"));
+        assert_eq!(name("Albert Heijn 1234"), Some("Albert Heijn"));
+        assert_eq!(name("CCV*LIDL 302 AMSTERDAM"), Some("Lidl"));
+        assert_eq!(name("Dirk vd Broek fil 12"), Some("Dirk"));
+        // A shop's name further on, or inside a word, is not that shop.
+        assert_eq!(name("Canal Plus"), None);
+        assert_eq!(name("Jumbotron BV"), None);
+        assert_eq!(name(""), None);
+        let visited = shops_visited(&[
+            ("NS Groep".into(), 40),
+            ("Albert Heijn 1234".into(), 6),
+            ("LIDL 302".into(), 9),
+            ("AH to go".into(), 5),
+            ("Jumbo Foodmarkt".into(), 1),
+        ]);
+        let names: Vec<&str> = visited.iter().map(|shop| shop.name).collect();
+        assert_eq!(names, ["Albert Heijn", "Lidl", "Jumbo"]);
+    }
+
+    #[test]
     fn a_search_is_words_only_and_stays_in_the_netherlands() {
         assert_eq!(
             off_query(" Pindakaas (100%) \"AH\" "),
             Some("pindakaas 100% ah countries:\"en:netherlands\"".to_owned())
         );
+        // A barcode is that one product, wherever it is sold.
+        assert_eq!(
+            off_query(" 4056489977865 "),
+            Some("code:\"4056489977865\"".to_owned())
+        );
+        let lidl = shop_named("lidl").unwrap();
+        assert_eq!(
+            off_shop_query("Maaltijdsalade: mozzarella", lidl),
+            Some(
+                "maaltijdsalade mozzarella (stores:\"Lidl\" OR stores:\"lidl\" OR \
+                 brands:\"xx:lidl\" OR brands:\"xx:Lidl\" OR brands:\"xx:chef-select\" OR \
+                 brands:\"xx:milbona\" OR brands:\"xx:vemondo\") countries:\"en:netherlands\""
+                    .to_owned()
+            )
+        );
+        assert_eq!(off_shop_query(":)", lidl), None);
         assert_eq!(off_query("a"), None);
         assert_eq!(off_query("  :) "), None);
     }
@@ -394,7 +692,7 @@ mod tests {
     fn products_are_read_with_their_figures_and_bad_ones_left_out() {
         let answer = r#"{"count": 4, "hits": [
             {"code": "8700000000017", "product_name": " Pindakaas naturel ", "brands": ["xx:albert-heijn"],
-             "serving_quantity": 15.0,
+             "serving_quantity": 15.0, "product_quantity": "600", "stores": ["Ah", "Albert Heijn", "jumbo"],
              "nutriments": {"energy-kcal_100g": 643.0, "proteins_100g": 23.04, "carbohydrates_100g": 10,
                             "fat_100g": 55.0, "fiber_100g": 7.8}},
             {"code": "8700000000024", "product_name": "Skyr", "brands": "Arla,Arla Foods",
@@ -419,6 +717,8 @@ mod tests {
                 fat: Some(55.0),
                 fibre: Some(7.8),
                 serving_g: Some(15.0),
+                pack_g: Some(600.0),
+                shops: "Albert Heijn, Jumbo".into(),
             }
         );
         // The first brand, a serving written as text, and a fibre that

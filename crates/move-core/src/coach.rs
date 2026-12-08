@@ -40,8 +40,7 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use move_types::{
     FOOD_KINDS, Food, Gives, Left, MAIN_MEALS, MealAdvice, MealHabit, MealPick, NextMeal,
-    Nutrition, PickTag, Product, Verdict, amount_text, food_kind_group, food_kind_label, in_unit,
-    number,
+    Nutrition, PickTag, Verdict, amount_text, food_kind_group, food_kind_label, in_unit, number,
 };
 use serde_json::Value;
 
@@ -1074,21 +1073,26 @@ impl Service {
             };
             found.push(self.known_products(query)?);
         }
-        let asked: Vec<(String, Vec<String>, Vec<Product>)> = ideas
+        let asked: Vec<products::Asked> = ideas
             .iter()
             .zip(&found)
             .filter(|(_, found)| !found.is_empty())
-            .map(|(idea, found)| (idea.name.clone(), idea.kinds.clone(), found.clone()))
+            .map(|(idea, found)| products::Asked {
+                name: idea.name.clone(),
+                kinds: idea.kinds.clone(),
+                store: String::new(),
+                found: found.clone(),
+            })
             .collect();
         let chosen: Vec<Option<usize>> = if asked.is_empty() {
             Vec::new()
         } else {
-            let counts: Vec<usize> = asked.iter().map(|(_, _, found)| found.len()).collect();
+            let counts: Vec<usize> = asked.iter().map(|food| food.found.len()).collect();
             // Without a pick an idea still stands, on its kinds alone.
             ask(
                 products::PICK_SYSTEM,
                 &model,
-                &products::pick_prompt(&asked),
+                &products::pick_prompt(&asked, &[]),
                 0.0,
             )
             .and_then(|answer| products::parse_picks(&answer, &counts))
@@ -1104,7 +1108,7 @@ impl Service {
                 } else {
                     chosen
                         .next()
-                        .and_then(|((_, _, found), at)| Some(found[at?].clone()))
+                        .and_then(|(food, at)| Some(food.found[at?].clone()))
                 };
                 let food = Food {
                     date: next.date.clone(),

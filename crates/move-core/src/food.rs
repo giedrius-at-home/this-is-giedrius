@@ -54,6 +54,9 @@ pub struct Item {
     /// What to search a Dutch shop for to find it ("Pindakaas"); `None`
     /// for what is cooked, not bought as it is.
     pub shop: Option<String>,
+    /// The shop the entry says it was bought at ("Lidl"), by its name in
+    /// [`crate::products::SHOPS`] when it is one of those.
+    pub store: Option<String>,
 }
 
 /// The instruction for `names`, numbered from 1.
@@ -63,6 +66,7 @@ pub fn prompt(names: &[String]) -> String {
         .map(|(key, label, _)| format!("\"{key}\": {label}"))
         .collect();
     let units: Vec<&str> = FOOD_UNITS.iter().map(|(key, _, _)| *key).collect();
+    let stores: Vec<&str> = crate::products::SHOPS.iter().map(|s| s.name).collect();
     let entries: Vec<String> = names
         .iter()
         .enumerate()
@@ -71,13 +75,16 @@ pub fn prompt(names: &[String]) -> String {
     format!(
         "Cut each diary entry below into its foods and sort them. Answer a JSON object \
          {{\"items\": [{{\"n\": 1, \"foods\": [{{\"food\": \"…\", \"amount\": null, \"unit\": null, \
-         \"grams\": null, \"dish\": null, \"kinds\": [\"…\"], \"drinks\": null, \"shop\": null}}]}}, …]}} \
+         \"grams\": null, \"dish\": null, \"kinds\": [\"…\"], \"drinks\": null, \"shop\": null, \
+         \"store\": null}}]}}, …]}} \
          with one item per entry, \"n\" being its number.\n\
          \"foods\": every food and drink the entry names, in its order. \"9g of chocolate\" is one \
          food; \"oats with a banana and honey\" is three; \"chicken curry with rice and two beers\" \
          is three (chicken curry, rice, beer). What is named as one thing stays one food \
          (\"pizza\", \"lasagne\", \"chicken curry\", \"cheese sandwich\"); do not take it apart \
-         into ingredients the entry does not name.\n\
+         into ingredients the entry does not name. A meal bought ready in its pack (a meal \
+         salad, a ready meal, a wrap or a sandwich from a shop) is one food, whatever is in \
+         it: \"mozzarella salademaaltijd from Lidl\" is one food, \"Mozzarella meal salad\".\n\
          \"food\": its plain name without the amount, short, with a capital, always in \
          English whatever language the entry is in: \"Chocolate\", \"Banana\", \"Chicken curry\"; \
          \"mandarijn\" is \"Mandarin\", \"donker brood\" is \"Dark bread\", \"kaas\" is \
@@ -86,8 +93,10 @@ pub fn prompt(names: &[String]) -> String {
          every time.\n\
          \"amount\" and \"unit\": the amount as the entry writes it, the unit one of {}. \
          \"9g\" is 9 g; \"half a litre\" is 500 ml; \"two eggs\" is 2 piece; \"a banana\" is \
-         1 piece; \"a bowl of soup\" is 1 portion. Both null when the entry gives no amount; \
-         never make one up.\n\
+         1 piece; \"a bowl of soup\" is 1 portion; \"a pack of\", \"a tub of\" or \"a whole bag \
+         of\" is 1 pack. Both null when the entry gives no amount; never make one up. The one \
+         exception: a meal bought ready in its pack and eaten as it is, with no amount \
+         written, is 1 pack, since such a pack is one meal.\n\
          \"grams\": what that amount weighs in grams (a millilitre is a gram; two eggs are about \
          120; a slice of bread about 35), or null when there is no amount. The diary is kept in \
          the Netherlands, in Dutch or English: weigh a piece, a slice or a glass as it usually \
@@ -108,9 +117,16 @@ pub fn prompt(names: &[String]) -> String {
          \"shop\": what one would type to find this food in a Dutch supermarket, in Dutch, \
          two or three words at most, with the brand when the entry names one \
          (\"Pindakaas\", \"Volkoren brood\", \"Magere kwark\", \"Banaan\"); null for a dish \
-         cooked at home or eaten out, which no shop sells as it is.\n\nEntries:\n{}",
+         cooked at home or eaten out, which no shop sells as it is. For a meal bought ready \
+         in its pack, the words on such a pack (\"Maaltijdsalade mozzarella\", \"Lasagne \
+         bolognese\"), without the shop's name.\n\
+         \"store\": the shop the entry says the food was bought at (\"from Lidl\", \"AH \
+         salad\", \"van de Jumbo\"), by its name: {}, or the name as written for another \
+         shop. Null when the entry names no shop; never guess one. The shop is not part of \
+         \"food\".\n\nEntries:\n{}",
         units.join(", "),
         kinds.join("\n"),
+        stores.join(", "),
         entries.join("\n")
     )
 }
@@ -213,6 +229,9 @@ fn item(food: &Value) -> Option<Item> {
         kinds,
         drinks,
         shop: Some(short(food.get("shop"))).filter(|s| !s.is_empty()),
+        store: Some(short(food.get("store")))
+            .filter(|s| !s.is_empty())
+            .map(|s| crate::products::shop_named(&s).map_or(s, |shop| shop.name.to_owned())),
     })
 }
 

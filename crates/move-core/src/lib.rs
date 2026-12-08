@@ -102,6 +102,17 @@ pub struct Service {
     photos: PathBuf,
 }
 
+/// A food whose product has not been looked for yet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Unmatched {
+    pub name: String,
+    pub kinds: Vec<String>,
+    /// What to search a shop for to find it; empty for what no shop sells.
+    pub shop: String,
+    /// The shop it was bought at; empty when the entry names none.
+    pub store: String,
+}
+
 impl Service {
     /// Open (and create) the Move data at `path`; pictures go beside it.
     pub fn open(path: &Path) -> Res<Self> {
@@ -157,6 +168,17 @@ impl Service {
             db(conn.execute_batch(
                 "BEGIN; ALTER TABLE foods ADD COLUMN english INTEGER NOT NULL DEFAULT 0;
                  PRAGMA user_version = 7; COMMIT;",
+            ))?;
+        }
+        if version < 8 {
+            // `store`: the shop a food was bought at, when the entry says
+            // ("from Lidl"); its product is then looked for among what
+            // that shop sells. `p_pack_g`: what a product's whole pack
+            // weighs, for a ready meal eaten whole.
+            db(conn.execute_batch(
+                "BEGIN; ALTER TABLE foods ADD COLUMN store TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE products ADD COLUMN p_pack_g REAL;
+                 PRAGMA user_version = 8; COMMIT;",
             ))?;
         }
         let photos = path
@@ -748,17 +770,17 @@ impl Service {
     // ---- food -----------------------------------------------------------
 
     const FOOD_COLUMNS: &'static str = "id, date, meal, name, drinks, kinds, amount, unit, grams, dish,
-         p_source, p_code, p_name, p_brand, p_kcal, p_protein, p_carbs, p_fat, p_fibre, p_serving_g";
+         p_source, p_code, p_name, p_brand, p_kcal, p_protein, p_carbs, p_fat, p_fibre, p_serving_g, p_pack_g";
 
     /// The foods with the product each points at. The products' columns
     /// all begin with `p_`, so a clause can name a food's own plainly.
     const FOOD_FROM: &'static str = "foods LEFT JOIN products
          ON p_source = product_source AND p_code = product_code";
 
-    const PRODUCT_COLUMNS: &'static str = "p_source, p_code, p_name, p_brand, p_kcal, p_protein, p_carbs, p_fat, p_fibre, p_serving_g";
+    const PRODUCT_COLUMNS: &'static str = "p_source, p_code, p_name, p_brand, p_kcal, p_protein, p_carbs, p_fat, p_fibre, p_serving_g, p_pack_g";
 
     /// The column after [`Self::FOOD_COLUMNS`] in a query that adds one.
-    const FOOD_NEXT: usize = 20;
+    const FOOD_NEXT: usize = 21;
 
     /// The product in a row whose product columns begin at `at`.
     fn product_row(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<Option<Product>> {
@@ -776,6 +798,8 @@ impl Service {
             fat: r.get(at + 7)?,
             fibre: r.get(at + 8)?,
             serving_g: r.get(at + 9)?,
+            pack_g: r.get(at + 10)?,
+            shops: String::new(),
         }))
     }
 
@@ -1229,7 +1253,7 @@ impl Service {
                    unit = CASE WHEN amount IS NULL THEN ?4 ELSE unit END,
                    grams = CASE WHEN amount IS NULL THEN ?5 ELSE grams END,
                    kinds = COALESCE(kinds, ?6), drinks = COALESCE(drinks, ?7), parted = 1,
-                   shop = ?8, english = (?2 <> '')
+                   shop = ?8, store = ?9, english = (?2 <> '')
                  WHERE name = ?1 COLLATE NOCASE AND (kinds IS NULL OR parted = 0)",
                 params![
                     name,
@@ -1239,7 +1263,8 @@ impl Service {
                     one.grams,
                     json(&one.kinds)?,
                     one.drinks,
-                    one.shop.clone().unwrap_or_default()
+                    one.shop.clone().unwrap_or_default(),
+                    one.store.clone().unwrap_or_default()
                 ],
             ))?;
             return db(tx.commit());
@@ -1267,9 +1292,9 @@ impl Service {
                 };
                 db(tx.execute(
                     "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted, typed,
-                                        amount, unit, grams, dish, line, shop, english)
+                                        amount, unit, grams, dish, line, shop, english, store)
                      SELECT date, meal, ?2, ?3, ?4, logged_at, 1, COALESCE(typed, name),
-                            ?5, ?6, ?7, ?8, COALESCE(line, id), ?9, 1
+                            ?5, ?6, ?7, ?8, COALESCE(line, id), ?9, 1, ?10
                        FROM foods WHERE id = ?1",
                     params![
                         id,
@@ -1280,7 +1305,8 @@ impl Service {
                         item.unit,
                         item.grams,
                         item.dish,
-                        item.shop.clone().unwrap_or_default()
+                        item.shop.clone().unwrap_or_default(),
+                        item.store.clone().unwrap_or_default()
                     ],
                 ))?;
             }
@@ -1395,10 +1421,10 @@ impl Service {
             db(tx.execute(
                 "INSERT INTO foods (date, meal, name, drinks, kinds, logged_at, parted,
                                     amount, unit, grams, dish, line, product_source, product_code,
-                                    shop, product_checked, english)
+                                    shop, product_checked, english, store)
                  SELECT ?2, CASE WHEN ?3 = '' THEN meal ELSE ?3 END, name, drinks, kinds,
                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 1, amount, unit, grams, dish, ?4,
-                        product_source, product_code, shop, product_checked, english
+                        product_source, product_code, shop, product_checked, english, store
                    FROM foods WHERE id = ?1",
                 params![row_id(&item.id)?, date, meal, line],
             ))?;
@@ -1442,7 +1468,7 @@ impl Service {
             clause.join(" OR ")
         )))?;
         let rows = db(statement.query_map(rusqlite::params_from_iter(&all), |r| {
-            Ok((Self::product_row(r, 0)?, r.get::<_, String>(10)?))
+            Ok((Self::product_row(r, 0)?, r.get::<_, String>(11)?))
         }))?;
         let mut found: Vec<(Product, usize, u32)> = db(rows.collect::<Result<Vec<_>, _>>())?
             .into_iter()
@@ -1546,7 +1572,7 @@ impl Service {
             db(tx.execute(
                 &format!(
                     "INSERT OR REPLACE INTO products ({}, p_seen, p_search)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '', ?11)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', ?12)",
                     Self::PRODUCT_COLUMNS
                 ),
                 params![
@@ -1560,6 +1586,7 @@ impl Service {
                     p.fat,
                     p.fibre,
                     p.serving_g,
+                    p.pack_g,
                     food.search
                 ],
             ))?;
@@ -1590,11 +1617,12 @@ impl Service {
 
     /// The foods whose product has not been looked for yet: sorted, with
     /// no product, newest first, each name once with its kinds and what
-    /// to search a shop for (empty for what no shop sells).
-    pub fn unmatched_foods(&self, limit: usize) -> Res<Vec<(String, Vec<String>, String)>> {
+    /// to search a shop for (empty for what no shop sells), and the
+    /// shop it was bought at (empty when the entry names none).
+    pub fn unmatched_foods(&self, limit: usize) -> Res<Vec<Unmatched>> {
         let conn = self.conn();
         let mut statement = db(conn.prepare(
-            "SELECT name, kinds, COALESCE(shop, name) FROM foods
+            "SELECT name, kinds, COALESCE(shop, name), store FROM foods
               WHERE id IN (SELECT MAX(id) FROM foods
                             WHERE kinds IS NOT NULL AND parted = 1 AND product_source IS NULL
                               AND product_checked = 0
@@ -1602,25 +1630,22 @@ impl Service {
               ORDER BY id DESC LIMIT ?1",
         ))?;
         let rows = db(statement.query_map([limit as i64], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        }))?;
-        Ok(db(rows.collect::<Result<Vec<_>, _>>())?
-            .into_iter()
-            .map(|(name, kinds, shop)| {
-                (name, serde_json::from_str(&kinds).unwrap_or_default(), shop)
+            Ok(Unmatched {
+                name: r.get(0)?,
+                kinds: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
+                shop: r.get(2)?,
+                store: r.get(3)?,
             })
-            .collect())
+        }))?;
+        db(rows.collect())
     }
 
     /// What one `unit` of `product` weighs in grams: for a food of the
     /// Dutch table what Portie-online says of that measure
     /// ([`tables::weight_of`], with `guess` as what one was estimated to
-    /// weigh), for a pack a portion or a piece as its serving. `None`
-    /// when neither says.
+    /// weigh), for a pack a portion or a piece as its serving, and a
+    /// whole pack as the pack (or, when the database does not say what
+    /// that weighs, its serving). `None` when neither says.
     fn each(
         conn: &Connection,
         product: &Product,
@@ -1634,9 +1659,11 @@ impl Service {
             let measures: Vec<(String, f64)> = db(rows.collect())?;
             return Ok(tables::weight_of(unit, &measures, guess));
         }
-        Ok(product
-            .serving_g
-            .filter(|_| matches!(unit, "portion" | "piece")))
+        Ok(match unit {
+            "pack" => product.pack_g.or(product.serving_g),
+            "portion" | "piece" => product.serving_g,
+            _ => None,
+        })
     }
 
     /// `product` as it is kept: a food of the Dutch table is the table's
@@ -1665,8 +1692,8 @@ impl Service {
         db(conn.execute(
             &format!(
                 "INSERT OR REPLACE INTO products ({}, p_seen, p_search)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?11)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?12)",
                 Self::PRODUCT_COLUMNS
             ),
             params![
@@ -1680,6 +1707,7 @@ impl Service {
                 p.fat,
                 p.fibre,
                 p.serving_g,
+                p.pack_g,
                 format!("{} {}", p.name, p.brand).to_lowercase()
             ],
         ))
@@ -1691,7 +1719,8 @@ impl Service {
     /// it. A count (two pieces, a slice) of a food of the Dutch table
     /// then weighs what Portie-online says, in place of an estimate; of a
     /// pack, its serving where there was no weight. Either way the foods
-    /// are not looked for again.
+    /// A whole pack weighs what the product's pack does. Either way the
+    /// foods are not looked for again.
     pub fn match_food(&self, name: &str, product: Option<&Product>) -> Res<()> {
         let conn = self.conn();
         let Some(product) = product else {
@@ -1719,7 +1748,9 @@ impl Service {
             let weighed = match amount {
                 Some(amount) if !matches!(unit.as_str(), "g" | "ml" | "") => {
                     Self::each(&conn, &p, &unit, grams.map(|g| g / amount))?
-                        .filter(|_| p.source == "nevo" || grams.is_none())
+                        // A pack's own weight is its label's; any other
+                        // count of a pack keeps a weight it already has.
+                        .filter(|_| p.source == "nevo" || grams.is_none() || unit == "pack")
                         .map(|each| (each * amount).round())
                 }
                 _ => None,
@@ -1737,20 +1768,29 @@ impl Service {
     /// Look for the product of the foods that have not been looked up
     /// (the newest [`products::MATCH`] names). `find(query)` answers a
     /// search of the food database, `ask(model, prompt)` the model, which
-    /// picks among what was found for each food, or nothing. A food no
-    /// shop sells, or that nothing was found for, is settled without the
-    /// model. How many foods got a product.
+    /// picks among what was found for each food, or nothing. A food
+    /// bought at a named shop is searched for among what that shop sells
+    /// first ([`products::off_shop_query`]). `visited` are the shops the
+    /// owner goes to, the most visited first: among equal packs theirs
+    /// are taken. A food no shop sells, or that nothing was found for, is
+    /// settled without the model. How many foods got a product.
     pub fn match_waiting_products(
         &self,
+        visited: &[&str],
         find: impl Fn(&str) -> Res<Vec<Product>>,
         ask: impl FnOnce(&str, &str) -> Res<String>,
     ) -> Res<u32> {
         let mut asked = Vec::new();
-        for (name, kinds, shop) in self.unmatched_foods(products::MATCH)? {
-            let mut found = Vec::new();
-            if let Some(query) = products::off_query(&shop) {
-                found = self.known_products(&shop)?;
-                for product in find(&query)? {
+        for food in self.unmatched_foods(products::MATCH)? {
+            let Unmatched {
+                name,
+                kinds,
+                shop,
+                store,
+            } = food;
+            let mut found: Vec<Product> = Vec::new();
+            let mut add = |more: Vec<Product>| {
+                for product in more {
                     if !found
                         .iter()
                         .any(|f| f.source == product.source && f.code == product.code)
@@ -1758,21 +1798,40 @@ impl Service {
                         found.push(product);
                     }
                 }
+            };
+            if let Some(query) = products::off_query(&shop) {
+                // The shop's own first, so they are among those shown.
+                if let Some(query) = products::shop_named(&store)
+                    .and_then(|store| products::off_shop_query(&shop, store))
+                {
+                    add(find(&query)?);
+                }
+                add(self.known_products(&shop)?);
+                add(find(&query)?);
             }
+            found.truncate(products::SHOWN);
             if found.is_empty() {
                 self.match_food(&name, None)?;
             } else {
-                asked.push((name, kinds, found));
+                asked.push(products::Asked {
+                    name,
+                    kinds,
+                    store,
+                    found,
+                });
             }
         }
         if asked.is_empty() {
             return Ok(0);
         }
-        let answer = ask(&self.settings()?.text_model, &products::pick_prompt(&asked))?;
-        let counts: Vec<usize> = asked.iter().map(|(_, _, found)| found.len()).collect();
+        let answer = ask(
+            &self.settings()?.text_model,
+            &products::pick_prompt(&asked, visited),
+        )?;
+        let counts: Vec<usize> = asked.iter().map(|food| food.found.len()).collect();
         let mut matched = 0;
-        for ((name, _, found), pick) in asked.iter().zip(products::parse_picks(&answer, &counts)?) {
-            self.match_food(name, pick.map(|at| &found[at]))?;
+        for (food, pick) in asked.iter().zip(products::parse_picks(&answer, &counts)?) {
+            self.match_food(&food.name, pick.map(|at| &food.found[at]))?;
             matched += u32::from(pick.is_some());
         }
         Ok(matched)

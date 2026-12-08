@@ -263,6 +263,14 @@ pub struct Product {
     /// What one serving weighs in grams, when the pack says.
     #[serde(default)]
     pub serving_g: Option<f64>,
+    /// What the whole pack weighs in grams, when the database says: a
+    /// ready meal eaten whole weighs this.
+    #[serde(default)]
+    pub pack_g: Option<f64>,
+    /// The shops the database says sell it ("Lidl, Aldi"); empty when it
+    /// names none.
+    #[serde(default)]
+    pub shops: String,
 }
 
 /// The food databases a product can be from: key and name.
@@ -276,7 +284,7 @@ pub fn product_source_label(key: &str) -> &'static str {
 }
 
 /// The units an amount is written in: key, one, several.
-pub const FOOD_UNITS: [(&str, &str, &str); 8] = [
+pub const FOOD_UNITS: [(&str, &str, &str); 9] = [
     ("g", "g", "g"),
     ("ml", "ml", "ml"),
     ("piece", "piece", "pieces"),
@@ -285,6 +293,8 @@ pub const FOOD_UNITS: [(&str, &str, &str); 8] = [
     ("glass", "glass", "glasses"),
     ("spoon", "spoon", "spoons"),
     ("portion", "portion", "portions"),
+    // A whole pack as it is sold: a ready meal, a tub, a bag.
+    ("pack", "pack", "packs"),
 ];
 
 /// "9 g", "500 ml", "2×", "2 slices"; `None` without an amount.
@@ -320,6 +330,9 @@ pub fn in_unit(amount: f64, unit: &str) -> Option<(f64, &'static str)> {
         "glass" | "glasses" => (1.0, "glass"),
         "spoon" | "spoons" | "tbsp" | "tsp" | "tablespoon" | "teaspoon" => (1.0, "spoon"),
         "portion" | "portions" | "serving" | "servings" | "bowl" | "plate" => (1.0, "portion"),
+        "pack" | "packs" | "package" | "packages" | "packet" | "packets" | "pak" | "verpakking" => {
+            (1.0, "pack")
+        }
         _ => return None,
     };
     let amount = amount * times;
