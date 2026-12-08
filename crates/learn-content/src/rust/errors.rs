@@ -29,7 +29,7 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn Figure>> {
 
 fn errors() -> Lesson {
     Lesson::new("rust", "errors", "Errors, panics and unwinding", 20)
-        .summary("Design a function's error type, follow an error through `?` and a panic through the stack, and predict the exit status, what was cleaned up and what an integer overflow gives.")
+        .summary("Design a function's error type, follow an error through ? and a panic through the stack, and predict the exit status, what was cleaned up and what an integer overflow gives.")
         .text(
             r"A program meets two kinds of trouble. Some is **expected**: the file is not there, the port is taken, the input is not a number. Some is a **bug**: an index past the end, a state the code said could not happen. Rust keeps the two apart. An expected failure is an ordinary **value** that a function returns. A bug is a **panic**, which stops the thread.
 

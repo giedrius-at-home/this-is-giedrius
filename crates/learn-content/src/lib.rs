@@ -92,6 +92,52 @@ mod tests {
         }
     }
 
+    /// The app shows these lines as they are written, so markup in one
+    /// would reach the reader as stray signs.
+    #[test]
+    fn plain_lines_carry_no_markup() {
+        let mut plain: Vec<(String, String)> = Vec::new();
+        let mut add = |place: &str, text: &str| plain.push((place.to_owned(), text.to_owned()));
+        for stage in map::stages() {
+            add("a stage", &stage.title);
+            add("a stage", &stage.about);
+            for course in stage.courses {
+                add(course.id, course.title);
+                add(course.id, course.about);
+                add(course.id, course.build.0);
+                add(course.id, course.build.1);
+                for line in course.outcomes.iter().chain(course.topics) {
+                    add(course.id, line);
+                }
+                for lesson in (course.lessons)() {
+                    add(&lesson.id, &lesson.title);
+                    add(&lesson.id, &lesson.summary);
+                }
+                for reading in (course.reading)() {
+                    add(course.id, &reading.title);
+                    add(course.id, &reading.by);
+                    add(course.id, &reading.why);
+                }
+                if let Some(build) = course.project.map(|p| p()) {
+                    add(&build.id, &build.title);
+                    add(&build.id, &build.about);
+                    for milestone in &build.milestones {
+                        add(&build.id, &milestone.title);
+                    }
+                    for measure in &build.measures {
+                        add(&build.id, &measure.label);
+                        add(&build.id, &measure.unit);
+                    }
+                }
+            }
+        }
+        let marked: Vec<_> = plain
+            .iter()
+            .filter(|(_, text)| text.contains('`') || text.contains("**"))
+            .collect();
+        assert!(marked.is_empty(), "markup in plain lines: {marked:#?}");
+    }
+
     #[test]
     fn every_lesson_holds_together() {
         let mut ids = BTreeSet::new();

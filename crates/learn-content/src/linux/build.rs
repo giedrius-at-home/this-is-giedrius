@@ -16,7 +16,7 @@ pub fn project() -> Build {
     Build {
         id: "container".to_owned(),
         title: "A container runtime".to_owned(),
-        about: "Write what `docker run` does underneath: a runtime in Rust that starts a command in its own namespaces, on its own root filesystem, inside a cgroup that limits it, with an init that collects its children.".to_owned(),
+        about: "Write what docker run does underneath: a runtime in Rust that starts a command in its own namespaces, on its own root filesystem, inside a cgroup that limits it, with an init that collects its children.".to_owned(),
         brief: BRIEF.to_owned(),
         path: "learn/builds/container-runtime".to_owned(),
         milestones: milestones(),

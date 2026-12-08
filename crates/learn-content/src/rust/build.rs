@@ -13,7 +13,7 @@ pub fn project() -> Build {
     Build {
         id: "runtime".to_owned(),
         title: "An allocator, a thread pool and a lock-free queue".to_owned(),
-        about: "Write three parts that every runtime has, from the standard library alone: an arena and a free list good enough to be the allocator under `Vec`, a thread pool whose `map` runs closures that borrow, and two queues with atomics in place of a lock, each measured against the standard one.".to_owned(),
+        about: "Write three parts that every runtime has, from the standard library alone: an arena and a free list good enough to be the allocator under Vec, a thread pool whose map runs closures that borrow, and two queues with atomics in place of a lock, each measured against the standard one.".to_owned(),
         brief: BRIEF.to_owned(),
         path: "learn/builds/runtime-parts".to_owned(),
         milestones: milestones(),
