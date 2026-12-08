@@ -356,6 +356,11 @@ pub fn grouped(value: u128) -> String {
     out
 }
 
+/// A count with its noun: "1 miss", "3 misses".
+pub fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// A count as a size people say: "4 KiB", "1.5 GiB".
 pub fn bytes(count: f64) -> String {
     const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];

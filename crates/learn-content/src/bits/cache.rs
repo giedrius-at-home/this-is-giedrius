@@ -8,7 +8,7 @@ use learn_types::{FigureSpec, Lesson, fig};
 
 use super::register::superscript;
 use crate::kit::{
-    Action, Control, Figure, Svg, all_wanted, button, bytes, grouped, pick, slider, toggle,
+    Action, Control, Figure, Svg, all_wanted, button, bytes, counted, grouped, pick, slider, toggle,
 };
 
 /// This file's lessons, in order.
@@ -1209,9 +1209,9 @@ impl Figure for CacheSim {
             format!("0 of {} accesses done", self.order.len())
         } else {
             format!(
-                "{} misses in {} accesses · miss rate {}%",
-                self.misses,
-                self.at,
+                "{} in {} · miss rate {}%",
+                counted(self.misses, "miss", "misses"),
+                counted(self.at, "access", "accesses"),
                 tidy(self.rate(), 1)
             )
         };
@@ -1289,11 +1289,11 @@ impl Figure for CacheSim {
             );
         };
         format!(
-            "{setting}: {} of {} accesses done, {} misses and {} hits, a miss rate of {}%. Last, {}.",
+            "{setting}: {} of {} accesses done, {} and {}, a miss rate of {}%. Last, {}.",
             self.at,
             self.order.len(),
-            self.misses,
-            self.hits(),
+            counted(self.misses, "miss", "misses"),
+            counted(self.hits(), "hit", "hits"),
             tidy(self.rate(), 1),
             self.told(&access, false)
         )

@@ -163,14 +163,14 @@ impl Figure for BitRegister {
             } else {
                 self.value.to_string()
             };
-            let sum = if parts.len() > 1 {
-                format!(
+            let sum = match parts.len() {
+                0 => "no bit is on".to_owned(),
+                1 => format!("= {}", total.replace('-', "−")),
+                _ => format!(
                     "{} = {}",
                     parts.join(" + ").replace("+ −", "− "),
                     total.replace('-', "−")
-                )
-            } else {
-                format!("= {}", total.replace('-', "−"))
+                ),
             };
             svg.text((200.0, y), "lf-mid lf-muted", &sum);
             y += 30.0;
@@ -246,6 +246,17 @@ impl Figure for BitRegister {
 /// A number with a real minus sign.
 pub fn minus(value: i64) -> String {
     value.to_string().replace('-', "−")
+}
+
+/// A number with a real minus sign and its thousands apart, for a value
+/// that is read and not typed ("−2 147 483 648").
+pub fn minus_grouped(value: i64) -> String {
+    let size = grouped(u128::from(value.unsigned_abs()));
+    if value < 0 {
+        format!("−{size}")
+    } else {
+        size
+    }
 }
 
 /// `n` as superscript digits.
@@ -806,7 +817,10 @@ impl Figure for Reinterpret {
                 "as u32",
                 grouped(u128::from(u32::from_le_bytes(self.bytes))),
             ),
-            ("as i32", minus(i64::from(i32::from_le_bytes(self.bytes)))),
+            (
+                "as i32",
+                minus_grouped(i64::from(i32::from_le_bytes(self.bytes))),
+            ),
             ("as f32", self.float()),
         ];
         for (i, (label, value)) in rows.iter().enumerate() {

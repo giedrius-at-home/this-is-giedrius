@@ -41,7 +41,7 @@ The smallest circuit of this kind is the **SR latch**: two NOR gates, each takin
             "Make the latch hold Q = 1 with both S and R back at 0.",
             fig("mem-latch"),
             "q=1&s=0&r=0",
-            "Pressing S puts a 1 on the lower gate, so its output Q̄ drops to 0. The upper gate now sees R = 0 and Q̄ = 0, so Q rises to 1. That 1 runs back into the lower gate and keeps Q̄ at 0 by itself. When you release S, nothing changes: the loop holds the bit.",
+            "Pressing S puts a 1 on the lower gate, so its output Q′ drops to 0. The upper gate now sees R = 0 and Q′ = 0, so Q rises to 1. That 1 runs back into the lower gate and keeps Q′ at 0 by itself. When you release S, nothing changes: the loop holds the bit.",
         )
         .hint("Press S, then press S again to release it.")
         .text(
@@ -55,21 +55,21 @@ S R   Q
 1 1   forbidden
 ```
 
-With S and R both 0, each gate simply inverts the other's output. Two inverters in a ring are stable in **two** ways: Q = 1 with Q̄ = 0, or Q = 0 with Q̄ = 1. Which one you find depends on what happened last. That is one bit of memory.
+With S and R both 0, each gate simply inverts the other's output. Two inverters in a ring are stable in **two** ways: Q = 1 with Q′ = 0, or Q = 0 with Q′ = 1. Which one you find depends on what happened last. That is one bit of memory.
 
-The second output, Q̄ (\"Q bar\"), is meant to be the opposite of Q.",
+The second output, Q′ (\"Q prime\"; datasheets also draw it as Q with a bar on top), is meant to be the opposite of Q.",
         )
         .choice(
             "forbidden",
             "You hold S and R at 1 together. What do the two outputs show?",
             &[
-                "Q = 1 and Q̄ = 0",
-                "Q = 0 and Q̄ = 1",
+                "Q = 1 and Q′ = 0",
+                "Q = 0 and Q′ = 1",
                 "Both are 0",
                 "Both are 1",
             ],
             2,
-            "A NOR gate with any input at 1 gives 0, so both gates give 0, and Q̄ is no longer the opposite of Q. Worse comes when you let go. Release S first and the latch ends reset; release R first and it ends set. Release both in the same instant and the two gates race: the winner depends on tiny differences between them, and no design can count on it. So a circuit must never set and reset a latch at once. Try *Release both at once* on the figure.",
+            "A NOR gate with any input at 1 gives 0, so both gates give 0, and Q′ is no longer the opposite of Q. Worse comes when you let go. Release S first and the latch ends reset; release R first and it ends set. Release both in the same instant and the two gates race: the winner depends on tiny differences between them, and no design can count on it. So a circuit must never set and reset a latch at once. Try *Release both at once* on the figure.",
         )
         .with(fig("mem-latch").set("q", 1))
         .text(
@@ -277,7 +277,7 @@ fn nor(a: bool, b: bool) -> bool {
 }
 
 /// Q with a bar over it: the latch's second output.
-const Q_BAR: &str = "Q\u{304}";
+const Q_BAR: &str = "Q′";
 
 /// Two NOR gates, each fed the other's output: one bit that stays.
 #[derive(Clone, Debug)]

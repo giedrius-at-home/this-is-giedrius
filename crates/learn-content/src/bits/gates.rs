@@ -103,7 +103,7 @@ Six gates cover nearly everything:
 - **NAND** and **NOR** are AND and OR with the output turned over.
 - **XOR**, exclusive or, gives 1 only when the inputs differ.
 
-In a drawing, a small circle on a gate's output means *inverted*: a NAND is drawn as an AND with that circle.",
+In a drawing, a small circle on a gate's output means *inverted*: a NAND is an AND with that circle on its output.",
         )
         .figure(
             fig("gate-table"),
@@ -380,12 +380,14 @@ impl Gate {
         matches!(self, Self::Not | Self::Nand | Self::Nor)
     }
 
-    /// What is written in its box: the gate before any inverting.
+    /// What is written in its box.
     fn label(self) -> &'static str {
         match self {
             Self::Not => "",
-            Self::And | Self::Nand => "AND",
-            Self::Or | Self::Nor => "OR",
+            Self::And => "AND",
+            Self::Or => "OR",
+            Self::Nand => "NAND",
+            Self::Nor => "NOR",
             Self::Xor => "XOR",
         }
     }

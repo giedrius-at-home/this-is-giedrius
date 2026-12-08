@@ -121,3 +121,13 @@ cargo clippy -p learn-content --all-targets -- -D warnings
 ```bash
 cargo test -p learn-content
 ```
+
+Then look at what you drew. The tests cannot see that two labels
+overlap or that a glyph is missing from the font (a combining mark such
+as the bar of Q̄ is: write Q′). This writes every figure of every lesson
+to one page, as it starts and after some presses; serve it beside a
+built app and open it in a browser:
+
+```bash
+cargo run -p learn-content --example gallery -- app/ui/dist/gallery.html /main-<hash>.css
+```
