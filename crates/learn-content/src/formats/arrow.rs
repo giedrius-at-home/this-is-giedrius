@@ -314,7 +314,7 @@ RSS: 0MB
 
 Read through `pa.OSFile` instead, the same file gives `RSS: 38MB` there. With the map the table is usable at once, its pages are loaded as your code touches them, and two processes that map the file share one copy.
 
-One trap: `feather.write_feather` compresses the bodies with LZ4 by default, and a compressed body has to be decompressed into new memory. For a file that is meant to be mapped, pass `compression="uncompressed"`. `pa.ipc.new_file` does not compress unless you ask.
+One trap: `feather.write_feather` compresses the bodies with LZ4 by default (where pyarrow was built with it, which is the usual case), and a compressed body has to be decompressed into new memory. For a file that is meant to be mapped, pass `compression="uncompressed"`. `pa.ipc.new_file` does not compress unless you ask.
 
 **Within a process: the C data interface.** Two small C structs: `ArrowSchema` (the type as a format string, a name, the children) and `ArrowArray` (length, null count, offset, pointers to the buffers and to the children, and a `release` callback that the receiver calls when it is done). A library that fills them in hands its buffers to another library in the same process, with no copy and without either being built against the other. This is how `pa.table(df)` takes a Polars frame (Polars 1.3 and pyarrow 15, or later), and how DuckDB runs SQL over a pyarrow table that it finds by its variable name.
 "#,
@@ -325,7 +325,7 @@ One trap: `feather.write_feather` compresses the bodies with LZ4 by default, and
         )
         .goal(
             "free",
-            "`station.to_pandas()` on 10 000 000 rows with nulls builds an array of pointers to Python objects. Keep the operation, and find a column that NumPy can use without one byte being copied.",
+            "With pandas before 3.0, `station.to_pandas()` on 10 000 000 rows with nulls builds an array of pointers to Python objects. Keep the operation, and find a column that NumPy can use without one byte being copied.",
             fig("arw-share")
                 .set("op", "numpy")
                 .set("column", "station")
@@ -345,7 +345,7 @@ Where copies still happen in your tools:
 
 - **Parquet to Arrow is a decode.** Decompress the page, look the indices up in the dictionary, unpack the runs, turn definition levels into a validity bitmap and lengths into offsets. Every byte of the result is new. The other way is an encode.
 - **Arrow to NumPy** is free for a numeric column with no nulls, in one chunk. With nulls, integers become `float64` with NaN, a new array of 8 bytes a value. With several chunks the values are copied into one contiguous array, because NumPy has no chunks.
-- **Arrow to a pandas `object` column** is the dear one: an array of 8-byte pointers, and Python `str` objects for them to point at. By default pyarrow makes one object for each *distinct* string (`deduplicate_objects=True`), so `station` becomes 10 million pointers to a few hundred objects, and a column of distinct values gets an object for every row. Every `.str` method afterwards chases those pointers.
+- **Arrow to a pandas `object` column** (what a string column became before pandas 3.0) is the dear one: an array of 8-byte pointers, and Python `str` objects for them to point at. By default pyarrow makes one object for each *distinct* string (`deduplicate_objects=True`), so `station` becomes 10 million pointers to a few hundred objects, and a column of distinct values gets an object for every row. Every `.str` method afterwards chases those pointers.
 - **pandas 3.0** (January 2026) changed the default. A column of strings has the dtype `str`, which is backed by PyArrow when PyArrow is installed, so the bytes stay in Arrow buffers. Before 3.0 you asked for it: `dtype="string[pyarrow]"`, or `dtype_backend="pyarrow"` in a reader such as `pd.read_parquet`, which keeps every column in Arrow and skips the conversion.
 - **Polars** keeps its columns in Arrow's layout, in an implementation of its own in Rust, and exchanges them with pyarrow through the C data interface. Its `to_numpy` is zero-copy on the same three conditions: a numeric type, no nulls, one chunk. Its `to_arrow()` hands strings out as `large_string` by default.
 - **Spark** runs your Python code in worker processes beside the JVM. A plain Python UDF used to receive its rows as pickled Python objects. A pandas UDF, `mapInPandas` and `toPandas()` move them as Arrow record batches of at most `spark.sql.execution.arrow.maxRecordsPerBatch` rows, 10 000 by default. The bytes still cross a socket and are copied, but as whole buffers and not as objects. From Spark 4.2, plain Python UDFs go the same way by default. For `toPandas()` the switch is `spark.sql.execution.arrow.pyspark.enabled`: the documentation of Spark 3.5 says it is off by default and that of 4.3 says it is on, so ask your Databricks runtime with `spark.conf.get`. The dataflow course returns to this.
