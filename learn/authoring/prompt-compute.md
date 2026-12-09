@@ -29,7 +29,17 @@ file wins over all of them:
 - **Compiling.** Every cargo or rustc command is
 
       export CARGO_BUILD_JOBS=1 RUSTUP_AUTO_INSTALL=0 CARGO_TARGET_DIR=/home/dev/.cache/learn-compute-target
+      export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
       flock /home/dev/.cache/learn-compile.lock nice -n 10 cargo --offline ...
+
+  The disk of this server filled up once already (it also holds the
+  live application). The second line above keeps the build folder
+  small: always export it. Before EVERY cargo or rustc command run
+  `df --output=avail -m / | tail -1`; if it prints less than 1500, do
+  NOT compile: stop and report (do not delete anything that is not
+  yours to make room). The test
+  `formats::build::tests::the_text_keeps_the_rules` fails at the base
+  commit and is not yours: every other test must pass.
 
   one cargo command per lock, never two at once, in batches and not
   after every edit. The lock is shared with other sessions: waiting
