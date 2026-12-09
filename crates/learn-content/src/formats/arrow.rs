@@ -336,7 +336,9 @@ One trap: `feather.write_feather` compresses the bodies with LZ4 by default (whe
 
 What is left is a NumPy array already: the data buffer is n little-endian values side by side, and `to_numpy()` returns a view of it. The view is read-only, because Arrow data is immutable.
 
-pyarrow's `Array.to_numpy()` has `zero_copy_only=True` by default: it raises where it would have to copy. That is a good default. You learn about the copy when you write the line, not when the job runs out of memory.",
+pyarrow's `Array.to_numpy()` has `zero_copy_only=True` by default: it raises where it would have to copy. That is a good default. You learn about the copy when you write the line, not when the job runs out of memory.
+
+That holds for an `Array`. A column taken from a table is a `ChunkedArray`, whose `to_numpy()` has `zero_copy_only=False` and copies without a word. Take `column.chunk(0)` when you want the check.",
         )
         .hint("NumPy needs values of one fixed width, side by side, and has nowhere to keep a null.")
         .text(

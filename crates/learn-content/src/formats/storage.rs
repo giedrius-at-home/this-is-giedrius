@@ -112,7 +112,7 @@ Now read a Parquet file this way. The order is the one of the Parquet lesson, an
 
 1. The last 8 bytes (the footer's length and `PAR1`), then the footer: two round trips. Readers save one by guessing. Arrow's C++ reader, the one under pyarrow, fetches the last 64 KiB at once and asks again only if the footer is longer.
 2. One range for each column chunk the query needs, in each row group that the statistics did not rule out.
-3. Ranges that lie close together are merged into one request that also reads the hole between them: a request saved for some bytes wasted. pyarrow does this with `pre_buffer=True`, its default, which its documentation describes as made for \"high-latency filesystems (e.g. S3)\".
+3. Ranges that lie close together are merged into one request that also reads the hole between them: a request saved for some bytes wasted. pyarrow does this with `pre_buffer=True`, its default, which its documentation describes as made for \"high-latency filesystems (e.g. S3)\". Left to itself it is cautious: it merges only across holes of up to 8 KiB and makes no merged range longer than 32 MiB. Arrow can also work the hole out from a latency and a rate (`pa.CacheOptions.from_network_metrics`): for 50 ms and 100 MiB/s it gives 5 MiB, the exchange rate above. The figure below merges across 1 MiB.
 
 Merging is a few lines:
 
