@@ -156,7 +156,7 @@ One kind of chain can be broken. `sum += a[i]` has a flow dependence on `sum` fr
         "right=5",
         "Two are parallel as written: `b[i] = 2.0 * a[i]` and the sweep into a second array, `new[i] = (old[i-1] + old[i+1]) / 2.0`. The sweep reads its neighbours, but only from `old`, and nothing writes `old`. That is why the heat solver of this course keeps two grids and swaps them: it is a **Jacobi** iteration, and it is parallel because of the second grid.
 
-The same stencil written into one array, `u[i] = (u[i-1] + u[i+1]) / 2.0`, is a Gauss–Seidel sweep. Iteration i reads `u[i-1]`, which i − 1 has just written (flow), and `u[i+1]`, which i + 1 is about to overwrite (anti): 14 pairs conflict, and the result depends on the order. It is a different algorithm with a different answer, not the parallel one done carelessly. The prefix sum has a chain of 7 flow dependences and is not parallel as written either; it has a parallel algorithm of its own, a scan in two passes, which does more additions.
+The same stencil written into one array, `u[i] = (u[i-1] + u[i+1]) / 2.0`, is a Gauss–Seidel sweep. Iteration i reads `u[i-1]`, which i − 1 has just written (flow), and `u[i+1]`, which i + 1 is about to overwrite (anti): 14 dependences between 7 neighbouring pairs, and the result depends on the order. It is a different algorithm with a different answer, not the parallel one done carelessly. The prefix sum has a chain of 7 flow dependences and is not parallel as written either; it has a parallel algorithm of its own, a scan in two passes, which does more additions.
 
 `sum += a[i]` is the reduction: all 28 pairs conflict, every conflict is through `sum`, and `sum` is touched only by `+`.",
     )
@@ -1479,8 +1479,12 @@ impl Tree {
 /// true minus, and the neighbours of 2⁵³ as 2⁵³ ± k.
 fn show_f64(v: f64) -> String {
     if v.abs() >= TWO53 / 2.0 {
-        let d = v.abs() - TWO53;
-        let sign = if v < 0.0 { "−" } else { "" };
+        let (sign, base) = if v < 0.0 {
+            ("−", -TWO53)
+        } else {
+            ("", TWO53)
+        };
+        let d = v - base;
         let rest = if d == 0.0 {
             String::new()
         } else if d > 0.0 {
@@ -2068,7 +2072,7 @@ mod tests {
             inplace.iter().filter(|d| d.kind == DepKind::Anti).count(),
             7
         );
-        assert_eq!(pairs(2), 14);
+        assert_eq!(pairs(2), 7);
         let prefix = deps(3);
         assert_eq!(prefix.len(), 7);
         assert!(
@@ -2104,8 +2108,8 @@ mod tests {
             d.act(&press(id));
         }
         assert!(d.reached(goal));
-        d.act(&press("reduction"));
         d.act(&choose("body", 2));
+        d.act(&press("reduction"));
         assert!(!d.reached(goal));
         d.act(&Action::Hit("it:5".to_owned()));
         let shown = d.draw();
@@ -2113,7 +2117,7 @@ mod tests {
             shown.contains("iteration 5 reads u[4], u[6]; writes u[5]"),
             "{shown}"
         );
-        assert!(shown.contains("14 pairs conflict: 7 flow, 7 anti"));
+        assert!(shown.contains("7 pairs conflict: 7 flow, 7 anti"));
         assert!(d.readout().contains("judged right"));
     }
 
