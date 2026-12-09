@@ -124,7 +124,7 @@ fn cdc() -> Lesson {
     .summary("Turn a database table into a stream of its changes from the write-ahead log, read the events a connector publishes, apply them downstream so that late and repeated events do no harm, and keep a replication slot from filling the database's disk.")
     .text(
         r#"
-**A database already keeps a log.** The lesson on the log ended with logs you had met under other names, and the first was a database's write-ahead log. PostgreSQL writes every change to its WAL before the changed pages reach the table's files, to survive a crash, and its replicas follow the same log. So every committed insert, update and delete of every table is already written down once, in commit order, each at a position in the log: its **LSN**, log sequence number.
+**A database already keeps a log.** The lesson on the log ended with logs you had met under other names, and the first was a database's write-ahead log. PostgreSQL writes every change to its WAL before the changed pages reach the table's files, to survive a crash, and its replicas follow the same log. So every committed insert, update and delete of every ordinary table is already written down once, each at a position in the log: its **LSN**, log sequence number.
 
 **Change data capture** (CDC) reads that log and publishes each committed row change as an event. A table becomes a stream of its own changes.
 
@@ -235,7 +235,7 @@ MySQL has the same in its binary log, the **binlog**, which a connector reads in
     )
     .text(
         r#"
-**Debezium** is the connector most people use for this: a source connector in Kafka Connect that reads the log and produces to Kafka. This lesson follows Debezium 3.7 (3.7.1.Final). For PostgreSQL it uses a slot named `debezium` and a publication `dbz_publication` by default, and its default `snapshot.mode`, `initial`, works in two phases. First a **snapshot**, in the documentation's steps: it "starts a transaction", "reads the current position in the server's transaction log", scans the tables and generates a `READ` event for each row, commits, and records that the snapshot is complete. Then it "continues streaming from the position that it read in Step 2." Changes made while the snapshot ran are in the log after that position, so nothing falls between the two phases.
+**Debezium** is the connector most people use for this: a source connector in Kafka Connect that reads the log and produces to Kafka. This lesson follows Debezium 3.7 (3.7.1.Final). For PostgreSQL its `plugin.name` defaults to `decoderbufs`, a plug-in that must be installed on the server; set it to `pgoutput` to use the one built into PostgreSQL, and the connector then uses a slot named `debezium` and a publication `dbz_publication` (created for all tables if it does not exist), and its default `snapshot.mode`, `initial`, works in two phases. First a **snapshot**, in the documentation's steps: it "starts a transaction", "reads the current position in the server's transaction log", scans the tables and generates a `READ` event for each row, commits, and records that the snapshot is complete. Then it "continues streaming from the position that it read in Step 2." Changes made while the snapshot ran are in the log after that position, so nothing falls between the two phases.
 
 Every table gets a topic, named `topicPrefix.schemaName.tableName`: with the prefix `ov`, `ov.public.cards`. The **record key** is the row's primary key, `{"card_id": 7}`. The lesson on partitions said what that buys: one key always goes to one partition, so the changes of one row stay in order, and nothing orders the changes of different rows.
 
@@ -278,7 +278,7 @@ The database cannot be asked afterwards: by the time the event is read, the row 
     )
     .figure(
         fig("cdc-events"),
-        "A table `cards` (cards 7, 8 and 12) and five statements. Press a statement to run it against the table; the topic below shows the records the connector produces for it, newest last, in the model's form of Debezium's events. LSNs are the model's (40 apart). **Snapshot** emits a `read` event for every row, as the first phase does. The replica identity and `tombstones.on.delete` (true by default) apply to the statements run after you change them.",
+        "A table `cards` (cards 7, 8 and 12) and five statements. Press a statement to run it against the table; the topic below shows the records the connector produces for it, newest last, in the model's form of Debezium's events. LSNs are the model's (40 apart). **Snapshot** emits a `read` event for every row, as the first phase does. The replica identity and `tombstones.on.delete` (true by default) apply to the statements run after you change them. With `DEFAULT`, PostgreSQL sends the old key of an update only when the key changed, so the model's `before` is null; Debezium's own update example shows the key.",
     )
     .number(
         "events",
@@ -405,6 +405,8 @@ The reduction is not optional here: when two source rows match one target row, D
 The same three rules run in SQLite, whose upsert takes a `WHERE`. The batch holds card 7's two updates out of order and card 8's delete before an older update:
 
 ```sql
+.mode list
+.separator " | "
 CREATE TABLE target (card_id INTEGER PRIMARY KEY, balance INTEGER,
                      deleted INTEGER NOT NULL DEFAULT 0, lsn INTEGER NOT NULL);
 CREATE TABLE batch (op TEXT, card_id INTEGER, balance INTEGER, lsn INTEGER);
@@ -482,7 +484,7 @@ FROM pg_replication_slots;
 
 `safe_wal_size` is "the number of bytes that can be written to WAL such that this slot is not in danger of getting in state lost". A slot no longer needed is dropped with `SELECT pg_drop_replication_slot('debezium');`.
 
-One trap catches a connector that runs: if it reads a quiet database on a busy server, the WAL grows with the other databases' changes while its own slot never moves, because no event comes to confirm. Debezium's answer is a heartbeat, `heartbeat.interval.ms`.
+One trap catches a connector that runs: if it reads a quiet database on a busy server, the WAL grows with the other databases' changes while its own slot never moves, because no event comes to confirm. Debezium's answer is a heartbeat, `heartbeat.interval.ms` (off by default), together with `heartbeat.action.query`: a statement the connector runs in its own database on each heartbeat, so that a change comes through and the slot can move.
 "#,
     )
     .figure(
@@ -510,18 +512,18 @@ Do this sum for your own database before enabling CDC: WAL written in an hour at
         "Keep the stop at 62 hours (Friday 18:00 to Monday 08:00) and the rate at 8 GB an hour or more, and make the database survive the weekend.",
         fig("cdc-slot"),
         "outage_min=62&rate_min=8&full=0",
-        "Set `max_slot_wal_keep_size` below the free disk, 300 GB for example. At 8 GB an hour the slot passes 300 GB after 37.5 hours, on Sunday at 07:30; its WAL is removed and the slot is lost. The disk never fills, and on Monday the connector finds its slot gone and must take a new snapshot.
+        "Set `max_slot_wal_keep_size` below the free disk, 300 GB for example. At 8 GB an hour the slot passes 300 GB after 37.5 hours, on Sunday at 07:30; its WAL is removed and the slot is lost. The disk never fills, and on Monday the connector finds its slot lost and must take a new snapshot.
 
 The slot and the database cannot both survive this weekend: keeping 62 hours of WAL needs 496 GB and there are 400. The choices are a larger disk, an alert that wakes somebody within the hours the disk allows, or the limit, which gives up the slot to save the database. For a source database the limit should be set before CDC is first switched on; then add the alert, so that losing the slot is a rare event and not a weekly one.",
     )
     .hint("A limit below the free disk loses the slot instead of the database.")
     .text(
         r#"
-**Schema changes** come through the stream, but not as statements. "The database schema and DDL commands are not replicated", says PostgreSQL's chapter on logical replication; the decoding example above shows a `CREATE TABLE` as an empty transaction. A connector learns a table's new shape from the changes that follow, and the events after an `ALTER TABLE cards ADD COLUMN` carry the new column. Downstream, the target must accept it before the first such event arrives. PostgreSQL's advice for its own subscribers carries over: "intermittent errors can be avoided by applying additive schema changes to the subscriber first."
+**Schema changes** come through the stream, but not as statements. "The database schema and DDL commands are not replicated", says PostgreSQL's chapter on logical replication; the documentation's decoding example shows a `CREATE TABLE` as an empty transaction. A connector learns a table's new shape from the changes that follow, and the events after an `ALTER TABLE cards ADD COLUMN` carry the new column. Downstream, the target must accept it before the first such event arrives. PostgreSQL's advice for its own subscribers carries over: "intermittent errors can be avoided by applying additive schema changes to the subscriber first."
 
 **The outbox pattern.** A service that must update its table *and* publish an event cannot do both atomically: write to the database and then to Kafka, and a crash between the two loses the event; the other order publishes a change that was never made. The outbox puts the event into a table `outbox` in the same transaction as the change, and CDC publishes the rows of `outbox`. Debezium has a transformation for it, the outbox event router, which by default expects the columns `id`, `aggregatetype`, `aggregateid`, `type` and `payload`, and sends each event to the topic `outbox.event.` followed by its `aggregatetype`. The event leaves if and only if the transaction committed.
 
-**Delta's change data feed** is the same idea one layer up. With `delta.enableChangeDataFeed = true`, a Delta table records its row changes, and `readChangeFeed` reads them as a stream with `_change_type` (`insert`, `update_preimage`, `update_postimage`, `delete`), `_commit_version` and `_commit_timestamp`: a `before`, an `after` and a position, as in a Debezium event. Databricks' `AUTO CDC` example reads exactly such a feed.
+**Delta's change data feed** is the same idea one layer up. With `delta.enableChangeDataFeed = true`, a Delta table records its row changes, and `readChangeFeed` reads them as a stream with `_change_type` (`insert`, `update_preimage`, `update_postimage`, `delete`), `_commit_version` and `_commit_timestamp`: a `before`, an `after` and a position, as in a Debezium event. Databricks' `AUTO CDC` examples read a table of change rows of the same shape, an operation column and a sequence number, though not a Delta change data feed itself.
 "#,
     )
     .text(
