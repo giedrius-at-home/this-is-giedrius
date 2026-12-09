@@ -89,8 +89,8 @@ fn reading() -> Vec<Reading> {
         read(
             "The Tail at Scale",
             "Jeffrey Dean and Luiz André Barroso",
-            "https://doi.org/10.1145/2408776.2408794",
-            "Why the slowest percent of requests decides how a system built of many parts feels.",
+            "https://research.google/pubs/pub40801/",
+            "Why the rare slow answer of one part decides how a system built of many parts feels.",
         ),
         read(
             "Hidden Technical Debt in Machine Learning Systems",
@@ -108,7 +108,7 @@ fn reading() -> Vec<Reading> {
             "Designing Data-Intensive Applications",
             "Martin Kleppmann",
             "https://dataintensive.net/",
-            "The book behind stage two, to have beside you while you design.",
+            "The book behind stage two, to have beside you while you design. This is the page of its first edition; a second, with Chris Riccomini, came out in 2026.",
         ),
     ]
 }

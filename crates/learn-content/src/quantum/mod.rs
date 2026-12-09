@@ -84,8 +84,8 @@ fn reading() -> Vec<Reading> {
         read(
             "Disentangling Hype from Practicality: On Realistically Achieving Quantum Advantage",
             "Torsten Hoefler, Thomas Häner and Matthias Troyer",
-            "https://doi.org/10.1145/3571725",
-            "People who build supercomputers work out which problems a quantum computer could win, and by how much. The argument of the fifth lesson.",
+            "https://arxiv.org/abs/2307.00523",
+            "Researchers from supercomputing and quantum computing work out which problems a quantum computer could win, and by how much. The argument of the fifth lesson.",
         ),
         read(
             "Quantum Computing in the NISQ era and beyond",
@@ -95,15 +95,15 @@ fn reading() -> Vec<Reading> {
         ),
         read(
             "Massively parallel quantum computer simulator, eleven years later",
-            "Hans De Raedt and others (Groningen and Jülich)",
-            "https://doi.org/10.1016/j.cpc.2018.11.005",
+            "Hans De Raedt and others (Groningen, Jülich, RIKEN and Wuhan)",
+            "https://arxiv.org/abs/1805.04708",
             "A statevector simulator run on some of the largest machines of its day: the memory and the communication of the fourth lesson, measured.",
         ),
         read(
             "Read the fine print",
             "Scott Aaronson",
-            "https://doi.org/10.1038/nphys3272",
-            "Four pages on the conditions under which quantum machine learning speed-ups hold.",
+            "https://www.scottaaronson.com/papers/qml.pdf",
+            "Three pages on the conditions under which quantum machine learning speed-ups hold.",
         ),
         read(
             "Quantum Inspire",
