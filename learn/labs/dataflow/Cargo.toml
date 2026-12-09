@@ -1,0 +1,15 @@
+# The lab of the course "Distributed dataflow": a generator for `trips` and
+# `stations`, and three small programs that partition, salt and shuffle
+# them the way Spark does. It stands outside the repository's workspace, so
+# the folder can be copied anywhere and built there.
+[package]
+name = "dataflow-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]
