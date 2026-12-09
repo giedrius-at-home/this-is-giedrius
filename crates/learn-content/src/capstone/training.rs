@@ -212,7 +212,7 @@ Two tempting answers are other numbers. The limit, 4 × 45 minutes = 3 hours, is
             r#"
 **Reading the snapshot.** The job needs three of the five columns, `station_id`, `event_time` and `kind`, and 52 weeks of the table's three years. Two kinds of pruning cut the scan to that:
 
-- **Partition pruning** (*Skipping the data you do not need*): `trips_events` is partitioned by `dt`, the day of `event_time`, and a predicate on `dt` rules out the other days' files by their directory names, before a footer is opened. It must be a predicate on `dt` itself: a filter on `event_time` alone names no directory. So write both.
+- **Partition pruning** (*Skipping the data you do not need*): `trips_events` is partitioned by `dt`, the day of `event_time`, and a predicate on `dt` rules out the other days' files by their directory names, before a footer is opened. With a plain `dt` column it must be a predicate on `dt` itself: a filter on `event_time` alone names no directory (Delta can derive one only when `dt` is declared as a column generated from `event_time`). So write both.
 - **Column pruning**, which *Rows against columns* called projection pushdown: the Parquet reader fetches only the column chunks the query names.
 
 ```sql
@@ -223,7 +223,7 @@ WHERE dt BETWEEN DATE '2025-12-09' AND DATE '2026-12-08'
   AND event_time <  TIMESTAMP '2026-12-08 21:00:00'
 ```
 
-The version is the one the data path recorded at 00:00 ({} in the example: a commit a minute and a compaction a night for three years). The range touches {} day partitions, the first and the last only in part. Inside those two the filter on `event_time` runs on rows already read: a compacted day is {}, one row group at Spark's default size, and its statistics cover the whole day. The example's split of the {} bytes a check-in takes in the table: `trip_id` 8, `card_id` 7, `station_id` 2, `event_time` 2.5, `kind` 0.5. These bytes are where the scan of *Query execution* starts.
+The version is the one the data path recorded at 00:00 ({} in the example: a commit a minute and a compaction a night for three years). The range touches {} day partitions, the first and the last only in part. Inside those two the filter on `event_time` mostly runs on rows already read: the first day is compacted, {}, about one row group at Spark's default size, with statistics that cover the whole day, and the last is not yet compacted at 00:00, so only its small files' own statistics can skip anything. The example's split of the {} bytes a check-in takes in the table: `trip_id` 8, `card_id` 7, `station_id` 2, `event_time` 2.5, `kind` 0.5. These bytes are where the scan of *Query execution* starts.
 "#,
             snapshot_version(),
             grouped(u128::from(snapshot_version())),
@@ -461,7 +461,7 @@ The arithmetic, for failures that come at random with a mean time M between them
 τ = √(2 × C × M)
 ```
 
-That is **Young's approximation** (John W. Young, "A first order approximation to the optimum checkpoint interval", Communications of the ACM, 1974). It assumes failures at random at a constant rate, and checkpoints short against M; John Daly ("A higher order estimate of the optimum checkpoint interval for restart dumps", 2006) refined it for checkpoints that are not short and added the restart time. The figure assumes neither: it lets failures strike during checkpoints and restarts too, and runs 1 000 nights for every interval.
+That is **Young's approximation** (John W. Young, "A first order approximation to the optimum checkpoint interval", Communications of the ACM, 1974). It assumes failures at random at a constant rate, and checkpoints short against M; John Daly ("A higher order estimate of the optimum checkpoint interval for restart dumps", 2006) refined it for checkpoints that are not short, with a cost that counts the restart time and failures during restarts: the optimum becomes about √(2 × C × M) − C, and the restart time drops out of it. The figure keeps the constant rate but not the short checkpoints: it lets failures strike during checkpoints and restarts too, and runs 1 000 nights for every interval.
 "#,
     )
     .figure(
@@ -482,7 +482,7 @@ That is **Young's approximation** (John W. Young, "A first order approximation t
         young(5.0, 360.0),
         "min",
         &format!(
-            "√(2 × 5 × 360) = √3 600 = 60 minutes. Set the figure to 5 minutes and 6 hours: the simulated best of the 1 000 runs is {} min, with a mean end of the fit at {}; Young's 60 gives {}. Every interval from {} to {} min ends within 1% of the best: the bottom of the curve is wide, so a rough M is good enough.
+            "√(2 × 5 × 360) = √3 600 = 60 minutes. Set the figure to 5 minutes and 6 hours: the simulated best of the 1 000 runs is {} min, with a mean end of the fit at {}; Young's 60 gives {}. Every interval from {} to {} min ends within 1% of the best, so a rough M is good enough. But the curve has steps where the number of checkpoints changes: one minute below that range the fit needs a checkpoint more, and ends later.
 
 The trap is the units. With M in hours, √(2 × 5 × 6) = 7.7 would be a mix of minutes and hours. And the interval grows only with the square root: four times as reliable machines, a checkpoint half as often.",
             q_best,
@@ -502,7 +502,7 @@ The trap is the units. With M in hours, √(2 × 5 × 6) = 7.7 would be a mix of
         &format!(
             "{}: {} of the runs miss, and at {} it is {}. At the start's 4 hours, {} miss.
 
-So the training objective, 30 days out of 30, holds only if the laptops between them fail less often than about every {}. That is a number to write in the design and to check against the cluster's log, not a property of the code. When it does not hold, the cheap fixes are in the arithmetic: a shorter fit, a faster checkpoint, or an earlier start. A miss is not a disaster: the server keeps yesterday's model and says so, as the design promised.",
+So if the laptops between them fail more often than about every {}, Drukte should expect more than one missed night in 30. And the objective, 30 days out of 30, is stricter than that: any share of missed nights breaks it in some months. That is a number to write in the design and to check against the cluster's log, not a property of the code. When it does not hold, the cheap fixes are in the arithmetic: a shorter fit, a faster checkpoint, or an earlier start. A miss is not a disaster: the server keeps yesterday's model and says so, as the design promised.",
             hm(f64::from(largest) * 15.0),
             percent(at_largest.miss),
             hm(f64::from(largest + 1) * 15.0),
@@ -1430,8 +1430,8 @@ impl Check {
             })
     }
 
-    /// The first and last interval whose mean is within `share` of the
-    /// best.
+    /// The first unbroken run of intervals whose mean is within `share`
+    /// of the best: its first and last interval.
     fn within(&self, share: f64) -> (u32, u32) {
         let (_, best) = self.best();
         let near: Vec<u32> = self
@@ -1441,7 +1441,8 @@ impl Check {
             .filter(|(_, m)| **m <= best * (1.0 + share))
             .map(|(i, _)| K_MIN + i as u32)
             .collect();
-        (near[0], near[near.len() - 1])
+        let run = near.windows(2).take_while(|w| w[1] == w[0] + 1).count();
+        (near[0], near[run])
     }
 
     /// The longest mean time between failures, in quarters of an hour, at
