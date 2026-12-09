@@ -27,7 +27,9 @@
 //!
 //! An angle is a number (`0.5`, `2`, `1e-3`) or `pi` (also `π`), or such
 //! terms joined by `*` and `/`, read left to right, each term with an
-//! optional `-` before it: `pi/4`, `-pi/2`, `3*pi/4`, `pi*0.25`.
+//! optional `-` before it, or several, and spaces anywhere: `pi/4`,
+//! `-pi/2`, `--1`, `3*pi/4`, `pi*0.25`. Nothing else is an angle: not
+//! `inf`, not `nan`.
 //!
 //! Comments run from `//` to the end of the line. A measurement comes
 //! after every gate: this subset does not measure in the middle of a
@@ -36,8 +38,12 @@
 //! Everything else is an error, with the number of the line it is on,
 //! counted from 1. Statements of OpenQASM that the subset leaves out
 //! (`qreg`, `creg`, `gate`, `def`, `if`, `for`, `while`, `barrier`, other
-//! modifiers, another version) are [`ErrorKind::Unsupported`], so that a
-//! file that is good OpenQASM is not called wrong.
+//! modifiers, `ctrl @` twice or on a gate of two or more qubits, another
+//! include, a reset after a gate, another version) are
+//! [`ErrorKind::Unsupported`], so that a file that is good OpenQASM is not
+//! called wrong. Two cases are [`ErrorKind::Syntax`] all the same, to keep
+//! the subset small: a whole register as an operand of a gate of two or
+//! more qubits, and a measurement between registers of different sizes.
 
 use std::fmt;
 
@@ -61,9 +67,11 @@ pub enum ErrorKind {
     Syntax(String),
     /// Good OpenQASM that this subset leaves out; the text names it.
     Unsupported(String),
-    /// A gate the subset does not know.
+    /// A gate the subset does not know: any name not listed above, the
+    /// built-in `U` and the other gates of `stdgates.inc` included.
     UnknownGate(String),
-    /// A gate with the wrong number of qubits.
+    /// A gate with the wrong number of qubits; `gate` is the gate as
+    /// written with its modifier, for example `ctrl(2) @ x`.
     Arity {
         gate: String,
         expected: usize,
@@ -79,7 +87,8 @@ pub enum ErrorKind {
     NoRegister,
     /// A register name that was not declared.
     UnknownRegister(String),
-    /// A second qubit register, or a second bit register.
+    /// A second qubit register, a second bit register, or a register
+    /// named like the other.
     Redeclared(String),
     /// A register of this size: qubits 1 to MAX_QUBITS, bits 1 to 64.
     Size(usize),

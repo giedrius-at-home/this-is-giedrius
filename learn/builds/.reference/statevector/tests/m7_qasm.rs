@@ -100,7 +100,7 @@ fn angles() {
         assert_eq!(angle(text), Some(want), "{text:?}");
     }
     for text in [
-        "", "pi/", "*pi", "tau", "pi pi", "1.2.3", "pi+1", "(pi)", "e",
+        "", "pi/", "*pi", "tau", "pi pi", "1.2.3", "pi+1", "(pi)", "e", "inf", "nan",
     ] {
         assert_eq!(angle(text), None, "{text:?} is not an angle");
     }
