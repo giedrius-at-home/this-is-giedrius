@@ -125,7 +125,7 @@ Aggregate  by province: sum(fare_cents) AS fares
 
 Engines print a plan this way: the root first, and the inputs of each operator indented under it. (Spark marks the last input of an operator with `+-` and those before it with `:-`.) So a plan is read from the bottom up.
 
-To have something to count, here is a corner of the network that fits in your head: five stations on the line from Zwolle to Groningen, four cards and ten trips, with fewer columns than the real tables. `fare_cents` is NULL where the fare is not known yet, and `card_id` is NULL for a trip that was paid without a card of ours. The table ends on 6 December, so from here on the filter needs only its lower bound. Paste it into `sqlite3` on your server and follow along: every result in this lesson was run there, on SQLite 3.46. SQLite has no date type, and ISO dates compare correctly as text.
+To have something to count, here is a corner of the network that fits in your head: five stations on the line from Zwolle to Groningen, four cards and ten trips, with fewer columns than the real tables. `fare_cents` is NULL where the fare is not known yet, and `card_id` is NULL for a trip that was paid without a card of ours. The table ends on 6 December, so from here on the filter needs only its lower bound. Paste it into `sqlite3` on your server and follow along: every SQLite result in this lesson was run there, on SQLite 3.46. SQLite has no date type, and ISO dates compare correctly as text.
 
 ```sql
 CREATE TABLE stations (station_id INTEGER PRIMARY KEY, name TEXT, province TEXT);
@@ -169,7 +169,7 @@ That sum is a first measure of what a plan costs: every row handed on is a row t
         )
         .goal(
             "beilen",
-            "This is the plan for the two stations with the most trips. Beilen is one of the five rows of `stations`. Reading upwards from the scans, press the first operator whose output has no Beilen in it.",
+            "This is the plan for the two stations with the most trips. Beilen is one of the five rows of `stations`. Reading upwards from the scans, press the first operator above `Scan stations` whose output has no Beilen in it.",
             fig("plan-tree").set("query", "busiest"),
             "query=busiest&node=join",
             "The join. `Scan stations` hands on all five stations, and the join hands on one row for each pair of a trip and its station. No trip started at Beilen, so no pair holds it, and everything above the join never hears of the station.
@@ -232,7 +232,7 @@ With the test written in `WHERE`, the query stops at step 2 without reading a ro
 
 It explains rules that look arbitrary until you see it:
 
-- **`WHERE` cannot use an aggregate.** `WHERE count(*) >= 2` asks about groups a step before there are any. SQLite answers `Parse error: misuse of aggregate function count()`, DuckDB (2.0) `WHERE clause cannot contain aggregates!`, and Spark has an error for exactly this, `INVALID_WHERE_CONDITION`.
+- **`WHERE` cannot use an aggregate.** `WHERE count(*) >= 2` asks about groups a step before there are any. SQLite answers `Parse error: misuse of aggregate: count()` (without a GROUP BY it says `misuse of aggregate function count()`), DuckDB (2.0) `WHERE clause cannot contain aggregates!`, and Spark has an error for exactly this, `INVALID_WHERE_CONDITION`.
 - **`HAVING` can**, because it runs after the groups were made.
 - **`WHERE` cannot use a name from the select list.** In `SELECT fare_cents / 100.0 AS euros … WHERE euros > 6` the name is used four steps before it exists. PostgreSQL's manual (19) says so: an output column's name can be used in `ORDER BY` and `GROUP BY`, but not in `WHERE` or `HAVING`, where you must write out the expression. SQLite and DuckDB accept it as a convenience, and that changes nothing about the order: they put the expression in the place of the name and filter in step 2 as always.
 - **`ORDER BY` can use the new names**, because it runs after the select list.
@@ -307,7 +307,7 @@ Now put the two halves together. `fare_cents = 310` returns 2 rows and `fare_cen
             "not=1&kept=0&inner_min=1",
             "`NOT (card_id IN (11, NULL))`. Without the NOT it keeps 3 rows, and with it none.
 
-`card_id IN (11, NULL)` is short for `card_id = 11 OR card_id = NULL`. For a trip of card 11 that is TRUE OR UNKNOWN, which is TRUE. For any other trip it is FALSE OR UNKNOWN, which is UNKNOWN: the card might be the missing one. So the `IN` is TRUE for 3 rows, UNKNOWN for 7 and FALSE for none. NOT turns the 3 into FALSE and leaves the 7 UNKNOWN, and a filter keeps neither.
+`card_id IN (11, NULL)` is short for `card_id = 11 OR card_id = NULL`. For a trip of card 11 that is TRUE OR UNKNOWN, which is TRUE. For any other trip it is FALSE OR UNKNOWN, or for the two trips without a card UNKNOWN OR UNKNOWN, which is UNKNOWN either way: the card might be the missing one. So the `IN` is TRUE for 3 rows, UNKNOWN for 7 and FALSE for none. NOT turns the 3 into FALSE and leaves the 7 UNKNOWN, and a filter keeps neither.
 
 A `NOT IN` over a list that holds a NULL is never TRUE, whatever the row. The same happens with `fare_cents = NULL OR card_id = 10` under a NOT: one UNKNOWN that no FALSE can absorb is enough.",
         )
@@ -364,7 +364,7 @@ One pass over each table, and a join whose type is ANTI. Standard SQL has no wor
 - A **semi join** hands on each row of its left input that has at least one match on the right: once, however many matches there are, and with the left columns only. `IN (subquery)` and `EXISTS` become semi joins.
 - An **anti join** hands on each left row that has no match. `NOT EXISTS` becomes an anti join.
 - `NOT IN` must return nothing as soon as the right side holds one NULL, so it needs a null-aware anti join, which leaves the engine fewer ways to run it. Spark's page on NULL semantics (4.3) says of `EXISTS` and `NOT EXISTS` that they are normally faster because they can be converted to semijoins / anti-semijoins without special provisions for null awareness. DuckDB 2.0 plans the `NOT IN` above as a *mark join*, which hands on every card with a mark that is TRUE, FALSE or NULL, under a filter on `NOT` of the mark.
-- A **correlated scalar subquery**, one value computed for each outer row, becomes a **left outer join** onto the subquery's aggregate, grouped by the column that ties it to the outer row:
+- A **correlated scalar subquery**, one value computed for each outer row, becomes a **left outer join** with an aggregate: either the join followed by a grouping on the outer row's key, as below, or a join onto the subquery grouped by the column that ties it to the outer row, with the empty groups' count set back to 0:
 
 ```sql
 SELECT s.name,
@@ -422,7 +422,7 @@ You can ask for that tree at every step of its way:
 df.explain(True)
 ```
 
-This prints four plans, headed `== Parsed Logical Plan ==`, `== Analyzed Logical Plan ==`, `== Optimized Logical Plan ==` and `== Physical Plan ==`: steps 1, 2, 4 and 5 of the list this lesson began with. The page on `EXPLAIN` in Spark's SQL reference (4.3) shows them for the query `select k, sum(v) from values (1, 2), (1, 3) t(k, v) group by k`. The first three, as the page prints them (its example was written for an older version, and a current Spark differs in details such as the column ids):
+This prints four plans, headed `== Parsed Logical Plan ==`, `== Analyzed Logical Plan ==`, `== Optimized Logical Plan ==` and `== Physical Plan ==`: steps 1, 2, 4 and 5 of the list this lesson began with. The page on `EXPLAIN` in Spark's SQL reference (4.3) shows them for the query `select k, sum(v) from values (1, 2), (1, 3) t(k, v) group by k`. The first three, as the page prints them (its example was written for an older version, and a current Spark differs in details such as the column ids and the quoting):
 
 ```
 == Parsed Logical Plan ==
@@ -441,7 +441,7 @@ Aggregate [k#47], [k#47, sum(cast(v#48 as bigint)) AS sum(v)#50L]
 +- LocalRelation [k#47, v#48]
 ```
 
-Read them against the steps. In the parsed plan every name carries an apostrophe: `'k` and `'sum` are unresolved, which is all a parser can say. The analysed plan has looked them up. `k#47` is one particular column with an id, the types are known (`k: int, sum(v): bigint`), and a cast was added so that `sum` gets the type it takes. The optimised plan is one operator shorter.
+Read them against the steps. In the parsed plan every unresolved operator and column carries an apostrophe: `'k` and `'sum` are names nothing has looked up yet, which is all a parser can say. The analysed plan has looked them up. `k#47` is one particular column with an id, the types are known (`k: int, sum(v): bigint`), and a cast was added so that `sum` gets the type it takes. The optimised plan is one operator shorter.
 
 The binder runs on DataFrames too. In classic PySpark every call is analysed as you make it, and `.where("started_att > 5")` fails on that line. Under Spark Connect, which Databricks uses for serverless compute, for Databricks Connect and for Python notebooks on standard compute from Runtime 14.3, the client only collects the calls, and the error arrives when the plan first goes to the server: at an action, or when you ask for `df.columns`, `df.schema` or `df.explain()`.
 "#,
