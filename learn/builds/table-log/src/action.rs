@@ -51,7 +51,9 @@
 //! or `schemaString` that does not parse). A field it does not know is
 //! ignored, and so is a line whose action is of a kind it does not know
 //! (`cdc`, `domainMetadata`, …), as the protocol asks of a reader. The
-//! `\n` after the last line may be missing.
+//! `\n` after the last line may be missing. A commit with no line at all
+//! (no bytes, or a lone `\n`) is `Malformed` at line 1: a version is
+//! never empty.
 
 use std::collections::BTreeMap;
 

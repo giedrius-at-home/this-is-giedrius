@@ -48,10 +48,13 @@
 //!
 //! A retention under [`MIN_RETENTION_MS`], a week (Delta's default
 //! `delta.deletedFileRetentionDuration`, `interval 1 week`), is refused
-//! with [`Error::RetentionTooShort`] unless `force` is given, as Delta
-//! refuses it while `spark.databricks.delta.retentionDurationCheck.enabled`
-//! is on: a shorter one can delete files a running reader or writer still
-//! needs. The log itself is never touched.
+//! with [`Error::RetentionTooShort`] unless `force` is given. That is
+//! this table's own rule. Delta 4.4.1 ignores `VACUUM … RETAIN n HOURS`
+//! unless n is 0, uses the table's `delta.deletedFileRetentionDuration`
+//! instead, and refuses `RETAIN 0 HOURS` while
+//! `spark.databricks.delta.retentionDurationCheck.enabled` is on; a short
+//! table property is not checked. Here the argument stands for that
+//! property. The log itself is never touched.
 
 use std::collections::BTreeMap;
 

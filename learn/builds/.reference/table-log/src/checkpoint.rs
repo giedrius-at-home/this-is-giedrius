@@ -37,8 +37,9 @@
 //! To load version *t*, or the newest version when none is named, a
 //! reader:
 //!
-//! 1. gets `_last_checkpoint`. When it is missing or cannot be read,
-//!    the reader goes on as if it were missing;
+//! 1. gets `_last_checkpoint`. When it is not there (`NotFound`) or does
+//!    not parse, the reader goes on as if it were missing; any other
+//!    failure of the store is [`crate::Error::Io`];
 //! 2. lists `_delta_log/`: when the pointer names a version *c* at or
 //!    below *t* (any *c*, for the newest), only the names after
 //!    `_delta_log/` and *c* in twenty digits (`start_after`
@@ -47,7 +48,9 @@
 //! 3. takes the **newest checkpoint in the listing** at or below *t*
 //!    (the pointer may be behind a newer one: two writers can write it in
 //!    either order) and gets it, then gets each commit after it up to
-//!    *t* and replays them on it;
+//!    *t* and replays them on it. A checkpoint that does not parse makes
+//!    the load fail with its `Malformed`: the reader does not fall back
+//!    to an older one;
 //! 4. with no checkpoint at or below *t* in a listing that started after
 //!    the pointer (the pointer names a checkpoint that is not there),
 //!    lists the whole log again and goes on from there; with none in the

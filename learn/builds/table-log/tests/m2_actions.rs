@@ -453,7 +453,8 @@ fn no_cut_or_flipped_byte_makes_a_reader_panic() {
         match parse_commit(PATH, &bytes[..end]) {
             Ok(actions) => {
                 assert!(
-                    end == bytes.len() || bytes[end] == b'\n' || bytes[end - 1] == b'\n',
+                    end > 0
+                        && (end == bytes.len() || bytes[end] == b'\n' || bytes[end - 1] == b'\n'),
                     "a cut at byte {end} in the middle of a line parsed"
                 );
                 assert!(actions.len() <= 3);

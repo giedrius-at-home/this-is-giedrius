@@ -7,7 +7,8 @@
 //! again would put its rows in twice.
 //!
 //! Delta's answer is the `txn` action, as the lesson *The transaction
-//! log* showed and the lesson *Exactly once* used for a stream's sink: the
+//! log* showed and the lesson *Exactly once: what it means and what it
+//! costs* used for a stream's sink: the
 //! writer numbers its batches, and the commit of each batch carries
 //! `{"txn":{"appId":…,"version":<the batch's number>,…}}` beside its
 //! files, so that the files and the number are in the table together or

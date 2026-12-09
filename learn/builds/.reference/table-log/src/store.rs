@@ -91,6 +91,12 @@ pub trait Store: Send + Sync {
 ///   visible, empty or half written, until its last byte was written:
 ///   a reader could find a commit with no actions in it.
 ///
+/// On a file system without hard links (FAT, exFAT, some network
+/// mounts) every put-if-absent fails with an error other than
+/// `AlreadyExists`, so every commit fails: use a disk that has them. The
+/// folder is not synced after the link, so a crash of the machine (not
+/// of the process) may lose the newest commit.
+///
 /// The folder `.tmp` is the store's own: a listing never shows it.
 /// The name of a temporary file must be unique across threads and
 /// processes that share the folder.

@@ -48,8 +48,9 @@
 //! When none conflicts, it tries again at the version after the newest
 //! it found, with the same data files: nothing is written again, and the
 //! retry costs a listing, the gets and one more create. Delta does the
-//! same, and calls it a retry; there is no limit on the number of
-//! attempts.
+//! same, and calls it a retry; its limit,
+//! `spark.databricks.delta.maxCommitAttempts`, is ten million, and this
+//! build has none.
 //!
 //! The checks, in this order for each commit missed; the first that
 //! fails ends the commit with [`Error::Conflict`] naming the kind and the
@@ -74,7 +75,8 @@
 //!
 //! These are the checks of Delta's `ConflictChecker` with its partition
 //! rule, made smaller: no deletion vectors, no row tracking, no
-//! `WriteSerializable`, and a metadata change conflicts with everyone.
+//! `WriteSerializable`, and a metadata or protocol change conflicts with
+//! everyone (Delta resolves some of each).
 //!
 //! A store that fails (an error other than `AlreadyExists`) ends the
 //! commit with [`Error::Io`]: the commit may or may not have been made,
@@ -190,8 +192,9 @@ impl Transaction {
     /// in order of their partition values.
     ///
     /// Every row is checked against the schema of the version read: a
-    /// column the schema lacks, a cell of the wrong type (a number in a
-    /// `long` column, a string in a `string` column, or null), or a
+    /// column the schema lacks, a cell that is not of its column's type (a
+    /// number for a `long` column, a string for a `string` column, or
+    /// null), or a
     /// partition column that is missing or null is [`Error::BadRow`], and
     /// nothing is written.
     ///
