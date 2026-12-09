@@ -181,26 +181,7 @@ pub fn stages() -> Vec<StageDef> {
             courses: vec![
                 crate::schedulers::course(),
                 crate::networks::course(),
-                planned(
-                    "storage",
-                    "Storage systems",
-                    "Disks, filesystems and the parallel filesystems that feed a cluster.",
-                    35,
-                    (
-                        "A parallel filesystem, deployed and benchmarked",
-                        "BeeGFS or Lustre on virtual machines: metadata and storage servers, striping, and a benchmark that finds its limits.",
-                    ),
-                    &[
-                        "Disks and flash: what the device does",
-                        "A filesystem on one machine",
-                        "RAID and erasure coding",
-                        "Parallel filesystems: metadata and data apart",
-                        "Striping and I/O patterns",
-                        "Object storage",
-                        "Checkpoints and burst buffers",
-                        "Benchmarking storage without lying",
-                    ],
-                ),
+                crate::storage::course(),
                 planned(
                     "operations",
                     "Operating a cluster",

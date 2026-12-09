@@ -16,6 +16,7 @@ pub mod performance;
 pub mod query;
 pub mod rust;
 pub mod schedulers;
+pub mod storage;
 pub mod streaming;
 
 use learn_types::{Build, FigureSpec, Lesson};
@@ -34,6 +35,7 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         lakehouse::figure,
         networks::figure,
         schedulers::figure,
+        storage::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))
