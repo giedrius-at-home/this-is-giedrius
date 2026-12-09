@@ -36,7 +36,7 @@ fn adaptive() -> Lesson {
         .text(
             "In *Cost models and why estimates go wrong* every plan was chosen before a row was read, from row counts, distinct counts and the product of selectivities, and the errors multiplied up the join tree. Spark plans the same way. A filter on a table without column statistics is sized as the whole table, so `cards.where(kind = 'student')` looks as large as `cards`, and a join that could have been a broadcast is planned as a sort-merge join.
 
-But a Spark job stops at every shuffle. The map tasks write their output, and before a single reduce task starts, the driver holds exact numbers: the bytes each map task wrote for each reduce partition (the `MapOutputStatistics`), the bytes and rows of the whole exchange. **Adaptive query execution** (AQE) uses that pause: it re-plans the rest of the query from the true sizes of what has already run.
+But a Spark job stops at every shuffle. The map tasks write their output, and before a single reduce task starts, the driver holds exact numbers: the bytes of each reduce partition, summed over the map tasks (the `MapOutputStatistics`; the sizes by map task are kept too, and splitting skew uses them), the bytes and rows of the whole exchange. **Adaptive query execution** (AQE) uses that pause: it re-plans the rest of the query from the true sizes of what has already run.
 
 It is switched on by `spark.sql.adaptive.enabled`, `true` by default since Spark 3.2.0 (and in 4.3.0, the version this lesson quotes). It only applies to a query with at least one exchange or subquery: a plain scan and filter has nothing to wait for.",
         )
@@ -46,9 +46,9 @@ The loop is in `AdaptiveSparkPlanExec` (Spark's source, tag v4.3.0). Its unit is
 
 1. Every exchange whose children are all finished becomes a stage, and all such stages start at once, broadcasts first (so that a broadcast does not time out waiting for slots).
 2. The driver waits for one stage to finish, and takes any others that finished at the same moment.
-3. In the *logical* plan it replaces each finished part by a `LogicalQueryStage` whose statistics are the measured ones, and runs a small optimiser over it, `AQEOptimizer`: propagate empty relations, demote a broadcast join, remove limits, simplify plans of one row. Then it plans the physical plan again, with the usual join selection seeing the true sizes.
-4. It keeps the new plan only if it is not more expensive. The default `SimpleCostEvaluator` counts the shuffle exchanges still to run (a finished stage is a leaf, so its shuffle no longer counts): fewer shuffles wins, and an equal count is enough if the plan differs.
-5. On each new stage it applies the stage rules: coalesce its partitions, read it locally, split skew. Then back to step 1, until the last stage, the one that produces the result, has run.
+3. In the *logical* plan it replaces each part that has become a stage by a `LogicalQueryStage`, with measured statistics once the stage has finished, and runs a small optimiser over it, `AQEOptimizer`: propagate empty relations, demote a broadcast join, remove limits, simplify plans of one row. Then it plans the physical plan again, with the usual join selection seeing the true sizes.
+4. It keeps the new plan only if it is not more expensive. The default `SimpleCostEvaluator` counts the shuffle exchanges still to run (a stage already created, running or finished, is a leaf, so its shuffle no longer counts): fewer shuffles wins, and an equal count is enough if the plan differs.
+5. On each new stage it applies the stage rules: split oversized partitions of a `REBALANCE`, coalesce its partitions, read it locally. (Join skew is split earlier, while the plan is re-made in step 3.) Then back to step 1, until the last stage, the one that produces the result, has run.
 
 So the plan can change only *above* the stages that have finished. Before the run, `explain()` prints the plan as the static planner made it, under a root that says it may still change (not run here; the numbers after `#` vary):
 
@@ -82,7 +82,7 @@ The figure runs a bigger query through the loop. Its three joins are planned fro
 
 The order of events decides it. The `refunds` stage finishes first, with no rows: `AQEPropagateEmptyRelation` replaces a left join whose right side is empty by its left side with NULL for every refund column, and the exchange on `trip_id` above the card join goes with it, one shuffle fewer. The broadcast of `stations` (20 KiB) is next and changes nothing. Then the student cards: 6 MiB, under the 10 MiB threshold, so the card join is planned again as a broadcast hash join. The shuffle count stays the same (the `trips` shuffle is already a running stage and keeps running), and an equal count with a different plan is taken. When `trips` finishes, its output is read locally.
 
-Notice what never changed: the order of the joins. The adaptive optimiser has no rule to reorder them; Databricks' documentation says the same of its own adaptive execution. And try 300 MiB of refunds: the sort-merge join on `trip_id` stays, and its exchange runs as stage 4: one shuffle more.",
+Notice what never changed: the order of the joins. The adaptive optimiser has no rule to reorder them; Databricks' documentation says the same of its own adaptive execution. And try 300 MiB of refunds: the sort-merge join on `trip_id` stays, and its exchange runs as a stage of its own: one shuffle more. (The stage numbers in the figure are its own labels; Spark numbers stages in the order it creates them.)",
         )
         .hint("Each stage that finishes is a chance to re-plan only what sits above it. Which stages finish first, and what does a left join do with an empty right side?")
         .text(
@@ -95,7 +95,7 @@ Notice what never changed: the order of the joins. The adaptive optimiser has no
 - `spark.sql.adaptive.coalescePartitions.parallelismFirst`: `true`.
 - `spark.sql.adaptive.coalescePartitions.initialPartitionNum`: not set, so `spark.sql.shuffle.partitions`.
 
-The documentation says that with `parallelismFirst` true, Spark "ignores the target size specified by advisoryPartitionSizeInBytes" and only respects the 1 MB minimum. The source says it differently, and the source is what runs. `CoalesceShufflePartitions` sets a minimum number of partitions: the cluster's default parallelism (all the executors' cores, or 2 if that is more) when `parallelismFirst` is true, and 1 when it is false. `ShufflePartitionsUtil` then aims at
+The documentation says that with `parallelismFirst` true, Spark "ignores the target size specified by advisoryPartitionSizeInBytes" and only respects the 1 MB minimum. The source says it differently, and the source is what runs. `CoalesceShufflePartitions` sets a minimum number of partitions: the cluster's default parallelism (all the executors' cores, or 2 if that is more, unless `spark.default.parallelism` is set) when `parallelismFirst` is true, and 1 when it is false. `ShufflePartitionsUtil` then aims at
 
 ```
 target = max(min(⌈total bytes ÷ minimum partitions⌉, advisory), minPartitionSize)
@@ -176,7 +176,7 @@ If the side fits, and the join type allows that side to be built (the right side
 
 Two rules can stop the switch. `DemoteBroadcastHashJoin` refuses to build a broadcast from a stage whose share of non-empty partitions is under `spark.sql.adaptive.nonEmptyPartitionRatioForBroadcastJoin`, 0.2 (internal, from the source): a tiny side with keys in a few partitions lets the shuffled join skip the empty ones. And the cost check: the new plan must not add a shuffle.
 
-The neighbour, a **shuffled hash join** instead of a sort-merge join, is off in effect: it needs every partition under `spark.sql.adaptive.maxShuffledHashJoinLocalMapThreshold`, whose default is 0.
+The neighbour, a **shuffled hash join** instead of a sort-merge join, is off in effect: it needs `spark.sql.adaptive.maxShuffledHashJoinLocalMapThreshold`, whose default is 0, to be at least the advisory size, and every partition of the build side to be under it.
 "#,
         )
         .figure(
@@ -250,22 +250,23 @@ The rest are out of its reach. A `collect_list` group must be in one task, and t
 ```
 AdaptiveSparkPlan isFinalPlan=true
 +- == Final Plan ==
-   *(3) BroadcastHashJoin [card_id#2L], [card_id#40L], Inner, BuildRight, false
-   :- AQEShuffleRead local
-   :  +- ShuffleQueryStage 0
-   :     +- Exchange hashpartitioning(card_id#2L, 200), ENSURE_REQUIREMENTS, [plan_id=58]
-   :        +- ...
-   +- BroadcastQueryStage 2
-      +- BroadcastExchange HashedRelationBroadcastMode(...), [plan_id=97]
-         +- AQEShuffleRead local
-            +- ShuffleQueryStage 1
-               +- ...
+   ResultQueryStage 3
+   +- *(3) BroadcastHashJoin [card_id#2L], [card_id#40L], Inner, BuildRight, false
+      :- AQEShuffleRead local
+      :  +- ShuffleQueryStage 0
+      :     +- Exchange hashpartitioning(card_id#2L, 200), ENSURE_REQUIREMENTS, [plan_id=58]
+      :        +- ...
+      +- BroadcastQueryStage 2
+         +- BroadcastExchange HashedRelationBroadcastMode(...), [plan_id=97]
+            +- AQEShuffleRead local
+               +- ShuffleQueryStage 1
+                  +- ...
 +- == Initial Plan ==
    SortMergeJoin [card_id#2L], [card_id#40L], Inner
    ...
 ```
 
-Each finished stage is a `ShuffleQueryStage` or `BroadcastQueryStage` with its number. Above it, an `AQEShuffleRead` says how it was read: `coalesced`, `skewed`, `coalesced and skewed`, or `local` (`AQEShuffleReadExec` in the source). Its metrics in the SQL tab are 'number of partitions', 'partition data size', 'number of coalesced partitions', 'number of skewed partitions' and 'number of skewed partition splits'. Databricks' page calls the node `CustomShuffleReader`, its name before Spark 3.2. And as the lesson on dependencies showed, each shuffle's map side appears in the Jobs tab as a job of its own.
+Each finished stage is a `ShuffleQueryStage` or `BroadcastQueryStage` with its number, and the last, the one that produces the result, is a `ResultQueryStage`. Above it, an `AQEShuffleRead` says how it was read: `coalesced`, `skewed`, `coalesced and skewed`, or `local` (`AQEShuffleReadExec` in the source). Its metrics in the SQL tab are 'number of partitions', 'partition data size', 'number of coalesced partitions', 'number of skewed partitions' and 'number of skewed partition splits'. Databricks' page calls the node `CustomShuffleReader`, its name before Spark 3.2. And as the lesson on dependencies showed, each shuffle's map side appears in the Jobs tab as a job of its own.
 "#,
         )
         .text(
@@ -279,11 +280,11 @@ WHERE c.month = 12
 GROUP BY t.station_id
 ```
 
-`trips` is partitioned by `day`, but the filter is on `calendar`, so static pruning sees nothing to prune. With `spark.sql.optimizer.dynamicPartitionPruning.enabled` (`true` in 4.3.0) the optimiser adds to the scan of `trips` a filter `day IN (the days the calendar side keeps)`, filled in at run time. The scan's `PartitionFilters` then show a `dynamicpruningexpression`, and only those directories are listed and read.
+`trips` is partitioned by `day`, but the filter is on `calendar`, so static pruning sees nothing to prune. With `spark.sql.optimizer.dynamicPartitionPruning.enabled` (`true` in 4.3.0) the optimiser adds to the scan of `trips` a filter `day IN (the days the calendar side keeps)`, filled in at run time. The scan's `PartitionFilters` then show a `dynamicpruningexpression`, and only those partitions' files are read.
 
-The conditions, from `PartitionPruning` in the source: the join key on the pruned side must be the partition column itself; the other side must have a filter that is likely selective; the pruned side must be one whose rows may be dropped (either side of an inner join, the right side of a left outer join, never `trips` in `trips LEFT JOIN calendar`). And with the default `spark.sql.optimizer.dynamicPartitionPruning.reuseBroadcastOnly` (`true`, internal), the values come from the broadcast of the small side, reused: with no broadcast hash join there is nothing to reuse, and the filter becomes `true`.
+The conditions, from `PartitionPruning` in the source: the join key on the pruned side must be built from partition columns only; the other side must have a filter that is likely selective; the pruned side must be one whose rows may be dropped (either side of an inner join, the right side of a left outer join, never `trips` in `trips LEFT JOIN calendar`). And with the default `spark.sql.optimizer.dynamicPartitionPruning.reuseBroadcastOnly` (`true`, internal), the values come from the broadcast of the small side, reused: with no broadcast hash join there is nothing to reuse, and the filter becomes `true`.
 
-Its cousin for shuffle joins on ordinary columns is the runtime Bloom filter, `spark.sql.optimizer.runtime.bloomFilter.enabled` (`true` since 3.3.0), which thins the large side before it is shuffled.
+Its cousin for shuffle joins on ordinary columns is the runtime Bloom filter, `spark.sql.optimizer.runtime.bloomFilter.enabled` (added in 3.3.0, `true` by default since 3.4.0), which thins the large side before it is shuffled.
 "#,
         )
         .figure(
@@ -308,7 +309,7 @@ With `to_date(started_at) = c.day` the rows are the same and the result is the s
             "GiB",
             "December has 31 days, so 365 − 31 = 334 partitions are pruned: 334 ÷ 365 × 100 GiB = 91.5 GiB not read, 8.5 GiB read.
 
-Pruning acts before the first task of the scan: the partitions are left out of the file listing. That is why it is not adaptive execution, which cannot change a scan. On object storage it also saves the listing of 334 directories, which on a large table can take longer than the reading.",
+Pruning acts before the first task of the scan: the partitions are dropped from the scan's list of files when its tasks are planned. That is why it is not adaptive execution, which cannot change a scan. The listing itself is not saved: Spark lists the partitions that static filters keep, then drops the ones the dynamic filter rules out.",
         )
         .hint("How many partitions does the filter keep, and what share of the table is the rest?")
         .text(
@@ -318,7 +319,7 @@ Pruning acts before the first task of the scan: the partitions are left out of t
 - `spark.databricks.adaptive.autoBroadcastJoinThreshold`, 30MB by default: the runtime broadcast threshold is three times Spark's 10 MB there.
 - `spark.sql.shuffle.partitions` = `auto`: auto-optimized shuffle, which chooses the partition count.
 - `spark.databricks.adaptive.emptyRelationPropagation.enabled`, `true`.
-- Skew handling in shuffled hash joins as well as sort-merge joins.
+- Its page says outright that skew handling covers shuffled hash joins as well as sort-merge joins. Spark has done the same since 3.2 (`OptimizeSkewedJoin` in the source), though Spark's own page mentions only sort-merge joins.
 - Its FAQ: AQE does not reorder joins (collect statistics for the cost-based optimiser instead); keep a broadcast hint when you know a side is small, since a broadcast planned up front beats one decided after the shuffle; and a small table may not be broadcast because of its join type or because too many of its partitions are empty.
 "#,
         )
