@@ -105,7 +105,7 @@ Such programs are written as **single program, multiple data** (SPMD): every ran
     )
     .text(
         r#"
-**MPI**, the Message Passing Interface, is how nearly every such program is written. It is a **standard**, not a library: the MPI Forum writes it, and this lesson reads version 4.1 of 2 November 2023 (the section numbers below are its own). Libraries implement it; the two free ones are **Open MPI** and **MPICH**. Six calls make a program, with these C bindings (12.2.1, 12.2.2, 8.4.1, 4.2.1 and 4.2.4):
+**MPI**, the Message Passing Interface, is how nearly every such program is written. It is a **standard**, not a library: the MPI Forum writes it, and this lesson reads version 4.1 of 2 November 2023 (the section numbers below are its own). Libraries implement it; the two main free ones are **Open MPI** and **MPICH**. Six calls make a program, with these C bindings (12.2.1, 12.2.2, 8.4.1, 4.2.1 and 4.2.4):
 
 ```c
 int MPI_Init(int *argc, char ***argv);
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
 }
 ```
 
-`MPI_COMM_WORLD` is the predefined **communicator** that holds every rank the launcher started. There is no MPI on the course's server, so this has not been run here. On your laptop: `sudo apt install openmpi-bin libopenmpi-dev` (Debian, Ubuntu), `sudo dnf install openmpi openmpi-devel` (Fedora, which then wants its MPI environment module loaded) or `brew install open-mpi` (macOS); then `mpicc -O2 ring.c -o ring` and `mpirun -n 4 ./ring`. Rank 0's `if` is the whole of SPMD: one program, two roles.
+`MPI_COMM_WORLD` is the predefined **communicator** that holds every rank the launcher started. There is no MPI on the course's server, so this has not been run here. On your laptop: `sudo apt install openmpi-bin libopenmpi-dev` (Debian, Ubuntu), `sudo dnf install openmpi openmpi-devel` (Fedora, which then wants its MPI environment module loaded: `module load mpi/openmpi-$(uname -m)`) or `brew install open-mpi` (macOS); then `mpicc -O2 ring.c -o ring` and `mpirun -n 4 ./ring`. Rank 0's `if` is the whole of SPMD: one program, two roles.
 "#,
     )
     .figure(
@@ -186,7 +186,7 @@ which "returns the number of entries received", counted in the datatype you pass
         "",
         "1 000: the number of entries of the datatype you name, not bytes and not the size of the buffer. The message was 1 000 ints, 4 000 bytes, and only the first 4 000 bytes of `in` were written; the other 3 096 ints of the buffer are as they were. A receive buffer is a ceiling, which is why the count is the only way to learn how much came, and why it is in the status and not in the call.
 
-With the wildcards, `st.MPI_SOURCE` is 1 and `st.MPI_TAG` is 5: the status is also how a receive that accepted anything learns what it accepted. Had rank 1 sent 5 000 ints, the receive would have failed with an overflow error, not taken the first 4 096.",
+With the wildcards, `st.MPI_SOURCE` is 1 and `st.MPI_TAG` is 5: the status is also how a receive that accepted anything learns what it accepted. Had rank 1 sent 5 000 ints, the receive would have failed with an overflow error (the error class `MPI_ERR_TRUNCATE`), which by default ends the job; the standard promises nothing about the part that fitted.",
     )
     .hint("The count is in elements of the datatype. How many ints were sent?")
     .text(
@@ -195,7 +195,7 @@ With the wildcards, `st.MPI_SOURCE` is 1 and `st.MPI_TAG` is 5: the status is al
 
 > Messages are nonovertaking: If a sender sends two messages in succession to the same destination, and both match the same receive, then this operation cannot receive the second message if the first one is still pending.
 
-Read it slowly: it binds two messages *from one sender*, and only when *both match the same receive*. A receive that names a tag the first message does not have takes the second, legally. And two senders are not ordered at all: with `MPI_ANY_SOURCE`, which of them a receive gets depends on timing. The standard says what the rule buys: it "guarantees that message-passing code is deterministic, if MPI processes are single-threaded and the wildcard MPI_ANY_SOURCE is not used in receives."
+Read it slowly: it binds two messages *from one sender*, and only when *both match the same receive*, and only if that sender sends them one after the other: two sends from different threads of one rank are not ordered either. A receive that names a tag the first message does not have takes the second, legally. And two senders are not ordered at all: with `MPI_ANY_SOURCE`, which of them a receive gets depends on timing. The standard says what the rule buys: it "guarantees that message-passing code is deterministic, if MPI processes are single-threaded and the wildcard MPI_ANY_SOURCE is not used in receives."
 "#,
     )
     .figure(
@@ -226,7 +226,7 @@ This is a common way for an MPI program to fail, and *Deadlock and how to design
         r#"
 **What `MPI_Send` promises.** It returns when the send buffer may be used again, and no sooner. Whether that is before the matching receive has been posted is left to the library: in standard mode "MPI may buffer outgoing messages", and then "the send call may complete before a matching receive is invoked"; if it does not buffer, the send waits for the receiver (4.4). The standard calls such a call **non-local**: whether it returns can depend on another rank.
 
-Libraries choose by size. A small message is sent **eagerly**: the sender writes all of it to the receiver at once, into a buffer the library keeps there, and returns. A large one goes by **rendezvous**: the sender sends only a request, waits for the answer that the receiver has posted a matching receive, and only then moves the data, straight into the receiver's own buffer. In the source of Open MPI 5.0.8 the limit is a parameter of each transport (its documentation gives no default): `btl_tcp_eager_limit` is 64 KiB (`64 * 1024`) for TCP, and `btl_sm_eager_limit` is 4 KiB for shared memory within a node, raised to 32 KiB where a single-copy mechanism is available. The limits include Open MPI's own header, and on InfiniBand Open MPI 5.0 uses another layer, UCX, with thresholds of its own. Its documentation describes the shared-memory transport above the limit: "a sender will only write the first part of a message, then wait for the receiver to acknowledge its readiness before continuing."
+Libraries choose by size. A small message is sent **eagerly**: the sender writes all of it to the receiver at once, into a buffer the library keeps there, and returns. A large one goes by **rendezvous**: the sender sends a request, in Open MPI together with the first part of the data, waits for the answer that the receiver has posted a matching receive, and only then moves the rest, straight into the receiver's own buffer. In the source of Open MPI 5.0.8 the limit is a parameter of each transport (its documentation gives no default): `btl_tcp_eager_limit` is 64 KiB (`64 * 1024`) for TCP, and `btl_sm_eager_limit` is 4 KiB for shared memory within a node, raised to 32 KiB only where the single-copy mechanism can map the other process's memory (XPMEM; not CMA, the one an ordinary Linux kernel has). The limits include Open MPI's own header, and on InfiniBand Open MPI 5.0 uses another layer, UCX, with thresholds of its own. Its documentation describes the shared-memory transport above the limit: "a sender will only write the first part of a message, then wait for the receiver to acknowledge its readiness before continuing."
 
 So the same program can run with messages of 1 KiB and hang with messages of 1 MiB.
 "#,
@@ -245,7 +245,7 @@ So the same program can run with messages of 1 KiB and hang with messages of 1 M
         fig("rank-eager").set("late", "100").set("size", "1048576"),
         "before=1&limit=65536&late=100",
         &format!(
-            "Anything up to 64 KiB. At exactly 64 KiB the send is still eager and returns after {} µs, while rank 1 is still computing: the data wait in Open MPI's buffer at rank 1 until the receive is posted. One step up, at 128 KiB, it is a rendezvous: the request arrives after {} µs and waits {} µs for the receive, and the send returns at {} µs. At 1 MiB it returns at {} µs.
+            "Anything up to 64 KiB in the model, which leaves the header out; in Open MPI itself the 64 KiB includes its header, so a payload of exactly 64 KiB is already just above the limit. At 64 KiB the model's send is still eager and returns after {} µs, while rank 1 is still computing: the data wait in a buffer at rank 1 until the receive is posted. One step up, at 128 KiB, it is a rendezvous: the request arrives after {} µs and waits {} µs for the receive, and the send returns at {} µs. At 1 MiB it returns at {} µs.
 
 Eager returned early by doing more work, a copy into a buffer at the receiver, which a library can afford for small messages and not for large ones. That is why the limit exists.",
             tidy(eager_64.send_back, 3),
@@ -328,7 +328,7 @@ The two numbers belong to a network and a library, and are measured, not assumed
 {PING_RUN}
 ```
 
-About, on two shared cores: α of about 16 to 20 µs, and β of about {} to {} ns a byte from the difference of the two sizes. Each of those messages crossed the kernel twice and woke a thread; the transports MPI uses between nodes leave the kernel out of the path. The figure lets you choose α and β.
+About, on two shared cores: α of about 16 to 20 µs, and β of about {} to {} ns a byte from the difference of the two sizes. Each of those messages crossed the kernel twice and woke two threads, the stream's reader and then the rank; the high-speed transports MPI uses between nodes, InfiniBand or LUMI's Slingshot, leave the kernel out of the data path. The figure lets you choose α and β.
 "#,
             tidy(one_mib, 2),
             tidy(kib, 2),
@@ -378,7 +378,7 @@ The bytes are 0.4% of it: a token is all latency. And more ranks make it slower,
     .hint("Count the messages first: every rank sends once a lap. Do any of them overlap in time?")
     .text(
         r#"
-**Launching.** `mpirun -n 4 ./ring` starts four copies of the program. In Open MPI 5.0, whose documentation says that `mpirun` and `mpiexec` "are exactly equivalent", it is a thin layer over a runtime, PRRTE, that starts the processes on the machines it was given (`--hostfile`). Inside `MPI_Init` the processes then learn how to reach each other, the documentation's "rendezvous information during MPI_INIT", sent over TCP even when the messages themselves later travel over shared memory or InfiniBand. The standard suggests `mpiexec -n <numprocs> <program>` and does not require it (12.5). On a cluster you do not run `mpirun` on the login node yourself: Slurm's `srun` starts the ranks on the nodes it allocated, for Open MPI as `srun --mpi=pmix`. The course *Schedulers: Slurm and Kubernetes* comes later.
+**Launching.** `mpirun -n 4 ./ring` starts four copies of the program. In Open MPI 5.0, whose documentation says that `mpirun` and `mpiexec` "are exactly equivalent", it is a thin layer over a runtime, PRRTE, that starts the processes on the machines it was given (`--hostfile`). Inside `MPI_Init` the processes then learn how to reach each other, the documentation's "rendezvous information during MPI_Init", sent over TCP even when the messages themselves later travel over shared memory or InfiniBand. The standard suggests `mpiexec -n <numprocs> <program>` and does not require it (12.5). On a cluster you do not run `mpirun` on the login node yourself: Slurm's `srun` starts the ranks on the nodes it allocated, for Open MPI as `srun --mpi=pmix`. The course *Schedulers: Slurm and Kubernetes* comes later.
 
 **mpi4py** gives Python the same calls. Its tutorial for release 4.1.2 runs scripts with `mpiexec -n 4 python script.py`, and the calls are these (not run here):
 
