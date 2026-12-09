@@ -1,5 +1,7 @@
 # Assignments: "Schedulers: Slurm and Kubernetes" (course id `schedulers`)
 
+> **Machines:** read `learn/authoring/laptops.md` first. It gives the learner's three machines as they are (`laptopone`, `laptoptwo`, `laptopthree`; two small GPUs, not three) and overrides any older names or GPU assumptions below.
+
 Nine lessons, a lab and a build. Your prompt names YOUR section; the
 others are here so that you know what your neighbours cover and do not
 repeat it. The outlines are a guide, not a source: check every fact,
