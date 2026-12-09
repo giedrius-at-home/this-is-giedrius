@@ -171,7 +171,7 @@ For k = 4 that is {} hosts and {} switches. The paper's own example, 48-port swi
             "ratio=1&fits=1&k=12",
             &format!(
                 "k = 12 at three levels: {} hosts with {} switches. At k = 10 the fat tree holds {}, six short. At two levels the smallest is k = 24, {} hosts (k = 22 gives {}).
-\nThe smallest radix is not the best buy. The three-level tree of 12-port switches needs {} switches and 5 ports a host; the two-level tree of 24-port switches needs {} switches and 3 ports a host. NVIDIA's DGX SuperPOD below connects 256 endpoints with 12 switches using 64 ports each, at two levels, a part of what a full tree of 64-port switches could hold. Radix is the budget: the more ports a switch has, the fewer levels, cables and switches a cluster needs.",
+\nThe smallest radix is not the best buy. The three-level tree of 12-port switches needs {} switches and 5 ports a host; the two-level tree of 24-port switches needs {} switches and 3 ports a host. NVIDIA's DGX SuperPOD below joins one scalable unit, 31 nodes' 248 NICs plus the fabric manager's links, with 12 switches at two levels, each with up to 64 ports in use. Radix is the budget: the more ports a switch has, the fewer levels, cables and switches a cluster needs.",
                 k12.hosts(),
                 k12.switches(),
                 k10.hosts(),
@@ -218,7 +218,7 @@ A leaf with 32 hosts and 16 uplinks is tapered 2:1. What is saved is above it: h
             "levels=3&upper_half=1",
             &format!(
                 "2:1, with k a multiple of 4: each edge switch uses half its k/2 uplinks, each pod needs half the aggregation switches, and the core, one switch for each aggregation switch's k/2 uplinks, halves with them. At k = 16: {} switches above the edge instead of {}, {} in all instead of {}, and {} switch ports a host instead of 5. The hosts stay {}.
-\nThe bisection halves too, to {} Tb/s, and a job that must send every byte out of its leaf runs at half rate: the all-reduce in the worst case takes {} s. With k = 18 the edge has 9 uplinks, and 2:1 cannot be had exactly: 5 uplinks is 1.8:1, which saves less than half. And 4:1 saves more than half, three quarters above the edge, for a job that may run four times slower.",
+\nThe bisection halves too, to {} Tb/s, and a job that must send every byte out of its leaf runs at half rate: the all-reduce in the worst case takes {} s. With k = 18 the edge has 9 uplinks, and 2:1 cannot be had exactly: 5 uplinks is 1.8:1, which saves less than half. And 4:1 saves more than half for any k above 4, three quarters above the edge when k is a multiple of 8, for a job that may run up to four times slower; at k = 4 an edge switch has only 2 uplinks, so 4:1 is built as 2:1, and the figure says so.",
                 k16t.upper(),
                 k16.upper(),
                 k16t.switches(),
@@ -232,7 +232,9 @@ A leaf with 32 hosts and 16 uplinks is tapered 2:1. What is saved is above it: h
         .hint("The switches above the edge follow the uplinks each edge switch uses.")
         .text(
             r#"
-**Many paths, one hash.** A fat tree's (k/2)² paths are only worth having if traffic is spread over them. Switches do it with **ECMP**, equal-cost multipath: of the equal next hops, a switch picks one per flow, in the paper's words "A hashing technique that splits flows among a set of output ports based on the source and destination addresses", so that a flow's packets keep one path and arrive in order. The paper names the flaw: ECMP "performs static load splitting among flows. This does not account for flow bandwidth in making allocation decisions, which can lead to oversubscription even for simple communication patterns."
+**Many paths, one hash.** A fat tree's (k/2)² paths are only worth having if traffic is spread over them. The usual way in IP and Ethernet networks is **ECMP**, equal-cost multipath: of the equal next hops, a switch picks one per flow by a hash, so that a flow's packets keep one path and arrive in order. The paper lists hashing as one of three stateless techniques, "A hashing technique that splits flows among a set of output ports based on the source and destination addresses", and sets them aside for routing tables of its own. It names the flaw: ECMP "performs static load splitting among flows. This does not account for flow bandwidth in making allocation decisions, which can lead to oversubscription even for simple communication patterns."
+
+That is the IP and Ethernet mechanism. An InfiniBand fabric routes by destination, from tables its subnet manager computes for every switch: in OpenSM's default algorithm "each switch is visited and for each target LID a decision is made as to what port should be used to get to that LID" (`opensm(8)`, version 3.3.23 as Debian 13 ships it). The page of JUPITER, the machine described below, credits its fabric's "adaptive routing" on top of that.
 
 This is RSS of *Where the kernel costs time* again, one level up: a hash puts a flow on one queue there, on one path here, and two large flows that hash alike share a path while another stands idle. A training job is the worst case for it: a few very large flows that all start together. Hence the remedies: more flows per connection (NCCL's several sockets per connection, from that lesson), and routing that looks at the load, of which the dragonfly below has more to say.
 "#,
@@ -258,14 +260,14 @@ This is RSS of *Where the kernel costs time* again, one level up: a hash puts a 
             r#"
 **Rail-optimised.** A GPU server has several NICs, and a design for GPU clusters joins them by **rail**: NIC 0 of every server to one leaf, NIC 1 to another, and so on. NVIDIA's DGX SuperPOD reference architecture for DGX H200 (its pages as updated 2 September 2026) describes its compute fabric as "Rail-optimized, non-blocking, full fat-tree network with eight NDR400 connections per system", and its scalable unit, the SU, so: "Each group of 32 nodes is rail-aligned. Traffic per rail of the DGX H200 systems is always one hop away from the other 31 nodes in a SU. Traffic between nodes, or between rails, traverses the spine layer."
 
-Its table gives one SU as 8 leaf switches, 4 spine switches and 256 spine-leaf cables: 256 / 8 = 32 uplinks a leaf, beside the 32 nodes of its rail, so each leaf is non-blocking with 64 ports in use, and the 8 leaves are the 8 rails of the system's eight connections. (In the first SU one node gives way to the fabric's management: 31 nodes, 248 GPUs, eight a node.) Why rails: a collective that pairs GPU 3 of one node with GPU 3 of the others stays on one leaf, one hop, never touching the spines; what must change rails can do so inside a node, over its own GPU-to-GPU links (*More than one GPU in a machine*).
+Its table gives one SU as 8 leaf switches, 4 spine switches and 256 spine-leaf cables. Reading the table (the page does not say it in so many words): 256 / 8 = 32 uplinks a leaf beside the 32 nodes it serves, so 64 ports in use on each leaf, non-blocking, and 256 / 4 = 64 on each spine; and 8 leaves for eight connections a system makes one leaf a rail. (In the first SU one node gives way to the fabric's management: 31 nodes, 248 GPUs, eight a node.) Why rails: a collective that pairs GPU 3 of one node with GPU 3 of the others stays on one leaf, one hop, never touching the spines; what must change rails can do so inside a node, over its own GPU-to-GPU links (*More than one GPU in a machine*).
 "#,
         )
         .text(&format!(
             r#"
-**The dragonfly.** A fat tree's cables are its cost, and at scale most of them are long. Kim, Dally, Scott and Abts (ISCA 2008) start from that: optical cables "have a higher fixed cost (y-intercept) but a lower cost per unit distance (slope) than electrical cables", with the crossover "at 10m". So use few long cables and make them count.
+**The dragonfly.** A fat tree's cables are its cost, and at scale many of them are long: the aggregation-to-core third crosses the machine room. Kim, Dally, Scott and Abts (ISCA 2008) start from that: optical cables "have a higher fixed cost (y-intercept) but a lower cost per unit distance (slope) than electrical cables", with the crossover "at 10m". So use few long cables and make them count.
 
-Their dragonfly has three levels: "each router has connections to p terminals, a − 1 local channels, to other routers in the same group, and h global channels, to routers in other groups. Hence the radix (or degree) of each router is k = p + a + h − 1." A group of a routers, joined all-to-all by short copper, acts as one **virtual router** with a(p + h) ports, and "Up to g = ah + 1 groups (N = ap(ah + 1) terminals) can be connected with a global diameter of one": every pair of groups shares a global link, and a minimal path crosses at most one. To balance the load, "the network should have a = 2p = 2h", since each packet crosses up to two local channels, one at each end, for one global channel. The paper's example, p = h = 2 and a = 4, has radix {}, {} groups and {} terminals; with p = h = 4 and a = 8, radix {}, {} groups and {} terminals. And "with radix-64 routers, the topology scales to over 256k nodes with a network diameter of only three hops."
+Their dragonfly has three levels, router, group and system. Each router has p terminals, a − 1 local channels to the other routers of its group, and h global channels to routers in other groups: "Hence the radix (or degree) of each router is k = p + a + h − 1." A group of a routers, joined all-to-all by short copper, acts as one **virtual router** with a(p + h) ports, and "Up to g = ah + 1 groups (N = ap(ah + 1) terminals) can be connected with a global diameter of one": every pair of groups shares a global link, and a minimal path crosses at most one. To balance the load, "the network should have a = 2p = 2h", since each packet crosses up to two local channels, one at each end, for one global channel. The paper's example, p = h = 2 and a = 4, has radix {}, {} groups and {} terminals; with p = h = 4 and a = 8, radix {}, {} groups and {} terminals. And "with radix-64 routers, the topology scales to over 256k nodes with a network diameter of only three hops."
 "#,
             fly_paper.radix(),
             fly_paper.groups(),
@@ -285,7 +287,7 @@ Their dragonfly has three levels: "each router has connections to p terminals, a
             "balanced=1&radix_at_most=64&terminals=262656",
             &format!(
                 "p = h = 16, a = 32: radix {}, {} groups, {} terminals, the paper's \"over 256k\". A balanced dragonfly has radix 4p − 1, so p = 16 is the largest that fits in 64; p = 17 needs 67 ports. Each group has ah = {} global links, and the machine has {} global cables in all, one between each pair of groups.
-\nBalance is a choice, not the maximum. With radix 64 and no balance asked, p = h = 16 and a = 33 give {} terminals; and at radix 16 the most is {} terminals from p = h = 4 and a = 9, against {} for the balanced p = h = 4, a = 8 at radix 15. Unbalanced machines save routers but load some channels more than others: the global links here carry about p/h of a terminal's rate each under uniform traffic.",
+\nBalance is a choice, not the maximum. With radix 64 and no balance asked, p = h = 16 and a = 33 give {} terminals; and at radix 16 the most is {} terminals from p = h = 4 and a = 9, against {} for the balanced p = h = 4, a = 8 at radix 15. An unbalanced machine leaves some channels busier than others: in that radix-64 machine with a = 33, uniform traffic under minimal routing loads the global links to about p/h = 1 of their rate, {}, and the local ones a little less, {}.",
                 fly64.radix(),
                 fly64.groups(),
                 whole(fly64.terminals() as f64),
@@ -294,16 +296,18 @@ Their dragonfly has three levels: "each router has connections to p terminals, a
                 whole(any64.terminals() as f64),
                 whole(fly16.terminals() as f64),
                 whole(fly4.terminals() as f64),
+                tidy(any64.global_load(), 3),
+                tidy(any64.local_load(), 3),
             ),
         )
         .hint("With a = 2p = 2h the radix is p + 2p + p − 1. How large can p be?")
         .text(&format!(
             r#"
-**LUMI**, in Kajaani, as its operator describes it at `docs.lumi-supercomputer.eu/hardware/network/`: "All LUMI compute nodes use the HPE Cray Slingshot-11 200 Gbps network interconnect (NIC)", and "LUMI uses the dragonfly network topology." "Rank 1: multiple compute nodes connected to a switch / Rank 2: multiple switches all-to-all connected with copper cables forming an electrical group / Rank 3: multiple electrical groups all-to-all connected with optical cables." Hence "a maximum of 3 switch hops: one hop inside the source group, one hop between the group and one hop inside the destination group."
+**LUMI**, as its operator describes it at `docs.lumi-supercomputer.eu/hardware/network/`: "All LUMI compute nodes use the HPE Cray Slingshot-11 200 Gbps network interconnect (NIC)", and "LUMI uses the dragonfly network topology." "Rank 1: multiple compute nodes connected to a switch / Rank 2: multiple switches all-to-all connected with copper cables forming an electrical group / Rank 3: multiple electrical groups all-to-all connected with optical cables." Hence "a maximum of 3 switch hops: one hop inside the source group, one hop between the group and one hop inside the destination group."
 
-The GPU partition: "LUMI-G, the GPU partition, has 24 electrical groups of 124 nodes, except the last group which contains 126 nodes. The groups are composed of 32 switches connected in all-to-all. There are 16 endpoints connected to each of the switches. The LUMI-G compute nodes have 4 endpoints per nodes, each endpoint connected to different switches." That is 23 × 124 + 126 = {} nodes and {} endpoints; a group's switches have 32 × 16 = 512 endpoint ports, of which 124 × 4 = 496 are used (504 in the last group). LUMI-C, the CPU partition, "has 8 electrical groups of 256 nodes" of 16 switches with 16 nodes each, one endpoint a node. The page gives no count of global links.
+The GPU partition: "LUMI-G, the GPU partition, has 24 electrical groups of 124 nodes, except the last group which contains 126 nodes. The groups are composed of 32 switches connected in all-to-all. There are 16 endpoints connected to each of the switches. The LUMI-G compute nodes have 4 endpoints per nodes, each endpoint connected to different switches." That is 23 × 124 + 126 = {} nodes and {} endpoints; a group has 32 × 16 = 512 endpoint connections against 124 × 4 = 496 node endpoints (504 in the last group); the page does not say what the difference is. LUMI-C, the CPU partition, "has 8 electrical groups of 256 nodes" of 16 switches with 16 nodes each, one endpoint a node. The page gives no count of global links.
 
-**JUPITER**, in Jülich (its page updated 26 June 2026): an "InfiniBand NDR fabric implementing a DragonFly+ topology", which "connects 25 DragonFly+ groups in the Booster module, as well as 2 extra groups in total for the Cluster module". In a **Dragonfly+** each group is a fat tree instead of an all-to-all: "Inside each group, connectivity is maximized, with a full fat-tree topology. The network is fully connected, with more than 11000 400 Gb/s global links connecting all groups with each other." The Booster has 5 884 nodes with four GH200 each and "Four latest-generation InfiniBand NDR HCAs ... each with 200 Gbit/s bandwidth": {} adapters, {} Pb/s they can inject, beside more than 11 000 × 400 Gb/s = 4.4 Pb/s of global links. In all "about 50000 links and 102000 logical ports, with 25000 end points and 867 high radix switches". **Snellius**, at SURF in Amsterdam, is the Dutch national machine; SURF's public page says only that it has a "fast internal network", and its hardware page needs a login, so its topology is not described here.
+**JUPITER**, in Jülich (its page updated 26 June 2026): an "InfiniBand NDR fabric implementing a DragonFly+ topology": "At the core of the system, the InfiniBand NDR network connects 25 DragonFly+ groups in the Booster module, as well as 2 extra groups in total for the Cluster module, storage, and administrative infrastructure." In a **Dragonfly+** each group is a fat tree instead of an all-to-all: "Inside each group, connectivity is maximized, with a full fat-tree topology. The network is fully connected, with more than 11000 400 Gb/s global links connecting all groups with each other." The Booster has 5 884 nodes with four GH200 each and "Four latest-generation InfiniBand NDR HCAs ... each with 200 Gbit/s bandwidth": {} adapters, {} Pb/s they can inject, beside more than 4.4 Pb/s of global links (11 000 × 400 Gb/s). In all "about 50000 links and 102000 logical ports, with 25000 end points and 867 high radix switches". **Snellius**, at SURF in Amsterdam, is the Dutch national machine; SURF's public page says only that it has a "fast internal network", and its hardware page needs a login, so its topology is not described here.
 "#,
             whole(f64::from(lumi_g)),
             whole(f64::from(lumi_g * 4)),
@@ -328,7 +332,7 @@ The GPU partition: "LUMI-G, the GPU partition, has 24 electrical groups of 124 n
         )
         .figure(
             fig("topo-route"),
-            "The paper's small dragonfly, p = h = 2 and a = 4: 9 groups of 4 routers, 72 nodes, one global link between each pair of groups. Every sending node sends 1 GB at its link's 200 Gb/s, 40 ms if nothing is shared; the job takes as long as its busiest channel needs. Valiant picks the intermediate group uniformly among the seven that are neither source nor destination, counted as an average, not drawn at random; traffic inside a group goes minimally; the adaptive choice is idealised, splitting each flow between the minimal and Valiant paths in the proportion that knows every load best, like the paper's UGAL-G. The global links are drawn plain, overloaded, or unused (dashed). Pick the pattern and the routing.",
+            "The paper's small dragonfly, p = h = 2 and a = 4: 9 groups of 4 routers, 72 nodes, one global link between each pair of groups. Every sending node sends 1 GB at its link's 200 Gb/s, 40 ms if nothing is shared; the job takes as long as its busiest channel needs. Valiant picks the intermediate group uniformly among the seven that are neither source nor destination, counted as an average, not drawn at random; traffic inside a group goes minimally; the adaptive choice is idealised, splitting each flow between the minimal and Valiant paths in the proportion that leaves the busiest channel least loaded, worked out exactly from every channel's load, like the paper's UGAL-G, which knows the loads of the global channels. The global links are drawn plain, overloaded, or unused (dashed). Pick the pattern and the routing.",
         )
         .goal(
             "valhalf",
@@ -337,7 +341,7 @@ The GPU partition: "LUMI-G, the GPU partition, has 24 electrical groups of 124 n
             "routing=valiant&halves=1",
             &format!(
                 "Either adversarial pattern. Group i to group i + 1: minimal routing puts all 8 nodes of a group on one global link, 8 times its rate, so the job takes {} ms; Valiant spreads them over seven intermediate groups, and the busiest global link carries 16/7 ≈ {} of a link's rate, {} ms, {} times faster. Group 0 to group 1 alone: {} ms against {} ms, 7 times faster, since the other groups' links are free to carry the detour.
-\nThe adaptive choice does better still on both, {} ms and {} ms, by sending a share of each flow minimally: {} and {} of it go Valiant's way.",
+\nIn this small machine the adaptive split does better still on both, {} ms and {} ms, by sending a share of each flow minimally: {} and {} of it go Valiant's way. In the paper's larger network UGAL-G only matches Valiant on this pattern: it \"achieves similar throughput as VAL\".",
                 tidy(shift.time_ms(Routing::Minimal), 1),
                 tidy(16.0 / 7.0, 2),
                 tidy(shift.time_ms(Routing::Valiant), 1),
@@ -390,12 +394,12 @@ Three leaves of six nodes under one switch above them. Placing a job, "The basic
 #SBATCH --switches=1
 ```
 
-`--switches=count[@time]` sets "the maximum number of leaf switches to be used for their job"; the job stays pending until it gets that or the time runs out (`max_switch_wait` in `SchedulerParameters` caps the wait). "For systems with a dragonfly network, configure Slurm with TopologyPlugin=topology/tree plus TopologyParam=dragonfly." These are the 26.11 pages, not run here.
+`--switches=count[@time]` sets "the maximum number of leaf switches to be used for their job"; the job stays pending until it gets that or the time runs out (`max_switch_wait` in `SchedulerParameters` caps the wait). "For systems with a dragonfly network, configure Slurm with TopologyPlugin=topology/tree plus TopologyParam=dragonfly." On a dragonfly Slurm does not pack a job into one group: "If a single job can not be entirely placed within a single network leaf switch, the job will be spread across as many leaf switches as possible in order to optimize the job's network bandwidth." And there `--switches` accepts only 1: "On a dragonfly network the only switch count supported is 1 since communication performance will be highest when a job is allocate resources on one leaf switch or more than 2 leaf switches." These are the 26.11 pages, not run here.
 "#,
         )
         .figure(
             fig("topo-place"),
-            "Four leaves of 8 nodes under a spine layer, some nodes busy with another job, and a job of 16 nodes doing the running example's ring all-reduce over one 200 Gb/s link a node. The ring visits the nodes in rank order, here the order you pick them (the model's assumption; the scheduler's placement numbers them by name). A leaf has 8, 4 or 2 uplinks of 200 Gb/s for its 8 nodes; the spine layer is non-blocking; ring flows that leave or enter a leaf share its uplinks. Press free nodes to add them to the job, or a job's node to take it out; place by the scheduler, which fills the leaves with the most free nodes first; pick the taper.",
+            "Four leaves of 8 nodes under a spine layer, some nodes busy with another job, and a job of 16 nodes doing the running example's ring all-reduce over one 200 Gb/s link a node. The ring visits the nodes in rank order, here the order you pick them (the model's assumption; the scheduler's placement numbers them by name). A leaf has 8, 4 or 2 uplinks of 200 Gb/s for its 8 nodes; the spine layer is non-blocking; ring flows that leave or enter a leaf share its uplinks, and are assumed spread evenly over them, which hashing does not guarantee. Press free nodes to add them to the job, or a job's node to take it out; place by the scheduler, which fills the leaves with the most free nodes first; pick the taper.",
         )
         .goal(
             "slow2",
@@ -404,7 +408,7 @@ Three leaves of six nodes under one switch above them. Placing a job, "The basic
             "nodes=16&taper=4&slower=2",
             &format!(
                 "Any placement whose busiest leaf has 4 ring flows leaving or entering it: 4 flows on 2 uplinks get half a link each, so the step takes {} s instead of {} s. One way: pick nodes alternately on leaf 0 and leaf 1 for the first eight ranks, then the rest of leaf 1, then four on leaf 3. Leaf 0 then sends 4 flows up and takes in 4.
-\nThe scheduler's placement uses three leaves, but in rank order each leaf has one flow out and one in, so even 2 uplinks are plenty: the node count and the leaves were never the problem, the order was. Alternate all the way between two leaves and 8 flows share 2 uplinks: four times as slow. With 1:1 no placement slows the ring at all, which is what full bisection buys.",
+\nThe scheduler's placement uses three leaves, but in rank order each leaf has one flow out and one in, so even 2 uplinks are plenty: the node count and the leaves were never the problem, the order was. Put each of leaf 1's eight nodes between two nodes of other leaves and 8 flows share its 2 uplinks: four times as slow. With 1:1 no placement slows the ring at all, which is what full bisection buys.",
                 tidy(step * 2.0, 2),
                 tidy(step, 3),
             ),
@@ -466,7 +470,7 @@ fn whole(value: f64) -> String {
 
 /// A share as a whole percentage.
 fn percent(share: f64) -> String {
-    format!("{}%", tidy(share * 100.0, 0))
+    format!("{}%", tidy(share * 100.0, 1))
 }
 
 // The fat tree: topo-fattree.
@@ -601,8 +605,18 @@ impl FatTree {
         self.tree.hosts() >= NEED
     }
 
+    /// The taper as built, which a small k can make less than asked.
     fn ratio_label(&self) -> String {
         format!("{}:1", tidy(self.tree.ratio(), 2))
+    }
+
+    /// The readout's note when the taper built is not the one asked for.
+    fn asked(&self) -> String {
+        if (self.tree.ratio() - f64::from(self.tree.taper)).abs() < 1e-9 {
+            String::new()
+        } else {
+            format!(" ({}:1 asked)", self.tree.taper)
+        }
     }
 
     fn draw_small(&self, svg: &mut Svg) {
@@ -845,10 +859,11 @@ impl Figure for FatTree {
     fn readout(&self) -> String {
         let t = self.tree;
         format!(
-            "A {}-level tree of {}-port switches tapered {} connects {} hosts with {} switches ({} ports a host), has {} Tb/s of bisection, and {} the 256 endpoints; an all-reduce whose bytes all leave their leaf takes {} s.",
+            "A {}-level tree of {}-port switches tapered {}{} connects {} hosts with {} switches ({} ports a host), has {} Tb/s of bisection, and {} the 256 endpoints; an all-reduce whose bytes all leave their leaf takes {} s.",
             if t.three { "three" } else { "two" },
             t.k,
             self.ratio_label(),
+            self.asked(),
             whole(t.hosts() as f64),
             whole(t.switches() as f64),
             tidy(t.ports_per_host(), 2),
@@ -936,6 +951,20 @@ impl Dragonfly {
         }
         let ap = (self.a * self.p) as f64;
         ap * ap / (n - 1.0)
+    }
+
+    /// The load on each local channel, router r to router s of a group,
+    /// under the same traffic: r's terminals to the h groups whose links
+    /// s holds, traffic landing on r for s's terminals from the h groups
+    /// whose links r holds, and r's terminals to s's.
+    #[allow(clippy::cast_precision_loss)]
+    fn local_load(self) -> f64 {
+        let n = self.terminals() as f64;
+        if n <= 1.0 || self.a < 2 {
+            return 0.0;
+        }
+        let (p, a, h) = (self.p as f64, self.a as f64, self.h as f64);
+        (2.0 * h * a * p * p + p * p) / (n - 1.0)
     }
 }
 
@@ -1425,18 +1454,44 @@ impl Loads {
             )
     }
 
-    /// The idealised adaptive split: the share sent Valiant's way, in
-    /// twentieths, that makes the busiest channel least loaded.
+    /// The idealised adaptive split: the busiest channel's load and the
+    /// smallest share sent Valiant's way that makes it least, found
+    /// exactly. Each channel's load is a line in the share, so the
+    /// busiest is their upper envelope, lowest at 0, at 1 or where two
+    /// lines cross: every such point is tried.
     fn adaptive(&self) -> (f64, f64) {
-        let mut best = (f64::INFINITY, 0.0);
-        for step in 0..=20 {
-            let f = f64::from(step) / 20.0;
-            let load = Self::busiest(&self.mixed(f)).1;
-            if load < best.0 - 1e-12 {
-                best = (load, f);
+        let mut lines: Vec<(f64, f64)> = Vec::new();
+        for c in 0..CHANNELS {
+            let line = (self.fixed[c] + self.min[c], self.val[c] - self.min[c]);
+            if !lines
+                .iter()
+                .any(|l| (l.0 - line.0).abs() < 1e-12 && (l.1 - line.1).abs() < 1e-12)
+            {
+                lines.push(line);
             }
         }
-        best
+        let mut shares = vec![0.0, 1.0];
+        for (i, a) in lines.iter().enumerate() {
+            for b in &lines[i + 1..] {
+                if (a.1 - b.1).abs() > 1e-12 {
+                    let f = (b.0 - a.0) / (a.1 - b.1);
+                    if f > 0.0 && f < 1.0 {
+                        shares.push(f);
+                    }
+                }
+            }
+        }
+        let peak = |f: f64| lines.iter().map(|l| l.0 + l.1 * f).fold(0.0_f64, f64::max);
+        let least = shares
+            .iter()
+            .map(|&f| peak(f))
+            .fold(f64::INFINITY, f64::min);
+        let share = shares
+            .iter()
+            .copied()
+            .filter(|&f| peak(f) <= least + 1e-9)
+            .fold(f64::INFINITY, f64::min);
+        (least, share)
     }
 
     fn share(&self, routing: Routing) -> f64 {
@@ -1996,6 +2051,14 @@ mod tests {
         assert!(near(k18.ratio(), 1.8));
         assert!(2 * k18.upper() > k18.full().upper());
         // 4:1 saves three quarters above the edge.
+        // 4:1 saves more than half above the edge for every k above 4;
+        // at k = 4 it is built as 2:1 and saves exactly half.
+        for k in (6..=64).step_by(2) {
+            let t = Tree::new(k, true, 4);
+            assert!(2 * t.upper() < t.full().upper(), "k = {k}");
+        }
+        let k4q = Tree::new(4, true, 4);
+        assert!(near(k4q.ratio(), 2.0) && 2 * k4q.upper() == k4q.full().upper());
         let quarter = Tree::new(16, true, 4);
         assert_eq!(4 * quarter.upper(), full.upper());
         // ECMP.
@@ -2044,6 +2107,16 @@ mod tests {
         // Uniform traffic under minimal routing on the paper's example.
         assert!(near(paper.global_load(), 64.0 / 71.0));
         assert!(near(paper.leaving(), 64.0 / 71.0));
+        // The unbalanced radix-64 machine under uniform traffic.
+        let wide = Dragonfly {
+            p: 16,
+            a: 33,
+            h: 16,
+        };
+        assert!(near(wide.global_load(), 278_784.0 / 279_311.0));
+        assert!(near(wide.local_load(), 270_592.0 / 279_311.0));
+        assert_eq!(tidy(wide.global_load(), 3), "0.998");
+        assert_eq!(tidy(wide.local_load(), 3), "0.969");
         // LUMI.
         assert_eq!(23 * 124 + 126, 2978);
         assert_eq!(2978 * 4, 11_912);
@@ -2099,6 +2172,11 @@ mod tests {
         assert!(f.reached(goal));
         let small = f.draw();
         assert!(small.contains("agg") && small.contains("core"));
+        assert!(!f.readout().contains("asked"));
+        f.act(&choose("taper", 2));
+        assert!(f.readout().contains("tapered 2:1 (4:1 asked)"));
+        assert!(f.draw().contains("taper 2:1"));
+        f.act(&choose("taper", 1));
         f.act(&choose("levels", 0));
         assert!(f.draw().contains("spine") && f.draw().contains("leaf"));
         f.act(&set("k", 64.0));
@@ -2172,16 +2250,25 @@ mod tests {
         assert!(near(shift.time_ms(Routing::Minimal), 320.0));
         assert!(near(shift.time_ms(Routing::Valiant), 40.0 * 16.0 / 7.0));
         let (load, f) = shift.adaptive();
-        assert!(near(load, 64.0 / 35.0) && near(f, 0.8));
+        assert!(near(load, 16.0 / 9.0) && near(f, 7.0 / 9.0), "{load} {f}");
         assert_eq!(tidy(shift.time_ms(Routing::Valiant), 1), "91.4");
-        assert_eq!(tidy(shift.time_ms(Routing::Adaptive), 1), "73.1");
+        assert_eq!(tidy(shift.time_ms(Routing::Adaptive), 1), "71.1");
+        assert_eq!(percent(f), "77.8%");
+        // No share does better: a fine search agrees with the exact one.
+        for step in 0..=1000 {
+            let g = f64::from(step) / 1000.0;
+            assert!(Loads::busiest(&shift.mixed(g)).1 >= load - 1e-9);
+        }
         let one = Loads::of(Pattern::One);
         assert!(near(one.time_ms(Routing::Minimal), 320.0));
         assert!(near(one.time_ms(Routing::Valiant), 40.0 * 8.0 / 7.0));
         let (load, f) = one.adaptive();
-        assert!(near(load, 36.0 / 35.0) && near(f, 0.9));
+        assert!(near(load, 1.0) && near(f, 7.0 / 8.0), "{load} {f}");
         assert_eq!(tidy(one.time_ms(Routing::Valiant), 1), "45.7");
-        assert_eq!(tidy(one.time_ms(Routing::Adaptive), 1), "41.1");
+        assert_eq!(tidy(one.time_ms(Routing::Adaptive), 1), "40");
+        assert_eq!(percent(f), "87.5%");
+        // Any smaller share leaves a link over its rate.
+        assert!(Loads::busiest(&one.mixed(0.87)).1 > 1.0 + 1e-9);
         let uniform = Loads::of(Pattern::Uniform);
         assert!(near(uniform.time_ms(Routing::Minimal), 40.0));
         assert!(near(uniform.time_ms(Routing::Valiant), 40.0 * 128.0 / 71.0));
@@ -2196,6 +2283,16 @@ mod tests {
         }
         // Every sender's own link carries exactly its traffic.
         assert!(near(loads[inject(5)], 1.0));
+        // Each local link carries 68/71, as the dragonfly figure's formula says.
+        let paper = Dragonfly { p: 2, a: 4, h: 2 };
+        assert!(near(paper.local_load(), 68.0 / 71.0));
+        for g in 0..RG {
+            for r in 0..RA {
+                for s in (0..RA).filter(|&s| s != r) {
+                    assert!(near(loads[local(g, r, s)], paper.local_load()));
+                }
+            }
+        }
     }
 
     #[test]
@@ -2218,7 +2315,8 @@ mod tests {
         assert!(f.draw().contains("the global link G0 to G1"));
         assert!(f.draw().contains("lf-bad-line"));
         f.act(&choose("routing", 2));
-        assert!(f.draw().contains("90% of it by Valiant"));
+        assert!(f.draw().contains("87.5% of it by Valiant"));
+        assert!(f.readout().contains("40 ms against 320 ms"));
         assert!(!f.reached(goal), "adaptive is not Valiant");
         let started = Route::new(&fig("topo-route").set("routing", "valiant"));
         assert!(started.reached("routing=valiant&pattern=uniform"));
@@ -2266,13 +2364,25 @@ mod tests {
         f.act(&Action::Hit("slot:0".into()));
         assert_eq!(f.order.len(), 15);
         assert!(!f.reached(goal));
-        // Alternating all the way: four times as slow.
+        // Each of leaf 1's eight nodes between two nodes of other leaves
+        // (leaf 3's six free nodes and two of leaf 0): four times as slow.
+        // No two leaves have 8 free nodes each to alternate fully.
+        assert_eq!(
+            (0..LEAVES)
+                .map(|l| (l * SLOTS..(l + 1) * SLOTS)
+                    .filter(|&s| Place::free(s))
+                    .count())
+                .collect::<Vec<_>>(),
+            vec![5, 8, 3, 6]
+        );
         f.act(&press("clear"));
         for (i, other) in [24, 25, 27, 28, 29, 31, 0, 2].into_iter().enumerate() {
             f.act(&Action::Hit(format!("slot:{}", 8 + i)));
             f.act(&Action::Hit(format!("slot:{other}")));
         }
         assert!(near(f.slower(), 4.0));
+        assert_eq!(f.crossings()[1], (8, 8));
+        assert!(f.reached("nodes=16&taper=4&slower=4"));
         assert!(f.draw().contains("4 times slower"));
         f.act(&press("pack"));
         assert!(near(f.slower(), 1.0));
