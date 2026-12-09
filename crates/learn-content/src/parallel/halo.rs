@@ -204,7 +204,7 @@ The tempting answer is 167 000, from rounding up for everyone; that would make 1
         r#"
 **Exchange, then update.** The update of an edge row reads the halo, so the halo must hold the neighbour's values of *this* step before the update runs. Swap the two lines and a rank computes its edge from last step's values, or on the first step from whatever the halo was set to when it was allocated. Nothing fails: the numbers are wrong, and the error then spreads inwards like the heat itself.
 
-Jacobi makes the order easy, because it keeps two arrays: `new` is computed from `old` only. Once the halos of `old` are filled, every cell of `new` can be computed in any order, by any rank, and the exchange is the only moment the ranks meet. **Gauss–Seidel** updates in place, and *Data parallelism with Rayon and OpenMP* showed its dependence: a cell reads the new value of the cell before it. Across a boundary between strips, the first row of rank 1 then needs the last row of rank 0 *of this sweep*, so rank 1 cannot begin until rank 0 has finished, and the ranks run one after another. The usual way out is **red-black ordering**: colour the cells like a chessboard, update every red cell from its black neighbours, exchange, then every black cell from the red ones. A red cell's four neighbours are all black, so each half-sweep is parallel, at the price of two exchanges a sweep. It is a different order of Gauss–Seidel, and it gives different numbers from the row-by-row one.
+Jacobi makes the order easy, because it keeps two arrays: `new` is computed from `old` only. Once the halos of `old` are filled, every cell of `new` can be computed in any order, by any rank, and the exchange is the only moment the ranks meet. **Gauss–Seidel** updates in place, and *Data parallelism with Rayon and OpenMP* showed its dependence: a cell reads the new value of the cell before it. Across a boundary between strips, the first row of rank 1 then needs the last row of rank 0 *of this sweep*, so rank 1 cannot begin a sweep until rank 0 has finished it, and within a sweep the ranks run one after another; at best they form a pipeline, each a sweep behind the one above. The usual way out is **red-black ordering**: colour the cells like a chessboard, update every red cell from its black neighbours, exchange, then every black cell from the red ones. A red cell's four neighbours are all black, so each half-sweep is parallel, at the price of two exchanges a sweep. It is a different order of Gauss–Seidel, and it gives different numbers from the row-by-row one.
 "#,
     )
     .figure(
@@ -332,7 +332,7 @@ In strips the same rank would send two whole rows, 2 × {} = {}, against the sam
         &format!(
             "P = {ten}: 2P/N > 0.1 means P > 0.05 × 4 096 = 204.8, and the next power of two is {ten}, where a strip sends {} of what it computes. At {} it was {}.
 
-Switch to blocks at the same P: {}. Blocks reach 10% only when 4√P/N > 0.1, √P > 102.4, P > {}: beyond this figure. Ten per cent of cells is not yet ten per cent of time; the cost of a cell sent and of a cell computed are very different, and the next step prices them.",
+Switch to blocks at the same P: {}. Blocks reach 10% only when 4√P/N > 0.1, √P > 102.4, P ≥ {}: beyond this figure. Ten per cent of cells is not yet ten per cent of time; the cost of a cell sent and of a cell computed are very different, and the next step prices them.",
             pct(ten_share),
             ten / 2,
             pct(ten_below),
