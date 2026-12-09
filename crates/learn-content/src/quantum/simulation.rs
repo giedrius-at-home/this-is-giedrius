@@ -161,7 +161,7 @@ q = 8     4 096 bytes apart    two 4 KiB pages
 q = 29    8 GiB apart          the two halves of a 30-qubit vector
 ```
 
-From q = 2 on, the loop reads two **streams**, the lower amplitudes from one place and the upper ones from another, each in order. Every line is still loaded once and written back once in a pass, so the bytes do not change with q. What can change is how well the hardware keeps up. A prefetcher follows a few streams, and two are few; but from q = 8 the two streams are on different 4 KiB pages, each needing its own TLB entry, and from q = 17, 2 MiB apart, not even a huge page holds both. Expect a gate on a high qubit to cost about what a gate on qubit 0 costs, give or take what your processor does with two distant streams. The lab measures it.
+From q = 2 on, the loop reads two **streams**, the lower amplitudes from one place and the upper ones from another, each in order. Every line is still loaded once and written back once in a pass, so the bytes do not change with q. What can change is how well the hardware keeps up. A prefetcher follows a few streams, and two are few; but from q = 8 the two streams are on different 4 KiB pages, each needing its own TLB entry, and from q = 17, 2 MiB apart, not even a huge page holds both. So the memory system gives no reason for a gate on a high qubit to cost more than one on qubit 0. The lab measures it, and finds the low qubits slower for another reason: the loop's bookkeeping, since at qubit 0 the outer loop turns once for every pair.
 ",
     )
     .figure(
