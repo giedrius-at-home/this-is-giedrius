@@ -183,27 +183,7 @@ pub fn stages() -> Vec<StageDef> {
                 crate::networks::course(),
                 crate::storage::course(),
                 crate::operations::course(),
-                planned(
-                    "datacentre",
-                    "Datacentre and hardware",
-                    "The physical side: what is in a server, a rack and a hall, and working on it with your hands.",
-                    30,
-                    (
-                        "Diagnose and repair your own machines",
-                        "Open, inventory, flash and stress real hardware; then find planted faults from the management interface and the logs.",
-                    ),
-                    &[
-                        "Inside a server: board, CPUs, memory, drives, cards",
-                        "Inside a GPU server",
-                        "Power: from the grid to the rail",
-                        "Cooling: air, liquid, and what limits density",
-                        "Racks, cabling and optics",
-                        "Remote management: BMC, IPMI, Redfish",
-                        "Firmware and burn-in",
-                        "Reading hardware errors: memory, disks, GPUs",
-                        "Working safely in a hall",
-                    ],
-                ),
+                crate::datacentre::course(),
             ],
         },
         StageDef {
