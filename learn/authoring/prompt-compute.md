@@ -115,3 +115,24 @@ RUN" (everything shown that was not run, with the learner's commands);
 a list "FROM MEMORY" (any statement you could not find a source for);
 and anything you want checked. If a rule here blocks your piece, stop
 and say so instead of working round it.
+
+## The learner's laptops (added 9 December 2026)
+
+The assignment files and earlier lessons speak of "a ThinkPad and two
+Acers with Nvidia GPUs" and of names such as `thinkpad`, `acer5`,
+`acer7`. That is wrong. The three laptops, all x86_64 with Ubuntu
+26.04.1 and kernel 7.0, are:
+
+- `laptopone`: Ryzen 7 5700U (8 cores, 16 threads), 14 GB usable, an
+  Nvidia RTX 3050 Ti with 4 GB. The machine for anything with a GPU.
+- `laptoptwo`: Core i5-8265U (4 cores, 8 threads), 7 GB, an Nvidia
+  MX150 with 2 GB. The weakest.
+- `laptopthree`: Core i7-10510U (4 cores, 8 threads), 31 GB, no Nvidia
+  GPU.
+
+One and two are joined by an Ethernet cable. Ubuntu's packages give
+Open MPI 5.0.10 and Slurm 25.11.2. Write for these machines and use
+these names; size GPU exercises for 4 GB of memory and say what to
+shrink on 2 GB. A writer does not log in to the laptops unless the
+prompt that started it says so: what it cannot run here stays flagged
+NOT RUN, and a later pass runs it there.
