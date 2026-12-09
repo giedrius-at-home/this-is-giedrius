@@ -39,7 +39,7 @@ fn lab() -> Lesson {
 
 Part one uses the lab's own program, `qsim`: a statevector simulator in one Rust file, with the conventions of the whole course. Qubit q is bit q of the index, qubit 0 the least significant bit, and an amplitude is two `f64`, 16 bytes. You sample a Bell state, build GHZ states until the vector takes 1 GiB, time a gate at each size, find out why one gate is slower than another, run it on more threads, and work out from your own numbers what 40 and 45 qubits would cost. The outputs shown in part one were measured on **9 December 2026 on a 2-core ARM server with 12 GB**, shared with other work at the time. The shots come from a fixed generator, so your counts will be the same to the shot; your seconds will not be, and the questions never ask for them.
 
-Part two is **NOT RUN**: it installs Qiskit 2.6.3 and Qiskit Aer 0.18.4 in a Python virtual environment on your own machine, builds the same circuits there and compares the bit order and the time, and, if you have an account, sends one circuit to Quantum Inspire in Delft. It was written from the projects' documentation as it stood on 9 December 2026 and not run, because nothing may be installed on the server these lessons are written on. So part two shows no output; it says what to look for and why.
+Part two installs Qiskit 2.6.3 and Qiskit Aer 0.18.4 in a Python virtual environment on your own machine, builds the same circuits there and compares the bit order and the time, and, if you have an account, sends one circuit to Quantum Inspire in Delft. It was written from the projects' documentation as it stood on 9 December 2026. Nothing may be installed on the server these lessons are written on, so its two scripts were run that day on laptopthree (an Intel i7-10510U with 4 cores and 8 threads, 31 GB, Ubuntu 26.04), with Python 3.14.4, and the outputs shown are that machine's. Only the job sent to Quantum Inspire is **NOT RUN**: it needs an account.
 
 Everything in part one stays at 26 qubits or fewer: 1 GiB, and under a minute a run. Larger sizes are for your own laptop, at the end.",
         )
@@ -147,7 +147,7 @@ amplitude of |00000000000000000000⟩: 0.707107
 amplitude of |11111111111111111111⟩: 0.707107
 sum of the probabilities: 1.000000000000
 20 gates on 1 thread: 0.0012 s a gate
-peak resident memory: 22548 kB (22.0 MiB)
+peak resident memory: 26664 kB (26.0 MiB)
 ```
 
 Two amplitudes of 1/√2 = 0.707107, at the index of all zeros and of all ones, and the probabilities sum to 1. The peak is `VmHWM`, the high-water mark of the resident memory, read from `/proc/self/status`. Then 22, 24 and 26; 26 takes about two seconds:
@@ -160,13 +160,13 @@ On the server, on 9 December 2026:
 
 ```
 qubits   vector      peak resident memory   seconds a gate
-20       16 MiB      22.0 MiB               0.0012
+20       16 MiB      26.0 MiB               0.0012
 22       64 MiB      70.0 MiB               0.0045
 24       256 MiB     262.0 MiB              0.0171
 26       1 024 MiB   1030.0 MiB             0.0667
 ```
 
-The peak is the vector and about 6 MiB. `ground` writes every amplitude once before the clock starts: a fresh allocation is only promised memory, and Linux puts a page in place when it is first written, so without that pass the first gate would also pay for a page fault on every page of the vector.
+The peak is the vector and a few MiB: 6 here from 22 qubits up, 10 at 20. `ground` writes every amplitude once before the clock starts: a fresh allocation is only promised memory, and Linux puts a page in place when it is first written, so without that pass the first gate would also pay for a page fault on every page of the vector.
 
 On macOS there is no `/proc`, and `qsim` says so. Measure the peak from outside instead:
 
@@ -274,7 +274,7 @@ The bytes are the same: every line of the vector is loaded once and written once
 H on qubit 0 of 24, 1 thread, 10 runs
 fastest 0.0372 s, mean 0.0396 s a gate
 14.42 GB/s read and written (2 × 268435456 bytes a gate)
-peak resident memory: 266260 kB (260.0 MiB)
+peak resident memory: 268312 kB (262.0 MiB)
 ```
 
 ```bash
@@ -343,7 +343,7 @@ Then run `gate 26 25` with 1, 2, 4 and 8 threads, and further if it has more cor
 ./target/release/qsim gate 26 25 --threads 8
 ```
 
-Draw the speed-up against the threads. Where the GB/s stop rising, you have found your laptop's memory bandwidth for this loop, and every thread after that is idle half the time. On a laptop whose cores are of two kinds, a fast and an efficient kind, the last threads also run on the slower cores, which flattens the curve sooner. Compare the plateau with the bandwidth you measured in *Memory bandwidth and why more cores stop helping*."#,
+Draw the speed-up against the threads. Where the GB/s stop rising, you have found your laptop's memory bandwidth for this loop, and every thread after that is idle half the time. On a laptop whose cores are of two kinds, a fast and an efficient kind, the last threads also run on the slower cores, which flattens the curve sooner. For comparison, on laptopthree, 4 cores and 8 threads, on 9 December 2026: 0.0891, 0.0777, 0.0765 and 0.0811 s with 1, 2, 4 and 8 threads, which is 24.1, 27.6, 28.1 and 26.5 GB/s. The second thread bought 15% and the rest nothing: one core already used most of that laptop's bandwidth. Compare the plateau with the bandwidth you measured in *Memory bandwidth and why more cores stop helping*."#,
         )
         .about(
             "forty",
@@ -377,7 +377,7 @@ In single precision, 8 bytes an amplitude, 30 qubits would take 8 GiB and fit; t
 /usr/bin/time -l ./target/release/qsim gate 29 25 --reps 3
 ```
 
-29 qubits take 8 GiB; `maximum resident set size` should be a little over 8 GiB. `gate` is the right command here: its vector has no page of zeros, which a system that compresses memory, as macOS does, could otherwise keep for less than its size. If the laptop starts to swap, the time a gate jumps from about a second to far longer: stop with Ctrl-C.
+29 qubits take 8 GiB (on Linux, leave out `/usr/bin/time -l`, which is the macOS form: `qsim` prints its own peak); `maximum resident set size` should be a little over 8 GiB. `gate` is the right command here: its vector starts with no page of zeros, and its peak is reached when it is filled, which a system that compresses memory, as macOS does, could otherwise keep for less than its size. If the laptop starts to swap, the time a gate jumps from about a second to far longer: stop with Ctrl-C. On laptopthree, with 31 GB: 0.183 s a gate and a peak of 2 050.5 MiB at 27 qubits, 0.342 s and 4 098.6 MiB at 28, 0.722 s and 8 194.6 MiB at 29, each a doubling.
 
 Then do the extrapolation with your own numbers. Put your fastest time for `gate 26 25` with one thread where 0.065 stands, and get the seconds a gate at 40 and at 45 qubits:
 
@@ -392,7 +392,7 @@ python3 -c "t = 0.065; print(t * 2**14, t * 2**19)"
 (These are the server's.) Do the same with your best time on all your cores, and write down the vector's size beside each: 16 × 2⁴⁰ bytes are 16 TiB, 16 × 2⁴⁵ are 512 TiB."#,
         )
         .text(
-            "**Part two: Qiskit and Qiskit Aer, NOT RUN.** The rest of this lab was written from the documentation of Qiskit 2.6.3 (on PyPI, released 3 December 2026), Qiskit Aer 0.18.4 (on PyPI, released 17 November 2026) and qiskit-quantuminspire 0.18.6 (released 19 October 2026), read on 9 December 2026, and was not run: there is no Qiskit on the server these lessons are written on, and nothing may be installed there. So it shows no output. What it says you will see follows from the circuits and from the documentation, not from a run.
+            "**Part two: Qiskit and Qiskit Aer.** The rest of this lab was written from the documentation of Qiskit 2.6.3 (on PyPI, released 3 December 2026), Qiskit Aer 0.18.4 (on PyPI, released 17 November 2026) and qiskit-quantuminspire 0.18.6 (released 19 October 2026), read on 9 December 2026. There is no Qiskit on the server these lessons are written on, and nothing may be installed there, so the two scripts were run on laptopthree, with Python 3.14.4, and the outputs below are that laptop's. The Quantum Inspire job at the end is NOT RUN: it needs an account, and what the text says of it follows from the documentation, not from a run.
 
 **Qiskit** builds circuits and, in `qiskit.quantum_info`, computes small statevectors exactly. **Qiskit Aer** is its high-performance simulator, written in C++ and parallelised with OpenMP: the same loop as `qsim`, with gate fusion and much else on top. Both use the course's bit order. Qiskit's guide to bit ordering says that bit 0 is the least significant bit, that in a bit string bit n − 1 is the leftmost and bit 0 the rightmost, and that the amplitude at index x belongs to the basis state |x⟩. Nielsen and Chuang, and most textbooks, write the first qubit on the left instead.",
         )
@@ -446,7 +446,14 @@ print(Statevector.from_instruction(six).probabilities_dict())
 python states.py
 ```
 
-What to look for. The Bell state: the keys `'00'` and `'11'`, each with probability 0.5 (perhaps printed as 0.4999999999999999, the rounding of 1/√2 squared), and no `'01'` or `'10'`, as `qsim bell` printed. The sampled counts: two keys near 500 each, but not 537 and 463, since Qiskit draws from its own generator. The GHZ state of 3 qubits: `'000'` and `'111'`, as `qsim ghz 3` gives. The last circuit is the test of the bit order, because its answer is not symmetric."#,
+```
+{np.str_('00'): np.float64(0.4999999999999999), np.str_('11'): np.float64(0.4999999999999999)}
+{np.str_('00'): np.int64(501), np.str_('11'): np.int64(499)}
+{np.str_('000'): np.float64(0.4999999999999999), np.str_('111'): np.float64(0.4999999999999999)}
+{np.str_('110'): np.float64(1.0)}
+```
+
+(On laptopthree. With NumPy 2 the keys and values print inside `np.str_(…)` and `np.float64(…)`; read past the wrappers.) What to look for. The Bell state: the keys `'00'` and `'11'`, each with probability 0.5 (perhaps printed as 0.4999999999999999, the rounding of 1/√2 squared), and no `'01'` or `'10'`, as `qsim bell` printed. The sampled counts: two keys near 500 each, but not 537 and 463, since Qiskit draws from its own generator. The GHZ state of 3 qubits: `'000'` and `'111'`, as `qsim ghz 3` gives. The last circuit is the test of the bit order, because its answer is not symmetric."#,
         )
         .word(
             "order",
@@ -492,9 +499,21 @@ python aer_ghz.py 24 1
 python aer_ghz.py 24 8
 ```
 
+```
+2.787 s for 24 gates
+(0.7071067811865476+0j) (0.7071067811865475+0j)
+```
+
+```
+0.593 s for 24 gates
+(0.7071067811865476+0j) (0.7071067811865475+0j)
+```
+
+(On laptopthree, one thread and then eight. There `qsim ghz 24` took 0.0178 s a gate on one thread, 0.43 s for the 24, and 0.0125 s a gate on eight, 0.30 s.)
+
 The two amplitudes should be 1/√2, about 0.7071, at the first and the last index, as in `qsim ghz 24`. Compare the time with `qsim ghz 24` on as many threads, and expect it not to be a fair race: the time includes handing the circuit to C++ and returning a 256 MiB vector to Python, and Aer fuses gates by default (its option `fusion_enable`), so 24 gates need not be 24 passes over memory. Aer's documentation gives `statevector_parallel_threshold` a default of 14: below 15 qubits it uses no threads at all, since a small vector is not worth sharing.
 
-Optionally, **Quantum Inspire**, QuTech's platform in Delft. It needs an account, and a job on a real chip waits in a queue behind other people's jobs, for a time no page promises; the QX emulator is the place to start. Its documentation for qiskit-quantuminspire 0.18.6 installs the plugin and logs in with the QI tool, which stores the credentials in `~/.quantuminspire/config.json`. The plugin may need other versions of Qiskit than the ones above (its installation page warns of dependency conflicts), so give it a virtual environment of its own:
+Optionally, **Quantum Inspire**, QuTech's platform in Delft. It needs an account, and a job on a real chip waits in a queue behind other people's jobs, for a time no page promises; the QX emulator is the place to start. Its documentation for qiskit-quantuminspire 0.18.6 installs the plugin and logs in with the QI tool, which stores the credentials in `~/.quantuminspire/config.json`. The plugin needs another Qiskit than the one above: 0.18.6 requires Qiskit older than 2.4 and Python 3.10 to 3.13, so give it a virtual environment of its own:
 
 ```bash
 python3 -m venv ~/qi-lab
@@ -506,6 +525,10 @@ source ~/qi-lab/bin/activate
 
 ```bash
 pip install qiskit-quantuminspire
+```
+
+```bash
+pipx install quantuminspire
 ```
 
 ```bash
