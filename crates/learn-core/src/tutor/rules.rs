@@ -12,6 +12,13 @@
 //! A gap is a lesson with a question missed twice or more, or with a
 //! mistake made with the tutor (an explanation judged wrong, a build's
 //! test that needed the whole hint ladder). Each names what shows it.
+//!
+//! What the model judged (a check called wrong or partly right) is the
+//! model's word, not saved progress: it never changes the route, it is
+//! shown among a gap's evidence as the tutor's unchecked judgement (once
+//! a spot and a day), and it never alone makes a new lesson worth
+//! writing. The hint ladder climbed to its top is counted in code, and
+//! counts as progress does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +26,8 @@ use learn_content::links;
 use learn_content::map::{self, CourseDef};
 use learn_types::tutor::{Decision, Evidence, Gap, Move, Proposal, Route, RouteItem, Spot};
 use learn_types::{Lesson, Step};
+
+use crate::{count, lesson_of};
 
 /// Questions in one review sitting (as `Service::reviews` hands out).
 pub const SITTING: usize = 20;
@@ -71,9 +80,16 @@ impl NoteKind {
 
     fn what(self) -> &'static str {
         match self {
-            Self::Check => "The tutor judged your reasoning wrong or only partly right",
+            Self::Check => {
+                "The tutor's judgement, not checked: your reasoning was wrong or only partly right"
+            }
             Self::Ladder => "You needed every rung of the hint ladder",
         }
+    }
+
+    /// Whether it is the model's judgement rather than something counted.
+    fn judged(self) -> bool {
+        self == Self::Check
     }
 }
 
@@ -99,14 +115,6 @@ pub struct Seen {
     pub notes: Vec<Note>,
     /// What the owner decided about a gap, and when, by lesson.
     pub decisions: BTreeMap<String, (Decision, String)>,
-}
-
-fn lesson_of(question: &str) -> &str {
-    question.rsplit_once('.').map_or(question, |(l, _)| l)
-}
-
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -139,8 +147,9 @@ impl Seen {
     }
 
     /// Why a finished lesson is taken not to have held, if it is: two
-    /// questions last answered wrong, or one and a mistake with the
-    /// tutor, or two such mistakes.
+    /// questions last answered wrong, or one and the hint ladder climbed
+    /// to its top at one of its steps, or two such climbs. A check the
+    /// tutor judged wrong does not count: that is the model's word.
     fn shaky(&self, lesson: &str) -> Option<Vec<String>> {
         let mut evidence: Vec<String> = self
             .tallies()
@@ -154,6 +163,7 @@ impl Seen {
         let notes: Vec<String> = self
             .notes
             .iter()
+            .filter(|note| !note.kind.judged())
             .filter_map(|note| match &note.spot {
                 Spot::Lesson { lesson: l, step } if l == lesson => Some(format!(
                     "step {}: {} on {}",
@@ -371,6 +381,10 @@ fn evidence_day(evidence: &Evidence) -> &str {
 /// What the owner has not got hold of yet, the best shown first.
 pub fn gaps(seen: &Seen) -> Vec<Gap> {
     let mut by_lesson: BTreeMap<String, Vec<Evidence>> = BTreeMap::new();
+    // The pieces of evidence that are the model's judgement, by lesson.
+    let mut judged: BTreeMap<String, usize> = BTreeMap::new();
+    // A judgement is one a spot and a day, however often it was made.
+    let mut told: BTreeSet<(String, &str)> = BTreeSet::new();
     let mut lessons: BTreeMap<String, Option<Lesson>> = BTreeMap::new();
     let mut lesson = |id: &str| {
         lessons
@@ -404,7 +418,10 @@ pub fn gaps(seen: &Seen) -> Vec<Gap> {
             });
     }
     for note in &seen.notes {
-        match &note.spot {
+        if note.kind.judged() && !told.insert((note.spot.key(), note.at.as_str())) {
+            continue;
+        }
+        let id = match &note.spot {
             Spot::Lesson { lesson: id, step } => {
                 if lesson(id).is_none() {
                     continue;
@@ -418,6 +435,7 @@ pub fn gaps(seen: &Seen) -> Vec<Gap> {
                         what: note.kind.what().to_owned(),
                         at: note.at.clone(),
                     });
+                id.clone()
             }
             Spot::Build { build, milestone } => {
                 let Some(content) = learn_content::build(build) else {
@@ -429,14 +447,21 @@ pub fn gaps(seen: &Seen) -> Vec<Gap> {
                 let Some(id) = lesson_for_test(build, milestone) else {
                     continue;
                 };
-                by_lesson.entry(id).or_default().push(Evidence::BuildTest {
-                    build: build.clone(),
-                    milestone: milestone.clone(),
-                    check: m.check.clone(),
-                    what: note.kind.what().to_owned(),
-                    at: note.at.clone(),
-                });
+                by_lesson
+                    .entry(id.clone())
+                    .or_default()
+                    .push(Evidence::BuildTest {
+                        build: build.clone(),
+                        milestone: milestone.clone(),
+                        check: m.check.clone(),
+                        what: note.kind.what().to_owned(),
+                        at: note.at.clone(),
+                    });
+                id
             }
+        };
+        if note.kind.judged() {
+            *judged.entry(id).or_default() += 1;
         }
     }
     let mut out: Vec<Gap> = by_lesson
@@ -457,17 +482,20 @@ pub fn gaps(seen: &Seen) -> Vec<Gap> {
             // The lesson there is was tried and did not hold, or there is
             // nothing outside to send the owner to: one more is worth
             // writing. Otherwise the course's own reading comes first.
-            let proposal = if missed_often || evidence.len() >= NOT_HELD || reading.is_empty() {
-                Proposal::NewLesson {
-                    about: if concepts.is_empty() {
-                        content.title.clone()
-                    } else {
-                        concepts.join(", ")
-                    },
-                }
-            } else {
-                Proposal::Reading { reading }
-            };
+            // Only what was counted weighs here, not the model's judgement.
+            let counted = evidence.len() - judged.get(&id).copied().unwrap_or(0);
+            let proposal =
+                if counted > 0 && (missed_often || counted >= NOT_HELD || reading.is_empty()) {
+                    Proposal::NewLesson {
+                        about: if concepts.is_empty() {
+                            content.title.clone()
+                        } else {
+                            concepts.join(", ")
+                        },
+                    }
+                } else {
+                    Proposal::Reading { reading }
+                };
             // A decision stands until something new shows the gap again.
             let latest = evidence.iter().map(evidence_day).max().unwrap_or_default();
             let decision = seen
@@ -605,18 +633,65 @@ mod tests {
         // Answered right since: it holds again.
         answer(&mut s, "bits.bytes.f0", "2026-12-04", true);
         assert_eq!(moves(&route(&s)), [(Move::Next, "bits.signed")]);
-        // One wrong answer and one mistake with the tutor count as two.
+        // The tutor judging a check wrong is the model's word: however
+        // often, it does not change the route.
+        for day in ["2026-12-05", "2026-12-06", "2026-12-07"] {
+            s.notes.push(Note {
+                at: day.into(),
+                spot: Spot::Lesson {
+                    lesson: "bits.bytes".into(),
+                    step: 3,
+                },
+                kind: NoteKind::Check,
+            });
+        }
+        assert_eq!(moves(&route(&s)), [(Move::Next, "bits.signed")]);
+        // One wrong answer and the whole hint ladder, counted in code,
+        // count as two.
         s.notes.push(Note {
-            at: "2026-12-05".into(),
+            at: "2026-12-08".into(),
+            spot: Spot::Lesson {
+                lesson: "bits.bytes".into(),
+                step: 3,
+            },
+            kind: NoteKind::Ladder,
+        });
+        let noted = route(&s);
+        assert_eq!(noted.items[0].what, Move::Back);
+        assert_eq!(noted.items[0].evidence.len(), 2);
+        assert!(noted.items[0].evidence[1].starts_with("step 4: you needed every rung"));
+    }
+
+    #[test]
+    fn the_tutors_judgement_is_labelled_and_never_alone_a_new_lesson() {
+        let mut s = seen();
+        let at_step = |day: &str| Note {
+            at: day.into(),
             spot: Spot::Lesson {
                 lesson: "bits.bytes".into(),
                 step: 3,
             },
             kind: NoteKind::Check,
-        });
-        let noted = route(&s);
-        assert_eq!(noted.items[0].what, Move::Back);
-        assert!(noted.items[0].evidence[1].starts_with("step 4:"));
+        };
+        // Four judgements on three days, two of them on one day.
+        for day in ["2026-12-05", "2026-12-05", "2026-12-06", "2026-12-07"] {
+            s.notes.push(at_step(day));
+        }
+        let found = gaps(&s);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].evidence.len(), 3, "once a spot and a day");
+        assert!(found[0].evidence.iter().all(|e| matches!(
+            e,
+            Evidence::Step { what, .. } if what.starts_with("The tutor's judgement, not checked")
+        )));
+        // Three pieces of evidence, all of them the model's: reading, not
+        // a new lesson.
+        assert!(matches!(&found[0].proposal, Proposal::Reading { .. }));
+        // With three misses of a question counted, a new lesson is proposed.
+        for day in ["2026-12-01", "2026-12-02", "2026-12-03"] {
+            answer(&mut s, "bits.bytes.ff", day, false);
+        }
+        assert!(matches!(&gaps(&s)[0].proposal, Proposal::NewLesson { .. }));
     }
 
     #[test]
