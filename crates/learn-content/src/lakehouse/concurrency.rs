@@ -73,7 +73,7 @@ fn concurrency() -> Lesson {
             r#"
 The last lesson ended with two writers racing for `00000000000000000003.json`: the store gives the name to one, and the other gets `FileExistsError` or `412 Precondition Failed`. This lesson is about the loser.
 
-Nobody takes a lock in Delta. The protocol puts it in one line: writers "optimistically write out new data files or updated copies of existing ones", then commit. A writer reads the table at version *n*, writes its Parquet files, which no reader can see because no commit names them, and tries to create commit *n* + 1. That is **optimistic concurrency control**: assume nobody else is writing, and check at the end.
+No writer holds a lock on the table while it works. The protocol puts it in one line: writers "optimistically write out new data files or updated copies of existing ones", then commit. A writer reads the table at version *n*, writes its Parquet files, which no reader can see because no commit names them, and tries to create commit *n* + 1. That is **optimistic concurrency control**: assume nobody else is writing, and check at the end.
 
 When the create fails, the loser does not give up. It reads the commits it missed and asks one question: *does anything in them change what I relied on?* If not, it tries again as the next version, with the same data files; nothing is rewritten. If so, it fails with a conflict, and the job must run again.
 
@@ -160,7 +160,7 @@ The data files are written once. A retry costs a listing, a read of the commits 
             version as f64,
             "",
             "45. Its first attempt is 41 + 1 = 42, which the stream already created. It lists the log after 41, finds 42, 43 and 44, checks all three, and tries 42 + 3 = 45. Three commits landed, and it lost one race, not three.
-\nThe table's history then shows the `MERGE` at version 45 with `readVersion` 41 in its `commitInfo`: Spark writes the version a commit read beside the one it became, and `DESCRIBE HISTORY` shows both. A gap between the two is the trace of a race won after a retry.",
+\nThe table's history then shows the `MERGE` at version 45 with `readVersion` 41 in its `commitInfo`: Spark writes the version a commit read in its `commitInfo` (`readVersion`), and `DESCRIBE HISTORY` shows it beside the commit's own version. A gap between the two is the trace of a race won after a retry.",
         )
         .hint("It does not try 43 and 44 one by one: it reads every commit after the version it read.")
         .number(
@@ -176,14 +176,16 @@ The data files are written once. A retry costs a listing, a read of the commits 
             r#"
 **The checks.** For each commit it missed, Delta's `ConflictChecker` runs these in order, and the first that fails names the exception (all in `io.delta.exceptions`; `delta.exceptions` in Python):
 
-1. the winner changed the **protocol** the loser relies on: `ProtocolChangedException`;
-2. the winner changed the **metadata**, the schema or a table property: `MetadataChangedException`. At `v4.4.1` a short allow-list of property changes is resolved instead (enabling deletion vectors, row tracking or in-commit timestamps, among others); a new column is not on it;
+1. the winner changed the **protocol** in a way the loser cannot follow (both changed it, as two concurrent `CREATE OR REPLACE` do, or the winner dropped a feature): `ProtocolChangedException`; a client too old for the new protocol fails as well;
+2. the winner changed the **metadata**, the schema or a table property: `MetadataChangedException`. At `v4.4.1` a short allow-list of property changes is resolved instead (enabling deletion vectors, row tracking or in-commit timestamps, among others); a new column is not on it. (Between this check and the next, a check of metadata domains throws `ConcurrentTransactionException` when two writers update the same domain.);
 3. the winner recorded a `txn` for an `appId` the loser looked up: `ConcurrentTransactionException`;
 4. the winner **added files the loser should have read**: files in a partition that matches the partition part of the loser's read predicates, or anywhere if the table is not partitioned: `ConcurrentAppendException`;
 5. the winner **removed a file the loser read**: `ConcurrentDeleteReadException`;
 6. the winner removed a file the loser also removes: `ConcurrentDeleteDeleteException`.
 
-Check 4 is the one levels change. A blind append's files count unless the level is `Serializable`, and a commit that changes no data, such as `OPTIMIZE`, skips check 4 entirely (the source runs it at `SnapshotIsolation`: "don't worry about concurrent appends"). The figure applies these checks to every pair.
+Check 4 is the one levels change. A blind append's files count only under `Serializable` (or when the loser itself changes the metadata); under `WriteSerializable` they are ignored. A commit that changes no data, such as `OPTIMIZE`, skips check 4 entirely (the source runs it at `SnapshotIsolation`: "don't worry about concurrent appends").
+
+One command adds a loop of its own: `OPTIMIZE` catches a conflict, and if every file it compacted is still in the table and the partition columns are unchanged, it starts a new transaction and commits. A new column changes neither, so `OPTIMIZE` gets past an `ALTER`; a rewrite of its files it cannot get past. The figure applies all of this to every pair.
 "#,
         )
         .figure(
@@ -195,19 +197,20 @@ Check 4 is the one levels change. A blind append's files count unless the level 
             "With both operations on the same day, predict exactly four cells, all of them right, then reveal.",
             fig("occ-matrix"),
             "filled=4&right=4&revealed=1",
-            "Under `WriteSerializable`, on the same day: only the row of `DELETE, UPDATE, MERGE` conflicts with the column of the same name (`ConcurrentAppendException`: the winner's rewritten files land in the day the loser read) and with `OPTIMIZE` (the same check, since compacted files are new `add`s that are not a blind append); `OPTIMIZE` second against a rewrite first gets `ConcurrentDeleteReadException`, and against another `OPTIMIZE` the same; the whole `ALTER` column conflicts, `MetadataChangedException`. An `INSERT` second never conflicts except with `ALTER`: it read nothing.
-\nNow switch to `Serializable`: one cell changes, a rewrite after an `INSERT` into its day. Switch to different days: everything but the `ALTER` column commits. The Delta documentation's own table says the same in three words a cell: two inserts \"cannot conflict\", compaction and insert \"cannot conflict\", the rest \"can conflict\", depending on \"whether they operate on the same set of files\".
+            "Under `WriteSerializable`, on the same day: only the row of `DELETE, UPDATE, MERGE` conflicts with the column of the same name (`ConcurrentAppendException`: the winner's rewritten files land in the day the loser read) and with `OPTIMIZE` (the same check, since compacted files are new `add`s that are not a blind append); `OPTIMIZE` second against a rewrite first gets `ConcurrentDeleteReadException`, and against another `OPTIMIZE` the same; the `ALTER` column conflicts for `INSERT` and for `DELETE, UPDATE, MERGE` (`MetadataChangedException`). `OPTIMIZE` gets the same exception, but retries by itself: its command starts a new transaction and commits, because every file it compacted is still there. An `INSERT` second never conflicts except with `ALTER`: it read nothing. That is 6 conflicting cells of 12.
+\nNow switch to `Serializable`: one cell changes, a rewrite after an `INSERT` into its day. Switch to different days: only `INSERT` and `DELETE, UPDATE, MERGE` after `ALTER` still conflict. The Delta documentation's own table says the same in three words a cell: two inserts \"cannot conflict\", compaction and insert \"cannot conflict\", the rest \"can conflict\", depending on \"whether they operate on the same set of files\".
 \nOne detail of the source: two compactions of the same files are the documentation's example of `ConcurrentDeleteDeleteException`, but `OPTIMIZE` marks the files it compacts as read, so check 5 fires before check 6 and the figure shows `ConcurrentDeleteReadException`.",
         )
         .hint("Ask of each cell: did the second read anything? Did the first add or remove files in what it read, or change the schema?")
         .text(
             r#"
-**Keep writers apart.** Every "can conflict" becomes "does not" when the two operations touch disjoint files, and in an ordinary partitioned table Delta can only see that at the level of partitions, through the predicates. The Delta documentation's example is a `MERGE` into a table partitioned by `date` and `country`:
+**Keep writers apart.** Every "can conflict" becomes "does not" when the two operations touch disjoint files, and in an ordinary partitioned table Delta can only see that at the level of partitions, through the predicates. The Delta documentation's example is a `MERGE` into a table partitioned by `date` and `country`, trimmed here:
 
 ```scala
 deltaTable.as("t").merge(
     source.as("s"),
     "s.user_id = t.user_id AND s.date = t.date AND s.country = t.country")
+  .whenMatched() // … .updateAll(), .whenNotMatched().insertAll(), .execute()
 ```
 
 Run for different dates at once, these conflict, because the condition "is not explicit enough and can scan the entire table". The cure is to name the partition: `... AND t.date = '2026-12-08' AND t.country = 'NL'`. For `trips` that gives three rules:
@@ -229,7 +232,7 @@ Run for different dates at once, these conflict, because the condition "is not e
                 "`ALTER TABLE trips ADD COLUMNS (operator STRING)` commits; then the stream appends",
             ],
             &[1, 4, 5],
-            "The `MERGE` that names no day read every partition, and under `Serializable` even a blind append's files count: `ConcurrentAppendException`. Naming `dt = '2026-12-08'` keeps it off today, and it commits. The `MERGE` after an `OPTIMIZE` of its day read files the compaction removed (and the compacted file is a new `add` in its day): it fails. And a new column fails every writer that read the old schema, the stream included: `MetadataChangedException`, which is why schema changes are best made when the writers are stopped.
+            "The `MERGE` that names no day read every partition, and under `Serializable` even a blind append's files count: `ConcurrentAppendException`. Naming `dt = '2026-12-08'` keeps it off today, and it commits. The `MERGE` after an `OPTIMIZE` of its day fails: the compaction's new file lands in the day it read (`ConcurrentAppendException`, check 4), and the files it read are gone as well. And a new column fails every writer that read the old schema, the stream included: `MetadataChangedException`, which is why schema changes are best made when the writers are stopped.
 \nTwo appends never conflict, whatever the level: neither read anything. And an `OPTIMIZE` of yesterday has nothing to do with an append to today.",
         )
         .hint("For each pair: what did the second operation read, and did the first add, remove or change anything in it?")
@@ -241,7 +244,7 @@ Run for different dates at once, these conflict, because the condition "is not e
 - `WriteSerializable`: "if only the write operations are considered, then there exists a serializable sequence between them that would produce the same result as seen in the table." It "allows an UPDATE operation to be committed even if there was a concurrent INSERT operation that has already added data that should have been read by the UPDATE. It will be as if the UPDATE was executed before the INSERT even if the former was committed after the latter."
 - `SnapshotIsolation`, used only for commits that change no data.
 
-The table property is `delta.isolationLevel`. In the open-source connector at `v4.4.1` its default is `Serializable` and its check is `_ == Serializable`, "must be Serializable": the code that handles `WriteSerializable` is there, but an open-source table cannot choose it. **Databricks** makes `WriteSerializable` the default and lets you choose:
+The table property is `delta.isolationLevel`. In the open-source connector at `v4.4.1` its default is `Serializable` and its check is `_ == Serializable`, "must be Serializable": the code that handles `WriteSerializable` is there, but an open-source writer cannot set it (a table that already carries it, from Databricks, is honoured). So an open-source commit that changes data runs at `Serializable`, and `OPTIMIZE` and empty commits at `SnapshotIsolation`. **Databricks** makes `WriteSerializable` the default and lets you choose:
 
 ```sql
 ALTER TABLE trips SET TBLPROPERTIES ('delta.isolationLevel' = 'Serializable');
@@ -315,7 +318,7 @@ for attempt in range(3):
             r#"
 **How many commits a table can take.** Every commit is at least one conditional create in `_delta_log`, after a listing to find the newest version. Two commits can never overlap: an attempt that started before another commit landed fails. So if one attempt takes *c* seconds, the table takes at most 1/*c* commits a second, however many writers try, and the writers past that point only add failed attempts.
 
-The figure models it in slots of one attempt time. Each writer works for a number of slots (writing its data files), then attempts in the next; of the attempts in a slot, the store gives the name to one, the writer that has waited longest, and the others try again in the next slot. These are blind appends, so a loser always retries.
+The figure models it in slots of one attempt time. Each writer works for a number of slots (writing its data files), then attempts in the next; of the attempts in a slot, the store gives the name to one, the writer that has waited longest, and the others try again in the next slot. These are blind appends, so a loser always retries. The model is kind: its writers keep even phases, and writers with random phases start colliding before every slot is full.
 "#,
         )
         .figure(
@@ -356,7 +359,7 @@ The figure models it in slots of one attempt time. Each writer works for a numbe
 
 The commit then carries `{"txn":{"appId":"trips-corrections","version":20261208,…}}`. A rerun with the same pair finds it and writes nothing: the source skips the write when the table's version for that `appId` is greater than or equal to `txnVersion` (`currentVersion >= version`), so the same number twice is skipped, not only a smaller one. Two runs with the same `appId` at once collide on check 3: `ConcurrentTransactionException`. The documentation's warning: a rerun with the same pair but different data is skipped too.
 
-Last, the contrast. A database such as PostgreSQL holds the row versions and the locks itself: a second writer of the same row waits for the first to commit, and the server decides who goes first, row by row. Delta has no server to hold a lock, only a folder and a store that can create a name once, so it lets everyone run and decides at the end, by files and partitions.
+Last, the contrast. A database such as PostgreSQL holds the row versions and the locks itself: a second writer of the same row waits until the first commits or rolls back, and then goes on or, at the stricter levels, fails ("could not serialize access due to concurrent update"); the server decides, row by row. Delta has no server to hold a lock, only a folder and a store that can create a name once, so it lets everyone run and decides at the end, by files and partitions.
 "#,
         )
         .text(
@@ -586,7 +589,14 @@ impl Clash {
 /// order the source runs them (protocol and `txn` left out).
 fn clash(second: Txn, first: Txn, level: Iso) -> Option<Clash> {
     if first.op.meta() {
-        return Some(Clash::Metadata);
+        // OPTIMIZE catches the conflict and runs a new transaction when
+        // its files are all still there and the partitioning is unchanged,
+        // which a new column leaves so.
+        return if second.op.no_data_change() {
+            None
+        } else {
+            Some(Clash::Metadata)
+        };
     }
     // Added files the second should have read. A blind append reads
     // nothing; a commit that changes no data runs at SnapshotIsolation.
@@ -688,12 +698,19 @@ fn play(writers: &[Writer; 2], level: Iso) -> Played {
                     ends[i] = Some(End::Aborted { clash: c, at: v });
                 }
                 None => {
+                    let altered = (read + 1..=current)
+                        .any(|v| writers[log[(v - START - 1) as usize]].txn.op.meta());
                     events.push(format!(
-                        "   reads commit {}: nothing it relied on changed",
+                        "   reads commit {}: {}",
                         if current == read + 1 {
                             current.to_string()
                         } else {
                             format!("{} to {current}", read + 1)
+                        },
+                        if altered {
+                            "a new schema, but its files are all there"
+                        } else {
+                            "nothing it relied on changed"
                         }
                     ));
                     log.push(i);
@@ -1126,6 +1143,9 @@ impl Matrix {
             }
             Some(Clash::DeleteDelete) => {
                 "both removed the same files: ConcurrentDeleteDeleteException.".to_owned()
+            }
+            None if second.op.no_data_change() && first.op.meta() => {
+                "OPTIMIZE retries by itself after a metadata change: it gets MetadataChangedException, finds every file it compacted still there, starts a new transaction and commits.".to_owned()
             }
             None if second.op.blind() => {
                 "the second is a blind append: it read nothing, so nothing it read can have changed.".to_owned()
@@ -1964,6 +1984,11 @@ mod tests {
             clash(t(Op::Insert, DAY_08), t(Op::Alter, DAY_08), ws),
             Some(Clash::Metadata)
         );
+        // OPTIMIZE retries by itself past a new column.
+        assert_eq!(
+            clash(t(Op::Optimize, DAY_08), t(Op::Alter, DAY_08), s),
+            None
+        );
         // An ALTER after an append commits.
         assert_eq!(clash(t(Op::Alter, DAY_08), t(Op::Insert, DAY_08), s), None);
     }
@@ -2043,9 +2068,9 @@ mod tests {
         f.act(&hit("cell:0:0"));
         // DELETE after DELETE: conflict. One press.
         f.act(&hit("cell:1:1"));
-        // anything after ALTER: conflict.
+        // INSERT and DELETE after ALTER: conflict.
         f.act(&hit("cell:0:3"));
-        f.act(&hit("cell:2:3"));
+        f.act(&hit("cell:1:3"));
         assert_eq!(f.filled(), 4);
         f.act(&Action::Press("reveal".into()));
         assert!(f.reached("filled=4&right=4&revealed=1"));
@@ -2058,12 +2083,12 @@ mod tests {
                 .filter(|&(r, c)| f.truth(r, c).is_some())
                 .count()
         };
-        assert_eq!(count(&f), 7);
+        assert_eq!(count(&f), 6);
         f.act(&Action::Pick("level".into(), 1));
-        assert_eq!(count(&f), 8);
+        assert_eq!(count(&f), 7);
         assert!(!f.revealed);
         f.act(&Action::Pick("days".into(), 1));
-        assert_eq!(count(&f), 3);
+        assert_eq!(count(&f), 2);
     }
 
     #[test]
