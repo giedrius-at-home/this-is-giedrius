@@ -43,7 +43,7 @@ pub type ReduceFn = fn(
 /// (`0xcbf2_9ce4_8422_2325`) and, for each byte, xor it into the hash and
 /// multiply by 1 099 511 628 211 (`0x100_0000_01b3`), wrapping.
 ///
-/// Spark hashes with Murmur3; FNV-1a is shorter to write and spreads keys
+/// Spark SQL hashes with Murmur3; FNV-1a is shorter to write and spreads keys
 /// as well for this purpose. What matters is that every process computes
 /// the same hash for the same bytes.
 pub fn hash(bytes: &[u8]) -> u64 {
@@ -349,7 +349,8 @@ impl Output {
 ///    in that order, and what it emits is the partition's output.
 ///
 /// The combiner is not used: a combiner must not change the result, and
-/// this is the result.
+/// this is the result. It measures no time: in its `Stats`, `map_time`
+/// and `reduce_time` are zero.
 ///
 /// # Errors
 ///

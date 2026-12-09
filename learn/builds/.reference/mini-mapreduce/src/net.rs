@@ -45,8 +45,10 @@
 //! Every attempt of a task that does not succeed counts against it,
 //! whatever the reason; when one task has failed
 //! [`DriverConfig::max_attempts`] times the job fails with
-//! [`JobError::TaskFailed`]. This is `spark.task.maxFailures`, 4 by
-//! default. When work is left and no worker, the job fails with
+//! [`JobError::TaskFailed`]. Spark is finer: `spark.task.maxFailures`
+//! (4) counts only a task's own consecutive failures, and a fetch
+//! failure reruns the map stage instead, up to
+//! `spark.stage.maxConsecutiveAttempts` (4) times. When work is left and no worker, the job fails with
 //! [`JobError::NoWorkers`].
 
 use std::collections::{HashMap, HashSet};

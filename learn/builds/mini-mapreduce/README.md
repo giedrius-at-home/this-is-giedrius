@@ -173,6 +173,9 @@ in full in the documentation of its module.
   takes the earlier run or block first among equal keys.
 - **The shuffle files** of map task M of shuffle S are
   `shuffle_S_M_0.data` and `shuffle_S_M_0.index`, as Spark names them.
+  (Spark's M is the id of the task attempt that wrote them, so a rerun
+  writes files of a new name; here M is the map task's number, and a
+  rerun replaces them.)
   The index is R + 1 offsets, each a `u64`.
 - **A spill** happens before a record goes into a buffer that is not
   empty and that the record would take over the budget.
@@ -329,7 +332,7 @@ what you expected the difference to be first.
 
 **The time against the number of reduce partitions.** Word count of the
 same file on 2 workers, with the combiner, at 1, 8, 64 and 512
-partitions. Predict the shape first: what is gained by going from 1 to
+partitions. Predict the shape first: what, if anything, is gained by going from 1 to
 8, and what does each of 20 map tasks × 512 partitions = 10 240 blocks
 cost, each fetched on a connection of its own? This is the lesson on
 the shuffle's partition count, on your own code.
@@ -354,7 +357,7 @@ mmr run --workers 2 --job salted --trips trips.txt --stations stations.txt --sal
 shuffle.** Word count of a file five times larger (`gen words big.txt
 1000000`), without the combiner so that the shuffle has work to do, on
 1 worker and then on as many as you have cores. Its shuffle files take
-about 200 MB of the temporary directory while it runs. Predict the speed-up
+about 150 MB of the temporary directory while it runs. Predict the speed-up
 from Amdahl's law: which parts do not get faster with more workers?
 Then take a profile of the run on all cores, as the lesson on profiling
 taught you (`perf record -g` on Linux, Instruments' Time Profiler or
@@ -385,7 +388,9 @@ None of this is tested. Each is a good paragraph in the write-up.
   `MapDone` before the reduce stage starts. Merge small neighbouring
   partitions into one reduce task, as Spark's adaptive execution does.
 - **Checksums.** A third file per map task with a checksum of each
-  block, checked on fetch, as Spark has done since 3.2.
+  block, checked on fetch. Spark has written such a file since 3.2, but
+  uses it to diagnose a corruption it has found, not to check every
+  block.
 
 ## Publishing
 

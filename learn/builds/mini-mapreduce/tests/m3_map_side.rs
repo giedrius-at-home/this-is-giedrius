@@ -392,7 +392,9 @@ fn a_combiner_must_keep_its_key() {
             other => panic!("a combiner that changes keys, budget {budget}: got {other:?}"),
         }
         assert!(
-            dir.files().iter().all(|name| !name.starts_with("spill")),
+            dir.files()
+                .iter()
+                .all(|name| name.ends_with(".data") || name.ends_with(".index")),
             "a task that fails leaves no spill files behind: {:?}",
             dir.files()
         );

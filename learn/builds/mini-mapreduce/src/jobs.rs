@@ -36,7 +36,8 @@ pub fn words(
 /// # Errors
 ///
 /// When a value is not a whole number in decimal (a text that
-/// `u64::from_str` reads), with the value in the text, and when the sum
+/// `u64::from_str` reads), with the value in the text, quoted as `{:?}`
+/// quotes it (for example `"x"`), and when the sum
 /// does not fit a `u64`, with the word `overflow`.
 pub fn sum(
     _context: &Context,

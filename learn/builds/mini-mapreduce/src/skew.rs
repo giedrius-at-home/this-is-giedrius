@@ -89,7 +89,8 @@ pub fn stations(
 /// # Errors
 ///
 /// When the values it keeps are over [`Context::budget`], with the key
-/// and the word `budget` in the text; and when a value begins with
+/// the word `budget` and the budget in bytes in the text; and when a
+/// value begins with
 /// neither `T,` nor `S,`.
 pub fn join(
     context: &Context,

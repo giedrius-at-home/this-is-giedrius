@@ -58,7 +58,8 @@
 //! sending `RunReduce` and reading `ReduceDone`, `FetchFailed` or
 //! `TaskFailed`. A reduce task fetches a block by connecting to the
 //! worker that holds it, sending `Fetch` and reading `Block` or
-//! `NoBlock`.
+//! `NoBlock`. A worker answers any other request (a message that is not
+//! `RunMap`, `RunReduce` or `Fetch`) with `TaskFailed`.
 
 use std::io::{Read, Write};
 
