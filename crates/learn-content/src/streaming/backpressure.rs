@@ -236,7 +236,7 @@ The pressure travels upstream, so it shows up away from its cause: the operators
         fig("bp-chain").set("setup", "a"),
         "named_a=1&named_b=1",
         &format!(
-            "In A it is **enrich**: busy {} ms a second, while parse ({} ms back pressured) and the source ({}) are HIGH, and write is idle {} ms a second, waiting for enrich. In B it is **write**, busy {} ms a second. The trap in B is enrich: it is busy {} ms a second, more than anything above it, but back pressured for the other {} (LOW): it could work faster if write took its output. Parse is HIGH, the furthest from the cause.
+            "In A it is **enrich**: busy {} ms a second, while parse ({} ms back pressured) and the source ({}) are HIGH, and write is idle {} ms a second, waiting for enrich. In B it is **write**, busy {} ms a second. The trap in B is enrich: it is busy {} ms a second, more than anything above it, but back pressured for the other {} (LOW): it could work faster if write took its output. Parse and the source are HIGH, further from the cause than enrich.
 \nThe rule: follow the back-pressured tasks downstream, and the first task that is not back pressured but busy is the bottleneck. Everything upstream of it waits on it; everything downstream of it waits for it. The lag in Kafka grows in both, at the arrivals minus the bottleneck's rate.",
             ms(a.shares(2)[0]),
             ms(a.shares(1)[1]),
@@ -262,7 +262,7 @@ In-flight data has a price, which the lesson *State, checkpoints and recovery* c
 TCP does the same with bytes (*Addresses, routes and sockets*). Every segment carries the receiver's **window**: how many more bytes it has room for in its socket's receive buffer. The sender may not have more than that in flight unacknowledged; at a window of zero it stops, and only probes now and then. When the receiving program stops reading, its kernel's buffer fills and the window closes; the sending kernel keeps what it cannot send in its own send buffer; and when that is full too, `send()` blocks. The pressure has reached the writing program. This sends into a connection whose other end never reads:
 
 ```python
-import socket, subprocess
+import socket, subprocess, time
 
 server = socket.create_server(("127.0.0.1", 0))
 port = server.getsockname()[1]
@@ -277,6 +277,7 @@ while True:
         sent += client.send(chunk)
     except BlockingIOError:
         break
+time.sleep(1)                        # let the last acknowledgement arrive
 print(f"sent {sent} bytes before send() would block")
 print(subprocess.run(["ss", "-tn", f"sport = :{port} or dport = :{port}"],
                      capture_output=True, text=True).stdout)
@@ -285,11 +286,11 @@ print(subprocess.run(["ss", "-tn", f"sport = :{port} or dport = :{port}"],
 ```
 sent 2625024 bytes before send() would block
 State Recv-Q Send-Q  Local Address:Port  Peer Address:Port
-ESTAB 0      2592283     127.0.0.1:37024    127.0.0.1:36833
-ESTAB 113152 0           127.0.0.1:36833    127.0.0.1:37024
+ESTAB 0      2496512     127.0.0.1:46876    127.0.0.1:33029
+ESTAB 128512 0           127.0.0.1:33029    127.0.0.1:46876
 ```
 
-The reader's kernel holds 113 152 bytes that nobody has read (its `Recv-Q`), and the writer's kernel holds 2 592 283 bytes not yet acknowledged (its `Send-Q`). That is what an ARM Linux server with its kernel's default buffer settings printed; the sizes depend on those settings and differ on your Mac. The window is the credit, counted in bytes.
+The reader's kernel holds 128 512 bytes that nobody has read (its `Recv-Q`), and the writer's kernel holds 2 496 512 bytes not yet acknowledged (its `Send-Q`): together, the 2 625 024 that were sent. That is what an ARM Linux server with its kernel's default buffer settings printed; the sizes depend on those settings. A Mac has no `ss`: there `netstat -an -p tcp` shows the same two queues. The window is the credit, counted in bytes.
 "#,
     )
     .figure(
@@ -366,7 +367,7 @@ Every batch's progress report (`query.lastProgress`) carries two rates. Spark's 
         ],
         1,
         "The two rates share a numerator, the batch's rows. Their ratio is the time between batch starts over the batch's own length: 10 100 ÷ 9 800 = 1.03, so a batch takes about 97% of the time from one start to the next. The batches run nearly back to back, at about 10 s each, using all but a sliver of the interval. That is a query at capacity, not one with room to spare: reading processed above input as headroom is the usual mistake, and it would take a ratio well above 1 to mean that.
-\nIt is not falling behind yet: that shows as `processedRowsPerSecond` below `inputRowsPerSecond`, batches that take longer than the gap before them and so grow. Whether the lag itself shrinks, neither number tells you; compare the source's `endOffset` with the topic's end. A shorter trigger does not add capacity; it only adds batches, each with its fixed cost.",
+\nIt is not falling behind yet: without a limit that shows as `processedRowsPerSecond` below `inputRowsPerSecond`, batches that take longer than the gap before them and so grow; with a limit the two can be equal while the lag grows. Whether the lag itself shrinks, neither number tells you; compare the source's `endOffset` with the topic's end. A shorter trigger does not add capacity; it only adds batches, each with its fixed cost.",
     )
     .text(
         r#"
@@ -428,7 +429,7 @@ At ρ = 0.5 a record spends 2 service times in the system; at 0.8, 5; at 0.9, 10
 **What to do about it**, in the order to try:
 
 1. **Find the slow operator.** In Flink, the busy task under the back-pressured ones. In Spark, the stage that takes the batch's time (*Reading the Spark UI like a profiler*).
-2. **Remove its cause.** Three are common. A skewed key: one subtask busy and its siblings idle, the hot key of *Skew, and four ways to deal with it*. A Python UDF called once a row, every row crossing to a Python worker and back (*Python on the JVM: serialisation, UDFs and Arrow*). A sink called once a row: at 2 ms a call, one subtask writes 500 a second whatever its CPU; write in batches (`foreachBatch` in Spark), or look up asynchronously (Flink's async I/O).
+2. **Remove its cause.** Three are common. A skewed key: one subtask busy and its siblings idle, the hot key of *Skew, and four ways to deal with it*. A Python UDF called once a row, every row crossing to a Python worker and back (*Python on the JVM: serialisation, UDFs and Arrow*). A sink called once a row: at 2 ms a call, one subtask writes 500 a second whatever its CPU; write in batches (`foreachBatch` in Spark), or, for a lookup called once a row, go through Flink's async I/O.
 3. **Scale out** the slow operator, as far as it can go: a group's readers stop at the partition count, a keyed operator at its hottest key.
 4. **Shed load deliberately** when the input is more than you are willing to pay for: sample, drop an event type you can live without, or degrade (count per station, skip the enrichment). Count what you drop, so that it shows on a dashboard rather than in a complaint.
 
@@ -474,7 +475,7 @@ fn main() {
 sent 8451, shed 11549, written 8451
 ```
 
-The counts change from run to run (another run printed `sent 9371, shed 10629`), because a `sleep` of 50 µs on a busy machine lasts longer than asked. What does not change: everything sent was written, nothing waited in memory beyond 100 check-ins, and what was dropped was counted.
+The counts change from run to run (another run printed `sent 9371, shed 10629`), because a `sleep` of 50 µs lasts longer than asked (on Linux about twice as long, more on a busy machine). What does not change: everything sent was written, nothing waited in memory beyond 100 check-ins, and what was dropped was counted.
 "#,
     )
     .multi(
