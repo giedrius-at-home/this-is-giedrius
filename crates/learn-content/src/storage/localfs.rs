@@ -161,12 +161,12 @@ TOTAL: 1283
             "With 4 KiB blocks and 4-byte block numbers, how many blocks can the block map address in all: the 12 direct pointers and the single, double and triple indirect trees together?",
             cap_blocks,
             "blocks",
-            "1 074 791 436. A 4 KiB block holds 1 024 pointers of 4 bytes. So: 12 direct, 1 024 through the indirect block, 1 024² = 1 048 576 through the double-indirect block, and 1 024³ = 1 073 741 824 through the triple: 12 + 1 024 + 1 048 576 + 1 073 741 824 = 1 074 791 436 blocks, the number in `blocks.rst`'s table of limits. At 4 096 bytes each that is 4 402 345 721 856 bytes, about 4 TiB, the documentation's \"File Size, Block Maps\" for 4 KiB blocks.\n\nThe triple tree is nearly all of it: the first three parts together are about a thousandth of the fourth. The tempting 1 024³ alone forgets them; 15 × 1 024 treats every slot as one block of pointers. And note the cost: a full 4 TiB file needs over a billion pointers, more than 4 GB of map.",
+            "1 074 791 436. A 4 KiB block holds 1 024 pointers of 4 bytes. So: 12 direct, 1 024 through the indirect block, 1 024² = 1 048 576 through the double-indirect block, and 1 024³ = 1 073 741 824 through the triple: 12 + 1 024 + 1 048 576 + 1 073 741 824 = 1 074 791 436 blocks, the number in `blocks.rst`'s table of limits. At 4 096 bytes each that is 4 402 345 721 856 bytes, about 4 TiB, the documentation's \"File Size, Block Maps\" for 4 KiB blocks.\n\nThe triple tree is nearly all of it: the first three parts together are about a thousandth of the fourth. The tempting 1 024³ alone forgets them; 15 × 1 024 treats every slot as one block of pointers. And note the cost: a full 4 TiB file needs over a billion pointers, more than 4 GB of map. On ext2, ext3, and ext4 without its `huge_file` feature, the inode's 32-bit count of 512-byte sectors caps a file lower, at just under 2 TiB (`ext4_max_bitmap_size` in `fs/ext4/super.c`); the image above has `huge_file`.",
         )
         .hint("A block of pointers holds 4 096 / 4 of them. Each level of indirection multiplies by that.")
         .text(
             r#"
-**Extents.** ext4 replaces the map by an **extent tree** (`ifork.rst`). An **extent** says: file blocks from `ee_block`, `ee_len` of them, are on the disk from block `ee_start`. "Under the old scheme, allocating a contiguous run of 1,000 blocks requires an indirect block to map all 1,000 entries; with extents, the mapping is reduced to a single `struct ext4_extent` with `ee_len = 1000`." An extent is 12 bytes, and `ee_len` is a 16-bit field whose top value marks an extent as allocated but not yet written: "the maximum length of a initialized extent is 32768 blocks" (`EXT_INIT_MAX_LEN` is `1UL << 15` in `fs/ext4/ext4_extents.h`), 128 MiB of 4 KiB blocks.
+**Extents.** ext4 replaces the map by an **extent tree** (`ifork.rst`). An **extent** says: file blocks from `ee_block`, `ee_len` of them, are on the disk from block `ee_start`. "Under the old scheme, allocating a contiguous run of 1,000 blocks requires an indirect block to map all 1,000 entries; with extents, the mapping is reduced to a single `struct ext4_extent` with `ee_len = 1000`." An extent is 12 bytes, and `ee_len` is a 16-bit field whose top bit (values above 32 768) marks an extent as allocated but not yet written: "the maximum length of a initialized extent is 32768 blocks" (`EXT_INIT_MAX_LEN` is `1UL << 15` in `fs/ext4/ext4_extents.h`), 128 MiB of 4 KiB blocks.
 
 The inode's 60 bytes hold a 12-byte header (magic `0xF30A`, entries, maximum entries, depth) and four extents. A file of at most four extents needs no other block of map. A fifth moves the extents into a **leaf block** of their own, and the inode's four slots become **index entries** pointing at leaves: the tree has depth 1. A 4 KiB tree block holds (4 096 − 12) / 12 = 340 entries, and the 4 bytes left over take a checksum.
 
@@ -229,9 +229,9 @@ Pass 5: Checking group summary information
 fs.img: 12/32768 files (0.0% non-contiguous), 6385/131072 blocks
 ```
 
-Its passes walk every inode, every directory and every group, whatever the crash touched: its time grows with the size of the filesystem and the number of files in it, not with the size of the damage. On a large disk full of files that is a long wait before the machine is back.
+Its passes walk the inode tables, every directory and every group, whatever the crash touched: its time grows with the size of the filesystem and the number of files in it, not with the size of the damage. On a large disk full of files that is a long wait before the machine is back.
 
-The newer answer is a **journal**, a write-ahead log (`journal.rst`; jbd2 is ext4's). Before changing blocks in place, the filesystem writes their new contents to a reserved area, then a **commit** block; only then does it write them to their homes, the **checkpoint**. After a crash, **replay** copies every transaction that has a commit block to the homes again and drops the rest: "If there is no commit record (or the checksums don't match), the transaction will be discarded during replay." Recovery reads the journal, not the disk. A jbd2 transaction is a **descriptor** block (type 1) listing the blocks that follow, the blocks themselves, and the commit (type 2); every journal block starts with the magic number `0xC03B3998`. `fs/jbd2/commit.c` sends the commit block with `REQ_PREFLUSH | REQ_FUA`, so that it reaches the medium only after everything before it, and is durable when it completes. A transaction commits at the latest every 5 seconds (`JBD2_DEFAULT_MAX_COMMIT_AGE`; the mount option `commit=` changes it), or when `fsync` asks for it.
+The newer answer is a **journal**, a write-ahead log (`journal.rst`; jbd2 is ext4's). Before changing blocks in place, the filesystem writes their new contents to a reserved area, then a **commit** block; only then does it write them to their homes, the **checkpoint**. After a crash, **replay** copies every transaction that has a commit block to the homes again and drops the rest: "If there is no commit record (or the checksums don't match), the transaction will be discarded during replay." Recovery reads the journal, not the disk. A jbd2 transaction is a **descriptor** block (type 1) listing the blocks that follow, the blocks themselves, and the commit (type 2); every block of jbd2's own (the descriptor, the commit, a revoke block, the journal's superblock) starts with the magic number `0xC03B3998`; the logged copies are written verbatim, and one that happens to start with the magic has those four bytes zeroed and an "escaped" flag set in its tag. `fs/jbd2/commit.c` sends the commit block (with barriers, the default) with `REQ_PREFLUSH | REQ_FUA`, so that it reaches the medium only after everything before it, and is durable when it completes. A transaction commits at the latest every 5 seconds (`JBD2_DEFAULT_MAX_COMMIT_AGE`; the mount option `commit=` changes it), or when `fsync` asks for it.
 "#,
         )
         .text(
@@ -254,19 +254,19 @@ Found expected sequence 328, type 1 (descriptor block) at block 1841
 Found expected sequence 328, type 2 (commit block) at block 1845
 ```
 
-Each append: a descriptor, the three metadata blocks, a commit; five blocks, 20 KiB of journal, while the 8 KiB of data went straight to its home. The device's own counters (`/sys/block/loop0/stat`) agreed, for each of 20 such appends: 3 write requests and 56 sectors, 28 KiB: the data, the journal blocks, the commit. The same counters gave the same for `data=writeback`: `fsync` writes and waits for the data before it commits (`ext4_sync_file` in `fs/ext4/fsync.c`), so the modes differ only for data that was not synced.
+Each append: a descriptor, the three metadata blocks, a commit; five blocks, 20 KiB of journal, while the 8 KiB of data went straight to its home. The device's own counters (`/sys/block/loop0/stat`) agreed, for each of 20 such appends: 3 write requests and 56 sectors, 28 KiB: the data, the journal blocks, the commit. The same counters gave the same for `data=writeback`: `fsync` writes and waits for the data before it commits (`ext4_sync_file` in `fs/ext4/fsync.c`), so the modes differ only for data that was not synced. In `data=journal` the counters gave 4 requests and 72 sectors, 36 KiB, per fsync: the 28 KiB transaction, then the 8 KiB of data written to its home within the same fsync, because ext4's writeback in this mode commits first and then writes the pages to their places (`ext4_do_writepages` in `fs/ext4/inode.c`: "we commit transaction here and run the writeback loop to checkpoint them"). Why that took 4 requests and not 3 was not established.
 "#,
         )
         .figure(
             fig("jrnl-crash"),
-            "An append of two blocks to a file of one block, the new blocks taken from a deleted file whose old bytes are still in them. Each row is one write to the disk, in the order the mode sends them: the data to its place, copies into the journal, the commit block, the checkpoint to the homes, and, in writeback mode without fsync, the data last, when the flusher writes it 30 s after the append. The model allocates the blocks when the append is written, as ext4 does with `nodelalloc`, writes one block at a time, and checkpoints before the flusher runs. Without fsync the commit comes from the 5 s timer. Slide the crash; with replay on, the right shows the disk after the journal is replayed, with it off, what the home locations hold at the crash.",
+            "An append of two blocks to a file of one block, the new blocks taken from a deleted file whose old bytes are still in them. Each row is one write to the disk, in the order the mode sends them: the data to its place, copies into the journal, the commit block, the checkpoint to the homes, and, in writeback mode without fsync, the data last, when the flusher writes it 30 s after the append. The model allocates the blocks when the append is written, as ext4 does with `nodelalloc`, writes one block at a time, and checkpoints before the flusher runs; it models writeback mode without ext4's default protection of new blocks as unwritten, as with `nodelalloc`. Without fsync the commit comes from the 5 s timer. Slide the crash; with replay on, the right shows the disk after the journal is replayed, with it off, what the home locations hold at the crash.",
         )
         .goal(
             "foreign",
             "Make a crash leave another file's old bytes in this file, after the journal is replayed.",
             fig("jrnl-crash"),
             "mode=writeback&replay=1&verdict=foreign",
-            "`data=writeback` without fsync, and a crash after the commit block (write 5) and before the flusher has written both data blocks: anywhere from 5 to 9 writes. The journal holds a committed transaction, so replay brings the inode, the bitmap and the descriptor up to date: the file is 12 KiB and its last two blocks are the new ones. But their contents were never written: they hold what the deleted file left there. The metadata is consistent and the data is someone else's, which no fsck can see.\n\nWith fsync on, writeback sends the data first, like ordered, and no crash point shows foreign bytes. Ordered mode never shows them: the data is on the disk before the commit that points to it. On `laptopthree` this was run for real, below.",
+            "`data=writeback` without fsync, and a crash after the commit block (write 5) and before the flusher has written both data blocks: anywhere from 5 to 9 writes. The journal holds a committed transaction, so replay brings the inode, the bitmap and the group descriptor up to date: the file is 12 KiB and its last two blocks are the new ones. But their contents were never written: they hold what the deleted file left there. The metadata is consistent and the data is someone else's, which no fsck can see.\n\nWith fsync on, writeback sends the data first, like ordered, and no crash point shows foreign bytes. Ordered mode never shows them: the data is on the disk before the commit that points to it. On `laptopthree` this was run for real, below.",
         )
         .hint("Which mode lets the commit reach the disk before the data it points to?")
         .goal(
@@ -293,6 +293,8 @@ crash.img: recovering journal
 ```
 
 In writeback mode the new file, after recovery, is 4 MiB long and holds the deleted file's `S` (and 64 KiB of zeros, blocks the deleted file had not used): the foreign bytes of the figure. In ordered mode the same sequence gives the new file whole. `needs_recovery` is the superblock's flag that a journal has transactions to replay.
+
+With ext4's defaults, new blocks are recorded as unwritten until their data is on the disk, which closes this window for appends; that is why the run used `nodelalloc`. `admin-guide/ext4.rst` still warns that writeback mode "can potentially leave stale data exposed in recently written files in case of an unclean shutdown".
 "#,
         )
         .number(
@@ -300,7 +302,7 @@ In writeback mode the new file, after recovery, is 4 MiB long and holds the dele
             "The same append of two 4 KiB blocks, with fsync, in `data=journal`. The transaction holds a descriptor, the same three metadata blocks as in ordered mode, the data, and a commit. How many KiB does one append put into the journal?",
             28.0,
             "KiB",
-            "28 KiB: a descriptor, 3 metadata blocks, 2 data blocks and a commit, 7 blocks of 4 KiB. `logdump` on `laptopthree` showed exactly that: descriptor at journal block 1881, FS blocks 74, 65, 1, 2243 and 2244, commit at 1887. Ordered mode puts 20 KiB in the journal and the data at home, 28 KiB in all at fsync; journal mode puts 28 KiB in the journal and, at the checkpoint, writes the data home a second time.\n\nThe checkpoint is cheaper than it looks for the metadata: blocks 74, 65 and 1 were logged by every one of the appends, and only their last version need go home once. For the data it is not: journal mode writes every byte twice. The tempting 8 KiB counts only the data, and 20 KiB only the metadata transaction of ordered mode.",
+            "28 KiB: a descriptor, 3 metadata blocks, 2 data blocks and a commit, 7 blocks of 4 KiB. `logdump` on `laptopthree` showed exactly that: descriptor at journal block 1881, FS blocks 74, 65, 1, 2243 and 2244, commit at 1887. Ordered mode puts 20 KiB in the journal and the data at home, 28 KiB in all at fsync; journal mode puts 28 KiB in the journal and writes the data home a second time, here within the same fsync: 36 KiB, as the counters showed.\n\nThe checkpoint is cheaper than it looks for the metadata: blocks 74, 65 and 1 were logged by every one of the appends, and only their last version need go home once. For the data it is not: journal mode writes every byte twice. The tempting 8 KiB counts only the data, and 20 KiB only the metadata transaction of ordered mode.",
         )
         .hint("List the blocks of one transaction: what ordered mode logs, plus what journal mode adds.")
         .text(
@@ -316,9 +318,9 @@ crash.img: recovering journal
 8192 bytes: N x 8192
 ```
 
-The commit recorded the rename, but the data was still waiting for the flusher: `cfg` came back empty, and the old version was gone. ext4's `auto_da_alloc`, on unless you turn it off, exists for exactly this: "Many broken applications don't use fsync() when replacing existing files via patterns such as ... rename("foo.new", "foo")", and with it ext4 forces the new file's data out before the commit that holds the rename. A kindness of one filesystem, not a promise of the interface.
+The commit recorded the rename, but the data was still waiting for the flusher: `cfg` came back empty, and the old version was gone. ext4's `auto_da_alloc`, on unless you turn it off, exists for exactly this: "Many broken applications don't use fsync() when replacing existing files via patterns such as ... rename("foo.new", "foo")", and with it ext4 forces the new file's data out before the commit that holds the rename. It acts on a rename over an existing file and on a file truncated to zero and closed. A kindness of one filesystem, not a promise of the interface.
 
-**Two other designs.** XFS keeps metadata in a write-ahead log too ("XFS uses Write Ahead Logging for ensuring changes to the filesystem metadata are atomic and recoverable", `xfs-delayed-logging-design.rst`), with extents and the disk split into allocation groups that are managed side by side; `admin-guide/ext4.rst` likens ext4's writeback mode to XFS's default. Btrfs and ZFS are **copy-on-write**: they never overwrite a block in place. A change is written to new blocks, then the pointers above it, up to a new root, and the switch to the new root is the commit; the old tree stays whole until then, so there is nothing to replay. Both checksum data as well as metadata (`btrfs.rst`: "Checksums on data and metadata"; OpenZFS: "The block checksum is calculated when the block is written", and checked when it is read). ext4's `metadata_csum` covers only metadata (`checksums.rst`): a data block that the disk returns silently corrupted, or that was written to the wrong place, reaches your program from ext4 unnoticed, while ZFS sees the mismatch and, with a second copy, repairs it.
+**Two other designs.** XFS keeps metadata in a write-ahead log too ("XFS uses Write Ahead Logging for ensuring changes to the filesystem metadata are atomic and recoverable", `xfs-delayed-logging-design.rst`), with extents and the disk split into allocation groups that are managed side by side; `admin-guide/ext4.rst` likens ext4's writeback mode to XFS's default. Btrfs and ZFS are **copy-on-write**: they never overwrite a block in place. A change is written to new blocks, then the pointers above it, up to a new root, and the switch to the new root is the commit; the old tree stays whole until then, so the main tree never needs repair; what programs fsync'ed since the last commit is kept in a small separate log (Btrfs's log tree, replayed at mount; ZFS's intent log, which "satisfies POSIX requirements for synchronous transactions", `zpoolconcepts(7)`). Both checksum data as well as metadata (`btrfs.rst`: "Checksums on data and metadata"; OpenZFS: "The block checksum is calculated when the block is written", and checked when it is read). ext4's `metadata_csum` covers only metadata (`checksums.rst`): a data block that the disk returns silently corrupted, or that was written to the wrong place, reaches your program from ext4 unnoticed, while ZFS sees the mismatch and, with a second copy, repairs it.
 "#,
         )
         .text(
@@ -329,16 +331,16 @@ The commit recorded the rename, but the data was still waiting for the flusher: 
 - `O_DSYNC` and `O_SYNC` on `open` make every `write` behave "as though each write(2) was followed by a call to" `fdatasync` or `fsync` respectively.
 - `O_DIRECT` skips the page cache: the data goes from your buffer to the device. It "may impose alignment restrictions on the length and address of user-space buffers and the file offset of I/Os" (`open(2)`, NOTES; since Linux 6.1 `statx` with `STATX_DIOALIGN` reports them, and a block device's logical block size, 512 bytes on `laptopthree`'s NVMe drive, is the usual unit). It is not durability: "To guarantee synchronous I/O, O_SYNC must be used in addition to O_DIRECT", since the file's metadata and the drive's cache are not covered.
 
-A Python script on `laptopthree` wrote 64 MiB in 1 MiB writes four ways, each ending with an `fsync` so that all four end durable, in a folder on the laptop's own ext4 root (`commit` at its default, a drive with `write_cache: write back`); median of three runs, `time.monotonic()`, from an `mmap` buffer, which is page-aligned as `O_DIRECT` needs:
+A Python script on `laptopthree` wrote 64 MiB in 1 MiB writes four ways, each ending with an `fsync` so that all four end durable, in a folder on the laptop's own ext4 root (`commit` at its default, a drive with `write_cache: write back`); median of three runs, `time.monotonic()`, from an `mmap` buffer, which is page-aligned as `O_DIRECT` needs (the script's rate column is left out):
 
 ```
-buffered    65 calls  writes done     8.9 ms  durable    37.0 ms  (  1731 MiB/s)
-fsync-each 129 calls  writes done   269.6 ms  durable   269.8 ms  (   237 MiB/s)
-direct      65 calls  writes done    23.9 ms  durable    28.0 ms  (  2287 MiB/s)
-dsync       65 calls  writes done   299.3 ms  durable   299.5 ms  (   214 MiB/s)
+buffered    65 calls  writes done     8.9 ms  durable    37.0 ms
+fsync-each 129 calls  writes done   269.6 ms  durable   269.8 ms
+direct      65 calls  writes done    23.9 ms  durable    28.0 ms
+dsync       65 calls  writes done   299.3 ms  durable   299.5 ms
 ```
 
-On this drive, about: buffered `write`s return in 9 ms, having only copied into memory, and the data is durable 28 ms later at the one `fsync`. An `fsync` after every 1 MiB, or `O_DSYNC`, costs seven times as long: 64 waits for the device and its cache flush instead of one. `O_DIRECT` skipped the copy and was quickest, and its final `fsync` still had metadata and a cache flush to do. The order is the lesson, not the milliseconds: they are one laptop's, on one evening.
+On this drive, about: buffered `write`s return in 9 ms, having only copied into memory, and the data is durable 28 ms later at the one `fsync`. An `fsync` after every 1 MiB, or `O_DSYNC`, costs seven to eight times as long: 64 waits for the device and its cache flush instead of one. `O_DIRECT` skipped the copy and was quickest, and its final `fsync` still had metadata and a cache flush to do. The order is the lesson, not the milliseconds: they are one laptop's, on one evening.
 "#,
         )
         .choice(
@@ -378,26 +380,26 @@ def replace(path, data):
 
 `rename(2)`: if the new name "already exists, it will be atomically replaced, so that there is no point at which another process attempting to access newpath will find it missing." That is atomic for other processes; for a crash, the rename must reach the disk after the data, which is what the first `fsync` is for, and the last makes the rename durable before you say so. A `torch.save` straight to the final name is an overwrite in place.
 
-Pillai et al., "All File Systems Are Not Created Equal" (OSDI 2014), analysed eleven widely used systems, databases, key-value stores, version control and others, with a tool that replays their writes in every order a filesystem allows, and found "a total of 60 vulnerabilities, many of which lead to severe consequences": update protocols that leave out one of these steps and are saved only by the filesystem they happened to be tested on.
+Pillai et al., "All File Systems Are Not Created Equal" (OSDI 2014), analysed eleven widely used systems, databases, key-value stores, version control and others, with a tool that explores the crash states their writes can leave under an abstract model of what filesystems allow, and found "a total of 60 vulnerabilities, many of which lead to severe consequences": update protocols that leave out one of these steps and are saved only by the filesystem they happened to be tested on.
 "#,
         )
         .figure(
             fig("jrnl-replace"),
-            "A configuration file `cfg` is replaced by one of five recipes. Each row is a call of the program or an event of the kernel, in order; the crash comes after the row you set, and the right says what `cfg` holds after the reboot and what the program had said. The model follows ext4 in `data=ordered` with delayed allocation and `noauto_da_alloc`: a block is allocated only when its data is written out, and a commit records a file's size only as far as its allocated blocks. The model's choice of timing is the worst for the program: the journal's timer commits after every call but the last. A failing fsync behaves as Rebello et al. found for ext4: the blocks are allocated, their data is not written, the pages are marked clean.",
+            "A configuration file `cfg` is replaced by one of five recipes. Each row is a call of the program or an event of the kernel, in order; the crash comes after the row you set, and the right says what `cfg` holds after the reboot and what the program had said. The model follows ext4 in `data=ordered` with delayed allocation and `noauto_da_alloc`: a block is allocated only when its data is written out, and a commit records a file's size only as far as its allocated blocks. The model's choice of timing is the worst for the program: the journal's timer commits after every call but the last. A failing fsync returns EIO without committing; the pages are marked clean and keep the new text, and the next commit records blocks that were never written (zeros on v7.0, whose default `dioread_nolock` leaves them marked unwritten; the old disk contents on the 5.2 kernel Rebello et al. tested).",
         )
         .goal(
             "weakest",
             "With no fsync errors, find the weakest of the five recipes that leaves `cfg` whole, the old text or the new, whatever the crash point.",
             fig("jrnl-replace"),
             "recipe=temp-fsync-rename&errors=0&always=1",
-            "Write a temporary file, fsync it, rename: whole at all 8 crash points. The data is on the disk before any commit can record the rename, so `cfg` names either the old inode or a new one whose data is complete.\n\nThe weaker ones each have a gap. The overwrite, and the overwrite followed by fsync, empty the file at the first commit after the truncation, before the new data is allocated. Temporary file and rename without fsync leaves `cfg` empty after the commit that records the rename and before the flusher's data is committed: the 0-byte file of the run above. The full recipe adds the fsync of the directory, and it buys durability, not wholeness: under the weaker recipe a crash after \"saved\" and before the next commit brings back the old text, whole, after the program had said the new one was saved. Turn on the fsync error, though, and the temporary-file recipe that ignores fsync's result renames a file of stale blocks over `cfg`: only the full recipe, which checks, is whole at every point then.",
+            "Write a temporary file, fsync it, rename: whole at all 8 crash points. The data is on the disk before any commit can record the rename, so `cfg` names either the old inode or a new one whose data is complete.\n\nThe weaker ones each have a gap. The overwrite, and the overwrite followed by fsync, empty the file at the first commit after the truncation, before the new data is allocated. Temporary file and rename without fsync leaves `cfg` empty after the commit that records the rename and before the flusher's data is committed: the 0-byte file of the run above. The full recipe adds the fsync of the directory, and it buys durability, not wholeness: under the weaker recipe a crash after \"saved\" and before the next commit brings back the old text, whole, after the program had said the new one was saved. Turn on the fsync error, though, and the temporary-file recipe that ignores fsync's result renames a file whose blocks were never written over `cfg`, and the timer's next commit makes that durable: whole at 7 of 8 points. Only the full recipe, which checks and stops, is whole at every point then.",
         )
         .hint("Look for the recipes whose rename can reach the disk before the new file's data.")
         .text(
             r#"
-**When fsync fails.** In 2018 PostgreSQL's developers found that their database could lose data after an `fsync` error (the PostgreSQL wiki's page "Fsync Errors" calls it "fsyncgate 2018"). PostgreSQL retried a failed `fsync`, and the retry succeeded, without the data ever reaching the disk: the kernel had dropped the failed pages' dirty state with the error. `fsync(2)`: "Since Linux 4.13, errors from write-back will be reported to all file descriptors that might have written the data which triggered the error", but each error is reported once. The fix in PostgreSQL 12, backpatched to 9.4, was to stop: "PostgreSQL will now PANIC on fsync() failure", and recover from its write-ahead log at restart.
+**When fsync fails.** In 2018 PostgreSQL's developers found that their database could lose data after an `fsync` error (the PostgreSQL wiki's page "Fsync Errors" calls it "fsyncgate 2018"). PostgreSQL retried a failed `fsync`, and the retry succeeded, without the data ever reaching the disk: the kernel had dropped the failed pages' dirty state with the error. `fsync(2)`: "Since Linux 4.13, errors from write-back will be reported to all file descriptors that might have written the data which triggered the error", but each error is reported once to each file descriptor open at the time. The fix in PostgreSQL 12, backpatched to 9.4, was to stop: "PostgreSQL will now PANIC on fsync() failure", and recover from its write-ahead log at restart.
 
-Rebello et al., "Can Applications Recover from fsync Failures?" (USENIX ATC 2020) injected failed block writes under ext4, XFS and Btrfs. "Pages are always marked clean": a second `fsync` has nothing left to write. What the clean pages hold differs: "ext4 and XFS contain the latest copy in memory while Btrfs reverts to the previous consistent state". So on ext4 and XFS a reader sees the new data until the page is evicted, then the old blocks on disk; and in ext4's ordered mode the metadata still commits, leaving a file whose blocks were never written: "files can end up with non-overwritten blocks in the middle or end". Their finding on ext4's journal mode is headed "Ext4 data mode provides a false sense of durability". None of the five applications they studied handled every case.
+Rebello et al., "Can Applications Recover from fsync Failures?" (USENIX ATC 2020) injected failed block writes under ext4, XFS and Btrfs. "Pages are always marked clean": a second `fsync` has nothing left to write. What the clean pages hold differs: "ext4 and XFS contain the latest copy in memory while Btrfs reverts to the previous consistent state". So on ext4 and XFS a reader sees the new data until the page is evicted, then what is on the disk. The failing `fsync` itself does not commit (in `ext4_sync_file`, an error from writing the data skips the journal commit; the paper: "ext4 does not write the metadata to the journal"), but in ext4's ordered mode the next commit records the allocation anyway, leaving the file pointing at blocks whose write failed: on the 5.2 kernel they tested, "the on-disk file contains a non-overwritten block where it was supposed to contain the data"; on v7.0 with its default `dioread_nolock`, those blocks stay marked unwritten ("Do not convert the unwritten extents if data writeback fails, or stale data may be exposed", `fs/ext4/page-io.c`) and read back as zeros. Their finding on ext4's journal mode is headed "Ext4 data mode provides a false sense of durability". None of the five applications they studied handled every case.
 "#,
         )
         .multi(
@@ -411,7 +413,7 @@ Rebello et al., "Can Applications Recover from fsync Failures?" (USENIX ATC 2020
                 "PostgreSQL now stops with a PANIC and recovers from its write-ahead log",
             ],
             &[1, 2, 4],
-            "The second, third and fifth. After a failed write-back the kernel marks the pages clean (\"pages are always marked clean\", in all three filesystems Rebello et al. tested), and on ext4 they keep the latest write, so the program, and any reader, sees data that is not on the disk. A second `fsync` finds nothing dirty and returns 0: the error was reported once. That is exactly how PostgreSQL lost data until 2018, and why it now PANICs and replays its log from the last checkpoint it knows is durable.\n\nThe first option is what PostgreSQL assumed; the fourth is what it used to do. A program that must not lose data treats a failed `fsync` as \"this file's recent writes are lost\" and rebuilds them from something it trusts.",
+            "The second, third and fifth. After a failed write-back the kernel marks the pages clean (\"pages are always marked clean\", in all three filesystems Rebello et al. tested), and on ext4 they keep the latest write, so the program, and any reader, sees data that is not on the disk. A second `fsync` finds nothing dirty and returns 0: the error was reported once to each descriptor. That is exactly how PostgreSQL lost data until 2018, and why it now PANICs and replays its log from the last checkpoint it knows is durable.\n\nThe first option is what PostgreSQL assumed; the fourth is what it used to do. A program that must not lose data treats a failed `fsync` as \"this file's recent writes are lost\" and rebuilds them from something it trusts.",
         )
         .text(&format!(
             r#"
@@ -443,7 +445,7 @@ A last word on the other way to write: **io_uring**, "a Linux-specific API for a
             650.0,
             60.0,
             "MB",
-            "About 600 to 700 MB. 20 MB a second is far under the background threshold's 3 GiB, so the flusher does not start early: data waits until it is more than 30 s old, and the flusher looks every 5 s. So up to 30 to 35 s of writes are in memory only: 20 × 30 = 600 to 20 × 35 = 700 MB. The 1 GiB run on the same laptop behaved so: dirty for 33 s, gone by 35.\n\nThe tempting answers use the ratios: 10% of 32 GB is 3.2 GB, but the background threshold only matters for a writer that fills it within 30 s, faster than about 100 MB a second here. And 5 s, the journal's commit, is when metadata becomes durable, not data. For a checkpoint, the same reasoning says a rank's 244 MB shard written without fsync is at risk for half a minute after the last byte.",
+            "About 600 to 700 MB. 20 MB a second is far under the background threshold's 3 GiB, so the flusher does not start early. The kernel times dirtiness per file, from when it first became dirty (`dirtied_when`, `fs/fs-writeback.c`): after 30 s, at the flusher's next 5 s wake-up, it writes all of the file's dirty pages, so up to 30 to 35 s of writes are in memory only: 20 × 30 = 600 to 20 × 35 = 700 MB. The 1 GiB run on the same laptop behaved so: dirty for 33 s, gone by 35.\n\nThe tempting answers use the ratios: 10% of 32 GB is 3.2 GB, but the background threshold only matters for a writer that fills it within 30 s, faster than about 100 MB a second here. And 5 s, the journal's commit, is when metadata becomes durable, not data. For a checkpoint, the same reasoning says a rank's 244 MB shard written without fsync is at risk for half a minute after the last byte.",
         )
         .hint("The background threshold is gigabytes away. What, then, decides when the flusher writes a page out?")
         .text(
@@ -1605,11 +1607,11 @@ impl Step {
             Self::FsyncData {
                 tmp: true,
                 fails: true,
-            } => "fsync(cfg.tmp): data fails, EIO",
+            } => "fsync(cfg.tmp): write fails, EIO",
             Self::FsyncData {
                 tmp: false,
                 fails: true,
-            } => "fsync(cfg): data fails, EIO",
+            } => "fsync(cfg): write fails, EIO",
             Self::FsyncCommit { tmp: true } => "fsync(cfg.tmp): commit",
             Self::FsyncCommit { tmp: false } => "fsync(cfg): commit",
             Self::Rename => "rename(cfg.tmp, cfg)",
@@ -1625,8 +1627,20 @@ impl Step {
 fn recipe_steps(recipe: Recipe, errors: bool) -> Vec<Step> {
     use Step::{Commit, FsyncCommit, FsyncData, FsyncDir, Rename, Saved, TruncWrite, WriteTmp};
     let fails = errors;
+    // A failing fsync does not commit (`ext4_sync_file` skips the journal
+    // when writing the data fails): the timer's commit takes its place.
+    let after_fsync = |tmp: bool| {
+        if errors { Commit } else { FsyncCommit { tmp } }
+    };
     match recipe {
         Recipe::Overwrite => vec![TruncWrite, Saved, Commit, Step::Writeback, Commit],
+        Recipe::OverwriteFsync if errors => vec![
+            TruncWrite,
+            Commit,
+            FsyncData { tmp: false, fails },
+            Saved,
+            Commit,
+        ],
         Recipe::OverwriteFsync => vec![
             TruncWrite,
             Commit,
@@ -1647,7 +1661,7 @@ fn recipe_steps(recipe: Recipe, errors: bool) -> Vec<Step> {
             WriteTmp,
             Commit,
             FsyncData { tmp: true, fails },
-            FsyncCommit { tmp: true },
+            after_fsync(true),
             Rename,
             Saved,
             Commit,
@@ -1656,8 +1670,8 @@ fn recipe_steps(recipe: Recipe, errors: bool) -> Vec<Step> {
             WriteTmp,
             Commit,
             FsyncData { tmp: true, fails },
-            FsyncCommit { tmp: true },
             Step::Error,
+            Commit,
         ],
         Recipe::Full => vec![
             WriteTmp,
@@ -1678,7 +1692,7 @@ enum Content {
     Old,
     New,
     /// Allocated, never written.
-    Stale,
+    Unwritten,
 }
 
 /// One inode: on the disk, and in memory.
@@ -1710,7 +1724,7 @@ impl File {
     fn empty() -> Self {
         Self {
             disk_full: false,
-            disk: Content::Stale,
+            disk: Content::Unwritten,
             dirty: false,
             allocated: None,
             truncated: false,
@@ -1720,7 +1734,11 @@ impl File {
     fn write_out(&mut self, fails: bool) {
         if self.dirty {
             self.dirty = false;
-            self.allocated = Some(if fails { Content::Stale } else { Content::New });
+            self.allocated = Some(if fails {
+                Content::Unwritten
+            } else {
+                Content::New
+            });
         }
     }
 
@@ -1742,7 +1760,7 @@ enum Outcome {
     Old,
     New,
     Empty,
-    Stale,
+    Unwritten,
 }
 
 impl Outcome {
@@ -1755,7 +1773,7 @@ impl Outcome {
             Self::Old => "the old text, whole",
             Self::New => "the new text, whole",
             Self::Empty => "nothing: 0 bytes",
-            Self::Stale => "8 KiB of stale bytes",
+            Self::Unwritten => "8 KiB never written",
         }
     }
 }
@@ -1813,7 +1831,7 @@ fn replay_steps(steps: &[Step], done: usize) -> (Outcome, Option<Step>) {
         match file.disk {
             Content::Old => Outcome::Old,
             Content::New => Outcome::New,
-            Content::Stale => Outcome::Stale,
+            Content::Unwritten => Outcome::Unwritten,
         }
     };
     (outcome, said)
@@ -1941,7 +1959,7 @@ impl Figure for Replace {
                 format!("Whole after a crash at {whole} of {all} points.")
             },
         );
-        if self.errors && outcome == Outcome::Stale {
+        if self.errors && outcome == Outcome::Unwritten {
             svg.text(
                 (8.0, 274.0),
                 "lf-tiny lf-muted",
@@ -2305,7 +2323,7 @@ mod tests {
             let s = recipe_steps(r, errors);
             (0..=s.len()).map(|k| replay_steps(&s, k).0).collect()
         };
-        use Outcome::{Empty, New, Old, Stale};
+        use Outcome::{Empty, New, Old, Unwritten};
         assert_eq!(
             outcomes(Recipe::Overwrite, false),
             [Old, Old, Old, Empty, Empty, New]
@@ -2329,13 +2347,19 @@ mod tests {
         // With the first fsync failing.
         assert_eq!(
             outcomes(Recipe::OverwriteFsync, true),
-            [Old, Old, Empty, Empty, Stale, Stale]
+            [Old, Old, Empty, Empty, Empty, Unwritten]
         );
         assert_eq!(
             outcomes(Recipe::TempFsyncRename, true),
-            [Old, Old, Old, Old, Old, Old, Old, Stale]
+            [Old, Old, Old, Old, Old, Old, Old, Unwritten]
         );
         assert!(outcomes(Recipe::Full, true).iter().all(|o| *o == Old));
+        assert_eq!(outcomes(Recipe::Full, true).len(), 6);
+        // The failing fsync forces no commit: no FsyncCommit row follows it.
+        for r in Recipe::ALL {
+            let steps = recipe_steps(r, true);
+            assert!(!steps.iter().any(|s| matches!(s, Step::FsyncCommit { .. })));
+        }
         // Errors change nothing where there is no fsync.
         assert_eq!(
             outcomes(Recipe::TempRename, true),
@@ -2376,9 +2400,16 @@ mod tests {
         assert!(f.always());
         f.act(&choose("recipe", 3));
         assert!(!f.always());
+        assert_eq!(f.whole_points(), (7, 8));
         assert!(!f.reached(goal));
+        f.act(&choose("recipe", 1));
+        assert_eq!(f.whole_points(), (2, 6));
+        f.act(&choose("recipe", 4));
+        assert_eq!(f.whole_points(), (6, 6));
+        f.act(&choose("recipe", 3));
         f.act(&set("crash", 8.0));
-        assert_eq!(f.outcome().0, Outcome::Stale);
+        assert_eq!(f.outcome().0, Outcome::Unwritten);
+        assert!(f.draw().contains("8 KiB never written"));
         assert!(f.draw().contains("pages kept it"));
         // The temp-and-rename recipe's empty file: after the rename's commit.
         f.act(&press("errors"));
