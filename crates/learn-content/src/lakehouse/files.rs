@@ -117,7 +117,7 @@ There is a second way: list at moment 0, read after moment 4, and switch on skip
             r#"
 The other two orders fail differently.
 
-**Dynamic overwrite** writes first. The commit then does, for each partition, what `commitJob` in `HadoopMapReduceCommitProtocol.scala` (v4.3.0) says: `fs.delete(finalPartPath, true)`, then `fs.rename(stagingPartPath, finalPartPath)`. On HDFS or ADLS Gen2 that rename is one change of metadata and the empty moment is milliseconds long. On S3 the delete removes the old files and the rename copies the new ones one at a time: the window is the length of the copies.
+**Dynamic overwrite** writes first. The commit then does, for each partition, what `commitJob` in `HadoopMapReduceCommitProtocol.scala` (v4.3.0) says: `fs.delete(finalPartPath, true)`, then `fs.rename(stagingPartPath, finalPartPath)`. On HDFS or ADLS Gen2 that rename is one change of metadata and the empty moment is milliseconds long. On S3 the delete removes the old files, and the rename is a copy of every new file followed by a delete: Hadoop's S3A connector runs up to 10 copies at once, so the window is the length of the copies, seconds rather than milliseconds.
 
 **Write, then delete** is what a hand-made job does: put the new files in, then remove the old. A reader in between counts both.
 
@@ -162,12 +162,12 @@ The right answer is 1 000 before the job and 960 after it. 1 220 is neither, and
             "s",
             "From the delete to the last copy: 0.05 + 240 + 24 × 1.28 = 270.77 s. A copy of 128 MiB at 100 MiB/s takes 1.28 s, and 24 of them take 30.72 s.
 
-The commit is not where most of the window comes from. The partition is empty while the tasks run, because static mode deleted it first. Dynamic mode keeps the old files through the run, and its window is about the 30.77 s of the delete and the copies. On ADLS Gen2, where the rename is one operation, it is well under a second. None of them is zero.",
+The commit is not where most of the window comes from. The partition is empty while the tasks run, because static mode deleted it first. Dynamic mode keeps the old files through the run; its window is the delete and the copies of the final rename, which S3A runs up to 10 at a time: about 0.05 + 3 × 1.28 ≈ 3.9 s here. On ADLS Gen2, where the rename is one operation, it is well under a second. None of them is zero.",
         )
         .hint("Add three parts: the delete, the run of the tasks, and 24 copies. How long does one copy of 128 MiB take at 100 MiB/s?")
         .text(
             r#"
-**A job that fails leaves files behind.** Spark's commit protocol keeps a dying job's files under `_temporary/`, and that hides them only from readers that skip names starting with `_` or `.`. pyarrow does: its `ignore_prefixes` is `['.', '_']` by default. Here is a partition of 4 files of 250 rows plus a second day of 100 rows, with 250 more rows left under `_temporary/0/` by a failed job, read on this machine:
+**A job that fails leaves files behind.** Spark's commit protocol keeps a job's files under `_temporary/` until the commit, and removes them when the job fails; but a driver that is killed never cleans up, and that hides its files only from readers that skip names starting with `_` or `.`. pyarrow does: its `ignore_prefixes` is `['.', '_']` by default. Here is a partition of 4 files of 250 rows plus a second day of 100 rows, with 250 more rows left under `_temporary/0/` by a killed job, read on this machine:
 
 ```
 pyarrow ds.dataset("trips", partitioning="hive")    1100 rows
@@ -197,7 +197,7 @@ The rerun cannot tell its own leftovers from anyone else's files, since nothing 
 The figure has two jobs on the partition of 8 December, which starts with 4 files of 240 rows. Each job is an append or an overwrite, modelled on Spark:
 
 - An **append** computes for 2 steps and then moves its 4 files of 240 new rows in, one a step. Its new rows belong in the table once.
-- An **overwrite** lists and reads the partition when it starts, computes for 6 steps with its output hidden, then deletes every file it finds and moves in 4 files holding what it read, corrected. It adds no rows of its own.
+- An **overwrite**, as in Spark's dynamic mode (the static mode refuses to read the table it overwrites), lists and reads the partition when it starts, computes for 6 steps with its output hidden, then deletes every file it finds and moves in 4 files holding what it read, corrected. It adds no rows of its own.
 
 Run one after the other, in either order, they leave every row once: the old rows, and the new rows of every append.
 "#,
@@ -213,7 +213,7 @@ Run one after the other, in either order, they leave every row once: the old row
             "a=overwrite&b=append&lost=1",
             "Start B at the same step as A, or up to 2 steps before it: with A at step 0, start B at 0. B's four files go in at steps 2 to 5. A read the partition at step 0, before any of them was there, and at step 6 deletes everything it finds. All 960 new rows are gone, deleted by a job that never knew they existed. Both jobs report success, and the partition holds 960 rows where it should hold 1 920.
 
-This is the **lost update**: a read, a write by someone else, then a write based on the stale read. Start B one step later and its last file arrives at step 6, just after A's delete, and survives: 240 of 960. From step 5 on, all four arrive after the delete and nothing is lost. Start B 3 or more steps before A, and some of its files are already there when A reads, so A keeps them.
+This is the **lost update**: a read, a write by someone else, then a write based on the stale read. Start B one step later and its last file arrives at step 6, just after A's delete, and survives: 240 of 960. From step 4 on, all four arrive after the delete, the first in the same step just after it, and nothing is lost. Start B 3 or more steps before A, and some of its files are already there when A reads, so A keeps them.
 
 Now make both jobs overwrite and start them at the same step: both read the old rows, both delete, and both move their files in. The partition holds every old row twice.",
         )
@@ -256,7 +256,7 @@ Three more accidents, shorter, because they are the ones above again.
         )
         .figure(
             fig("lake-plan"),
-            "A table partitioned by day, read whole. Listing makes one request to learn the partitions, then one per page of 1 000 keys in every directory, several directories at once. The other curve reads one metadata file with an entry of 633 bytes for every data file (the length of one Delta entry with statistics for five columns). The model's latency is 50 ms a request and its rate 100 MiB/s. Slide the days and the files a day.",
+            "A table partitioned by day, read whole. Listing makes one request to learn the partitions, then one per page of 1 000 keys in every directory, several directories at once. The other curve reads one metadata file with an entry of 633 bytes for every data file (about the length of one Delta entry with statistics for five columns). The model's latency is 50 ms a request and its rate 100 MiB/s. Slide the days and the files a day.",
         )
         .goal(
             "tenseconds",
@@ -267,7 +267,7 @@ Three more accidents, shorter, because they are the ones above again.
 
 The metadata file for the same 38 280 files is 23.1 MiB and arrives in 0.28 s, one request and its bytes. Listing grows with the number of directories, whatever is in them. The metadata grows with the number of files, at the rate of the connection rather than at 50 ms a step.
 
-The metadata file is not free either: at 3 650 days of 2 000 files it is 4.3 GiB, 44 s in this model. Real table formats split that metadata into many files and read only the parts a query needs, which later lessons take apart.",
+The metadata file is not free either: at 3 650 days of 2 000 files it is 4.3 GiB, 44 s in this model. Real table formats split that metadata into many files: Iceberg reads only the manifests a query needs, Delta a checkpoint and the commits after it, which later lessons take apart.",
         )
         .hint("Each round lists 8 directories in 50 ms. How many rounds fit in 10 s, after the first request?")
         .number(
@@ -314,9 +314,9 @@ Every table format starts from the same idea. The Apache Iceberg specification s
 
 In two sentences: **keep the list of the table's files in metadata, and change the table by replacing that metadata in one atomic step.** A file is then part of the table because the metadata says so, not because it lies in the directory.
 
-Look back at the accidents. A failed job's files are in the directory and in no list: invisible. An overwrite writes its files, then swaps a list that names the new ones for one that names the old: a reader sees one list or the other. A reader keeps the list it started with, and old files are deleted only once no list needs them. The schema is in the metadata and a write that does not fit can be refused. And a planner reads a list instead of walking directories.
+Look back at the accidents. A failed job's files are in the directory and in no list: invisible. An overwrite writes its files, then swaps a list that names the new ones for one that names the old: a reader sees one list or the other. A reader keeps the list it started with, and old files are deleted only by a cleanup that waits until no recent list needs them. The schema is in the metadata and a write that does not fit can be refused. And a planner reads a list instead of walking directories.
 
-You have seen this world from outside: `MSCK REPAIR TABLE` after a job wrote around the metastore; a `_SUCCESS` file that a downstream job waits for, because the listing alone cannot say when a job is done; a dashboard empty in the morning because a partition was never registered, or failing because the metastore still names a directory a cleanup removed (`REPAIR TABLE ... SYNC PARTITIONS` drops those). All of them are workarounds for a table that is a listing.
+You have seen this world from outside: `MSCK REPAIR TABLE` after a job wrote around the metastore; a `_SUCCESS` file that a downstream job waits for, because the listing alone cannot say when a job is done; a dashboard empty in the morning because a partition was never registered, or empty because the metastore still names a directory a cleanup removed (Spark logs a warning and reads nothing; `REPAIR TABLE ... SYNC PARTITIONS` drops those). All of them are workarounds for a table that is a listing.
 "#,
         )
         .text(
