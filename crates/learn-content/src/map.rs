@@ -182,26 +182,7 @@ pub fn stages() -> Vec<StageDef> {
                 crate::schedulers::course(),
                 crate::networks::course(),
                 crate::storage::course(),
-                planned(
-                    "operations",
-                    "Operating a cluster",
-                    "Bringing machines from bare metal to a working cluster, and knowing when one is unwell.",
-                    45,
-                    (
-                        "Provision, monitor, break, repair",
-                        "Network-boot provisioning, configuration as code, Prometheus and Grafana, and a set of injected failures to find from the signals alone.",
-                    ),
-                    &[
-                        "Booting over the network",
-                        "Images and configuration as code",
-                        "Metrics, logs and alerts",
-                        "GPU health: errors, temperatures, throttling",
-                        "Failure: what breaks, how often, how to tell",
-                        "Upgrades without stopping the cluster",
-                        "Security on a shared machine",
-                        "Capacity, accounting and users",
-                    ],
-                ),
+                crate::operations::course(),
                 planned(
                     "datacentre",
                     "Datacentre and hardware",

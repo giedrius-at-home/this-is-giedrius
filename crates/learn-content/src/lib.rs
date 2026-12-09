@@ -12,6 +12,7 @@ pub mod lakehouse;
 pub mod linux;
 pub mod map;
 pub mod networks;
+pub mod operations;
 pub mod performance;
 pub mod query;
 pub mod rust;
@@ -36,6 +37,7 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         networks::figure,
         schedulers::figure,
         storage::figure,
+        operations::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))
