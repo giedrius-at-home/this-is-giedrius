@@ -104,8 +104,8 @@ paragraphs for the write-up.
   time is seconds since 1970 in an `Int64`), no decimals, and no literal
   NULL (write `IS NULL`).
 - **Booleans take a byte.** Arrow packs them into bits, as it does the
-  validity bitmap, and pads its buffers to 64 bytes; this engine does
-  neither.
+  validity bitmap, and recommends padding every buffer to a multiple of
+  64 bytes; this engine does neither.
 - **In memory.** Every table is held in memory, and a sort, a hash table
   or a join's build side that does not fit is not spilled to disk: the
   lessons on joins, aggregation and sorting say what a real engine does.
@@ -147,7 +147,9 @@ and limits.
 **4. Hash aggregation.** `cargo test --test m4_aggregate`
 
 `GroupTable` and `Aggregator`: `GROUP BY` with count, sum, min, max and
-avg on a hash table of your own.
+avg on a hash table of your own. `min` and `max` compare as a sort does,
+so write `compare_values` in `src/sort.rs` now: it is milestone 6's first
+function and ten lines.
 
 **5. Hash joins.** `cargo test --test m5_join`
 
@@ -291,8 +293,10 @@ a row (1 035 M rows/s); Volcano 81.3 ns (12.3 M rows/s); batches of 1
 10.1 ns (99.0 M rows/s). A factor of 8 between Volcano and batches of
 1 024, where the lesson measured 15.8 against 2.2, about 7: both of the
 reference's engines do more than the lesson's, the Volcano a `Vec` for
-every row and the vectorised a new column for every comparison and a
-copy of every batch it scans. A batch of one row is the worst of both,
+every row and the vectorised a copy of every column for each time an
+expression names it, a full column for each literal, a new column for
+each comparison, and a gathered copy of the rows that pass, where the
+lesson's filter only wrote positions. A batch of one row is the worst of both,
 all of the vectorised engine's work for every row and nothing to spread
 it over.
 
@@ -321,10 +325,14 @@ qe bench-threads --dir ~/qe-data
 ```
 
 On the course's server: 15.3 ns a row on 1 thread (65.6 M rows/s) and
-7.9 ns on 2 (127.0 M rows/s), 1.94 times as fast.
+7.9 ns on 2 (127.0 M rows/s), 1.94 times as fast. One run is only about 30 ms, so on a
+busy machine the figure jumps about (a second check here, with other
+work running, gave between 0.97 and 1.43): run it several times on an
+idle machine and take the best.
 
 **The real thing.** The same two queries in DuckDB on the same file, on
-one thread and on all (`pip install duckdb` first; the script needs
+one thread and on all (`python3 -m venv .venv && .venv/bin/pip install duckdb` first, and run
+the script with `.venv/bin/python`; the script needs
 nothing else). Predict how far your vectorised engine is from DuckDB's,
 and find where the difference goes: in the filter, in the hash table, in
 the copies your batches make.
@@ -348,7 +356,10 @@ trips day by day, so in the file's order December is the last rows of
 the table, and an engine that keeps the smallest and largest value of
 each block of rows can skip the blocks outside it without reading them.
 Yours reads every row in either order; find out how much of the gap
-that is before you look for it in your loops.
+that is before you look for it in your loops. Shuffled, DuckDB is
+slower than when it reads every row with a filter that keeps them all:
+there the time goes to the 8 % of rows that pass, scattered through
+every block, not to reading.
 
 Delete `~/qe-data` when you are done: the two files take about 90 MB.
 

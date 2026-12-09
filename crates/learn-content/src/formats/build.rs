@@ -59,7 +59,7 @@ It is about 1 800 lines of Rust for you, in one crate with no dependencies.
 
 A Delta or Iceberg table is a folder of Parquet files, and every engine you will use reads them the same way: footer first, then only the chunks a query needs. `row_group_size`, a sort before a write, `use_dictionary`, `compression=\"snappy\"` and the statistics a writer keeps are settings in a config until you have read the bytes they produce. After this build each is a line of code you wrote and a cost you measured.
 
-Every lesson of the course has its place in it. *Encodings: the same values in fewer bits* is milestones 3 and 7. *Compression: what it costs and what it saves* is milestone 5. *Parquet from the footer up* is milestones 1, 2 and 4, on the lesson's own file of 1 496 bytes. *Nested data: repetition and definition levels* is the levels of milestone 4. *Skipping the data you do not need* and *Files on object storage: ranges, sizes and small files* are milestone 6, and *Rows against columns* is why it pays. *Arrow: a layout made for the CPU* is the shape of what comes out.
+Every lesson of the course has its place in it. *Encodings: the same values in fewer bits* is milestones 3 and 7. *Compression: what it costs and what it saves* is milestone 5. *Parquet from the footer up* is milestones 1, 2 and 4, on the lesson's own file of 1 496 bytes. *Nested data: repetition and definition levels* is the levels of milestone 4. *Skipping the data you do not need* and *Files on object storage: ranges, sizes and small files* are milestone 6, and *Rows against columns* is why it pays. *Arrow: a layout made for the CPU* is the shape of what comes out. And the lab, *Take a file apart*, took one of these files apart with programs written for you; here you write the reader.
 
 It is also systems work a stranger can read: a binary format read from its specification, a reader that a damaged file cannot make panic, and its answers checked against pyarrow and DuckDB.
 
@@ -522,7 +522,7 @@ mod tests {
             .flat_map(|c| (c.lessons)())
             .map(|l| l.title)
             .collect();
-        assert_eq!(titles.len(), 8, "the course has eight lessons");
+        assert_eq!(titles.len(), 9, "the course has eight lessons and a lab");
         let mut named = Vec::new();
         for text in std::iter::once(&build.brief).chain(build.milestones.iter().map(|m| &m.body)) {
             for (at, piece) in text.split('*').enumerate() {
@@ -544,7 +544,7 @@ mod tests {
                 );
             }
         }
-        // And all eight of them, somewhere.
+        // And all eight of them and the lab, somewhere.
         for title in &titles {
             assert!(named.contains(title), "the page never names {title:?}");
         }

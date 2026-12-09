@@ -33,7 +33,8 @@ use crate::table::{BATCH_ROWS, Batch, Schema, concat_columns};
 ///   `descending` reverses the values, not where the NULLs go.
 /// - `Int64` in numeric order, `Utf8` byte by byte (as `str`'s `Ord`),
 ///   `Bool` with `false` first, and `Float64` by [`f64::total_cmp`]: -0.0
-///   before 0.0, and NaN after every number.
+///   before 0.0, a NaN after every number when its sign bit is clear (as
+///   `f64::NAN`) and before every number when it is set.
 ///
 /// Panics when the two are of different types.
 pub fn compare_values(a: &Value, b: &Value, descending: bool, nulls_first: bool) -> Ordering {

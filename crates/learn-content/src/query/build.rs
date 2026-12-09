@@ -53,13 +53,13 @@ A **query engine** in Rust, with nothing but the standard library. Tables are **
 
 Before each measurement you predict what it will show. At the end you have an engine you wrote, a factor between one row and a batch at a time measured on your own machine, and a gap to DuckDB you can account for.
 
-It is about 2 300 lines of Rust for you, in one crate with no dependencies.
+It is about 2 300 lines of Rust for you, in one crate with no dependencies. Expect 40 to 50 hours; milestones 3, 4 and 7 are the steepest.
 
 **Why it is worth building**
 
 Every engine you use runs the same few operators: Spark's Photon, DuckDB, Snowflake, Polars. Their plans are trees of scans, filters, hash joins and hash aggregates, and their speed comes from a handful of ideas: columns, batches, tight loops, tables that fit the cache, and every core busy. Reading about them is one thing; after this build each is code you wrote and a number you measured.
 
-Every lesson of the course has its place in it. *Arrow: a layout made for the CPU* is milestone 1. *Volcano against vectorised execution* is milestones 2 and 3. *Hash joins, sort-merge joins and when each wins* is milestones 4 and 5, the hash tables under both. *Sorting more than fits in memory* is milestone 6, the part that fits. *From SQL to a logical plan* and *The optimiser: pushdown, pruning, join order* are milestone 7. *Parallel execution: morsels, pipelines and exchanges* is milestone 8. And *Reading a query plan from a real engine* is how you read the plans your engine prints.
+Every lesson of the course has its place in it. *Arrow: a layout made for the CPU* is milestone 1. *Volcano against vectorised execution* is milestones 2 and 3. *Aggregation and hash tables that fit the cache* is milestone 4, and *Hash joins, sort-merge joins and when each wins* is milestone 5, on the same open-addressing table. *Cost models and why estimates go wrong* is the one estimate rule of milestone 7. *Sorting more than fits in memory* is milestone 6, the part that fits. *From SQL to a logical plan* and *The optimiser: pushdown, pruning, join order* are milestone 7. *Parallel execution: morsels, pipelines and exchanges* is milestone 8. And *Reading a query plan from a real engine* is how you read the plans your engine prints.
 
 It is also systems work a stranger can read: every operator checked row for row against a second engine that is slow and plainly right, on data made to break the edges.
 
@@ -148,7 +148,7 @@ Afterwards one plan runs both ways, and you can measure the difference. This is 
 
 The tests check the numbering and the growth, keys whose hashes are all the same, one group, a group for every row, an empty input that gives one row without keys and none with them, a group of only NULLs, and an `Int64` sum that wraps.
 
-Afterwards you can say what a group costs in memory and what happens to it when the table outgrows the cache. This is the hash table of *Hash joins, sort-merge joins and when each wins*, put to grouping, and the table the lesson on aggregation measures.",
+Afterwards you can say what a group costs in memory and what happens to it when the table outgrows the cache. This is *Aggregation and hash tables that fit the cache*, and the table its measurement turns on. `min` and `max` compare as a sort does, so write `compare_values` in `src/sort.rs` now: it is milestone 6's first function and ten lines.",
         ),
         milestone(
             "m5_join",
