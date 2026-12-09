@@ -76,7 +76,8 @@
 //! counts disagree with its levels, and pages that hold more or fewer
 //! rows than the chunk should. [`Error::Unsupported`] for a column with
 //! repetition levels (a column inside a list), a codec or an encoding not
-//! named above, levels in an encoding other than `RLE`, and a data page
+//! named above, levels that are present (a maximum level above 0) in an
+//! encoding other than `RLE`, and a data page
 //! of more than [`MAX_PAGE_VALUES`] values.
 
 use crate::array::{Array, Values};
@@ -88,8 +89,9 @@ use crate::{Error, Result};
 /// The most values a data page may hold here. The run-length encoding
 /// lets a few bytes say "a billion nulls", and a reader that believed
 /// every header would let a file of a kilobyte fill its memory. Writers
-/// close a page at 20 000 rows by default (the lesson *Parquet from the
-/// footer up*), so this leaves a wide margin.
+/// close a page at 20 000 rows or about 1 MiB, whichever comes first, by
+/// default (the lesson *Parquet from the footer up*), so this leaves a
+/// wide margin; a file from an older writer can have bigger pages.
 pub const MAX_PAGE_VALUES: usize = 1 << 24;
 
 /// The kind of a page. The numbers are the Thrift enum `PageType`.

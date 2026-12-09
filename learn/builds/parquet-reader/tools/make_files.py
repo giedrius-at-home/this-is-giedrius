@@ -296,6 +296,7 @@ def write_bench(folder):
     path = os.path.join(folder, "trips-1m.parquet")
     pq.write_table(trips_table(trips(1_000_000, seed=1, ordered=True)), path,
                    compression="snappy", row_group_size=125_000,
+                   data_page_version="1.0",
                    use_dictionary=["station", "line", "card_type", "note"])
     print(f"{path}: {os.path.getsize(path)} bytes")
 

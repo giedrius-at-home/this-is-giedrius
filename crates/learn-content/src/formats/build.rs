@@ -53,7 +53,7 @@ A **Parquet reader**, in Rust, with nothing but the standard library. It starts 
 
 Before each measurement you predict what it will show. At the end you have a reader you wrote, files from pyarrow it reads value for value, and a table of where the bytes and the time go.
 
-It is about 1 800 lines of Rust for you, in one crate with no dependencies.
+It is about 1 900 lines of Rust for you, in one crate with no dependencies. Expect 40 to 55 hours; milestones 2, 4 and 6 are the steepest.
 
 **Why it is worth building**
 
@@ -68,7 +68,7 @@ It is also systems work a stranger can read: a binary format read from its speci
 The starter is in this repository, in `learn/builds/parquet-reader`. Copy it into a new repository of your own, so that the build is yours from its first commit:
 
 ```bash
-cp -r learn/builds/parquet-reader ~/code/parquet-reader
+mkdir -p ~/code && cp -r learn/builds/parquet-reader ~/code/parquet-reader
 ```
 
 ```bash
