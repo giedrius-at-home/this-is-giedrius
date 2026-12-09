@@ -93,6 +93,9 @@ fn mathis_bps(rtt_s: f64, loss: f64) -> f64 {
     MSS * 8.0 / rtt_s * 1.5_f64.sqrt() / loss.sqrt()
 }
 
+/// netem's drops in the later single-stream run: 57 of 17 031 sent and 57.
+const NETEM_P: f64 = 57.0 / 17_088.0;
+
 /// The laptops' `ss -ti` line during one `iperf3` stream.
 const SS_DELIVERY_BPS: f64 = 940_277_488.0;
 const SS_RTT_MS: f64 = 2.194;
@@ -130,9 +133,9 @@ laptopone:   Offset: -6.327ms    Jitter: 10.081ms
 laptoptwo:   Offset: -21.077ms   Jitter: 9.358ms
 ```
 
-Each was last found 6 and 21 ms off its time server, over Wi-Fi, with ten milliseconds of jitter; a message crosses the cable in some tens of microseconds. A one-way delay taken from these clocks would be wrong by a thousand times its size. Clusters that need one-way delays synchronise their clocks in hardware with PTP, IEEE 1588. The **round trip**, RTT, sends and receives on one host and reads one clock, so its clock needs no agreement with anyone: that is why almost every tool measures a round trip and many report half of it. perftest's README says it outright: "The latency benchmarks measure round-trip time but report half of that as one-way".
+Each was last found 6 and 21 ms off its time server, over Wi-Fi, with ten milliseconds of jitter; a message crosses the cable in some tens of microseconds. A one-way delay taken from these clocks would be wrong by a thousand times its size. Clusters that need one-way delays synchronise their clocks in hardware with PTP, IEEE 1588. The **round trip**, RTT, sends and receives on one host and reads one clock, so its clock needs no agreement with anyone: that is why almost every tool measures a round trip and many report half of it. perftest's README says it outright: "The latency benchmarks measure round-trip time but report half of that as one-way latency." (`ib_read_lat` and `ib_atomic_lat` excepted: a read is a round trip, and they report all of it; `print_report_lat` sets `rtt_factor` to 1 for them and 2 otherwise.)
 
-Latency is also taken at a **layer**, and the layer decides what is in it. `ping` sends ICMP echo requests that the other host's kernel answers: no program on the far side, no socket, no copy. A TCP echo between two programs adds both sockets, both copies and two wake-ups. An RDMA ping-pong in `ib_send_lat` runs between two user-space programs that never enter the kernel on the way. Say which one you took.
+Latency is also taken at a **layer**, and the layer decides what is in it. `ping` sends ICMP echo requests that the other host's kernel answers: no program on the far side, no socket, no copy. A TCP echo between two programs adds both sockets, both copies and two wake-ups. An RDMA ping-pong in `ib_send_lat` on a hardware RDMA NIC runs between two user-space programs that never enter the kernel on the way; on soft RoCE every post is a system call (rdma-core 61.0's `rxe_post_send` ends in a `write` to the device's command file) and the kernel does the NIC's work. Say which one you took.
 "#,
         )
         .text(
@@ -221,7 +224,7 @@ A **percentile** by **nearest rank**: sort the n values; the p-th percentile is 
             "µs",
             &format!(
                 "{p95} µs. Sorted, the values run 52, 53, 53, 54, … up to 72, 140 and 950. The rank is ⌈95 × 20 / 100⌉ = 19, and the 19th smallest is {p95}. The p50 is the 10th, {p50} µs, and the p90 the 18th, {p90} µs.
-\nThe mean is {} µs, above the p90: one sample of 950 µs pulls it up by 45 µs while 18 of the 20 round trips took under 75. The mean describes no round trip that happened. The tempting 950 is the maximum, the p100; the p95 of 20 values leaves exactly one above it.",
+\nThe mean is {} µs, above the p90: one sample of 950 µs pulls it up by 44 µs, from 61.3, while 18 of the 20 round trips took under 75. The mean describes no round trip that happened. The tempting 950 is the maximum, the p100; the p95 of 20 values leaves exactly one above it.",
                 tidy(mean, 2)
             ),
         )
@@ -320,7 +323,7 @@ Before the figure: what p99 does each report?
 **How to measure without the omission.**
 
 - **Open loop**: send on a schedule fixed in advance, whatever happens to earlier requests, from enough threads or connections that a stall never holds the sender back. wrk2 does this: it sends at a constant rate set with `-R`, and "measures response latency from the time the transmission should have occurred", so a stall shows in every request that should have been sent during it. Its README's example injects a 1.4 s pause into a server: the corrected p99 is 1.27 s, the uncorrected one 6.04 ms.
-- **Correct afterwards**: HdrHistogram's `recordValueWithExpectedInterval()` takes the interval at which samples were expected, and for one long sample adds "an appropriate number of additional values", "linearly decreasing in steps of expectedIntervalBetweenValueSamples": exactly the 1 001, 991, 981, … of the example. Gil Tene wrote both tools.
+- **Correct afterwards**: HdrHistogram's `recordValueWithExpectedInterval()` takes the interval at which samples were expected, and for one long sample adds "an appropriate number of additional values", "linearly decreasing in steps of expectedIntervalBetweenValueSamples": exactly the 1 001, 991, 981, … of the example. Gil Tene wrote HdrHistogram, and finished wrk2, which Mike Barker had started from Will Glozer's wrk (the wrk2 README).
 - **Warm up** first, as the script above does with 100 round trips: the first ones pay for the connection, the ARP lookup and cold caches. iperf3 has `-O`: "Perform pre-test for n seconds and omit the pre-test statistics, to skip past the TCP slow-start period."
 - **Know the clock.** A monotonic clock, never the wall clock, as *Measuring without fooling yourself* showed; its step was 40 ns on this server (clock source `arch_sys_counter`). laptoptwo's kernel uses `tsc` and laptopone's `hpet`, which is slower to read: at microsecond latencies the clock itself is part of what you measure.
 - **The rate of probing is a condition.** `ping` from laptopone to laptoptwo, at four rates (`-f`, flooding, needs root):
@@ -336,7 +339,16 @@ $ sudo ping -f -c 2000 -q 10.42.0.1 | tail -1
 rtt min/avg/max/mdev = 0.026/0.061/11.981/0.373 ms, pipe 2, ipg/ewma 0.073/0.035 ms
 ```
 
-The second stopped at its 25 s deadline after 125 probes; the others ran all theirs. From the 1 000 `time=` values of the first: p50 0.736 ms, p99 1.16, p99.9 1.22. The closer the probes, the shorter the round trip: 0.912 ms on average at five a second, 0.061 ms flooding, while the Python echo above, sending back to back, had a median of 53 µs. Neither NIC coalesces interrupts (`ethtool -c`: `rx-usecs 0`, `rx-frames 1` on both), so that is not it; idle states of the cores or the NICs between probes are the likely cause, and these runs do not tell which. What they do show is that a latency measured at one probe rate says little about another: measure at the rate your traffic has.
+The second stopped at its 25 s deadline after 125 probes; the others ran all theirs. From the 1 000 `time=` values of the first: p50 0.736 ms, p99 1.16, p99.9 1.22. The closer the probes, the shorter the round trip: 0.912 ms on average at five a second, 0.061 ms flooding, while the Python echo above, sending back to back, had a median of 53 µs. Neither NIC coalesces in hardware (`ethtool -c`: `rx-usecs 0`, `rx-frames 1` on both), and the driver's software deferral, `gro_flush_timeout` 20000 ns with `napi_defer_hard_irqs` 1 in `/sys/class/net/enp3s0/`, is 20 µs, far too little to explain it. The cause is the cores' **idle states**. Between probes a core sleeps in a C-state, and the deeper the state, the longer it takes to wake: cpu0 on laptopone offers C1, C2 and C3 with exit latencies of 1, 18 and 350 µs, laptoptwo C1 to C10 up to 890 µs (`/sys/devices/system/cpu/cpu0/cpuidle/state*/latency`). During 200 probes at five a second, cpu0 entered C3 1 831 times on laptopone and C10 765 times on laptoptwo. Then the same 200 probes with a process on each laptop holding `/dev/cpu_dma_latency` at 0, which keeps every core out of its C-states while the file is open:
+
+```
+$ ping -c 200 -i 0.2 -q 10.42.0.1 | tail -1
+rtt min/avg/max/mdev = 0.225/0.745/1.162/0.186 ms
+$ ping -c 200 -i 0.2 -q 10.42.0.1 | tail -1      # deep states held off on both
+rtt min/avg/max/mdev = 0.038/0.044/0.095/0.005 ms
+```
+
+Seventeen times faster, and the cores entered nothing but `POLL`. A round trip measured at a low probe rate includes waking a sleeping CPU at each end; under steady traffic they never sleep. Measure at the rate your traffic has, and say how the machines' idle states were set.
 "#,
         )
         .text(&format!(
@@ -387,20 +399,20 @@ The smoothed RTT is 2.194 ms under load against a `minrtt` of 0.148 ms: about 2 
         .hint("Bytes a second times seconds. Mind the bits.")
         .figure(
             fig("lat-iperf"),
-            "What an `iperf3` TCP run would report over a link with the loss and round trip you set, under lesson 2's Mathis model: each stream averages (MSS/RTT) × 1.22/√p, at most what a 4 MiB send buffer allows a round trip, and the streams together at most the link's goodput, 1 448 of every 1 538 bytes. The model's choices: Reno's model, an MSS of 1 448, random losses. Top: the streams filling the link; below, the total for 1 to 32 streams. Pick the link and the loss; slide the round trip and the streams.",
+            "What an `iperf3` TCP run would report over a link with the loss and round trip you set, under lesson 2's Mathis model: each stream averages (MSS/RTT) × C/√p, with Mathis's C = √(3/2) ≈ 1.22 (periodic loss, every segment ACKed; lower with delayed ACKs: Mathis, Semke, Mahdavi and Ott, 1997), at most what a 4 MiB send buffer allows a round trip, and the streams together at most the link's goodput, 1 448 of every 1 538 bytes. The model's choices: Reno's model, an MSS of 1 448, loss events at the rate you pick. Top: the streams filling the link; below, the total for 1 to 32 streams. Pick the link and the loss; slide the round trip and the streams.",
         )
         .goal(
             "streams",
             "On 10 Gb/s with a 1 ms round trip and 1 loss in 10 000 packets, find the fewest streams that fill the link.",
             fig("lat-iperf"),
             "link=10&rtt=1&loss=0.0001&fills=1&fewest=1",
-            "7 streams. One stream averages 1 448 × 8 / 0.001 × 1.22 / √0.0001 = 1.42 Gb/s whatever the link, while the link's goodput is 10 × 1 448 / 1 538 = 9.41 Gb/s: 9.41 / 1.42 = 6.6, so 6 streams make 8.5 Gb/s and 7 fill it.
-\nThat is what `-P` hides. A run with `-P 8` reports the link full, and says nothing of the loss: each stream backs off on its own losses and the others take up the slack. Your training job's one connection to its neighbour would get 1.42 Gb/s. So measure with as many streams as the job uses, and when one stream is short of the link and many are not, look for loss (`Retr` in iperf3, `retrans` in `ss -ti`) before blaming the link.",
+            "7 streams. One stream averages 1 448 × 8 / 0.001 × √1.5 / √0.0001 = 1.42 Gb/s whatever the link, while the link's goodput is 10 × 1 448 / 1 538 = 9.41 Gb/s: 9.41 / 1.42 = 6.6, so 6 streams make 8.5 Gb/s and 7 fill it.
+\nThat is what `-P` hides. A run with `-P 8` reports the link full, and says nothing of the loss: each stream backs off on its own losses and the others take up the slack. A single TCP connection would get 1.42 Gb/s. So measure with as many streams as the job uses, and when one stream is short of the link and many are not, look for loss (`Retr` in iperf3, `retrans` in `ss -ti`) before blaming the link.",
         )
         .hint("Compute one stream's Mathis rate, and the link's goodput. Divide.")
         .text(&format!(
             r#"
-**The same on the laptops.** `sudo tc qdisc add dev enp3s0 root netem delay 5ms loss 1%` on laptopone made the round trip 6.075 ms on average and dropped 1 of every 100 packets sent; then 5 s runs, and `sudo tc qdisc del dev enp3s0 root` to remove it:
+**The same on the laptops.** `sudo tc qdisc add dev enp3s0 root netem delay 5ms loss 1%` on laptopone made the round trip 6.075 ms on average and was set to drop 1 of every 100 packets it was handed; then 5 s runs, and `sudo tc qdisc del dev enp3s0 root` to remove it:
 
 ```
 -P 1:   67.6 and 97.8 Mbits/sec receiver (two runs), 434 and 492 Retr
@@ -408,7 +420,7 @@ The smoothed RTT is 2.194 ms under load against a `minrtt` of 0.148 ms: about 2 
 -P 16:  794 Mbits/sec receiver, 3566 Retr
 ```
 
-The model gives {} Mb/s a stream, so {} for 4 and {} for 16. The laptops ran CUBIC, not Reno, and their streams got two to four times the model's rate, but the shape held: one stream is far below the link and sixteen nearly fill it. The two single-stream runs differ by 45%: random losses make a noisy measurement, and one run is not a result. 492 retransmissions for the 61.2 MiB sent, about 44 300 segments, is 1.1%: the loss you set.
+The model gives {} Mb/s a stream, so {} for 4 and {} for 16. The shape held: one stream is far below the link and sixteen nearly fill it. The rates did not: the single streams got 67.6 and 97.8 Mb/s, and an hour later, under the same netem, 39.2 Mb/s, 1.7 to 4.2 times the model. CUBIC is not the reason: at this round trip and window it runs in RFC 9438's Reno-friendly region, much like Reno. Nor is TSO: after `sudo ethtool -K enp3s0 tso off gso off` the next run made 37.9 Mb/s. What that later pair of runs did show is the p that Mathis's model needs, the rate of loss events, beside the 1% set: `tc -s qdisc show dev enp3s0` counted `Sent 25766643 bytes 17031 pkt (dropped 57, ...)`, 57 drops in 17 088 packets, {}%, while iperf3 counted 195 retransmissions. With p = {} the model gives {} Mb/s, close to that run's 39.2. Why netem dropped a third of what it was set to, and why the earlier runs did better, these runs do not show. The first two single-stream runs differ by 45%: random losses make a noisy measurement, and one run is not a result.
 
 **Jitter** is how much the delay varies. `iperf3 -u` sends UDP at the rate `-b` sets ("default 1 Mbit/sec for UDP") and the receiver reports loss and jitter:
 
@@ -420,11 +432,14 @@ $ iperf3 -c 10.42.0.1 -u -b 500M -t 5
 
 The jitter is RFC 3550's (section 6.4.1). For packets i and j sent at Sᵢ and arriving at Rᵢ, D(i, j) = (Rⱼ − Sⱼ) − (Rᵢ − Sᵢ): the change in transit time. After each packet, J(i) = J(i − 1) + (|D(i − 1, i)| − J(i − 1))/16, "the optimal first-order estimator", whose gain of 1/16 "gives a good noise reduction ratio while maintaining a reasonable rate of convergence". iperf 3.20's `iperf_udp.c` does exactly that, with the sender's timestamp in each datagram: `d = transit - sp->prev_transit;` and `sp->jitter += (d - sp->jitter) / 16.0;`. The clocks need not agree: an offset between them is in every transit time and cancels in D. RFC 3393's **IP delay variation**, IPDV, is a second definition: "the difference between the one-way-delay of the selected packets", for pairs you choose, with its sign and without smoothing; it too cancels a constant clock offset, though the RFC still assumes synchronised clocks and treats their skew as an error.
 
-Read the per-second lines, not only the summary. Asked for 1 200 Mb/s, more than the cable carries, the sender on laptopone wrote 957, 956, 119, 0 and 0 Mb/s in its five seconds and then stalled, for reasons this run did not show. The receiver's summary said `285 Mbits/sec 313.221 ms 0/175434 (0%)`: no loss, and a jitter of 313 ms after a second-by-second jitter of 0.011 ms. One last datagram did it: by the estimator, |D| = 16 × 313.221 − 15 × 0.011 = {} ms, one transit time five seconds off its predecessor's.
+Read the per-second lines, not only the summary. Asked for 1 200 Mb/s, more than the cable carries, the sender on laptopone wrote 957, 956, 119, 0 and 0 Mb/s in its five seconds and then stalled. The kernel log says why: `journalctl -k` on laptopone has `r8169 0000:03:00.0 enp3s0: NETDEV WATCHDOG: CPU: 8: transmit queue 0 timed out 5001 ms` in the seconds after the run, and a line like it after each of the other high-rate runs: the NIC stopped transmitting, and the kernel's watchdog reset it. The receiver's summary said `285 Mbits/sec 313.221 ms 0/175434 (0%)`, but the sender had sent 175 520: iperf3 counts as lost only the gaps before the last datagram it received, so the 86 that never arrived at the end appear nowhere. Compare the two counts yourself, and before trusting any run, read the kernel log. The jitter of 313 ms, after a second-by-second jitter of 0.011 ms, came from one last datagram: by the estimator, |D| = 16 × 313.221 − 15 × 0.011 = {} ms, one transit time five seconds off its predecessor's.
 "#,
             tidy(lap1 / 1e6, 1),
             tidy(4.0 * lap1 / 1e6, 0),
             tidy(16.0 * lap1 / 1e6, 0),
+            tidy(NETEM_P * 100.0, 2),
+            tidy(NETEM_P, 4),
+            tidy(mathis_bps(0.006_075, NETEM_P) / 1e6, 0),
             tidy(iperf_d, 0),
         ))
         .figure(
@@ -436,7 +451,7 @@ Read the per-second lines, not only the summary. Asked for 1 200 Mb/s, more than
             "Draw a pattern whose transit times span 16 ms while RFC 3550's jitter after the last packet stays under 1 ms.",
             fig("lat-jitter"),
             "range_at_least=16&j_below=1",
-            "A step: some packets at 0 and the rest at 16 ms, such as the pattern \"step\". J sees one change of 16 ms, adds 16/16 = 1 ms, and then decays by 15/16 for each packet that follows without a change: after four more packets it is 0.77 ms, while the range is 16 ms and the standard deviation 8 ms.
+            "A step: some packets at 0 and the rest at 16 ms, such as the pattern \"step\", or any climb made in small steps, early. J sees one change of 16 ms, adds 16/16 = 1 ms, and then decays by 15/16 for each packet that follows without a change: after four more packets it is 0.77 ms, while the range is 16 ms and the standard deviation 8 ms.
 \nThat is the definition doing its job: RFC 3550's jitter measures how much the delay changes from one packet to the next, which is what a receiver's playout buffer must absorb, not how far the delay has wandered. A path that moved once, to a longer route or behind a standing queue, has a new delay but no jitter. Alternate 0 and 16 and every pair changes by 16: J climbs towards 16 ms with the same range. A single spike counts twice, up and down. So report which jitter you mean, and give the range or the percentiles of the delay beside it.",
         )
         .hint("J only grows when consecutive packets differ. How few changes can a range of 16 ms be made with?")
@@ -484,9 +499,9 @@ $ ib_write_lat -d rxe0 -x 1 -s 64 -n 5000 10.42.0.1
  64      5000          28.08          132.66       39.69               40.29           3.05            54.77                   81.04
 ```
 
-Half round trips, so the typical send round trip (the README speaks of the median) is 75.8 µs, about the Python TCP echo's 53 and 72 µs. Soft RoCE is no faster than the kernel's TCP here, because the target's CPU does the NIC's work in software: what makes RDMA fast is the NIC, not the verbs. The same `ib_send_lat` on 9 December, earlier, had a typical of 37.12 µs and a maximum of 77.26 µs; this time 37.89 µs and 157.21: the median repeats, the maximum doubles.
+Half round trips, so the typical send round trip (the median: `print_report_lat` sorts the samples and takes the middle) is 75.8 µs, about the Python TCP echo's 53 and 72 µs. Soft RoCE is no faster than the kernel's TCP here, because the target's CPU does the NIC's work in software: what makes RDMA fast is the NIC, not the verbs. The same `ib_send_lat` on 9 December, earlier, had a typical of 37.12 µs and a maximum of 77.26 µs; this time 37.89 µs and 157.21: the median repeats, the maximum doubles.
 
-Bandwidth varies more. `ib_write_bw -d rxe0 -x 1 -s 65536 -D 5`, five times in a row, gave an average of 24.96, 110.25, 48.35, 0.00 and 86.58 MiB/s (an earlier run, 82.03). The fast run, 110.25 MiB/s, is 925 Mb/s, about TCP's goodput on this cable. The soft RoCE counters in `/sys/class/infiniband/rxe0/ports/1/hw_counters`, read around the last four runs, say which had trouble: in the 110.25 run the sender's `completer_retry_err` and the target's `duplicate_request` stayed put; in each slow run the sender retried once or twice and the target counted 85 to 115 duplicate packets, while the sender's `rcvd_seq_err` and the target's `out_of_seq_request` stayed at 0. In the v7.0 source (`rxe_comp.c`, `rxe_resp.c`) a retry of a write comes either from a NAK for a sequence error, which would have counted `rcvd_seq_err`, or from the retransmit timer. A lost data packet is usually revealed by the next one, whose sequence number makes the target send that NAK; the timer fires only when nothing follows. So these were timeouts, and the target already had the packets resent to it: what went missing, or came too late, were acknowledgements. The tool printed a warning of its own as well: `Conflicting CPU frequency values detected: 1114.905000 != 4341.894000. CPU Frequency is not max.` One run would have given any number from 0 to 925 Mb/s.
+Bandwidth varies more. `ib_write_bw -d rxe0 -x 1 -s 65536 -D 5`, five times in a row, gave an average of 24.96, 110.25, 48.35, 0.00 and 86.58 MiB/s (an earlier run, 82.03). The fast run, 110.25 MiB/s, is 925 Mb/s: the most RoCE can carry on this cable at an MTU of 1 024, where each packet's 1 024 bytes of payload take 82 bytes more of line time (Ethernet's 38 with preamble, gap and FCS, IPv4 20, UDP 8, the RDMA transport header 12, its CRC 4), 1 000 × 1 024 / 1 106 = 926 Mb/s; just under TCP's 941. The soft RoCE counters in `/sys/class/infiniband/rxe0/ports/1/hw_counters`, read around the last four runs, say which had trouble: in the 110.25 run the sender's `completer_retry_err` and the target's `duplicate_request` stayed put; in each slow run the sender retried once or twice and the target counted 85 to 115 duplicate packets, while the sender's `rcvd_seq_err` and the target's `out_of_seq_request` stayed at 0. In the v7.0 source (`rxe_comp.c`, `rxe_resp.c`) a retry of a write comes either from a NAK for a sequence error, which the target sends only after counting `out_of_seq_request`, or from the retransmit timer. A lost data packet is usually revealed by the next one, whose sequence number makes the target send that NAK; the timer fires only when nothing follows. The target's `out_of_seq_request` stayed at 0, so it never sent that NAK: these were timeouts, and the target already had the packets resent to it. Either acknowledgements were lost, or packets and their acknowledgements came later than the retransmit timeout; the counters cannot tell which. The kernel log can: each slow run, the first one included, has a `NETDEV WATCHDOG: ... transmit queue 0 timed out` line of 5.0 to 5.8 s on laptopone, the sender, and the fast run has none. The sender's NIC stopped transmitting for five seconds and was reset. The tool printed a warning of its own as well: `Conflicting CPU frequency values detected: 1114.905000 != 4341.894000. CPU Frequency is not max.` One run would have given any number from 0 to 925 Mb/s.
 
 What a cluster team runs: `qperf` (0.4.11 in Ubuntu 26.04), which measures socket and RDMA latency and bandwidth between two hosts, and `sockperf` (3.7), for sockets; the **OSU Micro-Benchmarks** (`mvapich.cse.ohio-state.edu/benchmarks`), MPI programs such as `osu_latency`, run "in a ping-pong fashion" and reporting "average one-way latency numbers", `osu_bw`, `osu_bibw` and `osu_allreduce`; and NVIDIA's **nccl-tests** (`github.com/NVIDIA/nccl-tests`), such as `./build/all_reduce_perf -b 8 -e 128M -f 2 -g 8`, which report an algorithm bandwidth, size over time, and a **bus bandwidth**, for all-reduce the algorithm bandwidth times 2(n − 1)/n, so that "we can compare it with the hardware peak bandwidth, independently of the number of ranks used". That factor is the 2(N − 1)/N of *Distributed training*. None of these was run for this lesson.
 "#,
@@ -496,14 +511,14 @@ What a cluster team runs: `qperf` (0.4.11 in Ubuntu 26.04), which measures socke
             "From the five `ib_write_bw` runs and their counters, which conclusions hold?",
             &[
                 "A single run of ib_write_bw on these laptops does not measure the link's bandwidth",
-                "The slow runs had retransmissions after a timeout, not after a NAK",
+                "The slow runs whose counters were read retransmitted after a timeout, not after a NAK",
                 "The packets lost in the slow runs never reached the target",
                 "The fast run shows that soft RoCE reaches about the cable's TCP goodput",
                 "The 0.00 MiB/s run means the cable was down for those five seconds",
             ],
             &[0, 1, 3],
-            "Runs from 0 to 110 MiB/s with the same command make any single one meaningless without its counters and its repeats. The sender's retries rose while `rcvd_seq_err` did not, and in `rxe_comp.c` the only other way to a retry is the retransmit timer: timeouts. 110.25 MiB/s is 924.8 Mb/s, against TCP's 941 on the same cable.
-\nThe third is the tempting one, and the counters say the opposite: the target counted duplicates, packets it had already accepted, and never an out-of-sequence one, so it had what was resent; what the sender lacked was the acknowledgement in time. And nothing says the cable went down: neither NIC counted an error or a miss, and the other runs before and after went through. What made one run stall for five seconds, these counters do not say.",
+            "Runs from 0 to 110 MiB/s with the same command make any single one meaningless without its counters and its repeats. The sender's retries rose while the target's `out_of_seq_request` did not, and the target sends a sequence-error NAK only after counting it: so the retries came from the retransmit timer. 110.25 MiB/s is 924.8 Mb/s, against at most 926 for RoCE and 941 for TCP on the same cable.
+\nThe third is the tempting one, and the counters say the opposite: the target counted duplicates, packets it had already accepted, and never an out-of-sequence one, so it had what was resent; what the sender lacked was an acknowledgement in time. And the cable did not go down: neither NIC counted an error or a miss. What stopped was laptopone's transmit queue, for about 5.5 s, until the kernel's watchdog reset the NIC: its log says so, and the RDMA counters could not.",
         )
         .text(
             r#"
@@ -1751,6 +1766,21 @@ mod tests {
         assert_eq!(tidy(4.0 * one / 1e6, 0), "93");
         assert_eq!(tidy(16.0 * one / 1e6, 0), "374");
         assert_eq!(tidy(97.8 / 67.6, 2), "1.45");
+        assert_eq!(tidy(39.2 / one * 1e6, 1), "1.7");
+        assert_eq!(tidy(97.8 / one * 1e6, 1), "4.2");
+        assert_eq!(tidy(NETEM_P * 100.0, 2), "0.33");
+        assert_eq!(tidy(NETEM_P, 4), "0.0033");
+        assert_eq!(tidy(mathis_bps(0.006_075, NETEM_P) / 1e6, 0), "40");
+        // RoCE's ceiling at a path MTU of 1 024: 82 bytes of overhead.
+        assert_eq!(38 + 20 + 8 + 12 + 4, 82);
+        assert_eq!(tidy(1000.0 * 1024.0 / 1106.0, 0), "926");
+        // The UDP tail iperf3 never counts.
+        assert_eq!(175_520 - 175_434, 86);
+        // Idle states held off: seventeen times faster.
+        assert_eq!(tidy(0.745 / 0.044, 0), "17");
+        // The 950 µs sample's pull on the mean.
+        assert_eq!(tidy(f64::from(2115 - 950) / 19.0, 1), "61.3");
+        assert_eq!(tidy(105.75 - f64::from(2115 - 950) / 19.0, 0), "44");
         // 58.4 MiB in 1 448-byte segments, and 492 retransmissions.
         let segs = 61.2 * 1_048_576.0 / MSS;
         assert_eq!((segs / 100.0).round(), 443.0);
@@ -1912,6 +1942,29 @@ mod tests {
         f.act(&hit("pkt:8"));
         f.act(&hit("pkt:8"));
         assert!(f.reached(goal));
+        // Every one of the 5¹⁰ patterns: 3 172 meet the goal, the cheapest
+        // with a single step between packets 1 and 2.
+        let saved = f.levels;
+        let (mut count, mut best) = (0u32, f64::MAX);
+        for code in 0..5u32.pow(10) {
+            let mut c = code;
+            for l in &mut f.levels {
+                *l = u8::try_from(c % 5).unwrap_or(0);
+                c /= 5;
+            }
+            if f.reached(goal) {
+                count += 1;
+                best = best.min(f.j_last());
+            }
+        }
+        assert_eq!(count, 3172);
+        assert_eq!(tidy(best, 3), "0.597");
+        assert_eq!(tidy((15.0_f64 / 16.0).powi(8), 3), "0.597");
+        f.levels = [0, 4, 4, 4, 4, 4, 4, 4, 4, 4];
+        assert!(f.reached(goal));
+        f.levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4];
+        assert!(!f.reached(goal) && (f.j_last() - 1.0).abs() < 1e-12);
+        f.levels = saved;
         f.act(&hit("pkt:12"));
         f.act(&hit("pkt:x"));
         f.act(&hit("pkt:9"));
