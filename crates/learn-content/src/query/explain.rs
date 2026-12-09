@@ -36,7 +36,7 @@ fn explain() -> Lesson {
         .text(
             "A plan printed by a real engine is the tree of the first lesson of this course, with the engine's own names on the nodes and numbers beside them. The names change from engine to engine. The way to read them does not. Five moves, in this order:
 
-1. **Find the scans** and read upwards. Data flows from the leaves to the root. Every engine here prints the root at the top, so the query starts at the bottom of the printout.
+1. **Find the scans** and read upwards. Data flows from the leaves to the root. DuckDB, PostgreSQL and Spark print the root at the top, so the query starts at the bottom of the printout. SQLite lists its loops instead, the outermost first, so its first line is the first table read.
 2. At every node ask **what it holds and what it passes on**. A filter or a projection holds nothing. A hash join holds its build side, an aggregate one entry for each group, a sort everything it is given. That is where the memory goes and where a pipeline breaks (the lesson on execution).
 3. **Compare estimated with actual rows** and find the lowest node where they part. Every node above it inherits the mistake, so that node is the one to fix.
 4. **Find where the time is**: a node's own time, not the time of the subtree it heads.
@@ -97,7 +97,7 @@ QUERY PLAN
             1,
             "`SCAN t` is the outer loop, and SQLite tests each condition at the outermost loop where all its columns are known. The date test names only `t`, so it runs in the outer loop, on all 50 000 rows, and only the 4 157 that pass go on to the inner loop. Each of those makes one `SEARCH s … (rowid=?)`.
 
-Reading it once and keeping it is what a hash join does, and SQLite has no hash join. 50 000 would be right if the date test could only run after the join. 400 turns the loops round: that plan would read `stations` in the outer loop, and SQLite chose the other order because `trips` has no index on `station_id` for 400 inner searches to use.",
+Reading it once and keeping it is what a hash join does, and SQLite has no hash join. 50 000 would be right if the date test could only run after the join. 400 turns the loops round: that plan would read `stations` in the outer loop, and SQLite chose the other order because the date test can only cut rows when `trips` is the outer loop: with `stations` outside, 400 searches would still fetch all 50 000 trips.",
         )
         .hint("Which loop is outer, and in which loop can a condition on `t` alone be tested?")
         .text(
@@ -171,7 +171,7 @@ Without statistics SQLite could not know that one value of `line` is half the ta
         .hint("Each plan fetches the rows its own index finds.")
         .text(
             r#"
-DuckDB is a columnar, vectorised engine, and the one you can run on your laptop (`pip install duckdb`). The printouts here are from DuckDB 2.0.1 on the same three tables, now with 1 000 000 trips. Half of all trips start at stations 1 to 10 and the other half at any of the 400, the skew of a real network in which Utrecht Centraal is busier than a village halt. `city` is `'City ' || (station_id % 120)` and the province follows from `station_id % 12`, so the two are correlated as in life: each city lies in one province.
+DuckDB is a columnar, vectorised engine, and the one you can run on your laptop (`pip install duckdb`). The printouts here are from DuckDB 2.0.1 on three tables of the same shape, now with 1 000 000 trips. Half of all trips start at stations 1 to 10 and the other half at any of the 400, the skew of a real network in which Utrecht Centraal is busier than a village halt. `city` is `'City ' || (station_id % 120)` and the province follows from `station_id % 12`, so the two are correlated as in life: each city lies in one province.
 
 `EXPLAIN` prints the plan with its estimates, each with a `~`:
 
@@ -264,7 +264,7 @@ The query on Station 3 shows the other cause. Its scans are right, and the join 
         .hint("Start at the scans and go up. The first node with a `×` whose inputs have none is the one.")
         .text(
             r#"
-Time next. A node's time can be given two ways. **Inclusive** time is the time of the subtree the node heads, its own work and its children's. **Exclusive**, or own, time is its own work alone. A profiler shows the same pair as total and self time (the lesson on profiling). Engines differ in which they print. DuckDB gives each operator its own time: in the JSON profile of a three-table query run for this lesson (`trips` joined to `stations` and `cards`, grouped by `card_type`), the aggregate at the top reported 1.5 ms and the hash join under it 7.5 ms, which no inclusive time could do. PostgreSQL prints inclusive time, and per loop.
+Time next. A node's time can be given two ways. **Inclusive** time is the time of the subtree the node heads, its own work and its children's. **Exclusive**, or own, time is its own work alone. A profiler shows the same pair as total and self time (the lesson on profiling). Engines differ in which they print. DuckDB gives each operator its own time: in the JSON profile of one run of a three-table query for this lesson (`trips` joined to `stations` and `cards`, grouped by `card_type`), the aggregate at the top reported 1.5 ms and the hash join under it 7.5 ms, which no inclusive time could do. The numbers change from run to run; a parent with less time than its child is what to look for. PostgreSQL prints inclusive time, and per loop.
 
 PostgreSQL in one paragraph, because every write-up about query tuning you will read uses it. `EXPLAIN (ANALYZE, BUFFERS)` runs the query and prints, for every node, the estimate `(cost=startup..total rows=… width=…)` beside the truth `(actual time=first..last rows=… loops=…)`, times in milliseconds. `Buffers: shared hit=36 read=6` counts pages found in PostgreSQL's own cache against pages asked of the operating system. Since PostgreSQL 18, `ANALYZE` turns `BUFFERS` on by itself and actual rows carry two decimals. The trap is `loops`: a node run more than once, such as the inner side of a nested loop, prints the *average* time and rows of one run. From the documentation, whose examples come from PostgreSQL 18:
 
@@ -302,7 +302,7 @@ Subtracting the inner 0.003 once, as printed, gives 0.031 ms and makes the join 
             "plan=nl&ordered=1",
             "Seq Scan on trips (109.5 ms), Index Scan (63 ms), HashAggregate (3.15 ms), Nested Loop (2.1 ms). Own time is each inclusive time less its children's: the HashAggregate prints 177.75 ms but did 3.15 ms of it, and the Index Scan prints 0.003 ms but did 21 000 of those.
 
-The order moves with the data. Ask for 13 days of December and the index lookups, 3 µs each for 39 000 rows, pass the 109.5 ms of the scan. That is when a hash join, which reads 400 stations once, starts to win: pick it and compare.",
+The order moves with the data. Ask for 13 days of December and the index lookups, 3 µs each for 39 000 rows, pass the 109.5 ms of the scan and become the largest cost. A hash join, which reads the 400 stations once and probes at 0.2 µs a row, is cheaper at every length in this model: pick it and compare.",
         )
         .hint("Switch on own time, or subtract: a node's own time is its inclusive time minus its children's, and a loop's time counts as often as it ran.")
         .text(
@@ -319,16 +319,16 @@ Spark. In PySpark, `df.explain()` prints the physical plan, and `df.explain(mode
 
 The nodes you will meet, in this course's words:
 
-- `Scan parquet` with `PushedFilters` (handed to the reader for row-group skipping), `PartitionFilters` (settled from directory names) and `ReadSchema` (the columns read). `ColumnarToRow` above it: the reader makes column batches, and the rest of the stage works on rows.
+- `Scan parquet` followed by the table's full name (shortened here to `trips`), with `PushedFilters` (handed to the reader for row-group skipping), `PartitionFilters` (settled from directory names) and `ReadSchema` (the columns read). `ColumnarToRow` above it: the reader makes column batches, and the rest of the stage works on rows.
 - `Filter` and `Project`: hold nothing.
 - `Exchange hashpartitioning(key, 200)`: a shuffle into `spark.sql.shuffle.partitions` partitions, 200 by default. The job is cut into **stages** here: everything below writes its shuffle files before anything above starts.
 - `BroadcastExchange` under a `BroadcastHashJoin`: the small side collected and sent whole to every executor. It is chosen when that side is estimated at most `spark.sql.autoBroadcastJoinThreshold`, 10 MB by default.
 - `SortMergeJoin` with a `Sort` and an `Exchange` under each side: both sides shuffled on the key, then sorted.
 - `HashAggregate` twice round an `Exchange`: `partial_sum` within each task, the final sum after the shuffle.
 - `*` and the codegen id (`*(2)` in the simple mode, `[codegen id : 2]` in the details): nodes compiled into one function by whole-stage code generation. One id is one pipeline.
-- `AdaptiveSparkPlan isFinalPlan=false` at the root: adaptive execution (`spark.sql.adaptive.enabled`, `true` by default) may still change the plan while it runs. Printed before the run, the plan is the initial one; the plan that ran is in the SQL tab of the Spark UI, with `isFinalPlan=true`.
+- `AdaptiveSparkPlan isFinalPlan=false` at the root: adaptive execution (`spark.sql.adaptive.enabled`, `true` by default) may still change the plan while it runs. Printed before the run, the plan is the initial one; the plan that ran is in the SQL tab of the Spark UI, with `isFinalPlan=true`. The initial plan carries no `*` marks, because code generation is applied stage by stage as the query runs. The documentation's example above is older than this default, which is why it shows `*` and no adaptive root.
 
-Estimates are printed only if you ask (`mode="cost"` shows the statistics of the logical plan, where there are any), and actual rows never by `explain`: they are in the SQL tab, as `number of output rows` on each node.
+Estimates are printed only if you ask (`mode="cost"` prints `Statistics(sizeInBytes=…)` on every node of the logical plan, and `rowCount` where statistics were collected), and actual rows never by `explain`: they are in the SQL tab, as `number of output rows` on each node.
 "#,
         )
         .figure(
@@ -360,9 +360,9 @@ Patterns worth knowing by sight:
 
 - **A filter above a scan that should be inside it.** A `Filter` holding the condition and a scan whose `PushedFilters` lacks it: a function round the column, a cast, a UDF. The scan's output rows equal the table.
 - **A sort-merge join where one side is tiny.** The small side was estimated too large, often through a filter the size estimate ignored, and the large side is shuffled and sorted for nothing.
-- **One partition in an exchange.** In the UI one task of 200 runs for minutes while the rest finish in seconds: a skewed key. `Exchange SinglePartition`, for a global sort or a window with no `PARTITION BY`, sends everything to one task on purpose.
-- **An estimate of 1 row.** No engine estimates fewer, so a 1 is often a guess that hit the floor, as City 7 did. A nested loop or a broadcast chosen for that 1 is in danger.
-- **A cross join nobody wrote.** `CartesianProduct` or `BroadcastNestedLoopJoin` in Spark, a nested loop join in DuckDB: a join condition is missing or is not an equality.
+- **One partition in an exchange.** In the UI one task of 200 runs for minutes while the rest finish in seconds: a skewed key. `Exchange SinglePartition`, for a window with no `PARTITION BY` or a `LIMIT` in the middle of a query, sends everything to one task on purpose.
+- **An estimate of 1 row.** PostgreSQL and most engines estimate no fewer, so a 1 is often a guess that hit the floor, as City 7 did. A nested loop or a broadcast chosen for that 1 is in danger.
+- **A cross join nobody wrote.** `CartesianProduct` or `BroadcastNestedLoopJoin` in Spark, `Cross Product` (no condition) or a `Nested Loop Join`, `Piecewise Merge Join` or `IE Join` (no equality) in DuckDB: a join condition is missing or is not an equality.
 
 Then change one thing and read again. The last figure is a slow Spark query on a year of `trips`, 1 000 000 000 rows, and `cards`, 20 000 000:
 
@@ -374,12 +374,12 @@ WHERE date_format(t.started_at, 'yyyy-MM') = '2026-12'
 GROUP BY c.card_type;
 ```
 
-The changes on offer: write the month as a range on `started_at`; collect column statistics (`ANALYZE TABLE cards COMPUTE STATISTICS FOR COLUMNS issued_on`, with `spark.sql.cbo.enabled` set to `true`, which is off by default); or a hint, `/*+ BROADCAST(c) */`. Without statistics Spark sizes the filtered `cards` as all of `cards`, 320 MB, far above the broadcast threshold.
+The changes on offer: write the month as a range on `started_at`; collect column statistics (`ANALYZE TABLE cards COMPUTE STATISTICS FOR COLUMNS issued_on`, with `spark.sql.cbo.enabled` set to `true`, which is off by default); or a hint, `/*+ BROADCAST(c) */`. Without statistics Spark sizes the filtered `cards` as all of `cards`, 320 MB in this model, far above the broadcast threshold. The model also leaves adaptive execution off: with it on, Spark would switch this join to a broadcast at run time once it saw how small the filtered `cards` is, though `trips` would already have been shuffled.
 "#,
         )
         .figure(
             fig("expl-fix"),
-            "The plan of the slow query, each node with its time in a stated model of a cluster of 50 executors: scans at 1 GB/s, shuffles at 0.5 GB/s, sorts at 100 million rows/s, joins and aggregates at 500 million rows/s, and a broadcast sent to each of the 50 at 1 GB/s. `trips` is stored sorted on `started_at`, 8 bytes a row for the three columns read. Switch the changes on and off.",
+            "The plan of the slow query, each node with its time in a stated model of a cluster of 50 executors: for the whole cluster, scans at 1 GB/s, shuffles at 0.5 GB/s, sorts at 100 million rows/s, joins and aggregates at 500 million rows/s, and a broadcast sent to each of the 50 at 1 GB/s. `trips` is stored sorted on `started_at`, 8 bytes a row for the three columns read. Switch the changes on and off.",
         )
         .goal(
             "onefix",
@@ -388,14 +388,14 @@ The changes on offer: write the month as a range on `started_at`; collect column
             "changes=1&best=1",
             "The rewritten predicate: 4.91 s against 12.23 s as written. With `started_at` compared directly, the reader gets the range in `PushedFilters` and skips the eleven months it does not need, 8 GB read becomes 0.68 GB.
 
-Statistics or the broadcast hint each give 8.70 s: the shuffle and sort of 85 million December trips go, but the scan of the whole year stays, and it was the largest cost. Both changes together reach 1.38 s. The hint on the wrong side, `BROADCAST(t)`, sends 1.36 GB of December trips to each of 50 executors, 68 GB through the network, and takes 76.6 s. Read the plan before reaching for the hint: the biggest bar was the scan, and only the predicate could shrink it.",
+Statistics or the broadcast hint each give 8.70 s: the shuffle and sort of 85 million December trips go, but the scan of the whole year stays, and it was the largest cost. Both changes together reach 1.38 s. The hint on the wrong side, `BROADCAST(t)`, sends 1.36 GB of December trips to each of 50 executors, 68 GB through the network, and takes 76.6 s, if the driver does not refuse a broadcast of that size first. Read the plan before reaching for the hint: the biggest bar was the scan, and only the predicate could shrink it.",
         )
         .hint("Look at which bar is longest as written, and which change can make that bar shorter.")
         .multi(
             "smells",
             "You read a Spark plan and the SQL tab of its run. Which of these are reasons to change something?",
             &[
-                "`Scan parquet trips` has `PushedFilters: []`, and a `Filter` above it holds `date_format(started_at, yyyy-MM) = 2026-12`",
+                "`Scan parquet trips` has only `IsNotNull` tests in `PushedFilters`, and a `Filter` above it holds `date_format(started_at, yyyy-MM) = 2026-12`",
                 "A `SortMergeJoin` one of whose scans returns 400 rows",
                 "`HashAggregate` appears twice, round an `Exchange`",
                 "One task of the 200 after `Exchange hashpartitioning(station_id, 200)` reads 40% of the shuffled bytes",
