@@ -178,11 +178,11 @@ The coin adds probabilities, which are never negative, so its paths can only pil
             "After exactly two mixes the coin reads 1 with probability ½, whatever else you do. Make the qubit read 1 with certainty after exactly two mixes.",
             fig("qb-paths"),
             "mixes=2&qubit_p1=1",
-            "One way is Mix, Flip the sign, Mix: H, Z, H. The sign flip makes the paths that pass through 1 negative. The two paths to 0 now carry +½ and −½ and cancel, and the two paths to 1 carry +½ and +½ and add up to 1. Turn over before the two mixes, or after them, works as well.
+            "One way is Mix, Flip the sign, Mix: H, Z, H. The sign flip turns over the sign of every path that passes through 1. The two paths to 0 now carry +½ and −½ and cancel, and the two paths to 1 carry +½ and +½ and add up to 1. Turn over before the two mixes, or after them, works as well.
 
 Do the same to the coin and it reads 1 half the time after every one of these. A coin has no sign to flip, and its paths only add, so nothing done between two tosses can make it certain.",
         )
-        .hint("Two mixes alone give 0 for certain. Which move makes the paths through 1 negative?")
+        .hint("Two mixes alone give 0 for certain. Which move turns over the sign of the paths through 1?")
         .text(
             r"
 |+⟩ and |−⟩ differ only in the sign of a₁. Read either and you get 0 or 1 half the time each, so no number of readings of copies of |+⟩ looks different from the same number of readings of |−⟩. Yet after one H, |+⟩ reads 0 every time and |−⟩ reads 1 every time.
@@ -217,7 +217,7 @@ S = | 1  0 |    T = | 1  0        |
     | 0  i |        | 0  e^{iπ/4} |
 ```
 
-π/4 is 45° in radians. S turns a₁ by a quarter turn, 90°, and T by an eighth, 45°. So T T = S, and S S = Z: two quarter turns are the half turn that flips the sign. One more gate swaps the amplitudes like X and turns them as it does:
+π/4 is 45° in radians. S turns a₁ by a quarter turn, 90°, and T by an eighth, 45°. So T T = S, and S S = Z: two quarter turns are the half turn that flips the sign. One more gate swaps the amplitudes like X and also turns them, the new a₀ by −90° and the new a₁ by +90°:
 
 ```
 Y = | 0  −i |
