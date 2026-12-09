@@ -1158,7 +1158,9 @@ impl Figure for TwoPc {
             let x = LIFE[self.who - 1];
             let y = Self::y(self.at) + 13.0;
             svg.line((x - 16.0, y), (x + 16.0, y), "lf-bad-line");
-            let (lx, class) = if self.who == 3 {
+            // Only the middle lifeline has room on its right: the vote and
+            // commit labels sit right of the coordinator's.
+            let (lx, class) = if self.who != 2 {
                 (x - 20.0, "lf-end lf-small lf-bad lf-bold")
             } else {
                 (x + 20.0, "lf-small lf-bad lf-bold")
@@ -1444,7 +1446,11 @@ impl Figure for Txn {
         let ex = Self::x(self.t) - 2.0;
         svg.line((lx, 78.0), (lx, 96.0), "lf-accent-line");
         if lso == self.t {
-            svg.text((lx, 108.0), "lf-mid lf-small lf-accent", "LSO = end");
+            svg.text(
+                (lx.max(30.0), 108.0),
+                "lf-mid lf-small lf-accent",
+                "LSO = end",
+            );
         } else {
             svg.text((lx, 108.0), "lf-mid lf-small lf-accent", "LSO");
             svg.line((ex, 78.0), (ex, 96.0), "lf-line");

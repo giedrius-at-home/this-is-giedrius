@@ -780,7 +780,7 @@ impl Figure for Timeline {
                         s.rect((x0, 104.0, x1 - x0, 22.0), 2.0, &format!("lf-soft{edge}"));
                     });
                     svg.text(
-                        ((x0 + x1) / 2.0, 119.0),
+                        (((x0 + x1) / 2.0).min(386.0), 119.0),
                         "lf-mid lf-tiny",
                         &format!("{} s", tidy(item.end - item.start, 0)),
                     );
