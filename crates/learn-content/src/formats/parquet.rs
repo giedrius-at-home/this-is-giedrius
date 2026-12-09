@@ -318,7 +318,7 @@ The body of a data page is three things back to back. This is version 1 of the d
 2. **definition levels**, only if the column, or a group above it, may be missing;
 3. the **values**.
 
-A required column of a flat table has neither kind of level, and its page is values and nothing else: the 12 `INT64` values of `trip_id` are 96 bytes of body behind a header of 19 bytes. An optional column has a definition level for every row, 0 for a null and 1 for a value, and it stores a value only for the rows that have one. The levels are written in the hybrid of runs and bit-packing from the encodings lesson, 1 bit a level here, behind a length of 4 bytes, little-endian.
+A required column of a flat table has neither kind of level, and its page is values and nothing else: the 12 `INT64` values of `trip_id` are 96 bytes of body behind a header of 19 bytes. (pyarrow marks a column required only when its schema field has `nullable=False`. Otherwise every column it writes is optional and carries definition levels, even with no null in it.) An optional column has a definition level for every row, 0 for a null and 1 for a value, and it stores a value only for the rows that have one. The levels are written in the hybrid of runs and bit-packing from the encodings lesson, 1 bit a level here, behind a length of 4 bytes, little-endian.
 
 The values are in the encoding that the header names. `PLAIN` is the values one after another. `RLE_DICTIONARY` is one byte that gives the bit width of an index, and then the same hybrid of runs, this time with no length before it: it runs to the end of the page.
 
@@ -348,7 +348,7 @@ The first eight nulls cost 2 bytes. A million nulls in a row would cost 4, becau
 How large are these units in a real file? The format fixes nothing. Each writer has its defaults.
 
 - **parquet-java**, which Spark writes with: a row group is cut at 128 MiB (`parquet.block.size`, 134 217 728 bytes), and a page at 1 MiB (`parquet.page.size`) or at 20 000 rows (`parquet.page.row.count.limit`), whichever comes first. A dictionary may grow to 1 MiB (`parquet.dictionary.page.size`) before the writer falls back to PLAIN. These are the defaults in the README of its `parquet-hadoop` module, as read in December 2026.
-- **pyarrow** 26.0 counts a row group in rows: `row_group_size` defaults to 1 048 576 rows, or to the whole table when that is smaller, and a data page is 1 MiB.
+- **pyarrow** 26.0 counts a row group in rows: `row_group_size` defaults to 1 048 576 rows, or to the whole table when that is smaller, and a data page is cut at 1 MiB or at 20 000 rows (`max_rows_per_page`), whichever comes first.
 - **DuckDB** 2.0 counts rows too: `ROW_GROUP_SIZE` is 122 880.
 
 Spark, pyarrow and DuckDB all compress with Snappy by default, Spark through `spark.sql.parquet.compression.codec`. Left to itself parquet-java compresses nothing.

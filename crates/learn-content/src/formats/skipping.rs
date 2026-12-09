@@ -173,7 +173,7 @@ Before the page index existed, the only statistics of a page were in its own hea
 2. Its `OffsetIndex` says which rows those pages hold.
 3. The `OffsetIndex` of every other column the query needs says which of its pages overlap those rows, and where they are in the file.
 
-parquet-java, the library Spark writes with, writes the page index, and Spark's vectorised reader has used it since 3.2.0. pyarrow writes it only when asked: `write_page_index` is `False` by default in 26.0. DuckDB reads and writes it as of 2.0.",
+parquet-java, the library Spark writes with, writes the page index, and Spark's vectorised reader has used it since 3.2.0. pyarrow writes it only when asked: `write_page_index` is `False` by default in 26.0. DuckDB 2.0 does not write one.",
         )
         .figure(
             fig("skip-pages"),
@@ -319,7 +319,7 @@ Statistics can let you down in three ways, and none of them gives a wrong result
 
 **The bounds are not exact.** `min_value` and `max_value` need only be bounds. A writer may shorten a long string: in the specification's own example, a writer stores the bounds 'B' and 'C' for the value 'Blart Versenwald III'. parquet-java cuts the values in the page index to 64 bytes (`parquet.columnindex.truncate.length`). For a column of URLs that share their first 64 bytes, every page then has the same minimum and maximum, and the index skips nothing.
 
-**The order is not the one you think.** Strings are compared byte by byte, as unsigned bytes: 'Zwolle' sorts before 'amsterdam', because `Z` is 0x5A and `a` is 0x61. Floats have NaN, which is neither above nor below anything. Under the default type order a writer leaves NaN out of the minimum and the maximum, a reader ignores a bound that is NaN, and a chunk that holds nothing but NaN has no bounds at all.
+**The order is not the one you think.** Strings are compared byte by byte, as unsigned bytes: 'Zwolle' sorts before 'amsterdam', because `Z` is 0x5A and `a` is 0x61. Floats have NaN, which is neither above nor below anything. Under the default type order a writer leaves NaN out of the minimum and the maximum, a reader ignores a bound that is NaN, and a chunk that holds nothing but NaN has no bounds at all. Writers differ: pyarrow does as described, while DuckDB writes no bounds for any chunk that holds a NaN and counts the NaNs in `nan_count`, so that chunk cannot be skipped on that column.
 
 **They are not there, or cannot be used.** Statistics are optional in the format, and a file may come from a writer with statistics switched off (`write_statistics=False` in pyarrow). And the predicate must be about the column itself. Wrap the column in a function and no file holds the bounds of the result:
 
@@ -360,7 +360,7 @@ ReadSchema: struct<station:string,fare_cents:int>
 
 The plan says what *could* be skipped, not what was. For that, run the query and open it in the SQL tab of the Spark UI. The scan node reports `number of files read`, `size of files read` and `number of output rows`. The scan returns every row of every row group and page it could not skip, and the filter above it drops the rest. If the scan's output is the whole row count of the table, nothing was skipped.
 
-**DuckDB.** `EXPLAIN ANALYZE` runs the query and prints, for every operator, the rows it produced and the time it took; the scan lists the filters it was given.
+**DuckDB.** `EXPLAIN ANALYZE` runs the query and prints, for every operator, the rows it produced and the time it took; the scan lists the filters it was given under `Filters:`, and a line such as `Row Groups Scanned: 2 / 3` says how many row groups it read.
 
 ```sql
 EXPLAIN ANALYZE
@@ -383,7 +383,8 @@ import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
 meta = pq.read_metadata("trips.parquet")
-stats = meta.row_group(0).column(4).statistics
+j = meta.schema.names.index("fare_cents")
+stats = meta.row_group(0).column(j).statistics
 print(stats.min, stats.max, stats.null_count)
 
 fragment = next(ds.dataset("trips.parquet").get_fragments())

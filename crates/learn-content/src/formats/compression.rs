@@ -397,7 +397,7 @@ One caution: this is one task with the drive to itself. Sixteen tasks on one NVM
     )
     .hint("Above some rate Snappy's scan stops growing. At what rate does it stop, and when does a scan with no codec reach it?")
     .text(
-        "Where does the codec sit in a Parquet file? A column chunk is cut into **pages**, about 1 MiB of values each by default in parquet-java and pyarrow. A page's values are **encoded** (dictionary indices, runs, deltas), and then the page's bytes are **compressed**, one page at a time. The page's header stays uncompressed and records both sizes, so that a reader can reserve the output before it starts. Two decisions are in that order.
+        "Where does the codec sit in a Parquet file? A column chunk is cut into **pages**. parquet-java and pyarrow close a page at about 1 MiB of values or at 20 000 rows, whichever comes first, so a narrow column gets pages far smaller than a megabyte. A page's values are **encoded** (dictionary indices, runs, deltas), and then the page's bytes are **compressed**, one page at a time. The page's header stays uncompressed and records both sizes, so that a reader can reserve the output before it starts. Two decisions are in that order.
 
 **After the encoding, not in its place.** The encoding takes the large factor because it knows the column, as your measurement showed. The codec then finds what is left: the names in the dictionary page, plain values such as `note`, patterns among the packed indices. The other order cannot work: compressed bytes have no structure left for an encoding to use.
 
@@ -405,7 +405,7 @@ One caution: this is one task with the drive to itself. Sixteen tasks on one NVM
 
 That also settles **splitting**. A CSV compressed with gzip is one stream, so one task reads it on one core, however large the cluster. A Parquet file is split at its row groups whatever the codec, because no compressed stream in it is longer than a page.
 
-The codecs a page may use are fixed by the format: `UNCOMPRESSED`, `SNAPPY`, `GZIP`, `LZO`, `BROTLI`, `LZ4`, `ZSTD` and `LZ4_RAW`. `SNAPPY` is the bare block you decoded above. `LZ4` is deprecated, because the framing it was written with was never documented; `LZ4_RAW`, the plain LZ4 block, replaces it.",
+The codecs a page may use are fixed by the format: `UNCOMPRESSED`, `SNAPPY`, `GZIP`, `LZO`, `BROTLI`, `LZ4`, `ZSTD` and `LZ4_RAW`. `SNAPPY` is the bare block you decoded above. `LZ4` is deprecated, because the framing it was written with was never documented; `LZ4_RAW`, the plain LZ4 block, replaces it. pyarrow and DuckDB both write `LZ4_RAW` when you ask for `lz4`. pyarrow's metadata still prints the codec as `LZ4`; DuckDB's `parquet_metadata` prints `LZ4_RAW`, which is what the file holds.",
     )
     .choice(
         "split",

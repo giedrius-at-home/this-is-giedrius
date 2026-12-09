@@ -304,7 +304,7 @@ A **struct** is a group. It stores nothing of its own and, when it is optional, 
 ```python
 import pyarrow.parquet as pq
 
-types = pq.read_table(\"trips.parquet\", columns=[\"card.type\"])
+types = pq.read_table(\"trips.parquet\", columns=[\"card.type\"])  # one column, named type
 
 metadata = pq.read_metadata(\"trips.parquet\")
 for i in range(metadata.num_columns):
