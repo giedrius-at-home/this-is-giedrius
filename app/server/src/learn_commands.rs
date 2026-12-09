@@ -3,12 +3,18 @@
 //! The tutor's two commands that ask a model ([`ASKS_A_MODEL`]) are the
 //! server's own: it holds the Mistral key.
 
+use std::collections::VecDeque;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
 use learn_core::Service;
 use learn_core::tutor::tools::NotHere;
 use learn_core::tutor::{self, Model};
-use learn_types::tutor::{Ask, Decision, Options, Spot};
+use learn_types::tutor::{Ask, Decision, Options, Provider, Spot};
 use serde_json::Value;
+use this_is_giedrius_core::ai::BackendError;
 use this_is_giedrius_mistral::Mistral;
+use this_is_giedrius_types::ai::TutorModel;
 
 use crate::commands::{arg, ok};
 
@@ -69,6 +75,61 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
 /// The tutor's commands that ask a model.
 pub const ASKS_A_MODEL: [&str; 2] = ["learn_tutor_ask", "learn_route_words"];
 
+/// Questions to a model the tutor's commands may put in one minute, all
+/// told.
+pub const ASKS_PER_MINUTE: usize = 10;
+
+/// Said when the tutor was asked too often.
+pub const TOO_OFTEN: &str =
+    "The tutor was asked too often in the last minute. Wait a little, then ask again.";
+
+/// A simple cap on the tutor's commands that ask a model: so many in any
+/// minute.
+#[derive(Debug)]
+pub struct Limiter {
+    per_minute: usize,
+    asked: Mutex<VecDeque<Instant>>,
+}
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Self::new(ASKS_PER_MINUTE)
+    }
+}
+
+impl Limiter {
+    pub fn new(per_minute: usize) -> Self {
+        Self {
+            per_minute,
+            asked: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    /// Whether one more may be asked at `now`; it is counted when it may.
+    pub fn allow(&self, now: Instant) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        while asked
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= Duration::from_secs(60))
+        {
+            asked.pop_front();
+        }
+        if asked.len() >= self.per_minute {
+            return false;
+        }
+        asked.push_back(now);
+        true
+    }
+}
+
+/// The tutor's model as chosen in Settings → General → AI.
+pub fn provider(model: TutorModel) -> Provider {
+    match model {
+        TutorModel::Mistral => Provider::Mistral,
+        TutorModel::Gemini => Provider::Gemini,
+    }
+}
+
 /// The tutor on Mistral: the key and the model's name are Settings'.
 #[derive(Debug)]
 pub struct MistralTutor {
@@ -85,22 +146,30 @@ impl Model for MistralTutor {
         self.client
             .chat_json(&self.model, Some(system), prompt, 0.2)
             .map_err(|e| {
-                format!(
-                    "The tutor could not be asked: {}",
-                    this_is_giedrius_mistral::message(&e)
-                )
+                let why = match e {
+                    // The client's own tries are spent: nothing tries again.
+                    BackendError::Status(429) => {
+                        "Mistral is limiting how often it is asked. Wait a minute, then ask again."
+                            .to_owned()
+                    }
+                    e => this_is_giedrius_mistral::message(&e),
+                };
+                format!("The tutor could not be asked: {why}")
             })
     }
 }
 
-/// Run one of [`ASKS_A_MODEL`] with the model the owner chose in Learn:
-/// `mistral` makes the Mistral one (a client with the stored key, and the
-/// model's name) and is not called for another choice. `None` when `cmd`
-/// is not one of these.
+/// Run one of [`ASKS_A_MODEL`] with `provider`, the model the owner
+/// chose in Settings: `mistral` makes the Mistral one (a client with the
+/// stored key, and the model's name) and is not called for another
+/// choice. Refused, before any model is made, past `limit`. `None` when
+/// `cmd` is not one of these.
 pub fn run_tutor(
     service: &Service,
     cmd: &str,
     args: Value,
+    provider: Provider,
+    limit: &Limiter,
     mistral: impl FnOnce() -> Result<MistralTutor, String>,
 ) -> Option<Result<Value, String>> {
     if !ASKS_A_MODEL.contains(&cmd) {
@@ -108,7 +177,10 @@ pub fn run_tutor(
     }
     let answer = || {
         let today: String = arg(args.clone(), "today")?;
-        let model: Box<dyn Model> = match tutor::slot(service.tutor_options()?.provider) {
+        if !limit.allow(Instant::now()) {
+            return Err(TOO_OFTEN.to_owned());
+        }
+        let model: Box<dyn Model> = match tutor::slot(provider) {
             Some(other) => other,
             None => Box::new(mistral()?),
         };
@@ -217,7 +289,18 @@ mod tests {
         for tool in tools {
             assert_eq!(tool["available"], tool["tool"] == "lookup_lesson", "{tool}");
         }
-        assert!(super::run_tutor(&service, "learn_home", json!({}), || Err("no".into())).is_none());
+        let limit = Limiter::default();
+        assert!(
+            super::run_tutor(
+                &service,
+                "learn_home",
+                json!({}),
+                Provider::Mistral,
+                &limit,
+                || Err("no".into())
+            )
+            .is_none()
+        );
 
         // A hint on a build: a lookup, then code (asked again), then words.
         let (make, server) = stand_in(&[
@@ -230,6 +313,8 @@ mod tests {
             &service,
             "learn_tutor_ask",
             json!({"ask": ask, "today": "2026-12-09"}),
+            Provider::Mistral,
+            &limit,
             make,
         )
         .expect("a tutor command")
@@ -242,7 +327,8 @@ mod tests {
         assert_eq!(reply["tools"][0]["tool"], "lookup_lesson");
         let text = reply["text"].as_str().expect("text");
         assert!(text.starts_with("Which bits of the word hold the opcode?"));
-        assert!(text.contains("I have not run anything"));
+        // A question back judges no code: no "not run" line is added.
+        assert!(!text.contains("I have not run anything"));
         let seen = server.join().expect("the stand-in");
         assert_eq!(seen.len(), 3);
         for request in &seen {
@@ -268,6 +354,8 @@ mod tests {
             &service,
             "learn_tutor_ask",
             json!({"ask": ask, "today": "2026-12-09"}),
+            Provider::Mistral,
+            &limit,
             move || {
                 let client = Mistral::local(
                     this_is_giedrius_secrets::Secret::new("k".into()),
@@ -296,29 +384,105 @@ mod tests {
             &service,
             "learn_route_words",
             json!({"today": "2026-12-09"}),
+            Provider::Mistral,
+            &limit,
             || Err("Save the Mistral key first (Settings → General → AI).".into()),
         )
         .expect("a tutor command");
         assert!(no_key.is_err_and(|e| e.contains("Settings")));
-        // Gemini is a place kept, not a model: Mistral is not even made.
+        // The model is not a Learn option: one sent along is not kept, and
+        // generation stays off whatever is sent.
         let options = json!({
             "default_mode": "hint", "top_rung": "narrower", "provider": "gemini",
-            "generate_reviews": false,
+            "generate_reviews": true,
         });
         let saved = run("learn_tutor_options", json!({"options": options})).expect("saved");
-        assert_eq!(saved, options);
+        assert_eq!(
+            saved,
+            json!({"default_mode": "hint", "top_rung": "narrower", "generate_reviews": false})
+        );
+        let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
+        assert_eq!(panel["options"]["generate_reviews"], false);
+        assert!(panel["options"].get("provider").is_none());
+        // Gemini, chosen in Settings, is a place kept, not a model: Mistral
+        // is not even made.
         let gemini = super::run_tutor(
             &service,
             "learn_tutor_ask",
             json!({"ask": ask, "today": "2026-12-09"}),
+            Provider::Gemini,
+            &limit,
             || panic!("Mistral is not asked for"),
         )
         .expect("a tutor command");
         assert!(gemini.is_err_and(|e| e.contains("Gemini has no key yet")));
+        assert_eq!(provider(TutorModel::Gemini), Provider::Gemini);
+        assert_eq!(provider(TutorModel::default()), Provider::Mistral);
         run("learn_tutor_reset", json!({"spot": spot})).expect("reset");
         let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
         assert_eq!(panel["log"], json!([]));
         assert_eq!(panel["options"]["top_rung"], "narrower");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_tutor_is_asked_a_few_times_a_minute_at_most() {
+        let limit = Limiter::new(2);
+        let start = Instant::now();
+        assert!(limit.allow(start) && limit.allow(start));
+        assert!(!limit.allow(start + Duration::from_secs(59)));
+        assert!(limit.allow(start + Duration::from_secs(60)));
+        // Through the commands: refused before any model is made.
+        let dir = std::env::temp_dir().join(format!("learn-tutor-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = Service::open(&dir.join("learn.sqlite3")).expect("opens");
+        let limit = Limiter::new(1);
+        let ask = || {
+            super::run_tutor(
+                &service,
+                "learn_route_words",
+                json!({"today": "2026-12-09"}),
+                Provider::Mistral,
+                &limit,
+                || Err("no key".into()),
+            )
+            .expect("a tutor command")
+        };
+        assert_eq!(ask(), Err("no key".to_owned()));
+        assert_eq!(ask(), Err(TOO_OFTEN.to_owned()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_rate_limit_is_said_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("learn-tutor-429-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = Service::open(&dir.join("learn.sqlite3")).expect("opens");
+        let (url, server) = this_is_giedrius_mistral::fake::serve(vec![(429, "{}".into())]);
+        let limited = super::run_tutor(
+            &service,
+            "learn_route_words",
+            json!({"today": "2026-12-09"}),
+            Provider::Mistral,
+            &Limiter::default(),
+            move || {
+                let client = Mistral::local(
+                    this_is_giedrius_secrets::Secret::new("k".into()),
+                    &url,
+                    std::time::Duration::from_secs(5),
+                )
+                .map_err(|e| this_is_giedrius_mistral::message(&e))?;
+                Ok(MistralTutor {
+                    client: client.attempts(1),
+                    model: "m".into(),
+                })
+            },
+        )
+        .expect("a tutor command");
+        server.join().expect("the stand-in");
+        let why = limited.expect_err("limited");
+        assert!(why.contains("Wait a minute, then ask again"), "{why}");
+        assert!(!why.contains("tried again later"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

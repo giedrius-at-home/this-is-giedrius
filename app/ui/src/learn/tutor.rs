@@ -6,8 +6,8 @@
 //! marked so. The lessons it points back to are the fixed ones.
 
 use learn_types::tutor::{
-    Decision, Evidence, Exchange, Gap, Mode, Move, Options, Panel, Proposal, Provider, Reply,
-    Route, RouteItem, Rung, Spot, ToolRun, ToolState, Verdict, Wants,
+    Decision, Evidence, Exchange, Gap, Mode, Move, Options, Panel, Proposal, Reply, Route,
+    RouteItem, Rung, Spot, ToolRun, ToolState, Verdict, Wants,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -53,12 +53,17 @@ fn rung_line(rung: Option<Rung>, top: Rung) -> String {
             "No hint yet. Each one goes one step further, {} at most.",
             top.number()
         ),
-        Some(rung) => format!(
-            "Hint {} of {}: {}",
-            rung.number().min(top.number()),
-            top.number(),
-            rung.label().to_lowercase()
-        ),
+        // A top lowered since: the next hint is at the top, and is told
+        // by its own number and name.
+        Some(rung) => {
+            let rung = rung.min(top);
+            format!(
+                "Hint {} of {}: {}",
+                rung.number(),
+                top.number(),
+                rung.label().to_lowercase()
+            )
+        }
     }
 }
 
@@ -244,6 +249,12 @@ fn gap_view(gap: Gap, error: RwSignal<Option<String>>) -> impl IntoView {
     };
     let open = gap.decision == Decision::Open;
     let (proposal, accept) = match &gap.proposal {
+        // Only the tutor's judgement shows it, and the course has no reading.
+        Proposal::Reading { reading } if reading.is_empty() => (
+            view! { <span class=HINT>"Proposed: go through the lesson again. The tutor's judgement alone proposes nothing more."</span> }
+                .into_any(),
+            "I will",
+        ),
         Proposal::Reading { reading } => (
             view! {
                 <div class="grid gap-1">
@@ -461,13 +472,6 @@ fn tools_view(tools: &[ToolState]) -> impl IntoView {
 fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
     let default_mode = RwSignal::new(options.default_mode.name().to_owned());
     let top = RwSignal::new(options.top_rung.number().to_string());
-    let provider = RwSignal::new(
-        match options.provider {
-            Provider::Mistral => "mistral",
-            Provider::Gemini => "gemini",
-        }
-        .to_owned(),
-    );
     let error = RwSignal::new(None::<String>);
     let save = Callback::new(move |_: String| {
         let options = Options {
@@ -478,11 +482,6 @@ fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
                 .ok()
                 .and_then(Rung::from_number)
                 .unwrap_or(Rung::Name),
-            provider: if provider.get_untracked() == "gemini" {
-                Provider::Gemini
-            } else {
-                Provider::Mistral
-            },
             // Left to the owner's decision; there is no switch for it yet.
             generate_reviews: false,
         };
@@ -511,24 +510,18 @@ fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
             )
         })
         .collect();
-    let providers = vec![
-        ("mistral".to_owned(), "Mistral".to_owned()),
-        ("gemini".to_owned(), "Gemini (no key yet)".to_owned()),
-    ];
     view! {
         <details class="text-sm">
             <summary class="cursor-pointer text-fg-muted hover:text-fg">"Tutor options"</summary>
-            <div class="mt-3 grid gap-3 sm:grid-cols-3">
+            <div class="mt-3 grid gap-3 sm:grid-cols-2">
                 <Field label="Opens in" id="tutor-mode">
                     <Select value=default_mode options=modes id="tutor-mode" on_change=save />
                 </Field>
                 <Field label="Hints go as far as" id="tutor-top" hint="No rung is the code. The last one names the function or the idea.">
                     <Select value=top options=rungs id="tutor-top" on_change=save />
                 </Field>
-                <Field label="Model" id="tutor-model" hint="The key and the model's name are in Settings → General → AI.">
-                    <Select value=provider options=providers id="tutor-model" on_change=save />
-                </Field>
             </div>
+            <p class="mt-3 text-fg-muted">"Which model answers, its key and its name are in Settings → General → AI."</p>
             <label class="mt-3 flex items-center gap-2.5 text-fg-muted">
                 <Switch
                     checked=Signal::stored(false)
@@ -765,9 +758,10 @@ mod tests {
             rung_line(Some(Rung::Pointer), Rung::Name),
             "Hint 2 of 4: where it is taught"
         );
+        // The top lowered after the last rung: number and name agree.
         assert_eq!(
             rung_line(Some(Rung::Name), Rung::Pointer),
-            "Hint 2 of 2: the name of the idea"
+            "Hint 2 of 2: where it is taught"
         );
         for mode in Mode::ALL {
             assert!(!ask_label(mode).is_empty() && !placeholder(mode).is_empty());

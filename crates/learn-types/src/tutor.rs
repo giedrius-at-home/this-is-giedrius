@@ -132,7 +132,8 @@ impl Rung {
     }
 }
 
-/// Which model answers.
+/// Which model answers. The owner chooses it in Settings, with the keys
+/// (a shared setting, not Learn's); the server passes the choice on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
@@ -142,16 +143,18 @@ pub enum Provider {
     Gemini,
 }
 
-/// The tutor's options, kept in Learn (keys and models are in Settings).
+/// The tutor's options, kept in Learn: only what is Learn's own. The
+/// model, its key and its name are in Settings. (Options saved with a
+/// `provider` read without it.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Options {
     /// The mode the panel opens in.
     pub default_mode: Mode,
     /// The highest rung hints may reach.
     pub top_rung: Rung,
-    pub provider: Provider,
-    /// Whether the model may write new review questions. Off: mistakes
-    /// only bring back the fact-checked questions of the lessons.
+    /// Whether the model may write new review questions. Off, and held
+    /// off by the server until the owner decides: mistakes only bring
+    /// back the fact-checked questions of the lessons.
     #[serde(default)]
     pub generate_reviews: bool,
 }
@@ -161,7 +164,6 @@ impl Default for Options {
         Self {
             default_mode: Mode::Explain,
             top_rung: Rung::Name,
-            provider: Provider::Mistral,
             generate_reviews: false,
         }
     }
