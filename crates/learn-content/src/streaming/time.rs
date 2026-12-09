@@ -119,7 +119,7 @@ fn time() -> Lesson {
 
 The gap between them is not a constant. Most gates produce the moment the card touches, so most check-ins are seen a second or two later. A gate in a tunnel holds its check-ins until it has a connection again: minutes. A bus validator uploads at the depot: hours. And the gap is not only the producer's: a consumer that was down from 08:00 to 09:00 reads the hour's backlog at full speed when it comes back, so it sees check-ins of 08:00 at 09:00 and later. The Dataflow Model paper calls this the **skew** between the two domains, "inherent and dynamically changing".
 
-Kafka has a timestamp of its own, and it is not the event time either. The `ProducerRecord` javadoc of Kafka 4.4: "If the user did not provide a timestamp, the producer will stamp the record with its current time", and a topic's `message.timestamp.type` is `CreateTime` by default (that stamp is kept) or `LogAppendTime` (the broker overwrites it with its own clock). For the tunnel gate, both are the time of the upload. Structured Streaming's Kafka source shows that stamp as the column `timestamp`; the event time is the `event_time` inside the value, and you parse it out.
+Kafka has a timestamp of its own, and it is not the event time either. The `ProducerRecord` javadoc of Kafka 4.4: "If the user did not provide a timestamp, the producer will stamp the record with its current time", and a topic's `message.timestamp.type` is `CreateTime` by default (that stamp is kept) or `LogAppendTime` (the broker overwrites it with its own clock). For the tunnel gate, both are the time of the upload, when the producer does not set the timestamp itself. Structured Streaming's Kafka source shows that stamp as the column `timestamp`; the event time is the `event_time` inside the value, and you parse it out.
 "#,
     )
     .text(
@@ -304,12 +304,12 @@ The allowance is paid in full by every window, however few of its check-ins were
 
 So **one silent partition holds everything back**. If no check-in comes on partition 2, because its gates are down or because no key hashes there at night, its watermark stops, the minimum stops, and no window closes anywhere. Flink's remedy is idleness: `.withIdleness(Duration.ofMinutes(1))` marks an input that has had nothing for a minute as idle, and the minimum leaves it out until it sends again. The cost is the other side of the trade: once it is left out, the watermark can pass times for which that partition still has check-ins, and when they come they are late.
 
-Spark does it differently. Within one input stream it tracks "the maximum event time seen in each input stream", one number for all the stream's partitions, so a silent partition holds nothing back, and a partition whose reader is behind sends check-ins that are late against the others and are dropped. Between streams it takes the minimum by default: `spark.sql.streaming.multipleWatermarkPolicy` is `min`, "because it ensures that no data is accidentally dropped as too late if one of the streams falls behind the others"; `max` moves at the pace of the fastest, and then "data from the slower streams will be aggressively dropped".
+Spark does it differently. Within one input stream it tracks "the maximum event time seen in each input stream", one number for all the stream's partitions, so a silent partition holds nothing back, and a partition whose reader is behind sends check-ins that are late against the others and are dropped once their windows have closed. Between streams it takes the minimum by default: `spark.sql.streaming.multipleWatermarkPolicy` is `min`, "because it ensures that no data is accidentally dropped as too late if one of the streams falls behind the others"; `max` moves at the pace of the fastest, and then "data from the slower streams will be aggressively dropped".
 "#,
     )
     .figure(
         fig("wm-min"),
-        "Three partitions of `checkins` read by one job, each minute of processing time a step. A partition that is working delivers 6 check-ins a minute, 30 to 80 seconds old; one that is behind delivers check-ins 8 minutes older (switched to it during the run, it first pauses until its backlog is older than what it has read); a silent one delivers none. Flink: each partition's watermark is its largest event time less a minute, and the operator's is the minimum over the partitions that are not idle (no check-in for 1 minute, when the timeout is on). Spark: one watermark, the largest event time over all partitions less a minute. Neither moves back. A check-in is dropped when its five-minute window has closed under the watermark before the step.",
+        "Three partitions of `checkins` read by one job, each minute of processing time a step. A partition that is working delivers 6 check-ins a minute, 30 to 80 seconds old; one that is behind delivers check-ins 8 minutes older (switched to it during the run, it first pauses until the 8-minute-old check-ins it now reads are newer than the last one it read); a silent one delivers none. Flink: each partition's watermark is its largest event time less a minute, and the operator's is the minimum over the partitions that are not idle (no check-in for 1 minute, when the timeout is on). Spark: one watermark, the largest event time over all partitions less a minute. Neither moves back. A check-in is dropped when its five-minute window has closed under the watermark before the step.",
     )
     .goal(
         "unstick",
@@ -334,7 +334,7 @@ Then try the other settings. Switch the timeout off and make partition 2 *behind
         &format!(
             "The operator's watermark is the minimum, {}. Windows whose end is at or before it are closed: those ending 08:15, 08:20 and 08:25. The three ending 08:30, 08:35 and 08:40 are open: {open}.
 
-The tempting answer reads the watermark of the fastest partition, {}, and closes them all. That is what the operator would do if it trusted its quickest input, and the partition at {} would then have 14 minutes of check-ins that all arrive late.",
+The tempting answer reads the watermark of the fastest partition, {}, and closes them all. That is what the operator would do if it trusted its quickest input, and the partition at {} would then send sixteen and a half minutes of check-ins that all arrive behind the watermark, those up to 08:40 into windows already closed.",
             hms(MIN_PARTS[2]),
             hms(MIN_PARTS[1]),
             hms(MIN_PARTS[2]),
@@ -342,7 +342,7 @@ The tempting answer reads the watermark of the fastest partition, {}, and closes
     )
     .text(
         r#"
-**Spark's watermark moves between batches.** Structured Streaming runs a query as micro-batches, and the watermark is not updated record by record. The guide draws it "set as (max event time - '10 mins') at the beginning of every trigger": a batch's data moves the largest event time, and the watermark that comes of it is used from the next batch on. The source at v4.3.0 goes one step further for late rows: `IncrementalExecution` evicts state with the current batch's watermark but filters late rows with the *previous* batch's (the scaladoc: "the previous batch watermark for late record filtering"). A window that closes in a batch takes in every row of that batch before it is written out.
+**Spark's watermark moves between batches.** Structured Streaming runs a query as micro-batches, and the watermark is not updated record by record. The guide draws it "set as (max event time - '10 mins') at the beginning of every trigger": a batch's data moves the largest event time, and the watermark that comes of it is used from the next batch on. The source at v4.3.0 goes one step further for late rows: since Spark 3.4 a stateful operator evicts state with the current batch's watermark but filters late rows with the *previous* batch's (`WatermarkSupport` in `statefulOperators.scala`: "the current batch watermark for state eviction but the previous batch watermark for late record filtering"), as long as the internal setting `spark.sql.streaming.statefulOperator.allowMultiple` keeps its default, true. A window that closes in a batch takes in every row of that batch before it is written out.
 
 So a check-in later than the allowance can still be counted, and the guide says exactly what is and is not promised:
 
@@ -350,7 +350,7 @@ So a check-in later than the allowance can still be counted, and the guide says 
 >
 > However, the guarantee is strict only in one direction. Data delayed by more than 2 hours is not guaranteed to be dropped; it may or may not get aggregated. More delayed is the data, less likely is the engine going to process it.
 
-What Spark did drop is in the query's progress: each stateful operator reports `numRowsDroppedByWatermark`, the count the source adds to for every row it filters. On Databricks it is in the streaming query's progress for each batch; it is the first number to look at when a count is lower than expected.
+What Spark did drop is in the query's progress: each stateful operator reports `numRowsDroppedByWatermark`, the count the operator adds to for every row it filters. In an aggregation that is after partial aggregation, one row for each key and window in a batch, so it is a lower bound on the check-ins dropped, not their number. On Databricks it is in the streaming query's progress for each batch; it is the first number to look at when a count is lower than expected.
 "#,
     )
     .figure(
@@ -382,13 +382,13 @@ In batch 4 it is counted for the reason in the source: that batch closes windows
         &[0, 2],
         "The guide's guarantee is \"strict only in one direction\": under the delay, a row \"is guaranteed to be aggregated\"; over it, a row \"may or may not get aggregated\". So 25 minutes behind may be counted, if its window is still open in the batch it lands in, as the figure showed with 7 minutes behind and a delay of 3.
 
-The second option is the tempting reading of a threshold, and it is wrong: nothing is promised about late rows being dropped, so a job must not rely on the watermark to throw anything away. The last is wrong twice: the window is written when the watermark passes its end, which is the delay after a newer check-in *arrives*, plus up to a batch, and with no new data at all it is not written until some comes.",
+The second option is the tempting reading of a threshold, and it is wrong: nothing is promised about late rows being dropped, so a job must not rely on the watermark to throw anything away. The last is wrong twice: the window is written when the watermark reaches its end, which is the delay after a newer check-in *arrives*, plus up to a batch, and with no new data at all it is not written until some comes.",
     )
     .text(
         r#"
 **The vocabulary of the Dataflow Model.** The paper splits every streaming computation along four questions: "**What** results are being computed. **Where** in event time they are being computed. **When** in processing time they are materialized. **How** earlier results relate to later refinements." For the station counts: *what* is a count per station; *where* is the five-minute windows on `event_time`; *when* is the watermark passing the window's end, or something earlier; *how* says what a second result for the same window means.
 
-The *when* is set by **triggers**. A watermark trigger fires once, when the window is complete by the estimate; a **processing-time trigger** fires on the clock, every minute say, with whatever has arrived, so that a reader sees a partial count early and a final one later. Spark's `trigger(processingTime="1 minute")` is that clock for the whole query: "micro-batches will be kicked off at the user-specified intervals", and with no trigger set, a batch starts as soon as the last one is done. The paper names three answers to *how*: **discarding** (each result stands alone, a delta), **accumulating** ("later results become a refinement of previous results", each replaces the last) and **accumulating and retracting** (each new result comes with a retraction of the one before, for a reader that has already added it to something). Spark's output modes, in the next lesson, are its answers to *when* and *how*.
+The *when* is set by **triggers**. A watermark trigger fires once, when the window is complete by the estimate; a **processing-time trigger** fires on the clock, every minute say, with whatever has arrived, so that a reader sees a partial count early and a final one later. Spark's `trigger(processingTime="1 minute")` is that clock for the whole query (in append mode a window still comes out only once, at the watermark; counts so far every minute need update mode): "micro-batches will be kicked off at the user-specified intervals", and with no trigger set, a batch starts as soon as the last one is done. The paper names three answers to *how*: **discarding** (each result stands alone, a delta), **accumulating** ("later results become a refinement of previous results", each replaces the last) and **accumulating and retracting** (each new result comes with a retraction of the one before, for a reader that has already added it to something). Spark's output modes, in the next lesson, are its answers to *when* and *how*.
 "#,
     )
     .text(
