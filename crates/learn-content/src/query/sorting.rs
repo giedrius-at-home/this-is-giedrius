@@ -112,7 +112,7 @@ Run formation made runs of M bytes, so one merge pass handles k of those:
 
 largest input for one pass ≈ (M ÷ B) × M = M² ÷ B
 
-Read the other way round this is the **square-root rule**: to sort D bytes with one merge pass you need about √(D × B) of memory. Spark 4.3 reads each of its spill files through a buffer of 1 MiB (`spark.unsafe.sorter.spill.reader.buffer.size`). With that B:
+Read the other way round this is the **square-root rule**: to sort D bytes with one merge pass you need about √(D × B) of memory. Spark 4.3 reads each of its spill files through buffers of 1 MiB (`spark.unsafe.sorter.spill.reader.buffer.size`), so take B = 1 MiB for the model. (Spark's readers take these buffers from the JVM heap, outside the sort's own memory, which is why a merge of thousands of spill files can run an executor out of memory.) With that B:
 
 ```
 memory     one merge pass sorts about
@@ -143,7 +143,7 @@ A laptop's worth of memory sorts a data set that no laptop could store. What sto
         .hint("How many buffers of 1 MiB fit in 4 GiB? One of them is the output's.")
         .task(
             r#"
-**Watch a real one.** On the server, write 3 million numbers in random order (23 MB), then sort them with 1 MiB of memory and a fan-in of 4, while a loop counts the temporary files. (macOS has no `shuf`.)
+**Watch a real one.** On the server, write 3 million numbers in random order (23 MB), then sort them with 1 MiB of memory and a fan-in of 4, while a loop counts the temporary files. (macOS has no `shuf`: use `seq 3000000 | sort -R > n.txt` there.)
 
 ```bash
 seq 3000000 | shuf > n.txt
@@ -154,9 +154,9 @@ while kill -0 $! 2>/dev/null; do find runs -type f | wc -l; sleep 0.05; done | u
 
 Before you look: about how many runs, and how many merge passes? The input is 21.8 MiB, so about 22 runs of 1 MiB, and 22 → 6 → 2 → 1 is three passes by the formula.
 
-On the server this lesson was checked on (Ubuntu 26.04, whose `sort` is uutils coreutils 0.10.0, a rewrite of the GNU tools in Rust), the count climbed one file at a time to 22, then fell 23, 20, 17, 14, 11, 8 and on to 0. Each merge turns four files into one (the 23 is the new file appearing before its four inputs are deleted), so the count drops by three a merge. This `sort` does not merge level by level as the formula assumes: it merges four files, puts the result back among the others and goes on, seven merges of four in all (22 − 7 × 3 = 1), the last one into `sorted.txt`. Either way, rows go through the disk more than once.
+On the server this lesson was checked on (Ubuntu 26.04, whose `sort` is uutils coreutils 0.10.0, a rewrite of the GNU tools in Rust), the count climbed one file at a time to 22, then went 23, 20, 17, 14, 11, 8 and on down to 0. Each merge writes one new file and deletes its inputs (the 23 is the first merged file appearing before its four inputs are deleted). This `sort` merges level by level, as the formula assumes: six merges turn the 22 runs into 6 (five of four files and one of two), two more turn those into 2, and a last merge of two writes `sorted.txt`. That is 22 → 6 → 2 → 1, three passes, and every row went through the disk three times before the output. GNU `sort` schedules the same work a little differently (it carries leftover files into the next pass without rewriting them), but it too needs three passes for 22 runs.
 
-Run it again with `--batch-size=32`: the count climbs to 22 and the sort ends, because one merge takes all the runs straight into the output. Then check the result and tidy up:
+Run it again with `--batch-size=32`: on uutils the count climbs to 22 and the sort ends, because one merge takes all the runs straight into the output. (GNU `sort` counts its bookkeeping for every line against `-S` as well, so it makes several times more runs from the same megabyte and needs more passes; that estimate is from its source, not from a run.) Then check the result and tidy up:
 
 ```bash
 sort -n -c sorted.txt && echo "in order"
@@ -244,7 +244,7 @@ Sorting a billion rows to keep ten would be absurd, and no engine does it. The o
 ╰───────────────────────────────────────╯
 ```
 
-(That is a table of a million rows made on the server; the plan's shape does not depend on the count.) The dynamic filter on the scan is fed by the top-N while it runs: once ten fares are held, a row with a smaller fare cannot get in, so it need not travel up at all. Ask for `trip_id` as well and the 2.0.1 plan grows: the Top N runs on `fare_cents` and the row ids alone, and a semi join on `rowid` fetches the other columns of the ten winners afterwards.
+(That is a table of a million rows made on the server; the plan's shape does not depend on the count.) The dynamic filter on the scan is fed by the top-N while it runs: once ten fares are held, a row with a smaller fare cannot get in, so it need not travel up at all. Ask for `trip_id` as well and the 2.0.1 plan grows: the Top N runs on `fare_cents` and the row ids alone, and a semi join on `rowid` finds the ten winners' other columns in a second scan of the table, which is then sorted once more.
 
 Spark 4.3 calls the operator `TakeOrderedAndProject`. In the format of its source, the node reads like this (the `#` numbers differ in every plan):
 
@@ -278,7 +278,7 @@ fn top_n(fares: impl Iterator<Item = u32>, n: usize) -> Vec<u32> {
 }
 ```
 
-The memory is N rows. There are no runs, no merge and nothing on disk. In a distributed engine every task keeps its own N, and one last task picks N from the tasks' survivors: Spark shuffles at most tasks × N rows to a single partition. (Spark 4.3 does not keep its N in a heap: it hands each partition to Guava's `Ordering.leastOf`, which finds the N least rows its own way. The result is the same, and the memory still grows with N, not with the input.) The operator is still a pipeline breaker, because the best row may come last.
+The memory is N rows. There are no runs, no merge and nothing on disk. In a distributed engine every task keeps its own N, and one last step picks N from the tasks' survivors: in Spark a single partition after a shuffle of at most tasks × N rows, or the driver when the result is collected. (Spark 4.3 does not keep its N in a heap: it hands each partition to Guava's `Ordering.leastOf`, which finds the N least rows its own way. The result is the same, and the memory still grows with N, not with the input.) The operator is still a pipeline breaker, because the best row may come last.
 
 How often does a row get in? If the rows arrive in random order, row i is among the best N of the first i with probability N ÷ i. Summed over n rows that is about
 
@@ -353,7 +353,7 @@ rows.sort_unstable_by_key(|row| key(row.fare_cents, row.station_id));
 
 Rust compares two `[u8; 6]` byte by byte from the left, which is what `memcmp` does.
 
-Keys of plain bytes have a second use. They can be sorted with no comparisons at all, by a radix sort that deals the keys into 256 buckets on one byte at a time. DuckDB, which came out of CWI in Amsterdam, rebuilt its sort around such keys in 2021 (its blog post *Fastest table sort in the West* is the write-up). Spark uses a radix sort when it can (`spark.sql.sort.enableRadixSort`, true in 4.3).
+Keys of plain bytes have a second use. They can be sorted with no comparisons at all, by a radix sort that deals the keys into 256 buckets on one byte at a time. DuckDB, which came out of CWI in Amsterdam, rebuilt its sort around such keys in 2021 (its blog post *Fastest table sort in the West* is the write-up), and again in 2025 for version 1.4 (*Redesigning DuckDB's Sort, Again*), still around normalised keys. Spark uses a radix sort when it can (`spark.sql.sort.enableRadixSort`, true in 4.3).
 "#,
         )
         .figure(
@@ -394,7 +394,7 @@ With `NULLS LAST` there would be a byte 0x00 in front of every value and 0x01 in
 
 A spill is the sort doing what it was designed to do, and its price is the arithmetic of this lesson: those bytes written once and read back once. It is also why Spark prefers a sort-merge join for two large tables (`spark.sql.join.preferSortMergeJoin`, true by default). A shuffled hash join must hold the hash table of a partition's build side in memory, and a task that cannot get that memory fails with an out-of-memory error. A sort that runs short spills and finishes.
 
-DuckDB spills without being asked as well: with its default settings, a sort that outgrows the memory limit writes to a temporary directory beside the database file. In DuckDB 2.0.1 `SELECT current_setting('temp_directory')` names it: `trips.duckdb.tmp` for a database in `trips.duckdb`, and `.tmp` in the working directory for one held only in memory.",
+DuckDB spills without being asked as well: with its default settings, a sort that outgrows the memory limit writes to a temporary directory beside the database file. In DuckDB 2.0.1 `SELECT current_setting('temp_directory')` names it: the path of `trips.duckdb` with `.tmp` added for a database in that file, and `.tmp` in the working directory for one held only in memory.",
         )
         .choice(
             "spill",
@@ -406,7 +406,7 @@ DuckDB spills without being asked as well: with its default settings, a sort tha
                 "18 GiB of rows were lost in the spill and had to be computed again",
             ],
             2,
-            "Both numbers describe the same rows. Each time a task's sort ran short of memory, it sorted what it held and wrote it out: Spill (memory) adds up what those rows took in memory, Spill (disk) what they take in the files, serialised and compressed. The ratio of 4 is the compression, not a loss.
+            "Both numbers describe the same rows. Each time a task's sort ran short of memory, it sorted what it held and wrote it out: Spill (memory) adds up what those rows took in memory, Spill (disk) what they take in the files, serialised and compressed. The ratio of 4 is the difference between the rows as the sort held them in memory and the same rows serialised and compressed, not a loss.
 
 Neither number is a peak. They are sums over every spill of every task of the stage, and a task that spills ten times with 200 MiB in hand adds 2 GiB to the first of them.
 
@@ -2225,8 +2225,7 @@ mod tests {
         assert_eq!(merge_passes(22, 32), 1);
         assert!((22_888_896.0 / MIB as f64 - 21.8).abs() < 0.05);
         assert!(text.contains("22 → 6 → 2 → 1"));
-        assert_eq!(22 - 7 * 3, 1);
-        assert!(text.contains("seven merges of four in all (22 − 7 × 3 = 1)"));
+        assert!(text.contains("six merges turn the 22 runs into 6"));
         // One run in memory needs no pass, and a fan-in under 2 is 2.
         assert_eq!(levels(1, 16), [1]);
         assert_eq!(merge_passes(0, 16), 0);
