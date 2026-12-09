@@ -35,7 +35,7 @@ you lean on these lessons by name and do not re-teach them:
 (false sharing), `performance.bandwidth` (memory bandwidth and why more
 cores stop helping), `performance.scaling` (Amdahl and Gustafson, the
 algebra), `performance.measuring` (measuring without fooling yourself),
-`linux.networking` (sockets) and, from the stage before,
+`linux.network` (sockets) and, from the stage before,
 `query.parallel` (morsels) and `dataflow` (shuffles, stragglers). After
 this course he can find and remove a data race, parallelise a loop and
 say what speed-up to expect and why he did not get it, explain what a
@@ -296,7 +296,7 @@ ranks find each other, in a paragraph; Slurm's `srun` by name (the
 course "Schedulers" comes later). Then the same in plain Rust, which
 is what he writes: ranks as processes or threads joined by
 `std::net::TcpStream` or by channels, a length-prefixed frame (lean
-on `linux.networking`), a `send(dest, tag, bytes)` and a
+on `linux.network`), a `send(dest, tag, bytes)` and a
 `recv(source, tag)` with a queue of unmatched messages, and what this
 lacks against MPI (datatypes for heterogeneous machines, communicators
 that isolate a library's messages, a transport over shared memory and
@@ -464,7 +464,7 @@ mismatch as hangs that are not cycles (a receive nobody will ever
 match); a collective called by only some ranks; over sockets in Rust
 the same thing with the kernel's buffer in the eager limit's place:
 two peers that both `write_all` a megabyte before reading block once
-both socket buffers are full (lean on `linux.networking`; say what
+both socket buffers are full (lean on `linux.network`; say what
 sets the buffer size and do not give a number you did not read on
 this machine from `/proc/sys/net`); finding one: a hung job shows no
 error and burns its allocation, so: a time limit, a stack of every

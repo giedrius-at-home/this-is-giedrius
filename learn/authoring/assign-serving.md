@@ -46,7 +46,7 @@ half of a model's life. He knows ML at the level of using it, and has
 called a model behind an HTTP endpoint; he has not run an inference
 server. Lean, by id and without re-teaching, on: `parallel.scaling`
 and `performance.measuring` (measuring honestly), `rust.threads` and
-`rust.futures` (threads, channels, async), `linux.networking`
+`rust.futures` (threads, channels, async), `linux.network`
 (sockets), `streaming.backpressure` if that lesson exists under that
 name (read `crates/learn-content/src/streaming/mod.rs` and use the
 real id) and `performance.precision` (floating point). The course
@@ -362,7 +362,7 @@ serves requests whose clients still wait), priorities; backpressure:
 making the sender slow down, by a bounded channel between stages
 (lean on `rust.threads` and on the streaming course's lesson on
 backpressure by its real id), by TCP's own window (lean on
-`linux.networking`), by HTTP/2 flow control, and for a token stream:
+`linux.network`), by HTTP/2 flow control, and for a token stream:
 a slow reader of a streamed answer holds a batch slot (what an engine
 does about it: say only what the named release's documentation says);
 retries: a client that retries at once on a 503 turns an overload
