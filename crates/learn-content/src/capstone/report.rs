@@ -71,7 +71,7 @@ fn runs_apart(s: f64, delta: f64) -> f64 {
     16.0 * (s / delta).powi(2)
 }
 
-/// The same by the measuring lesson's strict test, Δ > 2 √(2 s² ÷ n).
+/// The same by the measuring lesson's finer test, Δ > 2 √(2 s² ÷ n).
 fn runs_strict(s: f64, delta: f64) -> f64 {
     8.0 * (s / delta).powi(2)
 }
@@ -137,12 +137,12 @@ This lesson writes Drukte's, and the rules every number in it must keep.
 ```
 objective      target             measured                 how                          met
 freshness      99% within 5 min   99.6%                    writer's histogram, 7 days   at 28/s only
-latency        99% within 200 ms  99.4%, p99 151 ms        open loop 50/s, 3 runs       yes
+latency        99% within 200 ms  99.4%, p99 151 ms        open loop 50/s, 3 runs       in load tests
 availability   99.5% in 30 days   99.9% in 9 days          server's counters            not yet
 training       06:00, 30 of 30    9 of 9 nights            run records                  9 nights
 ```
 
-The table's last column is the honest one. "Met" means the measurement matches the objective's own terms: its rate, its window, its place. Freshness was measured, but not at the peak the objective includes, so it says so instead of "yes". Availability over 9 days says little about 30: one bad afternoon in the next three weeks could spend the budget.
+The table's last column is the honest one. "Met" means the measurement matches the objective's own terms: its rate, its window, its place. Freshness was measured, but not at the peak the objective includes, so it says so instead of "yes". Latency held in three load tests of 10 minutes, not over the 30 days the budget counts, and says that. Availability over 9 days says little about 30: one bad afternoon in the next three weeks could spend the budget.
 "#,
     )
     .choice(
@@ -226,7 +226,7 @@ with s the standard deviation of the runs. Five runs of the writer's catch-up te
     .figure(
         fig("crep-tail"),
         &format!(
-            "Three servers' latencies, {} requests each, from fixed sequences, the model's choices: **steady** (40 ms plus a short exponential wait), **queueing** (two exponential waits in a row) and **stalls** (fast, except 2.5% of requests caught in a pause of about half a second or more). Each is scaled so that its mean is exactly {} ms, {} ms and {} ms. Pick one; set the objective's limit. The bars are the share of requests in each 25 ms; the lines mark the mean, the median and the 99th percentile.",
+            "Three servers' latencies, {} requests each, from fixed sequences, the model's choices: **steady** (40 ms plus a short exponential wait), **queueing** (two exponential waits in a row) and **stalls** (fast, except about 2.5% of requests caught in a pause of about half a second or more). Each is scaled so that its mean is exactly {} ms, {} ms and {} ms. Pick one; set the objective's limit. The bars are the share of requests in each 25 ms; the lines mark the mean, the median and the 99th percentile.",
             grouped(T_N as u128),
             tidy(T_MEANS[0], 0),
             tidy(T_MEANS[1], 0),
@@ -270,7 +270,7 @@ with s the standard deviation of the runs. Five runs of the writer's catch-up te
     .text(
         &format!(
             r#"
-**Is a difference real?** A report often says one variant beat another: the job with column pruning, the server with a cache. Each was run n times and each has an interval. The rule of *Measuring without fooling yourself*: when the intervals stand apart, the difference is shown; when they overlap, it is not, and there are two honest answers, **more runs** or **a smaller claim** ("no difference larger than 5% was seen").
+**Is a difference real?** A report often says one variant beat another: the job with column pruning, the server with a cache. Each was run n times and each has an interval. The rule of *Measuring without fooling yourself*: when the intervals stand apart, the difference is shown; when they overlap, it is not shown yet, and there are two honest answers, **more runs** or **a smaller claim** ("no difference larger than 5% was seen").
 
 How many runs? Say each variant's runs spread with standard deviation s, and you want to see a difference Δ. Each interval has the half-width 2 s ÷ √n, and they stand apart when Δ is larger than the two half-widths together:
 
@@ -278,7 +278,7 @@ How many runs? Say each variant's runs spread with standard deviation s, and you
 Δ > 2 × 2 s ÷ √n     →     n > 16 × (s ÷ Δ)²     runs of each
 ```
 
-At s = Δ, a 5% spread and a 5% difference, that is 16 runs of each. The strict test of the measuring lesson, Δ > 2 √(SE_A² + SE_B²), asks for half as many, 8 × (s ÷ Δ)². Both are **rough**. The 2 in the interval is right only for many runs: with 3 runs, Student's t distribution puts the 95% multiplier at {}, not 2, so a rough interval from 3 runs is less than half as wide as it should be. And s itself is estimated from the runs, so with few of them it can come out small by luck. Plan the runs from the rule; trust the result only from the runs you made.
+At s = Δ, a 5% spread and a 5% difference, that is 16 runs of each. The measuring lesson's finer test, under which a slight overlap can still show a difference, Δ > 2 √(SE_A² + SE_B²), asks for half as many, 8 × (s ÷ Δ)². Both are **rough**. The 2 in the interval is right only for many runs: with 3 runs, Student's t distribution puts the 95% multiplier at {}, not 2, so a rough interval from 3 runs is less than half as wide as it should be. And s itself is estimated from the runs, so with few of them it can come out small by luck. Plan the runs from the rule; trust the result only from the runs you made.
 "#,
             tidy(t_three(), 2),
         ),
@@ -345,7 +345,7 @@ At s = Δ, a 5% spread and a 5% difference, that is 16 runs of each. The strict 
         runs_apart(4.0, 2.0),
         "runs",
         &format!(
-            "16 × (4 ÷ 2)² = 16 × 4 = {} runs of each. By the strict test, 8 × 4 = {}.
+            "16 × (4 ÷ 2)² = 16 × 4 = {} runs of each. By the finer test, 8 × 4 = {}.
 \nFor Drukte's 35-minute job that is {} hours a variant, or 64 nights if it runs once a night, for a 2% claim. So the report makes the smaller claim instead (\"the change saved 2% in 10 runs of each, within the noise; not shown\"), or first makes s smaller: a quieter machine, as the measuring lesson advised, halves s and quarters the runs. The tempting 16 forgets to square: halving Δ costs four times the runs.",
             tidy(runs_apart(4.0, 2.0), 0),
             tidy(runs_strict(4.0, 2.0), 0),
