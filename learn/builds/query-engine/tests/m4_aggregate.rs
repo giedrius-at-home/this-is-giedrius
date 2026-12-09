@@ -1,4 +1,5 @@
-//! Milestone 4: hash aggregation on an open-addressing table of your own.
+//! Milestone 4: hash aggregation on an open-addressing table of your own,
+//! and the order of two values.
 //!
 //! Run with `cargo test --test m4_aggregate`.
 //!
@@ -6,15 +7,24 @@
 //! collide. Then `GROUP BY` against a `BTreeMap` in the model, on data
 //! cut to break the edges: NULL keys and values, one group, every row its
 //! own group, an empty input, and batches of 1 to 1 024 rows.
+//!
+//! Last `compare_values`, which `min` and `max` stand on, and the sort
+//! that was written for you on top of it: whole sorts against the model's
+//! `sort_by`, row for row. The sort is stable, so the order is fixed even
+//! where keys tie, and a `LIMIT` on a sort gives exactly its first rows,
+//! ties and all.
 
 mod support;
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
-use query_engine::{Agg, DataType, Error, GroupTable, Plan, col, execute, lit};
+use query_engine::{
+    Agg, DataType, Error, GroupTable, Plan, SortKey, col, compare_values, execute, lit,
+};
 use support::{
-    BATCH_SIZES, NULL, Row, assert_rows_in_order, assert_well_formed, float, int, run, schema,
-    table, text, trips, trips_schema,
+    BATCH_SIZES, NULL, Row, assert_rows_in_order, assert_well_formed, boolean, float, int, run,
+    schema, table, text, trips, trips_schema,
 };
 
 /// The slots the documentation promises after `n` groups.
@@ -319,4 +329,151 @@ fn an_aggregate_is_checked_before_it_runs() {
         refused(scan().aggregate(&[], vec![])),
         Error::Type(_)
     ));
+}
+
+// The order of values, and the sort written for you.
+
+#[test]
+fn nulls_go_where_the_key_says_in_either_direction() {
+    use Ordering::*;
+    for descending in [false, true] {
+        assert_eq!(compare_values(&NULL, &int(1), descending, true), Less);
+        assert_eq!(compare_values(&NULL, &int(1), descending, false), Greater);
+        assert_eq!(compare_values(&int(1), &NULL, descending, true), Greater);
+        assert_eq!(compare_values(&int(1), &NULL, descending, false), Less);
+        assert_eq!(compare_values(&NULL, &NULL, descending, true), Equal);
+        assert_eq!(compare_values(&NULL, &NULL, descending, false), Equal);
+    }
+}
+
+#[test]
+fn values_compare_by_their_type_and_descending_reverses_them() {
+    use Ordering::*;
+    let asc = |a: &query_engine::Value, b: &query_engine::Value| compare_values(a, b, false, false);
+    assert_eq!(asc(&int(-3), &int(2)), Less);
+    assert_eq!(compare_values(&int(-3), &int(2), true, false), Greater);
+    assert_eq!(asc(&int(7), &int(7)), Equal);
+    assert_eq!(asc(&text("Zwolle"), &text("almere")), Less, "byte by byte");
+    assert_eq!(asc(&text("Den"), &text("Den Haag")), Less);
+    assert_eq!(asc(&text(""), &text("A")), Less);
+    assert_eq!(asc(&boolean(false), &boolean(true)), Less);
+    assert_eq!(
+        asc(&float(-0.0), &float(0.0)),
+        Less,
+        "total order: -0.0 first"
+    );
+    assert_eq!(
+        asc(&float(f64::NAN), &float(f64::INFINITY)),
+        Greater,
+        "NaN last"
+    );
+    assert_eq!(asc(&float(f64::NEG_INFINITY), &float(-1e308)), Less);
+    assert_eq!(
+        compare_values(&float(1.5), &float(2.5), true, true),
+        Greater
+    );
+}
+
+fn orders() -> Vec<Vec<SortKey>> {
+    vec![
+        vec![SortKey::asc("t.fare")],
+        vec![SortKey::desc("t.fare")],
+        vec![SortKey::desc("t.fare").nulls_first()],
+        vec![SortKey::asc("t.line").nulls_first(), SortKey::desc("t.km")],
+        vec![
+            SortKey::desc("t.night"),
+            SortKey::asc("t.station"),
+            SortKey::desc("t.line"),
+        ],
+        vec![SortKey::asc("t.km").nulls_first(), SortKey::asc("t.id")],
+        vec![SortKey::asc("t.station")],
+    ]
+}
+
+#[test]
+fn a_sort_agrees_with_the_model_row_for_row() {
+    let rows = trips(2_600, 15, 15, 12);
+    for batch_rows in BATCH_SIZES {
+        let data = table(&trips_schema(), &rows, batch_rows);
+        for keys in orders() {
+            let plan = Plan::scan("t", Arc::clone(&data)).sort(keys);
+            check(&plan, &format!("batches of {batch_rows}"));
+        }
+    }
+}
+
+#[test]
+fn rows_with_equal_keys_keep_their_order() {
+    let s = schema(&[("k", DataType::Int64), ("seq", DataType::Int64)]);
+    let rows: Vec<Row> = (0..3_000).map(|i| vec![int(i % 3), int(i)]).collect();
+    let plan = Plan::scan("t", table(&s, &rows, 1000)).sort(vec![SortKey::desc("t.k")]);
+    let sorted = execute(&plan).unwrap().rows();
+    let seq = |row: &Row| match row[1] {
+        query_engine::Value::Int64(n) => n,
+        _ => unreachable!("seq is never NULL"),
+    };
+    for pair in sorted.windows(2) {
+        if pair[0][0] == pair[1][0] {
+            assert!(
+                seq(&pair[0]) < seq(&pair[1]),
+                "{:?} before {:?}: ties keep the input's order",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+    assert_eq!(sorted[0], [int(2), int(2)]);
+}
+
+#[test]
+fn a_limit_on_a_sort_gives_the_first_rows_of_the_sort_ties_and_all() {
+    // Few distinct fares and lines, so that the n-th row ties with others.
+    let rows: Vec<Row> = trips(2_200, 5, 20, 21)
+        .into_iter()
+        .map(|mut r| {
+            if let query_engine::Value::Int64(f) = r[3] {
+                r[3] = int(f.rem_euclid(5));
+            }
+            r
+        })
+        .collect();
+    for batch_rows in [1, 1024] {
+        let data = table(&trips_schema(), &rows, batch_rows);
+        for keys in orders() {
+            for n in [0, 1, 2, 10, 1023, 1024, 1025, 2_199, 2_200, 5_000] {
+                let plan = Plan::scan("t", Arc::clone(&data))
+                    .sort(keys.clone())
+                    .limit(n);
+                check(&plan, &format!("LIMIT {n}, batches of {batch_rows}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sort_of_nothing_is_nothing() {
+    let data = table(&trips_schema(), &[], 8);
+    let plan = Plan::scan("t", Arc::clone(&data)).sort(vec![SortKey::asc("t.id")]);
+    assert!(execute(&plan).unwrap().batches().is_empty());
+    assert!(execute(&plan.limit(3)).unwrap().batches().is_empty());
+}
+
+#[test]
+fn a_sort_is_checked_before_it_runs() {
+    let data = table(&trips_schema(), &trips(4, 2, 0, 1), 8);
+    let scan = || Plan::scan("t", Arc::clone(&data));
+    assert_eq!(
+        scan().sort(vec![SortKey::asc("t.km")]).schema().unwrap(),
+        scan().schema().unwrap()
+    );
+    let refused = |plan: Plan| execute(&plan).err().unwrap_or_else(|| panic!("{plan} ran"));
+    assert!(matches!(
+        refused(scan().sort(vec![SortKey::asc("km")])),
+        Error::UnknownColumn(_)
+    ));
+    assert!(matches!(
+        refused(scan().sort(vec![SortKey::asc("t.nope")]).limit(1)),
+        Error::UnknownColumn(_)
+    ));
+    assert!(matches!(refused(scan().sort(vec![])), Error::Type(_)));
 }

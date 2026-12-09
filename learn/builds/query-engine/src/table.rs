@@ -10,8 +10,8 @@
 //!
 //! # CSV
 //!
-//! [`Table::read_csv`] reads text in the plainest form of CSV, the one the
-//! program's `gen` writes:
+//! [`Table::read_csv`], which is written for you, reads text in the
+//! plainest form of CSV, the one the program's `gen` writes:
 //!
 //! - lines as [`std::io::BufRead::lines`] splits them (`\n` or `\r\n`);
 //! - the first line is the header: the schema's names, in order, joined
@@ -164,6 +164,11 @@ impl Table {
     /// into batches of `batch_rows`. Panics when `batch_rows` is 0 or more
     /// than [`BATCH_ROWS`].
     ///
+    /// It is written for you, and stands on your [`Table::from_rows`]: it
+    /// checks the header, turns each line into a row of [`Value`]s, and
+    /// hands the rows to `from_rows` a batch at a time, so that no more
+    /// than one batch of them is held as values.
+    ///
     /// # Errors
     ///
     /// [`Error::Csv`] with the number of the line (the header is line 1)
@@ -175,7 +180,64 @@ impl Table {
         schema: Schema,
         batch_rows: usize,
     ) -> Result<Table, Error> {
-        todo!()
+        assert!(
+            (1..=BATCH_ROWS).contains(&batch_rows),
+            "batches of {batch_rows} rows"
+        );
+        let mut lines = reader.lines();
+        let header = lines.next().transpose()?.ok_or_else(|| Error::Csv {
+            line: 1,
+            message: "no header".to_owned(),
+        })?;
+        let names: Vec<&str> = schema.fields.iter().map(|f| f.name.as_str()).collect();
+        if header != names.join(",") {
+            return Err(Error::Csv {
+                line: 1,
+                message: format!("the header is {header:?}, not {:?}", names.join(",")),
+            });
+        }
+        let mut batches = Vec::new();
+        let mut rows: Vec<Vec<Value>> = Vec::with_capacity(batch_rows);
+        // The rows read so far, made into one batch of the table.
+        let flush = |rows: &mut Vec<Vec<Value>>, batches: &mut Vec<Batch>| {
+            let part = Table::from_rows(schema.clone(), rows, batch_rows)?;
+            batches.extend_from_slice(part.batches());
+            rows.clear();
+            Ok::<(), Error>(())
+        };
+        for (at, line) in lines.enumerate() {
+            let line_number = at + 2;
+            let line = line?;
+            let bad = |message: String| Error::Csv {
+                line: line_number,
+                message,
+            };
+            let mut row = Vec::with_capacity(schema.fields.len());
+            for (n, field) in line.split(',').enumerate() {
+                let Some(column) = schema.fields.get(n) else {
+                    return Err(bad(format!("more than {} fields", schema.fields.len())));
+                };
+                row.push(
+                    parse(field, column.data_type)
+                        .ok_or_else(|| bad(format!("{field:?} is not a {:?}", column.data_type)))?,
+                );
+            }
+            if row.len() != schema.fields.len() {
+                return Err(bad(format!(
+                    "{} fields, not {}",
+                    row.len(),
+                    schema.fields.len()
+                )));
+            }
+            rows.push(row);
+            if rows.len() == batch_rows {
+                flush(&mut rows, &mut batches)?;
+            }
+        }
+        if !rows.is_empty() {
+            flush(&mut rows, &mut batches)?;
+        }
+        Ok(Table::new(schema, batches))
     }
 
     pub fn schema(&self) -> &Schema {
@@ -202,4 +264,21 @@ impl Table {
     pub fn rebatch(&self, batch_rows: usize) -> Table {
         todo!()
     }
+}
+
+/// A field of a CSV line as a value of its column's type.
+fn parse(field: &str, data_type: DataType) -> Option<Value> {
+    if field.is_empty() {
+        return Some(Value::Null);
+    }
+    Some(match data_type {
+        DataType::Int64 => Value::Int64(field.parse().ok()?),
+        DataType::Float64 => Value::Float64(field.parse().ok()?),
+        DataType::Bool => match field {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => return None,
+        },
+        DataType::Utf8 => Value::Utf8(field.to_owned()),
+    })
 }
