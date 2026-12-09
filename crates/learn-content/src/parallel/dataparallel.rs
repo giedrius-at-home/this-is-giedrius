@@ -412,7 +412,7 @@ Rayon has no schedule clause. A parallel iterator is split in halves, and the ha
         f64::from(split_start),
         "",
         &format!(
-            "1 000 = 6 × 166 + 4. The specification asks only for chunks "approximately equal in size". GCC, in the code it generates for `schedule(static)`, gives the first 1 000 mod 6 = 4 threads one iteration more, 167, and the other two 166: that is what eight sizes run here showed, and what the generated assembly computes. Thread 5 begins after 4 × 167 + 166 = {split_start}. Run on the server with `OMP_NUM_THREADS=6`:
+            "1 000 = 6 × 166 + 4. The specification asks only for chunks \"approximately equal in size\". GCC, in the code it generates for `schedule(static)`, gives the first 1 000 mod 6 = 4 threads one iteration more, 167, and the other two 166: that is what eight sizes run here showed, and what the generated assembly computes. Thread 5 begins after 4 × 167 + 166 = {split_start}. Run on the server with `OMP_NUM_THREADS=6`:
 
 ```
 {SPLIT_RUN}
