@@ -1,0 +1,18 @@
+# The lab of the course "File formats and memory layout": programs that
+# write one table in several layouts and take a Parquet file apart. It
+# stands outside the repository's workspace, so the folder can be copied
+# anywhere and built there.
+[package]
+name = "formats-lab"
+version = "0.1.0"
+edition = "2024"
+# Edition 2024 needs 1.85; the newest library function used is
+# `Option::is_none_or`, stable since 1.82.
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

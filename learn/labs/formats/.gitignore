@@ -1,0 +1,10 @@
+target
+# What the lab's steps make.
+*.csv
+*.rows
+*.cols
+*.gz
+*.zst
+*.parquet
+.venv
+__pycache__
