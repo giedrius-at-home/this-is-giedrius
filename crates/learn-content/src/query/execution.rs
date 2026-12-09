@@ -222,7 +222,7 @@ The call through a pointer, the walk of the expression tree and the look at the 
 
 The columns arrive as arrays because that is how they are kept: a batch is the Arrow layout of the last course, one buffer for each column and a bitmap for its nulls.
 
-On the paper's Athlon MP, X100 ran the query that took MySQL 26.6 seconds in 0.50 seconds, within a factor of two of the hand-written program's 0.22, in an engine that can still run any query. Its multiplication primitive cost 2.2 cycles a row, against MySQL's 49.
+On the paper's Athlon MP, X100 ran the query that took MySQL 26.6 seconds in 0.50 seconds, a little more than twice the hand-written program's 0.22, in an engine that can still run any query. In the paper's trace on an Itanium 2, its multiplication primitive cost 2.2 cycles a row, against the 49 that MySQL's took on the MIPS.
 
 How large should a vector be? Two forces pull apart.
 
@@ -234,7 +234,7 @@ The next figure is a model of the two forces, with these numbers:
 - a plan of four operators, each call of `next` costing 25 ns: 100 ns for a batch, whatever its size;
 - 1 ns of real work for a row;
 - vectors that take a set number of bytes for each row. The share of those bytes that does not fit a cache is 1 − cache ÷ bytes, as in the staircase of the lesson on cache-friendly data;
-- a row whose vectors come back from L2 costs 0.5 ns more, and from main memory 4 ns more. L2 is 1 MiB.
+- a row whose vectors come back from L2 costs 0.5 ns more, and from main memory another 4 ns on top of that. L2 is 1 MiB.
 
 They are a model's numbers, chosen for round arithmetic, not a measurement of any machine. A measurement on this course's server follows the questions after the figure, and the build at the end of the course measures your own engine.
 "#,
@@ -349,7 +349,7 @@ The figure builds all three for one real batch and prices them with the same mod
 
 So there are three regimes. From 50% up the bitmap wins: computing everything is cheaper than reaching rows one by one. In the middle the selection vector wins. When very few rows survive, compaction wins, because sparse batches make every later call work for a handful of rows.
 
-The model's crossings are the model's; published work agrees on the shape. A study at Carnegie Mellon (Ngom and others, DaMoN 2021) found that 'bitmaps perform better for operations that can be vectorized using SIMD instructions' and selection vectors on all the others, with the winner moving with the selectivity. Photon's authors report that compacting sparse batches before a hash join's probe made TPC-DS query 24 1.5 times faster on their cluster.",
+The model's crossings are the model's; published work agrees on the shape. A study from MIT and Carnegie Mellon (Ngom and others, DaMoN 2021) found that 'bitmaps perform better for operations that can be vectorized using SIMD instructions' and selection vectors on all the others, with the winner moving with the selectivity. Photon's authors report that compacting sparse batches before a hash join's probe made TPC-DS query 24 1.5 times faster on their cluster.",
         )
         .hint("Compaction costs the same for a kept row whatever the share. Which of the other two gets dearer as fewer rows survive, and why?")
         .text(
@@ -379,7 +379,7 @@ Spark writes Java. Since Spark 2.0, **whole-stage code generation** fuses a run 
 
 Spark's generated loop still handles one row at a time, but with no call between the operators.
 
-Which answer is better? A study that built both in one test system (Kersten and others, VLDB 2018, with authors from TU München, CWI and Carnegie Mellon) found 'that both are efficient, but have different strengths and weaknesses'. Compiled code runs fewer instructions, which wins while the data is in the cache. Vectorised code is better at hiding the latency of cache misses, the cost that rules hash joins and large aggregations. Vectorised engines also start at once, with no compile step, and a profiler shows their time primitive by primitive.
+Which answer is better? A study that built both in one test system (Kersten and others, VLDB 2018, with authors from TU München, CWI and Carnegie Mellon) found 'that both are efficient, but have different strengths and weaknesses'. Compiled code runs fewer instructions, which wins while the data is in the cache. Vectorised code is slightly better at hiding the latency of cache misses, the cost that rules hash joins and large aggregations. Vectorised engines also start at once, with no compile step, and a profiler shows their time primitive by primitive.
 "##,
         )
         .choice(
@@ -474,7 +474,7 @@ The third is the whole query's work, and it is one loop. A row of `trips` goes t
 - **DuckDB** and **Polars** are vectorised.
 - **pandas** and **NumPy** are column at a time: vectorised, with a vector as long as the table.
 
-And there is one way out of all of it: a **Python UDF**. Spark sends the rows to a Python process and calls your function once for every row in the Python interpreter. Since Spark 4.2 the rows travel in Arrow batches by default, but the function is still 'executed row-by-row', as the documentation says: Volcano's price for every row again, in a slower interpreter. On this server, plain Python calling a function `december(ts)` once for each of 4 194 304 rows took 88 ns a row, where DuckDB 2.0.1 on one thread (`SET threads = 1`) ran the whole query over the same rows in 15 ms, 3.6 ns a row with its planning included. 'Photon doesn't support UDFs', says its documentation, so that part of the plan goes back to the Spark runtime. A pandas UDF receives whole batches as pandas Series and stays vectorised. The dataflow course returns to this.",
+And there is one way out of all of it: a **Python UDF**. Spark sends the rows to a Python process and calls your function once for every row in the Python interpreter. Since Spark 4.2 the rows travel in Arrow batches by default, but such a UDF still processes 'data row-by-row with regular Python types', as the documentation says: Volcano's price for every row again, in a slower interpreter. On this server, plain Python calling a function `december(ts)` once for each of 4 194 304 rows took 88 ns a row, where DuckDB 2.0.1 on one thread (`SET threads = 1`) ran the whole query over the same rows (in no particular order, so that no row group could be skipped) in 15 ms, 3.6 ns a row with its planning included. 'Photon doesn't support UDFs', says its documentation, so that part of the plan goes back to the Spark runtime. A pandas UDF receives whole batches as pandas Series and stays vectorised. The dataflow course returns to this.",
         )
         .text(
             "**What you can do now**
