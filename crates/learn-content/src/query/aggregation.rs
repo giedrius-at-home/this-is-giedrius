@@ -119,7 +119,7 @@ In a GROUP BY nearly every row is a hit: only the first row of each group misses
         "slots=64&groups=38&longest_max=4",
         "38 groups, a load of 0.59. Add the 39th and some group needs 6 reads; at 45 groups one needs 12.
 
-The average hardly moves meanwhile: a hit still reads under 2 slots. The longest walk is what goes first, because runs merge: two runs of 5 with one free slot between them become a run of 11 as soon as anything lands in that slot. Try the same bound on 256 slots: it is broken at 95 groups, a load of only 0.37. A larger table has more runs and so a longer worst one at the same load, while its average follows the formula more closely.
+The average hardly moves meanwhile: a hit reads 1.7 slots at 38 groups and 2.1 at 45. The longest walk is what goes first, because runs merge: two runs of 5 with one free slot between them become a run of 11 as soon as anything lands in that slot. Try the same bound on 256 slots: it is broken at 95 groups, a load of only 0.37. A larger table has more runs and so a longer worst one at the same load, while its average follows the formula more closely.
 
 This is why a table is grown well before it is full, and why it needs a good hash: a hash that sends keys to neighbouring slots builds runs from the start.",
     )
@@ -132,7 +132,7 @@ This is why a table is grown well before it is full, and why it needs a good has
         "slots",
         "½ × (1 + 1 ÷ (1 − 0.9)²) = ½ × (1 + 100) = 50.5 slots.
 
-A hit at the same load reads ½ × (1 + 1 ÷ 0.1) = 5.5. The miss formula has the square, so the cost of a new key explodes near a full table while a hit only gets slower. At 7/8, where Rust's `HashMap` grows, the two are 32.5 and 4.5; at a half they are 2.5 and 1.5.
+A hit at the same load reads ½ × (1 + 1 ÷ 0.1) = 5.5. The miss formula has the square, so the cost of a new key explodes near a full table while a hit only gets slower. At 7/8 the two are 32.5 and 4.5; at a half they are 2.5 and 1.5. (7/8 is also where Rust's `HashMap` grows, but it probes 16 one-byte tags at a time with SIMD, not slot by slot, so these numbers do not describe it.)
 
 Most of the 50 slots lie in the same few cache lines, so it costs less than 50 random reads. It is still the reason to stop well before full.",
     )
@@ -206,7 +206,7 @@ Built in release mode with Rust 1.99.1 and run over 10 000 000 rows with random 
    4194304   131072 KiB      20.2      73.8   (3808317 groups)
 ```
 
-Times are nanoseconds a row; the last column counts the groups that the random keys really met. Read it against the server's levels. `lscpu --caches` lists L1d, L1i and L2 here with the sizes left empty (it is a virtual machine); the Neoverse-N1's data sheet gives 64 KiB of L1 data cache and up to 1 MiB of L2, and the memory mountain of *Cache-friendly data* found a third step ending near 8 MiB. A table of 16 KiB costs 2.2 ns a row, about 7 cycles at 3 GHz. Past 8 MiB the rows that wait for each other cost 70 to 90 ns, a full cache miss each. The rows of a real GROUP BY do not wait for each other, so the core keeps several misses in flight and pays about 20 ns, as the probes of the joins lesson did. Two other runs gave 7.0 and 7.3 ns for the table of 8 MiB in `free`, and 80.1 and 84.7 ns for the table of 32 MiB in `waiting`: this server is shared, and its numbers move by tens of percent.
+Times are nanoseconds a row; the last column counts the groups that the random keys really met. Read it against the server's levels. `lscpu --caches` lists L1d, L1i and L2 here with the sizes left empty (it is a virtual machine); the Neoverse-N1's data sheet gives 64 KiB of L1 data cache and up to 1 MiB of L2, and the memory mountain of *Cache-friendly data* found a third step ending near 8 MiB. A table of 16 KiB costs 2.2 ns a row, about 7 cycles at 3 GHz. Past 8 MiB the rows that wait for each other cost 70 to 90 ns, a full cache miss each. The rows of a real GROUP BY do not wait for each other, so the core keeps several misses in flight and pays about 20 ns, for the same reason the probes of the joins lesson stayed far under 100 ns. Two other invocations of the program, each again the best of three, gave 7.0 and 7.3 ns for the table of 8 MiB in `free`, and 80.1 and 84.7 ns for the table of 32 MiB in `waiting`: this server is shared, and its numbers move by tens of percent.
 "#,
     )
     .figure(
@@ -263,7 +263,7 @@ AdaptiveSparkPlan isFinalPlan=false
 
 A median needs the values: the median of {1, 2, 9} is 2 and of {3, 4} is 3.5, while the median of all five is 3, which no rule on 2 and 3.5 can find. Engines give an exact median a sort of all the group's values, or offer an approximate one whose state is a sketch.
 
-Adding distinct counts counts a card twice when two tasks both saw it. The exact distinct count can still be split another way: Spark plans it as two aggregations, the first grouped on the pair (`station_id`, `card_id`), so every distinct pair crosses the shuffle once. It cannot be one small state a group. The end of this lesson makes it one, approximately.",
+Adding distinct counts counts a card twice when two tasks both saw it. The exact distinct count can still be split another way: Spark plans it as two aggregations, the first grouped on the pair (`station_id`, `card_id`), so each task sends each distinct pair it saw once, and after that shuffle each pair is counted once. It cannot be one small state a group. The end of this lesson makes it one, approximately.",
     )
     .figure(
         fig("agg-partial"),
@@ -307,7 +307,7 @@ QUERY PLAN
 `--SCAN trips USING COVERING INDEX t_s
 ```
 
-First it sorts the rows into a temporary B-tree; with the index the rows already come in key order and the sort is gone. Spark 4.3.0 makes the same move: a rule swaps a `HashAggregate` for a `SortAggregate` when its input already arrives sorted on the keys (the internal setting `spark.sql.execution.replaceHashWithSortAgg`, `true`: "Sort aggregate is faster in the sense that it does not have hashing overhead"), and it plans one from the start when an aggregate's state cannot be updated in place in its hash map. Sorting rows that are not sorted yet costs more than hashing them; *Sorting more than fits in memory* prices that.
+First it sorts the rows into a temporary B-tree; with the index the rows already come in key order and the sort is gone. Spark 4.3.0 makes the same move: a rule swaps a `HashAggregate` for a `SortAggregate` when its input already arrives sorted on the keys (the internal setting `spark.sql.execution.replaceHashWithSortAgg`, `true` by default; the rule's comment: "Sort aggregate is faster in the sense that it does not have hashing overhead of hash aggregate"). When an aggregate's state cannot be updated in place in its hash map, it plans an `ObjectHashAggregate` (a hash map of objects that itself falls back to sorting past 128 keys by default), and a `SortAggregate` from the start only when neither hash aggregate can hold the state. Sorting rows that are not sorted yet costs more than hashing them; *Sorting more than fits in memory* prices that.
 
 What if the hash table does not fit in memory? Two answers, both from the joins lesson. **Partition and spill**: write the rows, or parts of the table, to disk by hash of the key, then aggregate each partition on its own; DuckDB does this, and the lab of this course makes it spill. Or **fall back to sorting**. Spark 4.3.0's `TungstenAggregationIterator` does the second: "If this map cannot allocate memory from memory manager, it spills the map into disk and creates a new one. After processed all the input, then merge all the spills together using external sorter, and do sort-based aggregation." Each spill is the map's entries sorted by key, so the final merge meets a group's partial states side by side.
 
@@ -337,14 +337,14 @@ SELECT count(DISTINCT card_id) FROM trips         -- 2893076, 0.67 s
 SELECT approx_count_distinct(card_id) FROM trips  -- 2902875, 0.064 s
 ```
 
-The second is 0.34% too high, ten times faster, and its state has a fixed size whatever the count. It is a **HyperLogLog** sketch (Flajolet, Fusy, Gandouet and Meunier, 2007). The idea:
+The second is 0.34% too high, ten times faster, and its state has a fixed size whatever the count. (DuckDB's sketch has 1 024 registers, a standard error of about 3%, so 0.34% was a lucky run; a rerun on other data was 0.42% too low. It uses a later, more accurate estimator than the paper's, on the same registers.) It is a **HyperLogLog** sketch (Flajolet, Fusy, Gandouet and Meunier, 2007). The idea:
 
 1. Hash every value to 64 bits that look random.
 2. The first p bits choose one of m = 2^p **registers**.
 3. In the remaining bits count the zeros before the first 1, plus one: the **rank**. Half of all hashes have rank 1, a quarter rank 2, one in 2^r rank r.
 4. The register keeps the **highest** rank it was shown.
 
-A register that holds 10 has most likely seen about 2¹⁰ different values. One register is a wild guess; m of them are averaged (with a harmonic mean, which a single lucky value cannot dominate) and scaled: the estimate is α m² ÷ Σ 2^(−register), with α ≈ 0.7. While registers are still empty, the paper switches to m × ln(m ÷ empty registers). The **standard error** is 1.04 ÷ √m, from the paper.
+A register that holds 10 has most likely seen about 2¹⁰ different values. One register is a wild guess; m of them are averaged (with a harmonic mean, which a single lucky value cannot dominate) and scaled: the estimate is α m² ÷ Σ 2^(−register), with α ≈ 0.7. While the raw estimate is at most 2.5 m and some registers are still empty, the paper uses m × ln(m ÷ empty registers) instead. The **standard error** is 1.04 ÷ √m, from the paper.
 
 A value seen twice hashes the same way twice and changes nothing: duplicates are free, which is the whole point.
 "#,
@@ -394,7 +394,7 @@ Its documentation adds: "If rsd < 0.01, it would be more efficient to use `count
         "bytes",
         "p = ⌈2 × log₂(1.106 ÷ 0.02)⌉ = ⌈2 × log₂ 55.3⌉ = ⌈11.58⌉ = 12, so m = 2¹² = 4 096 registers. 4 096 ÷ 10 = 409 whole words, plus 1: 410 words of 8 bytes = 3 280 bytes. Its true standard error is 1.04 ÷ √4 096 = 1.6%, under the 2% asked.
 
-From the paper's formula alone, 1.04 ÷ √m ≤ 0.02 needs m ≥ 2 704, and the next power of two is the same 4 096. One sketch a station and task, 400 stations and 8 000 tasks: 3.2 million sketches of 3.3 kB, about 10 GB through the shuffle. An exact distinct count of three million cards per station would send every distinct (station, card) pair. And the error does not grow with the count: 4 096 registers give 1.6% for a thousand cards or a billion.",
+From the paper's formula alone, 1.04 ÷ √m ≤ 0.02 needs m ≥ 2 704, and the next power of two is the same 4 096. One sketch a station and task, 400 stations and 8 000 tasks: 3.2 million sketches of 3.3 kB, about 10 GB through the shuffle. An exact distinct count by station would send every distinct (station, card) pair, up to the three million cards times the stations each card visits. And the error does not grow with the count: 4 096 registers give 1.6% for a thousand cards or a billion.",
     )
     .hint("First p from the formula, then m = 2^p, then words of 10 registers each.")
     .text(
@@ -932,7 +932,7 @@ const LEVELS: [Level; 3] = [
     },
     Level {
         key: "l3",
-        name: "L3",
+        name: "3rd",
         bytes: 8 * MIB,
         ns: 7.0,
         class: "lf-c3",
@@ -942,7 +942,7 @@ const LEVELS: [Level; 3] = [
 const MEMORY_NS: f64 = 21.0;
 
 /// The shares of random reads of a table of `table` bytes that L1, L2,
-/// L3 and main memory answer: a level holds its size's worth of the table.
+/// the third level and main memory answer: a level holds its size's worth of the table.
 pub fn shares(table: f64) -> [f64; 4] {
     let mut out = [0.0; 4];
     let mut closer = 0.0;
@@ -1046,7 +1046,7 @@ impl Steps {
     fn percents(&self) -> String {
         let shares = shares(self.bytes());
         format!(
-            "L1 {}% · L2 {}% · L3 {}% · main memory {}%",
+            "L1 {}% · L2 {}% · 3rd {}% · memory {}%",
             tidy(100.0 * shares[0], 1),
             tidy(100.0 * shares[1], 1),
             tidy(100.0 * shares[2], 1),
