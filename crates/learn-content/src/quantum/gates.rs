@@ -109,7 +109,7 @@ fn apply(state: &mut [C], q: usize, m: [[C; 2]; 2]) {
 }
 ```
 
-`C` is a complex number with `+` and `*`. These lines are the whole of a statevector simulator: every gate in this lesson is this loop, or the variant of it the next pages give for two qubits, and it is the first milestone of this course's build. For qubit 0 the pairs are neighbours, 0 with 1 and 2 with 3; for qubit 2 of three, each index is paired with the one four above it. Lesson 4 shows what that stride does to a cache.
+`C` is a complex number with `+` and `*`. These lines are the whole of a statevector simulator: every gate in this lesson is this loop, or the variant of it the next pages give for two qubits, and it is the second milestone of this course's build. For qubit 0 the pairs are neighbours, 0 with 1 and 2 with 3; for qubit 2 of three, each index is paired with the one four above it. Lesson 4 shows what that stride does to a cache.
 ",
         )
         .number(
