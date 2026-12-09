@@ -88,9 +88,9 @@ The tempting mistakes are `where(col(\"dt\") >= since)`, which is not Python at 
         .hint("Ask of each line: does the plan carry a value, or a Python function? A value is computed once in your process; a function must run where the rows are.")
         .text(
             r#"
-**What an executor does with a Python UDF.** Take `banded`, with Arrow switched off: `spark.sql.execution.pythonUDF.arrow.enabled` set to `false`, which was the default before Spark 4.2 and so is what any runtime built on an older Spark does. The UDF gets a node of its own in the plan, `BatchEvalPython`, and each task does this (from `EvalPythonExec.scala`, `BatchEvalPythonExec.scala` and `PythonRunner.scala`, Spark 4.3.0):
+**What an executor does with a Python UDF.** Take `banded`, with Arrow switched off: `spark.sql.execution.pythonUDF.arrow.enabled` set to `false`, which was the default before Spark 4.2. The UDF gets a node of its own in the plan, `BatchEvalPython`, and each task does this (from `EvalPythonExec.scala`, `BatchEvalPythonExec.scala` and `PythonRunner.scala`, Spark 4.3.0):
 
-1. It asks for a **Python worker**: a separate Python process on the same machine, forked from a small daemon. Each task that is evaluating Python has one of its own, so an executor of 4 cores runs up to 4 at once. With `spark.python.worker.reuse` (`true`) a worker goes back to a pool when its task ends, instead of exiting.
+1. It asks for a **Python worker**: a separate Python process on the same machine, forked from a small daemon. Each task that is evaluating Python has at least one of its own, one for each Python node in its stage, so an executor of 4 cores runs 4 or more at once. With `spark.python.worker.reuse` (`true`) a worker goes back to a pool when its task ends, instead of exiting.
 2. It sends the function, then streams the input over a local socket. Only the UDF's arguments are sent, not the whole row. Each row is also put in a queue in the JVM, to be joined with its result when that comes back.
 3. Rows go in batches of `spark.sql.execution.python.udf.maxRecordsPerBatch`, **100** by default. The JVM turns each row's arguments into Java objects and pickles the batch with Pyrolite, a Java implementation of Python's pickle format.
 4. The worker unpickles the batch into Python objects, calls the function **once a row**, pickles the 100 results and writes them back.
@@ -111,7 +111,7 @@ With Arrow the same partition is 1 000 000 ÷ 10 000 = 100 batches each way, as 
         .hint("`spark.sql.execution.python.udf.maxRecordsPerBatch` is 100.")
         .text(
             r#"
-**With Arrow.** Since Spark 4.2 a plain Python UDF uses Arrow by default, and its plan node is `ArrowEvalPython`. The JVM writes batches of up to `spark.sql.execution.arrow.maxRecordsPerBatch` rows, **10 000** by default, as record batches in Arrow's IPC stream format, the format of *Arrow: a layout made for the CPU*. Here is that stream for one column of three fares, run with pyarrow 26.0.1 on this course's server:
+**With Arrow.** Since Spark 4.2 a plain Python UDF uses Arrow by default (provided a session exists when it is defined and pandas and pyarrow are installed; otherwise it stays a pickled UDF), and its plan node is `ArrowEvalPython`. The JVM writes batches of up to `spark.sql.execution.arrow.maxRecordsPerBatch` rows, **10 000** by default, as record batches in Arrow's IPC stream format, the format of *Arrow: a layout made for the CPU*. Here is that stream for one column of three fares, run with pyarrow 26.0.1 on this course's server:
 
 ```python
 import pyarrow as pa
@@ -164,7 +164,7 @@ Both plain modes call `f` 20 000 times: Arrow rows only cut the batches from 200
 1. **Two serialisations each way.** The JVM encodes each argument and the worker decodes it; the worker encodes each result and the JVM decodes it. With pickle each of these steps goes value by value through objects. With Arrow the JVM writes column vectors, and Python reads them in place.
 2. **A copy through the kernel.** The socket is local, but the JVM and the worker are separate processes that share no memory: each write copies the bytes into the kernel and each read copies them out (the system calls lesson of the Linux course).
 3. **The interpreter once a row.** Every call builds argument objects, runs bytecode and boxes a result. On this course's server the Python half of the pickled path, unpickling, calling a function that divides two numbers and pickling the result, took about 190 ns a row, as the experiment below shows, against about 12 ns a row for the same division done on whole Arrow columns.
-4. **What the optimiser loses.** Spark cannot see into the function. Whole-stage code generation stops at the Python node, since `EvalPythonExec` is a plain operator in the source, not one that generates code; rows reach it one at a time through an iterator. Nothing that depends on the UDF is pushed down: the Parquet reader of *Skipping the data you do not need* cannot run Python. A UDF is also evaluated where you might think it is skipped. The `udf` reference warns that UDFs 'do not support conditional expressions or short circuiting in boolean expressions and it ends up with being executed all internally', so `F.when(F.col("fare_cents").isNotNull(), band("fare_cents"))` may still call `band` with the nulls.
+4. **What the optimiser loses.** Spark cannot see into the function (4.3.0 has an experimental setting, off by default, that rewrites simple Python UDFs into its own expressions). Whole-stage code generation stops at the Python node, since `EvalPythonExec` is a plain operator in the source, not one that generates code; rows reach it one at a time through an iterator. Nothing that depends on the UDF is pushed down: the Parquet reader of *Skipping the data you do not need* cannot run Python. A UDF is also evaluated where you might think it is skipped. The `udf` reference warns that UDFs 'do not support conditional expressions or short circuiting in boolean expressions and it ends up with being executed all internally', so `F.when(F.col("fare_cents").isNotNull(), band("fare_cents"))` may still call `band` with the nulls.
 "#,
         )
         .choice(
@@ -247,13 +247,16 @@ Three more ways to run Python on whole batches:
 ```python
 import pyarrow as pa
 import pyarrow.compute as pc
+from pyspark.sql.types import DoubleType, StructField, StructType
 
 def add_per_km(batches):
     for b in batches:
         euros = pc.divide(pc.cast(b.column("fare_cents"), pa.float64()), 100)
         yield b.append_column("per_km", pc.divide(euros, b.column("distance_km")))
 
-trips.mapInArrow(add_per_km, trips.schema.add("per_km", "double"))
+# A new StructType: trips.schema.add(...) would change trips' own schema.
+out = StructType([*trips.schema.fields, StructField("per_km", DoubleType())])
+trips.mapInArrow(add_per_km, out)
 ```
 "#,
         )
@@ -345,23 +348,23 @@ Each byte is written into the kernel and read out of it once each way, and the J
         .hint("Arrow stores 4 bytes for an `int32` and 8 for a `float64`, one after another, with no per-value overhead.")
         .figure(
             fig("pyw-batch"),
-            "A pandas UDF's batches in the Python workers of one executor with an 8 GiB heap, and so 819 MiB of overhead. The model's own choices: the JVM keeps 200 MiB of the overhead for its native needs, an interpreter with pandas loaded takes 30 MiB, a worker holds each batch twice (the Arrow batch and the pandas frame made from it) plus 16 bytes a row of results, and each batch costs 0.2 ms beyond 0.1 µs a row. Set the batch size, the width of a row and the cores, one worker to a core.",
+            "A pandas UDF's batches in the Python workers of one executor with an 8 GiB heap, and so 819 MiB of overhead. The model's own choices: the JVM keeps 200 MiB of the overhead for its native needs, an interpreter with pyarrow and pandas loaded takes 100 MiB (pyarrow alone measured 50 MiB on this course's server), a worker holds each batch twice (the Arrow batch and the pandas frame made from it) plus 16 bytes a row of results, and each batch costs 0.2 ms beyond 0.1 µs a row. Set the batch size, the width of a row and the cores, one worker to a core.",
         )
         .goal(
             "biggest",
             "Rows are 1 KiB wide and the executor has 4 cores. Find the largest batch size on the slider at which the four workers still fit in the overhead.",
             fig("pyw-batch").set("width", 1024).set("cores", 4),
             "largest=1&width=1024&cores=4",
-            "50 000 rows. A worker then holds 30 MiB + 2 × 48.8 MiB + 0.8 MiB = 128.4 MiB, and four hold 513.7 MiB of the 619.2 MiB left to Python. At 100 000 a worker holds 226.8 MiB and four need 907 MiB: over.
+            "20 000 rows. A worker then holds 100 MiB + 2 × 19.5 MiB + 0.3 MiB = 139.4 MiB, and four hold 557.5 MiB of the 619.2 MiB left to Python. At 50 000 a worker holds 198.4 MiB and four need 793.7 MiB: over.
 
-What the larger batch buys is the per-batch cost: at the default 10 000 rows it is 16.7% of the time, at 50 000 it is 3.8%. What it costs is memory in four places at once. This is why the documentation says of `maxRecordsPerBatch`: 'If the number of columns is large, the value should be adjusted accordingly.' The setting counts rows, and the memory is rows times width.",
+What the larger batch buys is the per-batch cost: at the default 10 000 rows it is 16.7% of the time, at 20 000 it is 9.1%. What it costs is memory in four places at once. This is why the documentation says of `maxRecordsPerBatch`: 'If the number of columns is large, the value should be adjusted accordingly.' The setting counts rows, and the memory is rows times width. (Spark 4.3 also cuts an Arrow batch at 64 MiB, the internal `spark.sql.execution.arrow.maxBytesPerBatch`, which this figure leaves out.)",
         )
         .hint("Python's room is the overhead less the JVM's 200 MiB. Divide by the workers, then step the batch up until one worker no longer fits.")
         .text(
             r#"
 **Where it goes wrong: memory.** The Python workers are not in the JVM heap. The configuration page says of `spark.executor.memoryOverhead`, `executorMemory × spark.executor.memoryOverheadFactor` with a minimum of `spark.executor.minMemoryOverhead` (0.10 and 384 MiB): 'Additional memory includes PySpark executor memory (when `spark.executor.pyspark.memory` is not configured) and memory used by other non-executor processes running in the same container.' On Kubernetes the factor is 0.40 for non-JVM jobs, because 'such tasks commonly fail with "Memory Overhead Exceeded" errors'.
 
-So an executor with an 8 GiB heap has 819 MiB of overhead for the JVM's own native memory and for every Python worker together. A pandas UDF job then gets its container killed by the cluster manager while the heap is half empty, because the memory that went over was never in the heap (the previous lesson, *Memory: execution, storage, spills*, reads the two failures). Two settings help. `spark.executor.pyspark.memory` (not set by default) gives Python its own amount, which 'is added to executor resource requests' on YARN and Kubernetes and is enforced in the worker through Python's `resource` module. And a smaller `maxRecordsPerBatch` makes each worker hold less.
+So an executor with an 8 GiB heap has 819 MiB of overhead for the JVM's own native memory and for every Python worker together. A pandas UDF job then gets its container killed by the cluster manager while the heap is half empty, because the memory that went over was never in the heap (the previous lesson, *Memory: execution, storage, spills*, reads the two failures). Two settings help. `spark.executor.pyspark.memory` (not set by default) gives Python its own amount (divided among the executor's task slots as a cap on each worker), which 'is added to executor resource requests' on YARN and Kubernetes and is enforced in the worker through Python's `resource` module. And a smaller `maxRecordsPerBatch` makes each worker hold less.
 
 Two cases a batch size cannot help:
 
@@ -1278,7 +1281,7 @@ const HEAP_MIB: f64 = 8192.0;
 /// The overhead the JVM keeps for its own native needs: the model's.
 const JVM_NATIVE_MIB: f64 = 200.0;
 /// An interpreter with pandas loaded: the model's.
-const INTERPRETER_MIB: f64 = 30.0;
+const INTERPRETER_MIB: f64 = 100.0;
 /// The bytes of results a row: a value in Arrow and one in pandas.
 const RESULT_BYTES: u64 = 16;
 /// The fixed cost of a batch, in ms: the model's.
@@ -1821,22 +1824,21 @@ mod tests {
         assert!((overhead_mib(2048.0) - 384.0).abs() < 1e-9);
         assert!((python_room() - 619.2).abs() < 1e-9);
         // The goal's numbers.
-        assert_eq!(tidy(worker_mib(50_000, 1024), 1), "128.4");
-        assert_eq!(tidy(4.0 * worker_mib(50_000, 1024), 1), "513.7");
-        assert_eq!(tidy(worker_mib(100_000, 1024), 1), "226.8");
-        assert_eq!(tidy(4.0 * worker_mib(100_000, 1024), 0), "907");
-        assert_eq!(tidy(worker_mib(10_000, 1024), 1), "49.7");
+        assert_eq!(tidy(worker_mib(20_000, 1024), 1), "139.4");
+        assert_eq!(tidy(4.0 * worker_mib(20_000, 1024), 1), "557.5");
+        assert_eq!(tidy(worker_mib(50_000, 1024), 1), "198.4");
+        assert_eq!(tidy(4.0 * worker_mib(50_000, 1024), 1), "793.7");
         assert_eq!(tidy(batch_share(10_000), 1), "16.7");
-        assert_eq!(tidy(batch_share(50_000), 1), "3.8");
+        assert_eq!(tidy(batch_share(20_000), 1), "9.1");
         let (mut f, want) = goal(&lesson, "biggest");
         assert!(!f.reached(&want));
-        f.act(&set("batch", 6.0));
-        assert!(!f.reached(&want), "100 000 is over");
+        f.act(&set("batch", 5.0));
+        assert!(!f.reached(&want), "50 000 is over");
         assert!(told(f.as_ref()).contains("is over"));
         assert!(picture(f.as_ref()).contains("lf-fill-bad"));
-        f.act(&set("batch", 5.0));
+        f.act(&set("batch", 4.0));
         assert!(f.reached(&want), "{}", told(f.as_ref()));
-        assert!(told(f.as_ref()).contains("4 workers hold 513.7 MiB"));
+        assert!(told(f.as_ref()).contains("4 workers hold 557.5 MiB"));
         // Fewer cores make room, and the answer moves.
         f.act(&set("cores", 1.0));
         assert!(!f.reached(&want));
