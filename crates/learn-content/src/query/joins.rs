@@ -217,7 +217,7 @@ FROM stations s JOIN trips t ON s.station_id = t.station_id;
         "MB",
         "20 000 000 × (8 + 8 + 16) = 640 000 000 bytes: 640 MB.
 
-That is the *small* side of this join, and it is far beyond any cache, where an L3 holds tens of MiB. Each of the billion probes from `trips` is likely to miss.
+That is the *small* side of this join, and it is far beyond any cache, where a last-level cache holds tens of MiB. Each of the billion probes from `trips` is likely to miss.
 
 It is also far more than the same table takes on disk. In a Parquet file `card_type` is dictionary-encoded and compressed to a fraction of a byte a row. In memory every field is kept at full width: Spark's row format, for one, gives every field a word of 8 bytes and adds 8 bytes of null bits for a row of up to 64 fields. Keep that gap in mind for the broadcast threshold at the end of this lesson, which is compared with an estimate that starts from the size on disk.",
     )
@@ -307,7 +307,7 @@ Now switch on the hot key at 4 GiB. A quarter of 32 GiB is 8 GiB in one file, an
         "GiB",
         "256 buffers fit in memory, one reads, so 255 files can be written at once. Each may hold as much build data as fits in memory later: 255 × 256 MiB = 65 280 MiB = 63.75 GiB.
 
-That is the rule M² ÷ b: 256 × 256 ÷ 1 = 65 536 MiB, 64 GiB. Memory needs to be only about the square root of the build side, counted in buffers. With 1 GiB of memory one pass covers a build side of about 1 TiB, which is why a second pass is rare in practice. In the figure it takes 64 MiB of memory against a build side of 4 GiB or more to see one: 64 partitions, one more than the 63 that one pass can write.",
+That is the rule M² ÷ b: 256 × 256 ÷ 1 = 65 536 MiB, 64 GiB. Memory needs to be only about the square root of the build side, counted in buffers. With 1 GiB of memory one pass covers a build side of about 1 TiB, which is why a second pass is rare in practice. In the figure the smallest case is 64 MiB of memory against a build side of 4 GiB: 64 partitions, one more than the 63 that one pass can write. Every doubling of the memory moves that edge up by a factor of four, to 16 GiB at 128 MiB and to 1 TiB at 1 GiB.",
     )
     .hint("How many files can be open for writing at once, and how large may each become?")
     .text(
@@ -340,7 +340,7 @@ while i < left.len() && j < right.len() {
 }
 ```
 
-The inner part is there for duplicates. If a key occurs 3 times on the left and 2 times on the right, all 3 × 2 = 6 pairs are wanted, so the run of 2 on the right is walked once for *each* of the 3 left rows: the right pointer goes back to a **mark**. For an engine the right side is a stream that cannot be rewound, so it keeps the current run in a buffer. With one key repeated a million times that buffer holds a million rows, and Spark's sort-merge join spills it to disk past a count of rows (the internal setting `spark.sql.sortMergeJoinExec.buffer.spill.threshold`, Spark 4.3.0).
+The inner part is there for duplicates. If a key occurs 3 times on the left and 2 times on the right, all 3 × 2 = 6 pairs are wanted, so the run of 2 on the right is walked once for *each* of the 3 left rows: the right pointer goes back to a **mark**. For an engine the right side is a stream that cannot be rewound, so it keeps the current run in a buffer. With one key repeated a million times that buffer holds a million rows, and Spark's sort-merge join moves it into a sorter that spills to disk when the task runs short of memory (internal row-count thresholds exist, `spark.sql.sortMergeJoinExec.buffer.spill.threshold` among them, but their defaults in Spark 4.3.0 are about 2³¹ rows).
 
 The merge compares about |R| + |S| times and holds nothing but the current run. The cost is in the two sorts, about n log₂ n comparisons for n rows. So why sort, when hashing is linear?
 
@@ -382,7 +382,7 @@ The usual causes are a key that is not unique where you believed it was, and a p
     )
     .number(
         "explode",
-        "A query pairs each trip of one day with the other trips of the same card:
+        "A query pairs each trip of one day with every trip of the same card, itself included:
 
 ```sql
 SELECT * FROM trips a JOIN trips b ON a.card_id = b.card_id;
@@ -433,7 +433,7 @@ It does not last. At 1 000 000 000 rows on the small side the sort costs 3 × 10
         r#"
 On a cluster one more cost outweighs the others: moving rows between machines. To join two large tables with a hash join or a sort-merge join, Spark first shuffles *both* sides on the join key, so that equal keys meet in the same task. That is the partitioning pass of the grace join, paid on the network for every row of `trips`.
 
-A **broadcast hash join** avoids it. The small table is collected on the driver, built into a hash table there and sent whole to every executor. Each task then probes its own copy with the slice of the large table it was reading anyway. The large side is neither shuffled nor sorted.
+A **broadcast hash join** avoids it. The small table is collected on the driver, built into a hash table there and sent whole to every executor. Each task then probes its executor's copy with the slice of the large table it was reading anyway. The large side is neither shuffled nor sorted.
 
 Spark 4.3.0 plans a broadcast when its size estimate for one side is at most `spark.sql.autoBroadcastJoinThreshold`, `10MB` by default, which Spark reads as 10 485 760 bytes (−1 switches it off). What goes wrong is the estimate of "small", in both directions:
 
@@ -487,7 +487,7 @@ The files of `cards` take 180 MB, and 2% of the cards pass the filter: 3.6 MB of
 
 The join condition is `c.card_id = t.card_id`, an equality. The filter on `issued_on` is a filter, not a join condition, so no nested loop is needed.
 
-3.6 MB is a size Spark can learn only while the query runs, after `cards` was shuffled (*Adaptive execution* in the course on dataflow). To get the broadcast planned from the start, set `spark.sql.cbo.enabled` to `true` and collect column statistics on `issued_on`, so that the filter is counted, or write `/*+ BROADCAST(c) */`, which is safe for as long as a year of cards stays small.",
+What Spark measures while the query runs is not those 3.6 MB of Parquet but the shuffled rows in its own row format: about 400 000 rows of some 32 bytes, nearly 13 MB, still over the threshold (*Adaptive execution* in the course on dataflow). Statistics with `spark.sql.cbo.enabled` set to `true` let the planner count the filter, but it then sizes rows at Spark's widths, about 14 MB here. To get the broadcast, raise the threshold for this query or write `/*+ BROADCAST(c) */`, which is safe for as long as a year of cards stays small.",
     )
     .hint("Which size does the planner compare with the threshold: the one after the filter or the one before?")
     .text(
