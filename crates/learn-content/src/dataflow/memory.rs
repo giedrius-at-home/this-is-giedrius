@@ -141,13 +141,13 @@ So the fractions must move. `storageFraction` 0.3 gives (12 722.4 − 3 816.7) �
             r#"
 **When a task cannot get more.** An operator that is refused memory does not fail; it spills. It works in pages of memory it asks for one at a time, and when a request is refused it writes what it holds to the local disk and starts again empty:
 
-- A **sort** (`UnsafeExternalSorter` in the source) sorts the records it holds, writes them to a spill file as one sorted **run**, frees its pages and goes on reading. At the end it merges the runs, together with what is still in memory, into one sorted stream: the external merge sort of *Sorting more than fits in memory*. By default it opens every run at once and merges in a single pass. Spark 4.2 added `spark.unsafe.sorter.spill.merge.factor` (default `-1`, which keeps that behaviour) to merge at most that many runs at a time, in rounds, so that thousands of runs do not need thousands of open readers.
+- A **sort** (`UnsafeExternalSorter` in the source) sorts the records it holds, writes them to a spill file as one sorted **run**, frees its pages and goes on reading. At the end it merges the runs, together with what is still in memory, into one sorted stream: the external merge sort of *Sorting more than fits in memory*. By default it opens every run at once and merges in a single pass. Spark 4.2 added an internal setting, `spark.unsafe.sorter.spill.merge.factor` (default `-1`, which keeps that behaviour) to merge at most that many runs at a time, in rounds, so that thousands of runs do not need thousands of open readers.
 - A **hash aggregate** builds its hash table until memory is refused; then, in the source's own steps (`TungstenAggregationIterator`), it sorts the table's entries by key, spills them, resets the table and carries on, and at the end merges the spills with a sort-based aggregation.
 - A **sort-merge join** spills through its sorts, and its buffer of rows of one key on the other side can spill too.
 
 A spill costs the bytes written once more and read once more. It is the reason a task over its share is slower, not dead. In the executor's log it reads as an INFO line from the same class, of the form `Thread … spilling sort data of … to disk (… times so far)`. In the UI it is Spill (Memory) and Spill (Disk), the two columns the shuffle lesson read.
 
-One distinction from the shuffle lesson holds here: a shuffle's **map** side sorts and spills only with more than `spark.shuffle.sort.bypassMergeThreshold` partitions (200 in 4.3.0) and no map-side aggregation; at 200 or fewer it writes one file per partition and joins them, with no sort and no spill. The spills of this lesson are the reduce side's: the sorts, aggregations and joins that work on what a shuffle delivered.
+One distinction from the shuffle lesson holds here: a shuffle's **map** side skips the sort only when there is no map-side aggregation (there never is for Spark SQL's exchanges) and there are at most `spark.shuffle.sort.bypassMergeThreshold` partitions (200 in 4.3.0); then it writes one file per partition and joins them, with no sort and no spill. Otherwise it sorts, and can spill. The spills of this lesson are the reduce side's: the sorts, aggregations and joins that work on what a shuffle delivered.
 "#,
         )
         .figure(
@@ -180,7 +180,7 @@ The default 200 makes partitions of 1 536 MiB that want 6 144 MiB in memory, ten
             fig("dfm-spill").set("gib", 300).set("partitions", 200),
             "gib=300&spill=0",
             &format!(
-                "2 400 partitions or more. At 2 400 each is 128 MiB and wants 512 MiB of the 603.1; the stage takes {} against {} at 200, where every task wrote 10 runs.
+                "2 400 partitions or more. At 2 400 each is 128 MiB and wants 512 MiB of the 603.15; the stage takes {} against {} at 200, where every task wrote 10 runs.
 
 Count the waves, too: 200 tasks on 128 slots are 2 waves, and 2 400 are 19, the last one partly empty. The time still falls, because the spills are gone and the work itself is the same in total. Pushed far beyond the band, as the shuffle lesson showed, it rises again with the cost of starting tasks and of fetching tiny blocks.
 
@@ -195,7 +195,7 @@ The other lever, memory, is the one this goal forbade, and it is dearer: to stop
 **What cannot spill.** Spilling works for the operators that ask Spark for memory page by page. Some things are never in that account, and when they do not fit, the process dies instead:
 
 - **One row or one group too large.** `collect_list` and `collect_set` build one array for each group, and a group's array cannot be cut in half: for Utrecht Centraal's tens of millions of trips it is one huge object in one task. The aggregation around it can spill; the array itself is objects in user memory. `applyInPandas` hands each group to a Python worker as one pandas DataFrame, outside the JVM.
-- **The build side of a broadcast.** The driver collects the small side of a broadcast join and builds a hash table of it, then every executor keeps a copy. A hash table built for a broadcast is not spillable. The threshold, `spark.sql.autoBroadcastJoinThreshold` (`10MB` in 4.3.0), is compared with the optimiser's *estimate*, and estimates go wrong (the query course's *Cost models and why estimates go wrong*): a side estimated at 8 MB after a filter can be 6 GB.
+- **The build side of a broadcast.** The driver collects the small side of a broadcast join and builds a hash table of it, then every executor keeps a copy. A hash table built for a broadcast is not spillable, and neither is the one a shuffled hash join builds in each task. The threshold, `spark.sql.autoBroadcastJoinThreshold` (`10MB` in 4.3.0), is compared with the optimiser's *estimate*, and estimates go wrong (the query course's *Cost models and why estimates go wrong*): a side estimated at 8 MB after a filter can be 6 GB.
 - **Results sent to the driver.** `collect()` and `toPandas()` put every row in the driver's heap, guarded only by `spark.driver.maxResultSize` (the first lesson of this course).
 - **Python workers and native libraries**, which live in the overhead.
 "#,
@@ -204,9 +204,9 @@ The other lever, memory, is the one this goal forbade, and it is dearer: to stop
             r#"
 **Two kinds of death.** They look nothing alike in the logs, and telling them apart is the first step of every fix.
 
-The **JVM runs out of heap**. An allocation fails inside the executor, and the task's error, in the stage page and the executor's log, is a `java.lang.OutOfMemoryError`. The JVM's own detail messages, from Oracle's troubleshooting guide: `Java heap space` ('an object could not be allocated in the Java heap') and `GC overhead limit exceeded` (more than about 98% of the time spent collecting garbage, recovering less than 2% of the heap). The executor then exits, with exit code 52, which Spark's Kubernetes code labels '(JVM OOM)'. Spark's own accounting has a sibling, `SparkOutOfMemoryError` with `Unable to acquire 67108864 bytes of memory, got 0`: an operator that could not get even one page after spilling. The limit passed is the heap.
+The **JVM runs out of heap**. An allocation fails inside the executor, and the task's error, in the stage page and the executor's log, is a `java.lang.OutOfMemoryError`. The JVM's own detail messages, from Oracle's troubleshooting guide: `Java heap space` ('an object could not be allocated in the Java heap') and `GC overhead limit exceeded` (more than about 98% of the time spent collecting garbage, recovering less than 2% of the heap; under G1, Spark 4's default collector, only on recent JDK updates). The executor then exits, with exit code 52, which Spark's Kubernetes code labels '(JVM OOM)'. Spark's own accounting has a sibling, `SparkOutOfMemoryError` with `Unable to acquire 67108864 bytes of memory, got 0`: an operator that could not get even one page after spilling. That one fails only the task, not the executor. The limit passed is the heap for the first, Spark's execution pool for the second.
 
-The **cluster manager kills the container**. The executor's whole process tree, JVM, native memory and Python workers, went past the container's size, and something outside the JVM stopped it with `SIGKILL`, which no Java code ever sees. No `OutOfMemoryError` is printed: the log just stops. The driver reports it. On YARN, from Spark's `YarnAllocator`:
+The **cluster manager kills the container**. The executor's whole process tree, JVM, native memory and Python workers, went past the container's size, and something outside the JVM stopped it: on Kubernetes the kernel's OOM killer with `SIGKILL`, which no Java code ever sees; on YARN the NodeManager with `SIGTERM` and, a quarter of a second later, `SIGKILL`. No `OutOfMemoryError` is printed: the log just stops, on YARN after one line, `RECEIVED SIGNAL TERM`. The driver reports it. On YARN, from Spark's `YarnAllocator`:
 
 ```
 Container killed by YARN for exceeding physical memory limits. 18.7 GB of 17.6 GB physical memory used. Consider boosting spark.executor.memoryOverhead.
@@ -217,7 +217,7 @@ Container killed by YARN for exceeding physical memory limits. 18.7 GB of 17.6 G
         )
         .choice(
             "whokills",
-            "A PySpark job with `applyInPandas` on large groups fails on YARN. The driver's log reads `Container killed by YARN for exceeding physical memory limits`, and the executor's own log ends with no error at all. What do you change first?",
+            "A PySpark job with `applyInPandas` on large groups fails on YARN. The driver's log reads `Container killed by YARN for exceeding physical memory limits`, and the executor's own log ends with `RECEIVED SIGNAL TERM` and no `OutOfMemoryError`. What do you change first?",
             &[
                 "Raise `spark.executor.memory`, because the executor ran out of memory",
                 "Raise `spark.executor.memoryOverhead` (or set `spark.executor.pyspark.memory`), or make the groups smaller",
@@ -243,7 +243,7 @@ Raising `spark.executor.memory` is the tempting answer, and it makes this worse:
 
 - `collect_list` on the hot station holds every value of the group in the executor's heap: sum and count instead, or any aggregate with a small result. 4 GiB more heap is not enough in the model, and in life only moves the edge to a busier day.
 - The Python worker of `applyInPandas` grows outside the heap and the container is killed: 8 GiB of `memoryOverhead` gives it room. 4 GiB more heap raises the overhead by only 410 MiB.
-- The broadcast estimated at 8 MB builds a table of gigabytes on the driver, which dies with `Not enough memory to build and broadcast the table to all worker nodes`: switch off the broadcast for this join (a `MERGE` hint, or the threshold at −1). The executors' settings cannot help, because the executors are not where it fails.
+- The broadcast estimated at 8 MB builds a table of gigabytes on the driver, and the query fails with `Not enough memory to build and broadcast the table to all worker nodes`: switch off the broadcast for this join (a `MERGE` hint, or the threshold at −1). The executors' settings cannot help, because the executors are not where it fails.
 - The `collect()` of 3 GiB is not a crash: the driver aborts the job at 1 GiB of results. Write the result to a table and read it from there.",
         )
         .hint("Find each one's limit first: the executor's heap, the container, the driver's heap, or the result size.")
@@ -291,7 +291,7 @@ Then weigh it against recomputing. A cache pays when the frame is used again and
             &format!(
                 "8 + 4 + 4 + 8 = 24 bytes a row, 24 000 000 000 bytes, which is {} MiB. Each executor's R is {} MiB, and {} ÷ {} = {}, so 5 executors.
 
-Compression will usually shrink it, perhaps a lot: `station_id` has 400 values. But plan with the plain width. On 4 executors the last fifth would spill out of R and be evicted to disk whenever tasks needed the memory; that is the cache slowly turning into a slower copy of the Parquet table it came from.",
+Compression will usually shrink it, perhaps a lot: `station_id` has 400 values. But plan with the plain width. On 4 executors the last sixth, about 3.5 GiB, would spill out of R and be evicted to disk whenever tasks needed the memory; that is the cache slowly turning into a slower copy of the Parquet table it came from.",
                 mib(cache_mib()),
                 mib(example.storage),
                 mib(cache_mib()),
