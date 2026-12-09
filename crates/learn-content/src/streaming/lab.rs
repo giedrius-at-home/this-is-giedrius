@@ -34,7 +34,7 @@ fn lab() -> Lesson {
 
 Part one uses the lab's own program, `minilog`: a log kept in a directory the way Kafka keeps one partition, by Kafka's own rules but at a small size, so that a segment is 1 KiB and you can read it with `xxd`. You append check-ins, find one by its offset by hand, let readers fall behind and lose records to retention, tear a write in half and watch recovery cut it off, pay for durability with flushes, compact a keyed log and spread keys over partitions. Every output shown in part one came from running `minilog` on a 2-core ARM server. Its check-ins follow from their offsets alone, so your files will be the same to the byte; only the times of the flush test will differ.
 
-Part two runs one real Kafka broker on your own machine and does four of those things again to a real topic: keyed records spread over partitions, two consumers sharing them in a group, a rebalance, lag, a replay, and a segment read with Kafka's own dump tool. Part two was **written from the Kafka 4.4 documentation** (its quick start and Docker page) and from the 4.4.0 source of the command-line tools, and not run: the server these lessons are written on has no Kafka, no Java and no Docker. So part two shows no output. It says what to look for and why, and where a question asks for a number, the number follows from the mechanism or from `minilog`, which computes Kafka's partition for a key with Kafka's own hash.",
+Part two runs one real Kafka broker on your own machine and does some of those things again to a real topic: keyed records spread over partitions, two consumers sharing them in a group, a rebalance, lag, a replay, and a segment read with Kafka's own dump tool. Part two was **written from the Kafka 4.4 documentation** (its quick start and Docker page) and from the 4.4.0 source of the command-line tools, and not run: the server these lessons are written on has no Kafka, no Java and no Docker. So part two shows no output. It says what to look for and why, and where a question asks for a number, the number follows from the mechanism or from `minilog`, which computes Kafka's partition for a key with Kafka's own hash.",
         )
         .task(
             r#"**Get the lab and build it.** From the root of the repository, copy the lab out, so that what you change is yours:
@@ -374,7 +374,7 @@ log: 2 segments, log start 32, next offset 50
 
 Kafka does the same. After an unclean shutdown it recovers the segments written since its last flush (the recovery point), batch by batch; `LogSegment.recover` in its source "will rebuild the index from the log file and lop off any invalid bytes", and the broker logs `Found invalid messages in log segment`. Kafka then deletes every later segment too: nothing after the first bad batch is trusted.
 
-Look at what this did to the readers. `live` and `late` both read offsets 50 to 61 before the cut; those records no longer exist, and the next append will give offset 50 to a different record:
+Look at what this did to the readers. `live` and `late` both read offsets 50 to 59 before the cut; those records, and 60 and 61, which no reader saw, no longer exist, and the next append will give offset 50 to a new record (in `minilog` the same bytes again, since a check-in follows from its offset; from a real producer a different record):
 
 ```bash
 cargo run -q --release -- consume log live
@@ -420,7 +420,7 @@ On the 2-core ARM server, on an ext4 file system on a cloud block device, the li
 
 About 1.4 ms for each flush on that disk, and a thousand times the time of no flush at all. Yours will differ, the order will not. Run in a tmpfs `/tmp` on that server, the three took 0.012, 0.012 and 0.014 s: the flush was free because there is no disk behind it, which is why a benchmark of durability must be run where the data will live.
 
-Kafka does not flush after a write by default: `log.flush.interval.messages` is 9 223 372 036 854 775 807 in Kafka 4.4, never in practice, and its documentation says: "In general we recommend you not set this and use replication for durability and allow the operating system's background flush capabilities as it is more efficient." An acknowledged write with `acks=all` is in the page cache of every in-sync replica and not necessarily on any disk; it is lost only if all of them fail before their kernels write it out. Remove the test logs:
+Kafka does not flush after a write by default: `log.flush.interval.messages` is 9 223 372 036 854 775 807 in Kafka 4.4, never in practice, and the documentation of its topic-level form, `flush.messages`, says: "In general we recommend you not set this and use replication for durability and allow the operating system's background flush capabilities as it is more efficient." An acknowledged write with `acks=all` is in the page cache of every in-sync replica and not necessarily on any disk; it is lost only if all of them fail before their kernels write it out. Remove the test logs:
 
 ```bash
 rm -rf flush-never flush-100 flush-always
@@ -467,7 +467,7 @@ wc -c keyed/0*
 1368 total
 ```
 
-The cleaner wrote each segment anew beside the old one and renamed it over it, as Kafka's cleaner does with its `.cleaned` and `.swap` files. Offsets did not change, so the log now has gaps. Ask for offset 0:
+The cleaner wrote each segment anew beside the old one and renamed it over it, as Kafka's cleaner does (Kafka also merges small neighbouring segments into one; `minilog` does not) with its `.cleaned` and `.swap` files. Offsets did not change, so the log now has gaps. Ask for offset 0:
 
 ```bash
 cargo run -q --release -- read keyed --offset 0 --max 3
@@ -659,7 +659,7 @@ With 3 partitions and 2 members, the range assignor gives the first member, in t
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic checkins --group journeys --from-beginning --formatter-property print.partition=true --formatter-property print.offset=true --formatter-property print.key=true
 ```
 
-The `--formatter-property` options are the names Kafka 4.4 documents in the tool's help; the older `--property` still works there but is marked deprecated. `--from-beginning` only counts while the group has no committed offset, as now. The first member waits `group.initial.rebalance.delay.ms` (3 000 ms by default) for others before the group's first assignment.
+The `--formatter-property` options are the names Kafka 4.4 documents in the tool's help; the older `--property` still works there but is marked deprecated. Each console consumer also prints a line advertising `group.protocol=consumer`: ignore it, since following it changes the assignor and the rebalances this lab relies on. `--from-beginning` only counts while the group has no committed offset, as now. The first member waits `group.initial.rebalance.delay.ms` (3 000 ms by default) for others before the group's first assignment.
 
 Now produce from your lab folder on the host, where `minilog lines` prints check-ins as `key,value` lines. With Docker, pipe them into the producer inside the container (`-i` without `-t`, so that the pipe reaches it):
 
@@ -690,7 +690,7 @@ The remaining consumer prints all 16: it now owns the three partitions. Look at 
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group journeys
 ```
 
-The columns are `GROUP`, `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, `CONSUMER-ID`, `HOST` and `CLIENT-ID`: the same `CONSUMER-ID` on all three partitions, `CURRENT-OFFSET` equal to `LOG-END-OFFSET`, and `LAG` 0. Expect the offsets 8, 8 and 16: partitions 0 and 1 hold 4 records from each run of 16, partition 2 holds 8.
+The columns are `GROUP`, `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, `CONSUMER-ID`, `HOST` and `CLIENT-ID`: the same `CONSUMER-ID` on all three partitions, `CURRENT-OFFSET` equal to `LOG-END-OFFSET`, and `LAG` 0 (wait a few seconds first: a running consumer commits every 5 s). Expect the offsets 8, 8 and 16: partitions 0 and 1 hold 4 records from each run of 16, partition 2 holds 8.
 
 Now press Ctrl-C in the last consumer too (a closing consumer with auto-commit on commits what it has read), and produce a third 16 while the group has no member:
 

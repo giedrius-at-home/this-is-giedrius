@@ -8,7 +8,7 @@ it. Its part two runs a real Kafka broker on your own machine.
 
 ## Setting up
 
-The program needs Rust 1.85 or newer (`cargo`) and nothing else. Reading
+The program needs Rust 1.88 or newer (`cargo`) and nothing else. Reading
 the files byte by byte needs `xxd` (macOS and most Linux systems have it),
 and checking a checksum by hand needs `python3`. Copy the folder out of the
 repository, so the work is your own, and run everything from inside it:
