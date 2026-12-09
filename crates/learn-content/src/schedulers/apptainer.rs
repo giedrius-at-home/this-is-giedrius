@@ -100,14 +100,14 @@ Apptainer was built for the other case. The same chapter: "When a user runs a co
             "daemon",
             "A site runs Slurm with cgroups on its nodes and a parallel file system shared by every user. Tick each reason that makes Docker's root daemon a poor fit for it.",
             &[
-                "A container started by the daemon is the daemon's child, not the job's, so Slurm's cgroup and accounting do not hold it",
+                "A container started through the daemon runs in a cgroup Docker creates, not under the job's `slurmstepd`, so Slurm's cgroup and accounting do not hold it",
                 "Anyone allowed to talk to the daemon can ask it, a root process, to do what they could not do themselves",
-                "A process inside is root (uid 0) by default, and a directory of the shared file system bound into the container is written to as root",
+                "A process inside is root (uid 0) by default, and a directory of the shared file system bound into the container is written to as root, unless the file system squashes root",
                 "A Docker image cannot hold CUDA libraries, so GPU jobs could not run in it",
                 "The daemon needs a newer kernel than HPC nodes run",
             ],
             &[0, 1, 2],
-            "The first three. The guide names two of them: coordinating a daemon with other schedulers \"is difficult\", and the privileged daemon carries out what users ask. What \"difficult\" means on a Slurm node is my reading, not the guide's words: `slurmstepd` puts your step's processes in the job's cgroup, but `docker run` only asks the daemon, which starts the container as its own descendant, outside the job's limits and its accounting. And uid 0 inside a container without user-namespace remapping is uid 0 to the files bound into it.
+            "The first three. The guide names two of them: coordinating a daemon with other schedulers \"is difficult\", and the privileged daemon carries out what users ask. What \"difficult\" means on a Slurm node is my reading, not the guide's words: `slurmstepd` puts your step's processes in the job's cgroup, but `docker run` only asks the daemon, which starts the container elsewhere: Docker's documentation gives its cgroup as `/sys/fs/cgroup/system.slice/docker-<longid>.scope/` under the systemd driver, outside the job's limits and its accounting (Docker was not run here). And uid 0 inside a container without user-namespace remapping is uid 0 to the files bound into it.
 \nThe other two are wrong. An image can hold CUDA libraries like any others (the Apptainer guide's own GPU example pulls `tensorflow/tensorflow:latest-gpu` from Docker Hub), and nothing in the guide's objection is about kernels. The objection is to who is root, not to what is in the image.",
         )
         .text(
@@ -161,7 +161,7 @@ From: ubuntu:26.04
 
 `Bootstrap: docker` with `From:` starts from an image in a registry, here Docker Hub's `ubuntu:26.04`. `%post` runs inside the new image at build time: the guide's place to "install new software and libraries, write configuration files, create new directories". `%environment` is set "at runtime", "but not at build time". `%runscript` is what `apptainer run` and `./trips.sif` execute. `%labels` end up in `apptainer inspect`.
 
-`apptainer build trips.sif trips.def` on `laptopone` was refused at first (why, and the fix, come later in this lesson); with a 1.4.5 flag that its help does not list, `--ignore-subuid`, it built (abridged):
+`apptainer build trips.sif trips.def` on `laptopone` was refused at first (why, and the fix, come later in this lesson); with a hidden option kept for testing (in 1.6 too), `--ignore-subuid`, which makes fakeroot ignore the user's `/etc/subuid` entry, it built (abridged):
 
 ```
 INFO:    User not listed in /etc/subuid, trying root-mapped namespace
@@ -200,7 +200,7 @@ What "Extracting OCI image" does is the guide's description of `docker://`: Appt
             fig("sif-layers"),
             "ghost=1",
             "Any layer that deletes what an earlier layer added: `COPY weights.pt` then `rm /opt/weights.pt`, or `apt-get install python3` then `rm -rf /var/lib/apt/lists`, or just `rm -rf /usr/share/doc` on the base. The layer below still holds the file; the whiteout above it hides it; the SIF, built from the tree after every layer is applied, never had it.
-\nThis is the first difference between the two formats: an image is a history of steps, a SIF is the state at the end.",
+\nThis is the first difference between the two formats: an image is a history of steps, a SIF is the state at the end (in a default build; 1.6's `build --overlay` brings layering back as an option, an image \"containing only the files added, changed, or removed relative to a base image\").",
         )
         .goal(
             "saved",
@@ -213,7 +213,7 @@ What "Extracting OCI image" does is the guide's description of `docker://`: Appt
         .hint("Add a big file in one layer, then make it disappear or be replaced in a later one.")
         .text(&format!(
             r##"
-**The real image.** `ubuntu:26.04` came from Docker Hub as two layers: one of 42 167 406 bytes compressed (113 018 880 uncompressed, in 6 657 entries) and one of 407 bytes, holding a single metadata file. The SIF that Apptainer made of it without changes is {} bytes; `du -sxk /` inside it says {} KiB. `trips.sif`, whose `%post` deleted `/usr/share/doc` ({DOC_KIB} KiB by `du`), unpacks to {} KiB, {} KiB less, and its file is {} bytes smaller, although it also gained a label, a runscript and one small file: the docs are not in the SIF at all, as the figure's rule says. In a Docker image the same `rm -rf` in its own `RUN` would add a layer holding only a whiteout, and the image would not shrink at all (by the specification's rule; Docker was not run).
+**The real image.** `ubuntu:26.04` came from Docker Hub as two layers: one of 42 167 406 bytes compressed (113 018 880 uncompressed, in 6 657 entries) and one of 407 bytes, holding a single metadata file. The SIF that Apptainer made of it without changes is {} bytes; `du -sxk /` inside it says {} KiB. `trips.sif`, whose `%post` deleted `/usr/share/doc` ({DOC_KIB} KiB by `du`), unpacks to {} KiB, {} KiB less, and its file is {} bytes smaller, although it also gained a label, a runscript and one small file: the docs are not in the SIF at all, because `%post` ran on the unpacked tree before it was packed. (The 4 KiB between the 1 908 and `du`'s 1 912 fits the one small file it added, `/etc/trips-image`, 33 bytes in a 4 KiB block; my reading.) This build exercised no whiteout: the image's second layer holds only a metadata file. In a Docker image the same `rm -rf` in its own `RUN` would add a layer holding only a whiteout, and the image would not shrink at all (by the specification's rule; Docker was not run).
 
 **What ran on the laptops.** Every `exec`, `run` and `shell` there began with
 
@@ -222,7 +222,7 @@ INFO:    squashfuse not found, will not be able to mount SIF or other squashfs f
 INFO:    Converting SIF file to temporary sandbox...
 ```
 
-and ended with `INFO:    Cleaning up image...`. The 1.6 guide expects the SquashFS to be mounted: without setuid, "it mounts the filesystem with squashfuse". Ubuntu's 1.4.5 package does not bring `squashfuse`, so each start unpacked the whole tree into `/tmp` instead (`APPTAINER_CONTAINER=/tmp/rootfs-4051223907/root` inside), and deleted it at the end. For this small image a whole `apptainer exec trips.sif true` took 0.360 s and 0.374 s in two runs. After all the runs, one unpacked tree of 107 MiB was still in `/tmp`, left by one of them (which one was not traced), and was removed. On these laptops `/tmp` is a tmpfs: memory.
+and ended with `INFO:    Cleaning up image...`. The 1.6 guide expects the SquashFS to be mounted: without setuid, "it mounts the filesystem with squashfuse". Ubuntu's 1.4.5 package does not bring `squashfuse`, so each start unpacked the whole tree into `/tmp` instead (`APPTAINER_CONTAINER=/tmp/rootfs-4051223907/root` inside), and deleted it at the end. That is Ubuntu's packaging, not the release: upstream's own packages have bundled `squashfuse_ll` since 1.1 (its changelog: "a patched multithreaded version of `squashfuse_ll` is included in rpm and debian packaging"), so a cluster install normally mounts the SIF. For this small image a whole `apptainer exec trips.sif true` took 0.360 s and 0.374 s in two runs. After all the runs, one unpacked tree of 107 MiB was still in `/tmp`, left by a run that failed (which one was not traced), and was removed. On these laptops `/tmp` is a tmpfs: memory.
 "##,
             grouped(u128::from(PLAIN_SIF)),
             grouped(u128::from(PLAIN_TREE_KIB)),
@@ -232,13 +232,13 @@ and ended with `INFO:    Cleaning up image...`. The 1.6 guide expects the Squash
         ))
         .about(
             "sandboxram",
-            "On a node whose Apptainer lacks `squashfuse`, as the laptops' does, the nightly array runs each task as `srun apptainer exec trips.sif …`. A c1 node holds 16 tasks at once (*Resources: cores, memory, GPUs, cgroups* counted them), and `trips.sif` unpacks to 109 136 KiB. If the node's `/tmp` is a tmpfs, about how many MiB of memory do the 16 unpacked trees take while the tasks run?",
+            "On a node whose Apptainer 1.4.5 lacks `squashfuse`, as the laptops' does, and whose `/tmp` is a tmpfs, the nightly array runs each task as `srun apptainer exec trips.sif …`. A c1 node holds 16 tasks at once (*Resources: cores, memory, GPUs, cgroups* counted them), and `trips.sif` unpacks to 109 136 KiB. About how many MiB of memory do the 16 unpacked trees take while the tasks run?",
             ram,
             3.0,
             "MiB",
             &format!(
-                "About {ram:.0} MiB: each task unpacks its own tree, so 16 × 109 136 KiB = {} KiB, ÷ 1024 = {ram:.2} MiB, held for as long as the tasks run.
-\nThe tempting {slip:.0} MiB is 16 copies of the SIF file, 38 686 720 bytes each: the compressed image, not the tree it unpacks to. With `squashfuse` nothing is unpacked: every task reads the one SIF through a mount, and (my reading, not measured) the page cache holds what they read once for all of them. Before a site's first big array of containers, `apptainer exec` once by hand and look for the line about a temporary sandbox.",
+                "About {ram:.0} MiB: each task unpacks its own tree, so 16 × 109 136 KiB = {} KiB, ÷ 1024 = {ram:.2} MiB, held for as long as the tasks run. Each tree is written by the task's own `unsquashfs`, so its pages count against that task's job memory limit (not measured here). Apptainer 1.6 avoids this by default: its changelog says \"The `APPTAINER_TMPDIR` now defaults to /var/tmp, if /tmp is on tmpfs\", so with `TMPDIR` unset it unpacks into `/var/tmp` instead.
+\nThe tempting {slip:.0} MiB is 16 copies of the SIF file, 38 686 720 bytes each: the compressed image, not the tree it unpacks to. With `squashfuse` nothing is unpacked: every task reads the one SIF through its own mount. The SIF's compressed bytes are cached once for all of them, but (my reading, not measured) each mount keeps its own cache of the decompressed files. Before a site's first big array of containers, `apptainer exec` once by hand and look for the line about a temporary sandbox.",
                 grouped(u128::from(TASKS_PER_NODE * TRIPS_TREE_KIB))
             ),
         )
@@ -278,17 +278,21 @@ In *A container runtime* you made every namespace yourself to cut a process off 
         .hint("One option contains file systems, processes and the environment together. Two others each do one of the two things asked.")
         .text(
             r##"
-**What you can write.** Inside, on `laptopone`, by default:
+**What you can write.** Inside, on `laptopone`, by default (with `MYVAR=from-host` exported in the shell first; the INFO lines left out):
 
 ```
-$ apptainer exec trips.sif sh -c 'touch /opt/x; touch /tmp/sif-probe; touch $HOME/learn-infra/schedulers.apptainer/home-probe'
+$ apptainer exec trips.sif sh -c 'touch /opt/x; echo opt=$?; touch /tmp/sif-probe && echo tmp-ok; touch $HOME/learn-infra/schedulers.apptainer/home-probe && echo home-ok; echo MYVAR=$MYVAR'
 touch: cannot touch '/opt/x': Read-only file system
+opt=1
+tmp-ok
+home-ok
+MYVAR=from-host
 $ ls -l /tmp/sif-probe home-probe
 -rw-r--r-- 1 bobby bobby 0 Dec  9 23:27 /tmp/sif-probe
 -rw-r--r-- 1 bobby bobby 0 Dec  9 23:27 home-probe
 ```
 
-The image is read-only; your home and `/tmp` are the host's, written as you. `--bind src:dst:ro` adds a directory read-only (`touch: cannot touch '/data/x': Read-only file system`), and with `--containall` your home and `/tmp` are in memory and vanish at the end. Writing into the image takes an overlay, and each kind has a catch: `--writable-tmpfs` keeps changes in memory, sized by `sessiondir max size` ("defaults to 64MiB"; `df` inside showed 65536 KiB), lost at exit; a directory given to `--overlay` keeps them (on the laptop the new file landed in `ovdir/upper/opt/note`); an ext3 image from `apptainer overlay create` was refused without root, `could not open /dev/loop0: permission denied`, since its unprivileged mount needs `fuse2fs`, which the laptops lack; and an overlay inside the SIF "cannot be used in parallel". Of all of them "only `--writable-tmpfs` is always safe to run in parallel": 365 array tasks sharing one overlay directory would be 365 writers on one tree.
+The image is read-only; your home and `/tmp` are the host's, written as you. `--bind src:dst:ro` adds a directory read-only (`touch: cannot touch '/data/x': Read-only file system`), and with `--containall` your home and `/tmp` are in memory and vanish at the end. Writing into the image takes an overlay, and each kind has a catch: `--writable-tmpfs` keeps changes in memory, sized by `sessiondir max size` ("defaults to 64MiB"; `df` inside showed 65536 KiB), lost at exit; a directory given to `--overlay` keeps them (on the laptop the new file landed in `ovdir/upper/opt/note`); an ext3 image from `apptainer overlay create` was refused without root, `could not open /dev/loop0: permission denied`, since its unprivileged mount needs `fuse2fs`, which the laptops lack; and an overlay inside the SIF "cannot be used in parallel". Of the guide's own methods (a bind, `--writable-tmpfs`, a writable sandbox, an overlay partition in the SIF) "only `--writable-tmpfs` is always safe to run in parallel"; and, my own point, 365 array tasks sharing one overlay directory would be 365 writers on one tree.
 "##,
         )
         .multi(
@@ -308,7 +312,7 @@ The image is read-only; your home and `/tmp` are the host's, written as you. `--
         )
         .text(
             r##"
-**Two ways to make a container without being root.** The guide: "Apptainer still supports running containers with a setuid starter, but by default it runs containers without setuid, using user namespaces." Packages bring the setuid part separately (`apptainer-suid`); the laptops have `APPTAINER_SUID_INSTALL=0` and only a plain `starter`. The setuid mode needs no user namespaces; the unprivileged mode needs them, and FUSE programs for its mounts. Both now mount images through FUSE by default: the guide gives kernel developers' view that "it is inherently unsafe to allow unprivileged users to modify an underlying filesystem at will" while the kernel reads it, so even suid mode uses the kernel's drivers only "when the system administrator has strictly controlled which containers may be run". And it prefers the unprivileged mode: "Setuid-root programs are notoriously difficult to make fully secure."
+**Two ways to make a container without being root.** The guide: "Apptainer still supports running containers with a setuid starter, but by default it runs containers without setuid, using user namespaces." Packages bring the setuid part separately (`apptainer-suid`); the laptops have `APPTAINER_SUID_INSTALL=0` and only a plain `starter`. The setuid mode needs no user namespaces; the unprivileged mode needs them, and FUSE programs for its mounts. The guide has two sentences on suid mounts that disagree: "When in suid mode, Apptainer mounts the container filesystem directly using SquashFS", and "suid mode Apptainer now uses FUSE drivers for filesystem mounts by default". The second is what the source does (the 1.3.0 changelog: `allow setuid-mount squashfs` now defaults to `iflimited`, which "allows kernel squashfs mounts only if there is at least one `limit container` option set or if Execution Control Lists are activated"). The reason: the guide gives kernel developers' view that "it is inherently unsafe to allow unprivileged users to modify an underlying filesystem at will" while the kernel reads it, so even suid mode uses the kernel's drivers only "when the system administrator has strictly controlled which containers may be run". And it prefers the unprivileged mode: "Setuid-root programs are notoriously difficult to make fully secure."
 
 Ubuntu restricts unprivileged user namespaces through AppArmor. On the machine this lesson was written on, Ubuntu 26.04 with the `apparmor` package:
 
@@ -319,20 +323,22 @@ $ unshare --user --map-root-user id
 unshare: write failed /proc/self/uid_map: Operation not permitted
 ```
 
-The value comes from the package's `/usr/lib/sysctl.d/10-apparmor.conf`: "Allows to restrict the use of unprivileged user namespaces to applications which have an AppArmor profile loaded which specifies the userns permission." The Apptainer 1.6 admin guide: "Ubuntu 24.04 and later disables user namespaces with apparmor by default, enabling it only with packages that are installed as root and set up with an apparmor configuration file. To allow unprivileged installations of Apptainer there that needs to be disabled for the whole system by setting `kernel.apparmor_restrict_unprivileged_userns` to zero." It also recommends turning off network namespaces instead (`user.max_net_namespaces = 0`), since recent kernel exploits through user namespaces mostly used them too, and Apptainer does not need them.
+The value comes from the package's `/usr/lib/sysctl.d/10-apparmor.conf`: "Allows to restrict the use of unprivileged user namespaces to applications which have an AppArmor profile loaded which specifies the userns permission." The Apptainer 1.6 admin guide: "Ubuntu 24.04 and later disables user namespaces with apparmor by default, enabling it only with packages that are installed as root and set up with an apparmor configuration file. To allow unprivileged installations of Apptainer there that needs to be disabled for the whole system by setting `kernel.apparmor_restrict_unprivileged_userns` to zero." Where unprivileged user namespaces are enabled, the guide also recommends disabling network namespaces (`user.max_net_namespaces = 0`) when possible, as extra hardening: most recent kernel exploits through user namespaces used network namespaces too. Apptainer does not use them by default, but the setting also blocks systemd's `PrivateNetwork` and other runtimes' own networks.
 
-On the laptops, also Ubuntu 26.04, the same `unshare` printed `uid=0(root) gid=0(root) groups=0(root),65534(nogroup)`, and the sysctl reads 0. Nobody turned it off: `dpkg -l apparmor` says the package is not installed, so the file that sets it to 1 is not there. The AppArmor module itself is on (`/sys/module/apparmor/parameters/enabled` is `Y`).
+Whether to lift the restriction is the administrator's decision for the whole machine, not a fix for one user. There are narrower routes: Apptainer 1.6's `INSTALL.md` says that from a GitHub release `.deb` package "an apparmor profile will be installed that permits Apptainer to create unprivileged user namespaces", and a setuid installation needs none. On a shared or production machine, leave the setting as it is and ask.
+
+On the laptops, also Ubuntu 26.04, the same `unshare` printed `uid=0(root) gid=0(root) groups=0(root),65534(nogroup)`, and the sysctl reads 0. Nobody turned it off: `dpkg -l apparmor` says the package is not installed, so the file that sets it to 1 is not there. The AppArmor module itself is on (`/sys/module/apparmor/parameters/enabled` is `Y`). The laptops are open only because a hardening package is missing: a fact about them, not a setting to copy.
 "##,
         )
         .text(
             r##"
-**Fakeroot.** Building runs package managers that expect root, and the guide makes `--fakeroot` "implied when an unprivileged user invokes build on a definition file". It tries four methods in turn: "rootless mode", which maps root to you and a range of other ids from `/etc/subuid` and `/etc/subgid` (65 536 in the guide's example), and needs `newuidmap` and `newgidmap` (setuid helpers) unless Apptainer is setuid; a "root-mapped user namespace", which maps only root to you; the `fakeroot` command on top of that, which "fakes root privileges on file manipulation"; and, without user namespaces but with a setuid installation, the `fakeroot` command alone. On `laptopone`, where `bobby` has a line in `/etc/subuid` but `newuidmap` is not installed, the first method was chosen and failed, for `build`, `build --fakeroot` and `exec --fakeroot` alike:
+**Fakeroot.** Building runs package managers that expect root, and the guide makes `--fakeroot` "implied when an unprivileged user invokes build on a definition file". It tries four methods in turn: "rootless mode", which maps root to you and a range of other ids from `/etc/subuid` and `/etc/subgid` (65 536 in the guide's example), and needs `newuidmap` and `newgidmap` (privileged helpers) unless Apptainer is setuid; a "root-mapped user namespace", which maps only root to you; the `fakeroot` command on top of that, which "fakes root privileges on file manipulation"; and, without user namespaces but with a setuid installation, the `fakeroot` command alone. On `laptopone`, where `bobby` has a line in `/etc/subuid` but `newuidmap` is not installed, the first method was chosen and failed, for `build`, `build --fakeroot` and `exec --fakeroot` alike:
 
 ```
 FATAL:   newuidmap was not found in PATH (/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin), required with fakeroot and unprivileged installation when user is in /etc/subuid
 ```
 
-`--ignore-subuid` skipped it to the second and third methods: `INFO:    Using fakeroot command combined with root-mapped namespace`, and `id` printed `uid=0(root) gid=0(root) groups=0(root)` with the map `0 1000 1`. Root inside, you outside; `touch /opt/x` still said `Read-only file system`. The proper cure is the administrator's: Ubuntu's `uidmap` package, which holds `newuidmap` (not installed here; nothing was installed for this lesson).
+As a diagnostic, the hidden testing option `--ignore-subuid` (1.6's changelog lists it among "hidden options ... for testing different fakeroot modes") skipped it to the second and third methods: `INFO:    Using fakeroot command combined with root-mapped namespace`, and `id` printed `uid=0(root) gid=0(root) groups=0(root)` with the map `0 1000 1`. Root inside, you outside; `touch /opt/x` still said `Read-only file system`. It is not the fix. The proper cure is the administrator's: Ubuntu's `uidmap` package, which holds `newuidmap`, installed by whoever runs the machine (not installed here; nothing was installed for this lesson).
 "##,
         )
         .choice(
@@ -361,7 +367,7 @@ $ apptainer exec --nv trips.sif nvidia-smi
 | N/A   38C    P8              8W /   60W |       0MiB /   4096MiB |      0%      Default |
 ```
 
-(two lines of the table). Inside, `/.singularity.d/libs` held 39 of the host's files, `libcuda.so.1` and `libnvidia-ml.so.1` among them, and `LD_LIBRARY_PATH=/.singularity.d/libs`. `--nvccli` hands the same work to NVIDIA's `nvidia-container-cli`, which the laptops do not have: `FATAL:   container creation failed: exec: "nvidia-container-cli": executable file not found in $PATH`. The guide also warns that the libraries bound in need a C library in the image not too far from the host's.
+(two lines of the table). `--nv` binds programs as well as libraries (`nvliblist.conf` lists `nvidia-smi`, `nvidia-debugdump`, `nvidia-persistenced` and others), which is why `nvidia-smi` existed inside. Inside, `/.singularity.d/libs` held 39 of the host's files, `libcuda.so.1` and `libnvidia-ml.so.1` among them, and `LD_LIBRARY_PATH=/.singularity.d/libs`. `--nvccli` hands the same work to NVIDIA's `nvidia-container-cli`, which the laptops do not have: `FATAL:   container creation failed: exec: "nvidia-container-cli": executable file not found in $PATH`. The guide also warns that the libraries bound in need a C library in the image not too far from the host's.
 
 So the driver is the node's and the CUDA runtime (`libcudart`, cuDNN, PyTorch's own copies) is the image's. Whether they work together is NVIDIA's compatibility rule. A driver runs code built with any CUDA up to its own release. Below that, **minor version compatibility**: "applications compiled with a CUDA Toolkit release from within a CUDA major release family can run, with limited feature-set, on systems having at least the minimum required driver version", which is 580 for CUDA 13.x and 525 for 12.x; but "Applications that compile device code to PTX will not work on older drivers", and calls that need the newer driver return `cudaErrorCallRequiresNewerDriver`. Below the family's minimum only **forward compatibility** is left, the `cuda-compat` package, for "NVIDIA Data Center GPUs", some RTX server cards and Jetson boards: not a laptop's GeForce. The release notes give each toolkit its driver branch: 13.0 R580, 13.1 R590, 13.2 R595, 13.3 R610, 13.4 R615, 13.5 R620.
 "##,
@@ -376,7 +382,7 @@ So the driver is the node's and the CUDA runtime (`libcudart`, cuDNN, PyTorch's 
             fig("sif-gpu"),
             "cuda=13.2&ptx=0&driver=580",
             "580, under minor version compatibility: the oldest driver of the 13.x family. The tempting 595 is the branch CUDA 13.2 shipped with, the oldest on which it runs with every feature. On 580 and 590 it runs, and only calls that need the newer driver fail, with `cudaErrorCallRequiresNewerDriver`; on 575 nothing of 13.x runs, and a GeForce cannot use the `cuda-compat` package.
-\nSwitch the kernels to PTX and the band shrinks to 595 and newer: the driver would have to compile PTX newer than it knows. `laptopone`'s 595 runs every 13.x image up to 13.2 fully, and 13.3 to 13.5 under minor compatibility.",
+\nSwitch the kernels to PTX and the band shrinks to 595 and newer: the driver would have to compile PTX newer than it knows. `laptopone`'s 595 runs every 13.x image up to 13.2 fully, and 13.3 to 13.5 under minor compatibility if their kernels are not PTX-only.",
         )
         .hint("Two thresholds: the toolkit's own branch, and the oldest driver of its major family. Which one is the question about?")
         .text(
@@ -388,14 +394,14 @@ $ srun -w laptopone --gres=gpu:1 apptainer exec --nv /tmp/sif-lesson/trips.sif n
 GPU 0: NVIDIA GeForce RTX 3050 Ti Laptop GPU (UUID: GPU-de8cfdef-18ed-52c8-ffca-84097be1fef0)
 ```
 
-Inside such a step: `uid=2000(learn)`, `CUDA_VISIBLE_DEVICES=0`, and `/proc/self/cgroup` read `0::/system.slice/laptopone_slurmstepd.scope/job_10/step_0/user/task_0`: the container is inside the job's cgroup, because Apptainer made no cgroup namespace and no daemon. Without `--gres`, the same command printed `No devices found.`: `ConstrainDevices` fenced the GPU: the cgroup refuses the device files that `--nv` makes visible. `srun -n2` started two containers, with two different mount and user namespaces.
+Inside such a step: `uid=2000(learn)`, `CUDA_VISIBLE_DEVICES=0`, and `/proc/self/cgroup` read `0::/system.slice/laptopone_slurmstepd.scope/job_10/step_0/user/task_0`: the container is inside the job's cgroup, because it is a descendant of `slurmstepd` and no daemon started it elsewhere; and since Apptainer made no cgroup namespace, it even sees the host's full path to that cgroup. Without `--gres`, the same command printed `No devices found.`: `ConstrainDevices` fenced the GPU: the cgroup refuses the device files that `--nv` makes visible. `srun -n2` started two containers, with two different mount and user namespaces.
 
-**MPI** in a container meets the host twice: the launcher and the interconnect. The guide's two models: the **hybrid** model, with an MPI inside the image, started by the host's launcher ("The MPI in the container must be compatible with the version of MPI available on the host"); and the **bind** model, with no MPI in the image, the host's bound in ("Container images are smaller", but "The user must know where the host MPI is installed"). With `srun` as the launcher, the MPI in the container must speak the same process-management interface, "e.g. if you are launching tasks with `srun` configured for PMIx only, then a containerized MPI supporting PMI2 only will not operate as expected". And the fast network is the host's: "High performance interconnects such as Infiniband and Omnipath require that MPI implementations are built to support them. You may need to install or bind Infiniband/Omnipath libraries into your containers". This is *Parallel programming*'s ranks again, with the libraries that move their messages on the other side of the container's wall.
+**MPI** in a container meets the host twice: the launcher and the interconnect. The guide's two models: the **hybrid** model, with an MPI inside the image, started by the host's launcher ("The MPI in the container must be compatible with the version of MPI available on the host"); and the **bind** model, with no MPI in the image, the host's bound in ("Container images are smaller", but "The user must know where the host MPI is installed"). With `srun` as the launcher, the MPI in the container must speak the same process-management interface, "E.g. if you are launching tasks with `srun` configured for PMIx only, then a containerized MPI supporting PMI2 only will not operate as expected". And the fast network is the host's: "High performance interconnects such as Infiniband and Omnipath require that MPI implementations are built to support them. You may need to install or bind Infiniband/Omnipath libraries into your containers". This is *Parallel programming*'s ranks again, with the libraries that move their messages on the other side of the container's wall.
 "##,
         )
         .choice(
             "mpi",
-            "An image holds MPICH; the host's launcher and its MPI are Open MPI. You run `mpirun -n 8 apptainer run hybrid.sif /opt/mpitest`, where the program prints its rank. What does the guide's troubleshooting section say you will see?",
+            "An image holds MPICH; the host's launcher and its MPI are Open MPI. You run `mpirun -n 8 apptainer run hybrid.sif /opt/mpitest`, where the program prints its rank. By the guide's troubleshooting rule, what do you expect to see?",
             &[
                 "Eight lines, each `Hello, I am rank 0/1`",
                 "Eight lines, ranks 0/8 to 7/8, only slower",
@@ -412,7 +418,7 @@ Inside such a step: `uid=2000(learn)`, `CUDA_VISIBLE_DEVICES=0`, and `/proc/self
 
 Against the other two you may meet:
 
-- **Docker**: a root daemon starts the container, and you ask it; inside you are root (uid 0) by default; the image is layers on the host's disk, writable while it runs; it makes its own process tree and, by default, its own network.
+- **Docker**: a root daemon starts the container, and you ask it; inside you are root (uid 0) by default; the image is layers on the host's disk, writable while it runs; it makes its own process tree and, by default, its own network. Docker also has a rootless mode, which "lets you run the Docker daemon and containers as a non-root user", with the same `/etc/subuid` and `newuidmap` needs as Podman; the containers are still started by a daemon, outside the job.
 - **Podman**, rootless: no root daemon; "If your container runs with the root user, then root in the container is actually your user on the host", which needs ranges in `/etc/subuid` and `/etc/subgid` and the `newuidmap` and `newgidmap` helpers; the image is still layers.
 - **Apptainer**: no daemon; you are yourself inside, same uid; the image is one read-only file on any file system; the host's network, processes, home and `/tmp` by default, with `--containall` and its friends to cut them off.
 
