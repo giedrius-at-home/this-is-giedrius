@@ -216,7 +216,7 @@ So what safe Rust promises is narrow and exact. `Send` and `Sync` (*Threads, loc
         &[
             "Two C threads run `count++` on a plain global `int`.",
             "Two Rust threads run `let v = c.load(Relaxed); c.store(v + 1, Relaxed);` on one `AtomicU64`.",
-            "Two Rust threads each check a `Mutex<HashMap>` for a key under one lock, and insert it under a second lock if it was missing.",
+            "Two Rust threads each check a `Mutex<HashMap>` for a key while holding its lock, release it, and lock the same mutex again to insert the key if it was missing.",
             "In C, one thread sets a plain `int ready = 1`, and another spins in `while (!ready) {}`.",
             "Two C threads both read a plain global `int` that nobody writes after the threads start.",
             "Two C threads both run `count++` on a plain `int`, each holding the same `pthread_mutex_t` while it does.",
@@ -366,7 +366,7 @@ That is the bug that never shows on a laptop and shows every night on the cluste
 
 At every access, TSan looks in the shadow cell. If another thread made a conflicting access to those bytes (at least one of the two a write, not both atomic), and that access lies beyond what this thread's clock knows of the other, then nothing ordered the two, and TSan reports a data race. It does not need the bad interleaving: any run in which both accesses happen, in either order, is enough.
 
-The price, from the Clang 21.1.0 documentation: a typical slowdown of 5x to 15x and a memory overhead of 5x to 10x. For C and C++ it is one flag, `-fsanitize=thread`, with `-g` for file names and line numbers in the report (GCC 15.2's manual) and `-O1` or more for speed (Clang's documentation).
+The price, from the Clang 21.1.0 documentation: a typical slowdown of 5x to 15x and a memory overhead of 5x to 10x. For C and C++ it is one flag, `-fsanitize=thread`, with `-g` for file names and line numbers in the report and `-O1` or more for speed (both from Clang's documentation; GCC 15.2's manual asks for `-g` too, "to produce more meaningful output").
 
 The figure is that algorithm cut down to two threads and one counter.
 "#,
@@ -426,7 +426,7 @@ In Rust, safe code has no data races to find; TSan is for `unsafe` code and for 
         r#"
 **The repairs**, each with its price. Prices here are the model figures of *False sharing and other parallel surprises*: about 1 ns for an add to a line the core holds, 5 ns for an atomic add, 50 ns to bring a line from another core.
 
-- **A lock.** With a `Mutex<u64>`, every increment takes the lock, an atomic read-modify-write on the lock's word, adds, and releases it, another. The word and the counter sit in one line, which moves to every core that takes the lock. A thread that finds the lock taken spins for a moment and then sleeps in the kernel, and waking it costs microseconds: *Threads, locks and channels* gave the ceiling, a speed-up of at most 1 ÷ s for a lock held a share s of the time.
+- **A lock.** With a `Mutex<u64>`, every increment takes the lock, an atomic read-modify-write on the lock's word, adds, and releases it, another. The word and the counter almost always sit in one line (the two are 16 bytes together), which moves to every core that takes the lock. A thread that finds the lock taken spins for a moment and then sleeps in the kernel, and waking it costs microseconds: *Threads, locks and channels* gave the ceiling, a speed-up of at most 1 ÷ s for a lock held a share s of the time.
 - **An atomic.** `fetch_add` makes the increment one indivisible step. Right, no lock, and still one line that every core must own in its turn.
 - **Data of its own, combined at the end.** Each thread counts in a variable of its own, and the counts are added once, after every thread has finished. Nothing is shared while the work runs, so there is nothing to race on and no line to move. Mind the layout: eight `u64` side by side in an array share one line, which is false sharing; give each its own line, or count in a local variable that lives in the thread's registers.
 - **A channel.** Each worker sends its result to one receiver. A message for every increment is a lock with extra steps; one message from each worker at the end is the combining of the item before.
@@ -463,14 +463,14 @@ Each thread counts its own slice into a local value, and the only step that comb
         &format!(
             "The counters of their own, each on its own line: {} ns an increment, against {} for `fetch_add`, {} for the `Mutex` and {} for the counters of their own side by side. Each padded line moves at most twice, once to its core at the start and once to core 0 for the sum, where the shared line moves for nearly every one of the 8 000 increments.
 
-The adjacent counters are right and no faster than the atomic: the eight of them share one 64-byte line, which moves at every add. That is false sharing, with the right answer. The plain `+=` is both slow and wrong: every load and every store wants the line, and stores overwrite each other's work. Raise the cores: the shared counters get no faster with more cores, while the private ones finish their work in the same time on any number of cores and pay only for the sum.",
+The adjacent counters are right and barely faster than the atomic: the eight of them share one 64-byte line, which moves at every add, and that move, not the add, is the cost. That is false sharing, with the right answer. The plain `+=` is both slow and wrong: every load and every store wants the line, and stores overwrite each other's work. Raise the cores: the shared counters get no faster with more cores, while the private ones finish their work in the same time on any number of cores and pay only for the sum.",
             per(4),
             per(2),
             per(1),
             per(3),
         ),
     )
-    .hint("Two counters are right and cheap at one thread. Which one stays cheap when eight threads write at once?")
+    .hint("At one thread the private counters and the plain one are all cheap. Which stays cheap and right when eight threads write at once?")
     .choice(
         "design",
         "Eight threads build a histogram of 80 million trips by the hour they started, 24 bins. Which design should you write?",
