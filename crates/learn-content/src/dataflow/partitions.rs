@@ -79,13 +79,13 @@ by_day.count()                                    # another action: it all runs 
             &[1, 3, 5],
             "`count()`, `show()` and `toPandas()` need an answer in the driver, so each runs a job. `where` and `groupBy(...).agg(...)` return a new DataFrame and compute nothing: a plan grows, no executor is told anything.
 
-`cache()` is the tempting one. It only marks the frame: the documentation says the data is kept 'the first time it is computed in an action'. Nothing is cached until an action runs over it. (`spark.read.parquet` itself may start a small job to learn the schema from the files; that is metadata, not your data.)",
+`cache()` is the tempting one. It only marks the frame: the documentation says the data is kept 'the first time it is computed in an action'. Nothing is cached until an action runs over it. (`spark.read.parquet` itself starts a one-task job that reads a footer for the schema, unless you give it one, and a listing job when a directory holds more than 32 subdirectories; that is metadata, not your data.)",
         )
         .text(
             r#"
 **Where the number of partitions comes from.** Three places, and only three:
 
-1. **A scan.** The files are cut into splits and packed into partitions, as the lesson *Files on object storage: ranges, sizes and small files* took apart: at most `spark.sql.files.maxPartitionBytes` (128 MB) a partition, each file counted with an extra `spark.sql.files.openCostInBytes` (4 MB). One piece that lesson left out: the split size is `min(maxPartitionBytes, max(openCostInBytes, bytes ÷ cores))`, where the bytes include the 4 MB of every file and the cores are `spark.sql.files.minPartitionNum` if you set it, else Spark's default parallelism, the cluster's cores (`FilePartition.scala`). So a small table on a big cluster is cut finer than 128 MB, to give every core something to do.
+1. **A scan.** The files are cut into splits and packed into partitions, as the lesson *Files on object storage: ranges, sizes and small files* took apart: at most `spark.sql.files.maxPartitionBytes` (128 MB) a partition, each file counted with an extra `spark.sql.files.openCostInBytes` (4 MB). One piece that lesson left out: the split size is `min(maxPartitionBytes, max(openCostInBytes, bytes ÷ cores))`, where the bytes include the 4 MB of every file and the cores are `spark.sql.files.minPartitionNum` if you set it, else Spark's default parallelism, normally the cluster's cores (`FilePartition.scala`). So a small table on a big cluster is cut finer than 128 MB, to give every core something to do.
 2. **A shuffle.** After a join or an aggregation that needs an exchange, there are `spark.sql.shuffle.partitions` partitions, 200 by default, whatever the size of the data. Adaptive execution may merge them when it runs (its own lesson).
 3. **You.** `repartition(n)` shuffles every row into n new partitions, dealt round-robin; `repartition("col")` shuffles by the hash of `col` into `spark.sql.shuffle.partitions`. `coalesce(n)` merges existing partitions *without* a shuffle: going from 1000 to 100, 'each of the 100 new partitions will claim 10 of the current partitions'. Because it moves no rows, it is not a stage boundary. It changes the number of tasks of the stage it sits in, and that stage reaches back to the last shuffle or the scan.
 
@@ -157,12 +157,12 @@ and the real time is above both when long tasks start late.
             "s",
             "At 0 the first four tasks start: 40, 10, 10 and 10. At 10 three slots are free. The fifth task (10 s) takes one and ends at 20; the sixth (50 s) takes another and ends at 60. The slot with the 40 s task is done at 40. The stage ends at 60.
 
-The bounds say 50: the longest task is 50 s, and 130 s of work ÷ 4 slots is 32.5 s. Had the 50 s task been handed out first, the stage would have ended at 50. Spark does not know task lengths in advance, so the order is the partitions' order, and a long task that happens to come late is a straggler. Adding slots does not help here: with 6 slots the stage still lasts 50 s.",
+The bounds say 50: the longest task is 50 s, and 130 s of work ÷ 4 slots is 32.5 s. Had the 50 s task been handed out first, the stage would have ended at 50. Spark does not know task lengths in advance. It hands tasks out roughly in the partitions' order (a scan puts its largest files first), so a long task that happens to come late is a straggler. Adding slots does not help here: with 6 slots the stage still lasts 50 s.",
         )
         .hint("Draw four lanes and place each task in the lane that frees up first.")
         .figure(
             fig("task-slots"),
-            "One stage of a model job: 1 core-hour of work, cut into tasks of uneven length (from a quarter to 1.75 times the average), each also paying 0.5 s to be scheduled and started. Each bar is a task in a slot, in the order the scheduler hands them out. Set the executors, the cores of each and the partitions. The cluster is paid for every core for the stage's whole time.",
+            "One stage of a model job: 1 core-hour of work, cut into tasks of uneven length (from a quarter to 1.75 times the average), each also paying 0.5 s to be scheduled and started (a generous figure chosen for the model; real start costs are usually far smaller). Each bar is a task in a slot, in the order the scheduler hands them out. Set the executors, the cores of each and the partitions. The cluster is paid for every core for the stage's whole time.",
         )
         .goal(
             "slots",
@@ -200,7 +200,7 @@ banded.groupBy("band").count().show()          # action 1
 banded.write.parquet("/data/trips_banded")     # action 2: reads and bands everything again
 ```
 
-`banded.cache()` (the same as `persist()` with its default level) asks the executors to keep each partition the first time an action computes it. For a DataFrame the default level is `MEMORY_AND_DISK_DESER` ('to match Scala in 3.0', says the PySpark reference): partitions that do not fit in the executors' storage memory are written to their local disks instead, and read back from there. `persist(StorageLevel.MEMORY_ONLY)` drops what does not fit, and recomputes it the next time it is needed. A cache is fault-tolerant by the same means: a lost partition 'will automatically be recomputed using the transformations that originally created it'. When you are done, `unpersist()` gives the memory back.
+`banded.cache()` (the same as `persist()` with its default level) asks the executors to keep each partition the first time an action computes it. For a DataFrame the default level is `MEMORY_AND_DISK_DESER` ('to match Scala in 3.0', says the PySpark reference): partitions that do not fit in the executors' storage memory are written to their local disks instead, and read back from there. (In Spark 4, `cache()` follows `spark.sql.defaultCacheStorageLevel`, `MEMORY_AND_DISK` by default, which is the same level.) `persist(StorageLevel.MEMORY_ONLY)` drops what does not fit, and recomputes it the next time it is needed. A cache is fault-tolerant by the same means: a lost partition 'will automatically be recomputed using the transformations that originally created it'. When you are done, `unpersist()` gives the memory back.
 "#,
         )
         .figure(
@@ -227,7 +227,7 @@ Caching `raw` saves only the read: the band is computed on every partition by bo
                 "Never during `count()`, and only on the rows the write samples",
             ],
             1,
-            "Each action is planned and optimised on its own. `count()` needs the number of rows and no column at all, and column pruning drops every projection nobody reads, the deterministic UDF with it (a Python UDF is deterministic unless marked with `asNondeterministic()`). So the count reads no column at all, and the write runs the UDF once.
+            "Each action is planned and optimised on its own. `count()` needs the number of rows and no column at all, and column pruning drops every projection nobody reads, the UDF with it. Spark's pruning rule does not ask whether the UDF is deterministic, so `asNondeterministic()` would not make it run here. So the count reads no column at all, and the write runs the UDF once.
 
 'Twice' would be right for an action that uses `band`: a `groupBy(\"band\")`, as in the figure. Spark never reuses the results of an earlier action by itself; reuse is what `cache()` is for. This is also why `df.cache().count()` is the usual way to fill a cache: the count over a cached frame has to build every cached partition, all columns, so pruning does not apply.",
         )
@@ -249,7 +249,7 @@ What counts against the limit is what each task sends. For `collect()` a task wr
         )
         .about(
             "collectbytes",
-            "You `collect()` one day of `trips`, about 2 739 726 rows, all seven columns. Every `line` is at most 8 bytes long. How many MiB do the tasks send, before compression?",
+            "You `collect()` one day of `trips`, about 2 739 726 rows, all seven columns. The other six are numbers and a timestamp, and every `line` is at most 8 bytes long. How many MiB do the tasks send, before compression?",
             198.6,
             0.5,
             "MiB",
@@ -284,7 +284,7 @@ df.rdd.getNumPartitions()     # the scan's partitions: 800
 df.groupBy("dt").count().explain()
 ```
 
-`getNumPartitions()` gives a frame's partitions without running it (it plans the scan). It needs the RDD interface, which Spark Connect, and so Databricks serverless and shared clusters, does not offer; there, read the plan. In `explain()`, count the `Exchange` lines for the stages, read the shuffle's partitions from `hashpartitioning(..., 200)`, and look for `BroadcastExchange` for the extra jobs.
+For a frame that is only a scan, `getNumPartitions()` gives its partitions without running anything (it plans the scan); on a frame with a shuffle or a broadcast it runs those stages first. It needs the RDD interface, which Spark Connect does not offer, and neither do Databricks serverless and standard access mode (once called shared) clusters; there, read the plan. In `explain()`, count the `Exchange` lines for the stages, read the shuffle's partitions from `hashpartitioning(..., 200)`, and look for `BroadcastExchange` for the extra jobs.
 
 After a run, the Spark UI's **Jobs** page lists one row for each job with its stages and tasks, and the **Stages** page gives each stage's tasks with their durations; the course's last lesson reads them like a profiler. One thing to expect there: with adaptive execution on, Spark runs each shuffle stage as a job of its own (`submitMapStage` in its source), so a write with one shuffle shows two jobs, and the later one lists the earlier stage as skipped.
 "#,
