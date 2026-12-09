@@ -152,7 +152,7 @@ One random 4 KiB read: {} ms, so {} reads a second, and {} MB/s. Read the same d
             "reads a second",
             &format!(
                 "About {}. A turn at 15 000 rpm takes 60 000 / 15 000 = 4 ms, so the average rotational wait is 2 ms. With the 3.5 ms seek and 0.016 ms of transfer, one read takes {} ms, and 1 000 / {} = {} a second.
-\nTripling the speed of the platter bought half again as many reads, not three times as many: the seek did not shrink with it. The tempting 250 (1 000 / 4 ms, a whole turn) counts a full rotation; on average the sector is half a turn away.",
+\nDoubling the speed of the platter, with a slightly shorter seek as well, bought half again as many reads, not twice as many: the seek hardly shrank. The tempting 250 (1 000 / 4 ms, a whole turn) counts a full rotation; on average the sector is half a turn away.",
                 whole(fast_iops),
                 tidy(fast, 3),
                 tidy(fast, 3),
@@ -170,7 +170,7 @@ One random 4 KiB read: {} ms, so {} reads a second, and {} MB/s. Read the same d
             fig("ftl-seek"),
             "pattern=random&half=1",
             "2 MiB. A random read pays about 8.17 ms of seek and rotation whatever its size, and then transfers. The transfer only matches that dead time when it is as long: 8.17 ms at 250 MB/s is about 2 MB. At 1 MiB the disk gives 84.8 MB/s, a third of its sequential rate; at 2 MiB, 126.7 MB/s, just over half.
-\nThis is the arithmetic behind the large blocks and large files of every system built on disks: once a read is tens of megabytes, the seek is noise. Notice also, on the way, what the figure says about flash: random 4 KiB reads are about a hundred times faster, but sequential 4 KiB reads, one at a time, are slower than the disk's, because a flash read has a fixed 80 µs before any byte moves. Flash wants many requests at once, which the last figure is about.",
+\nThis is the arithmetic behind the large blocks and large files of every system built on disks: once a read is tens of megabytes, the seek is noise. Notice also, on the way, what the figure says about flash: random 4 KiB reads are about a hundred times faster, but in the model sequential 4 KiB reads, one at a time, are slower than the disk's, because a flash read has a fixed 80 µs before any byte moves. Flash wants many requests at once, which the last figure is about.",
         )
         .hint("The seek and the wait for rotation are fixed. How long must the transfer be to take as long as both together?")
         .text(&format!(
@@ -178,7 +178,7 @@ One random 4 KiB read: {} ms, so {} reads a second, and {} MB/s. Read the same d
 **Flash.** A flash chip holds bits as charge in cells, with no moving parts, so where a block sits costs nothing: in the model a random 4 KiB read takes {} ms against the disk's {}, {} times faster. But flash has rules a disk does not have:
 
 - It is read and written in **pages**, of some kilobytes, written whole.
-- A page cannot be overwritten. It must be erased first, and erasing works only on a whole **erase block** of many pages: hundreds of pages, megabytes, on current chips.
+- A page cannot be overwritten. It must be erased first, and erasing works only on a whole **erase block** of many pages: hundreds of pages or more.
 - Each block survives a limited number of program and erase cycles before it wears out.
 
 So a flash drive cannot do what a block device promises, rewrite block 7 in place, by itself. Its controller runs a **flash translation layer**, the **FTL**: a map from each logical block to the physical page that holds it now. To rewrite block 7 it writes the new data to a fresh, already erased page, points the map there, and marks the old page **stale**. Nothing is erased yet. The device looks like a disk from outside and is a log inside: every write goes to the end.
@@ -197,29 +197,29 @@ The copies are writes the host never asked for. **Write amplification** counts t
 
 A collector whose victims are still three-quarters live copies 6 pages for every 2 it frees: 8 flash writes for 2 host writes, an amplification of 4. Every copy uses up the flash's cycles and the drive's time, so a drive at an amplification of 4 wears four times as fast and has a quarter of its write bandwidth left for you.
 
-What makes victims full of live pages is the subject of Hu, Eleftheriou, Haas, Iliadis and Pletka, "Write amplification analysis in flash-based solid state drives" (SYSTOR 2009, IBM Research Zurich): a model of a log-structured FTL under uniformly random small writes, with a greedy collector, which quantifies how write amplification falls as **over-provisioning**, the flash the drive keeps beyond what it shows the host, grows. The figure below is a small model of the same mechanism: run it and watch the amplification follow the share of the flash that is live.
+What makes victims full of live pages is the subject of Hu, Eleftheriou, Haas, Iliadis and Pletka, "Write amplification analysis in flash-based solid state drives" (SYSTOR 2009, IBM Research Zurich): a model of a log-structured FTL under uniformly random small writes, with greedy collection and variants of it, which quantifies how write amplification falls as **over-provisioning**, the flash the drive keeps beyond what it shows the host, grows. The figure below is a small model of the same mechanism: run it and watch the amplification follow how crowded the blocks are that the collector can choose from.
 "#,
         )
         .figure(
             fig("ftl-gc"),
-            "A flash drive of the model's 16 erase blocks of 8 pages: live pages filled, stale pages crossed out, free pages empty, the block being written outlined. Of the 128 pages, the spare blocks are over-provisioning and the rest is the logical space the host sees. Each setting starts a fresh drive: written full once, then files deleted until they fill the share you set; with TRIM on delete, the drive is told which pages that freed, without it they stay live. Then write 100 pages at a time, in the pattern you pick. The greedy collector takes the block with the fewest live pages, oldest-first the block written longest ago; the counters give host writes, flash writes, erasures and the write amplification of the last 100 writes.",
+            "A flash drive of the model's 16 erase blocks of 8 pages: live pages filled, stale pages crossed out, free pages empty, the block being written outlined. Of the 128 pages, the spare blocks are over-provisioning and the rest is the logical space the host sees. Each setting starts a fresh drive: written full once, then files deleted until they fill the share you set; with TRIM on delete, the drive is told which pages that freed, without it they stay live. Then write 100 pages at a time, in the pattern you pick. The greedy collector takes the block with the fewest live pages, oldest-first the block written longest ago; the counters give host writes, flash writes, erasures and the write amplification of the last 100 writes and, once 500 are written, of the last 500, a steadier measure the questions use.",
         )
         .goal(
             "wa4",
-            "With the drive full of files, find a write pattern that drives the write amplification of the last 100 writes above 4, after at least 300 writes.",
+            "With the drive full of files, find a write pattern that drives the write amplification of the last 500 writes above 4.",
             fig("ftl-gc"),
-            "pattern=random&writes_at_least=300&wa_above=4",
-            "Uniform random overwrites. With 2 spare blocks and the logical space full, 112 of the 128 pages are live, and random writes leave every block with a few stale pages and none empty. The greedy collector's best victim still has 5 or 6 live pages of 8, so it copies 5 or 6 pages to free 2 or 3: the batches come out between 4.5 and 5.3.
-\nSequential overwrites stay at exactly 1: they invalidate whole blocks in the order they were written, so every victim is entirely stale and nothing is copied. The 90/10 pattern is no kinder than random to the greedy collector here (about 5, after a few batches), because hot and cold pages end up mixed in the same blocks. Try the oldest-first collector: random writes come out near 8, since it erases the oldest block whether or not it is mostly live.",
+            "writes_at_least=500&wa_above=4",
+            "Uniform random overwrites, or the 90/10 pattern. With 2 spare blocks and the logical space full, 112 of the 128 pages are live, and random writes leave every block with a few stale pages and none empty. The greedy collector's best victim still has 6 or 7 live pages of 8, so it copies 6 or 7 pages to free 2 or 1 (in the model's first 3 000 random writes, victims held 6 live pages 1 065 times, 7 live 714 times and 5 live 48 times): the batches mostly come out between 4.5 and 5.4, and the last 500 writes between 4.6 and 5.1.
+\nThe 90/10 pattern gets there too, from 4.6 to 5.6 over the last 500 writes: it is no kinder than random to the greedy collector here, because hot and cold pages end up mixed in the same blocks, and every block holds some cold pages that must be copied. Sequential overwrites never do: with the files full they stay at exactly 1, since they invalidate whole blocks in the order they were written, so every victim is entirely stale and nothing is copied. Try the oldest-first collector: random writes come out near 8, since it erases the oldest block whether or not it is mostly live.",
         )
         .hint("Which pattern leaves stale pages spread thinly over every block, so that no victim is mostly stale?")
         .goal(
             "trim",
-            "Now bring the same random writes back under an amplification of 1.5 for the last 100, after at least 300 writes, by changing only the fill with TRIM, or only the over-provisioning.",
+            "Now bring the same random writes back under an amplification of 1.5 for the last 500 writes, by changing only the fill with TRIM, or only the over-provisioning.",
             fig("ftl-gc").set("pattern", "random"),
-            "pattern=random&writes_at_least=300&wa_below=1.5",
-            "Either: files at 50% with TRIM on delete, which leaves 56 live pages of 128 and batches about 1.1; or 8 spare blocks with the files full, 64 live pages of 128 and about 1.2. Both work by the same lever, the share of the flash that holds live data: with half of it free or stale, the greedy victim is mostly stale.
-\nThe trap is deleting without TRIM: files at 50% with TRIM off still run near 3.4, because the drive was never told that the deleted pages are free, and copies them on every collection as if they were live. Six spare blocks hover around 1.5 and are not quite enough.",
+            "pattern=random&writes_at_least=500&wa_below=1.5",
+            "Either: files at 50% with TRIM on delete, which leaves 56 live pages of 128 and about 1.1; or 7 or 8 spare blocks with the files full, 72 or 64 live pages of 128 and about 1.4 or 1.2. Both work by the same lever, the share of the flash that holds live data: with about half of it free or stale, the greedy victim is mostly stale. Six spare blocks are not enough: their batches hover around 1.5, sometimes just under and sometimes over, but the last 500 writes stay between 1.52 and 1.64.
+\nThe trap is deleting without TRIM: files at 50% with TRIM off still run near 3.4. The drive was never told the deleted pages are free, so it keeps them as live data: seven blocks it can never reclaim, which leaves the files' pages to churn through the other nine as crowded as before.",
         )
         .hint("What matters is how much of the flash the drive believes is live. Which two settings lower it?")
         .number(
@@ -237,12 +237,12 @@ What makes victims full of live pages is the subject of Hu, Eleftheriou, Haas, I
 
 - **TRIM**, which NVMe calls Deallocate (an attribute of the Dataset Management command; `nvme_cmd_dsm` is opcode `0x09` in `include/linux/nvme.h`) and Linux calls **discard**, tells the drive that a range of blocks no longer holds data. Without it the drive cannot know: deleting a file only changes the filesystem's own records. This server mounts its root with `discard`; ext4's documentation (`Documentation/admin-guide/ext4.rst`, v7.0) describes it as "Controls whether ext4 should issue discard/TRIM commands to the underlying block device when blocks are freed", off by default. The other way is a periodic `fstrim`, which needs root. `DISC-GRAN 32K` above, the queue's `discard_granularity`, is "the size of the internal allocation unit in bytes if reported by the device": this volume discards in 32 KiB pieces.
 - **Over-provisioning** is flash the drive keeps out of the logical space; no setting of yours removes it. Leaving part of a drive unpartitioned and trimmed, so that it is never written, adds to it in the same way.
-- **Wear levelling.** Run the figure's 90/10 pattern with the greedy collector and look at the erasures under each block: the blocks that hold cold data are hardly erased, the others many times. Oldest-first evens them out, at the price of more copies. Real FTLs do both: greedy most of the time, and now and then they move cold data onto worn blocks, so that the whole drive wears out together rather than a few blocks early.
+- **Wear levelling.** Set the figure's files to 50% without TRIM and write random pages with the greedy collector, then look at the erasures under each block: the seven blocks holding the deleted pages are never erased, and the other nine take every erasure, 129 to 149 each after 3 000 writes. Oldest-first evens them out, 201 or 202 each, at the price of far more copies: an amplification of 8.6 over those writes instead of 3.5. Real FTLs do both: greedy most of the time, and now and then they move cold data onto worn blocks, so that the whole drive wears out together rather than a few blocks early.
 "#,
         )
         .text(&format!(
             r#"
-**Reading a drive's wear.** An NVMe drive keeps a **SMART / Health Information** log (Log Page Identifier 02h; section 5.16.1.3 of the NVM Express Base Specification, Revision 2.0e, the revision quoted in this lesson; 2.4, of August 2026, is current). Its fields include:
+**Reading a drive's wear.** An NVMe drive keeps a **SMART / Health Information** log (Log Page Identifier 02h; section 5.16.1.3 of the NVM Express Base Specification, Revision 2.0e, the revision quoted in this lesson, since the newer set released on 4 August 2026 could not be opened here; section numbers move between revisions). Its fields include:
 
 - **Available Spare** (byte 3): "Contains a normalized percentage (0% to 100%) of the remaining spare capacity available." Spare blocks replace worn ones; when the spare falls below **Available Spare Threshold** (byte 4), the drive can raise an asynchronous event.
 - **Percentage Used** (byte 5): the vendor's own estimate of how much of the drive's endurance is used up. "A value of 100 indicates that the estimated endurance of the NVM in the NVM subsystem has been consumed, but may not indicate an NVM subsystem failure. The value is allowed to exceed 100."
@@ -250,7 +250,7 @@ What makes victims full of live pages is the subject of Hu, Eleftheriou, Haas, I
 
 On his laptops, `sudo nvme smart-log /dev/nvme0` prints this log (**not run** here: this server has no NVMe drive). nvme-cli labels the fields in its own words and converts the units for you; the specification's unit is the one to remember: one Data Unit is 512 000 bytes.
 
-Drives are rated for endurance in **terabytes written** (TBW) or **drive writes per day** (DWPD) over a warranty period: a drive of capacity C rated at D drive writes a day for Y years may be written C × D × 365 × Y. A 3.84 TB drive at 1 DWPD for 5 years: {} TB.
+Drives are rated for endurance in **terabytes written** (TBW) or **drive writes per day** (DWPD) over a warranty period: a drive of capacity C rated at D drive writes a day for Y years may be written C × D × 365 × Y. A 3.84 TB drive at 1 DWPD for 5 years: {} TB. Samsung's PM9A3 datasheet, for one, writes "TBW = DWPD x 365 x 5 x User capacity" and a warranty of "5 years or TBW, whichever comes first": the rating is a warranty limit, not a measurement of your drive.
 "#,
             whole(tbw),
         ))
@@ -262,7 +262,7 @@ Drives are rated for endurance in **terabytes written** (TBW) or **drive writes 
             "TB",
             &format!(
                 "{} TB. One Data Unit is 1 000 units of 512 bytes, 512 000 bytes: 117 187 500 × 512 000 = 6 × 10¹³ bytes, {} TB. The counter is rounded up, so this is accurate to within the last 512 000 bytes.
-\nThe tempting answer multiplies by 512 alone and gets 0.06 TB: it misses that the field counts in thousands. And this is what the host wrote: what the flash took, with the drive's write amplification, is more, and the specification does not put that in this log.",
+\nThe tempting answer multiplies by 512 alone and gets 0.06 TB: it misses that the field counts in thousands. And this is what the host wrote: what the flash took, with the drive's write amplification, is more, and it is not in this log. The Endurance Group Information log (09h; section 5.16.1.10 of Base 2.0e) has a Media Units Written field (bytes 95:80), \"including both host and controller writes (e.g., garbage collection)\", in billions of bytes, on drives that fill it in.",
                 tidy(tb, 2),
                 tidy(tb, 2),
             ),
@@ -270,7 +270,7 @@ Drives are rated for endurance in **terabytes written** (TBW) or **drive writes 
         .hint("One Data Unit is a thousand 512-byte units.")
         .about(
             "life",
-            "A staging node writes the whole checkpoint of the 70-billion-parameter model, 840 GB, every two hours to a local 3.84 TB drive rated at 1 drive write a day for 5 years. How many days until it reaches its rated writes?",
+            "A staging node writes the whole checkpoint of the 70-billion-parameter model, about 840 GB, every two hours to a local 3.84 TB drive rated at 1 drive write a day for 5 years. How many days until it reaches its rated writes?",
             days,
             2.0,
             "days",
@@ -331,7 +331,7 @@ for size in (4096, 4 << 20):
 4194304 bytes, after fsync: reads +0, writes +4, sectors written +8288, flushes +0
 ```
 
-`write` reached no device: the page cache took it. `fsync` sent 8 sectors of data for 4 KiB and 8 192 for 4 MiB, each with 96 more, 48 KiB of the filesystem's own (its journal); 4 MiB went in a few requests, since `max_sectors_kb` here is 4096. And no flush, as the documentation says. The counters are the whole disk's, shared with the live application: other runs showed 304 and 1 680 sectors for the 4 KiB write.
+`write` reached no device: the page cache took it. `fsync` sent 8 sectors of data for 4 KiB and 8 192 for 4 MiB, each with 96 more, 48 KiB of the filesystem's own (its journal); 4 MiB went in one or two requests (the 4 writes include the journal's). And no flush, as the documentation says. The counters are the whole disk's, shared with the live application: other runs showed 304 and 1 680 sectors for the 4 KiB write.
 "#,
         )
         .figure(
@@ -344,7 +344,7 @@ for size in (4096, 4 << 20):
             fig("ftl-cache"),
             "told=1&lost=1",
             "A plain cached write, no Flush, a volatile cache, and the cut anywhere from 0.5 to 7.5 ms. The drive acknowledged the write at 0.1 ms, once it was in its DRAM, and would have put it on flash at 8 ms; between the two, a power cut takes it. The program had every right to believe it was written.
-\nWith FUA the acknowledgement waits for the flash, at 2 ms, so there is no moment at which it is reported complete and not durable. With a Flush after it, the program is told it is safe only when the Flush returns, at 2.1 ms, after the data is on flash; a cut before that loses the write, but the program was never told otherwise. With a cache protected against power loss nothing is lost at all.",
+\nWith FUA the acknowledgement waits for the flash, at 2 ms, so there is no moment at which it is reported complete and not durable. With a Flush after it, the program is told it is safe only when the Flush returns, at 2.1 ms, after the data is on flash; a cut before that loses the write, but the program was never told otherwise. With a cache protected against power loss nothing that was acknowledged is lost.",
         )
         .hint("The danger is the time between the acknowledgement and the moment the drive writes its cache out by itself.")
         .choice(
@@ -364,7 +364,7 @@ for size in (4096, 4 << 20):
             r#"
 **Queues: NVMe and blk-mq.** A disk serves one request at a time with one head; flash serves many, since a drive has many chips and each works on its own. To keep them busy, the host must have many requests outstanding at once, and the interface must carry them.
 
-- **AHCI**, the interface of SATA drives, gives each port one list of 32 command slots (`AHCI_MAX_CMDS = 32` in Linux's `drivers/ata/ahci.h`): enough for a disk.
+- **AHCI**, the interface of SATA drives, gives each port one list of 32 command slots (`AHCI_MAX_CMDS = 32` in Linux's `drivers/ata/ahci.h`): enough for a disk. Behind it, the SATA link itself carries at most "~600 MB/s offered by SATA 6Gb/s" (SATA-IO's white paper "SATA 6Gb/s: Fast Just Got Faster").
 - **NVMe** was built for flash. In the words of the Base Specification, it supports "up to 65,535 I/O Queues with up to 65,535 outstanding commands per I/O Queue". A **submission queue** is "a circular buffer with a fixed slot size that the host software uses to submit commands": the queues live in the host's memory, each command a 64-byte entry, and the host writes the queue's tail index to a **doorbell** register on the drive to say that there are new ones. The drive writes completions into a **completion queue**, also in host memory, and the host finds new entries by a phase bit, without reading a register. It is the same design as the queue pairs of *RDMA: bypassing the kernel*: rings in memory, a doorbell, no lock shared between cores.
 
 Linux's block layer is built to match (`Documentation/block/blk-mq.rst`, v7.0): requests are first put on **software staging queues**, one per core or node, then on **hardware dispatch queues**, whose number "depends on the number of hardware contexts supported by the hardware and its device driver, but it will not be more than the number of cores of the system". Each request in flight is identified by a **tag**, "an integer, ranging from 0 to the dispatch queue size". An I/O scheduler can sit in between: `scheduler` above listed `none`, chosen, in brackets, and `mq-deadline`, the other one available here. This server's volume has two hardware queues, one per core, of 256 tags each:
@@ -380,7 +380,7 @@ How many requests are needed in flight is **Little's law**: requests in flight =
         )
         .figure(
             fig("ftl-queue"),
-            "A program that keeps a set number of 4 KiB reads in flight against a device, simulated read by read: each finished read is replaced at once. The model's devices: flash with 64 parallel units, each answering in 80 µs, and a hard disk with one head at the random read of the first figure, 8.18 ms, with no reordering of requests. Through AHCI at most 32 commands reach the device and the rest wait in the kernel. The filled cells are the units at work. Pick the device and the interface, and slide the requests in flight.",
+            "A program that keeps a set number of 4 KiB reads in flight against a device, simulated read by read: each finished read is replaced at once. The model's devices: flash with 64 parallel units, each answering in 80 µs, and a hard disk with one head at the random read of the first figure, 8.18 ms, with no reordering of requests. Through AHCI at most 32 commands reach the device, and every read then crosses the SATA link, at 600 MB/s, one after another; the model gives NVMe's link no limit. The rest wait in the kernel. The filled cells are the units at work. Pick the device and the interface, and slide the requests in flight.",
         )
         .about(
             "little",
@@ -390,7 +390,7 @@ How many requests are needed in flight is **Little's law**: requests in flight =
             "µs",
             &format!(
                 "About {} µs: by Little's law, latency = requests in flight / throughput = 64 / 600 000 s. Little's law holds for any queue in a steady state, whatever happens inside, so you can check a benchmark's reported latency against its throughput and depth: if they do not agree, one of them is wrong.
-\nIn the figure, push the flash device past its 64 units: throughput stops at 800 000 a second and every request beyond 64 only adds latency. A deeper queue raises throughput only while the device has idle units; after that it is waiting time. The disk shows this from depth 2: one head, so 122 reads a second at any depth, and the latency grows with every request added.",
+\nIn the figure, push the flash device past its 64 units: throughput stops at 800 000 a second and every request beyond 64 only adds latency. A deeper queue raises throughput only while the device has idle units; after that it is waiting time. The disk shows this from depth 2: in the model, which never reorders, it stays at 122 reads a second at any depth, and the latency grows with every request added. With AHCI the SATA link caps the flash device at 146 484 reads a second, well before its 32 slots do.",
                 tidy(lat, 1),
             ),
         )
@@ -818,6 +818,10 @@ struct Drive {
     erasures: u32,
     /// Flash writes of the last batch of host writes.
     last: Option<(u32, u32)>,
+    /// Flash writes of each batch of 100 host writes so far.
+    batches: Vec<u32>,
+    /// How many victims held each number of live pages.
+    victims: [u32; PAGES + 1],
     cursor: usize,
     rng: u64,
     /// Pages the host sees, and pages its files fill.
@@ -846,6 +850,8 @@ impl Drive {
             flash: 0,
             erasures: 0,
             last: None,
+            batches: Vec::new(),
+            victims: [0; PAGES + 1],
             cursor: 0,
             rng: 0x2545_F491_4F6C_DD1D,
             logical,
@@ -925,6 +931,7 @@ impl Drive {
             candidates.min_by_key(|&b| self.closed_at[b])
         };
         let Some(v) = victim else { return };
+        self.victims[self.live(v)] += 1;
         let pages = self.cells[v];
         for cell in pages {
             if let Cell::Live(l) = cell {
@@ -972,10 +979,19 @@ impl Drive {
             self.write();
         }
         self.last = Some((n, self.flash - before));
+        self.batches.push(self.flash - before);
     }
 
     fn last_wa(&self) -> Option<f64> {
         self.last.map(|(h, f)| f64::from(f) / f64::from(h))
+    }
+
+    /// Write amplification of the last 500 host writes, once there are
+    /// that many: steadier than one batch.
+    fn steady_wa(&self) -> Option<f64> {
+        let n = self.batches.len();
+        (self.host >= STEADY && n >= 5)
+            .then(|| f64::from(self.batches[n - 5..].iter().sum::<u32>()) / f64::from(STEADY))
     }
 
     fn total_wa(&self) -> Option<f64> {
@@ -986,6 +1002,9 @@ impl Drive {
         self.map.iter().filter(|m| m.is_some()).count()
     }
 }
+
+/// Host writes the steady measure of write amplification spans.
+const STEADY: u32 = 500;
 
 /// The fills the slider offers, per cent of the logical space.
 const FILLS: [usize; 4] = [25, 50, 75, 100];
@@ -1120,8 +1139,13 @@ impl Figure for Ftl {
                 grouped(u128::from(d.erasures))
             ),
         );
-        let wa = match (d.last_wa(), d.total_wa()) {
-            (Some(last), Some(all)) => format!(
+        let wa = match (d.last_wa(), d.steady_wa(), d.total_wa()) {
+            (Some(last), Some(steady), _) => format!(
+                "Write amplification: last 500 writes {}, last 100 {}",
+                tidy(steady, 2),
+                tidy(last, 2)
+            ),
+            (Some(last), None, Some(all)) => format!(
                 "Write amplification: last 100 writes {}, all {}",
                 tidy(last, 2),
                 tidy(all, 2)
@@ -1130,7 +1154,7 @@ impl Figure for Ftl {
         };
         svg.text(
             (8.0, 224.0),
-            if d.last_wa().is_some_and(|w| w > 4.0) {
+            if d.steady_wa().is_some_and(|w| w > 4.0) {
                 "lf-small lf-warn"
             } else {
                 "lf-small"
@@ -1229,12 +1253,17 @@ impl Figure for Ftl {
 
     fn readout(&self) -> String {
         let d = &self.drive;
-        let wa = match d.last_wa() {
-            Some(w) => format!(
+        let wa = match (d.last_wa(), d.steady_wa()) {
+            (Some(w), Some(s)) => format!(
+                "the last 500 writes had a write amplification of {}, the last 100 {}",
+                tidy(s, 2),
+                tidy(w, 2)
+            ),
+            (Some(w), None) => format!(
                 "the last 100 writes had a write amplification of {}",
                 tidy(w, 2)
             ),
-            None => "nothing has been written yet".to_owned(),
+            _ => "nothing has been written yet".to_owned(),
         };
         format!(
             "{} writes to files filling {}% of {} logical pages, with {} spare and TRIM {}, under a {} collector: {} live pages of 128; after {} the flash took {} and {}; {}.",
@@ -1268,10 +1297,10 @@ impl Figure for Ftl {
             "writes_at_least" => want.parse::<u32>().is_ok_and(|n| d.host >= n),
             "wa_above" => want
                 .parse::<f64>()
-                .is_ok_and(|x| d.last_wa().is_some_and(|w| w > x)),
+                .is_ok_and(|x| d.steady_wa().is_some_and(|w| w > x)),
             "wa_below" => want
                 .parse::<f64>()
-                .is_ok_and(|x| d.last_wa().is_some_and(|w| w < x)),
+                .is_ok_and(|x| d.steady_wa().is_some_and(|w| w < x)),
             "trim" => flag(want, self.trim),
             "spare" => is(want, self.spare as f64),
             _ => false,
@@ -1578,6 +1607,8 @@ const FLASH_UNITS: usize = 64;
 const FLASH_READ_US: f64 = 80.0;
 /// Commands AHCI lets reach the device.
 const AHCI_SLOTS: usize = 32;
+/// The SATA link's rate behind AHCI, MB/s: SATA-IO's "~600 MB/s".
+const SATA_MBS: f64 = 600.0;
 
 /// What a closed loop of requests gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1588,9 +1619,11 @@ struct Flow {
 }
 
 /// Keeps `depth` requests in flight against `servers` units of
-/// `service_us` each, request by request, until 4 096 have finished.
+/// `service_us` each, request by request, until 4 096 have finished; each
+/// read then crosses a link that carries one read in `link_us`, one after
+/// another (0 for no limit).
 #[allow(clippy::cast_precision_loss)]
-fn closed_loop(depth: usize, servers: usize, service_us: f64) -> Flow {
+fn closed_loop(depth: usize, servers: usize, service_us: f64, link_us: f64) -> Flow {
     const DONE: usize = 4096;
     // When each slot's next request is issued, and when each unit is free.
     let mut issue = vec![0.0_f64; depth];
@@ -1600,6 +1633,7 @@ fn closed_loop(depth: usize, servers: usize, service_us: f64) -> Flow {
     let mut waited = 0.0;
     let mut counted_reads = 0usize;
     let mut end = 0.0_f64;
+    let mut link_free = 0.0_f64;
     for n in 0..DONE {
         let (slot, at) = issue
             .iter()
@@ -1613,12 +1647,19 @@ fn closed_loop(depth: usize, servers: usize, service_us: f64) -> Flow {
             .enumerate()
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap_or((0, 0.0));
-        let done = at.max(ready) + service_us;
+        let served = at.max(ready) + service_us;
+        let done = if link_us > 0.0 {
+            let crossed = served.max(link_free) + link_us;
+            link_free = crossed;
+            crossed
+        } else {
+            served
+        };
         if n >= depth {
             waited += done - at;
             counted_reads += 1;
         }
-        free[unit] = done;
+        free[unit] = served;
         issue[slot] = done;
         end = end.max(done);
     }
@@ -1674,7 +1715,12 @@ impl Queue {
     }
 
     fn flow(&self) -> Flow {
-        closed_loop(DEPTHS[self.depth], self.servers(), self.service_us())
+        let link = if self.ahci {
+            transfer_ms(4096.0, SATA_MBS) * 1000.0
+        } else {
+            0.0
+        };
+        closed_loop(DEPTHS[self.depth], self.servers(), self.service_us(), link)
     }
 }
 
@@ -1704,7 +1750,7 @@ impl Figure for Queue {
             (8.0, 31.0),
             "lf-tiny lf-muted",
             if self.ahci {
-                "AHCI: at most 32 commands reach the device, the rest wait"
+                "AHCI: at most 32 commands at the device; SATA link 600 MB/s"
             } else {
                 "NVMe: every request in flight reaches the device"
             },
@@ -1945,15 +1991,14 @@ mod tests {
     #[test]
     fn random_overwrites_at_high_fill_amplify() {
         let mut f = Ftl::new(&fig("ftl-gc"));
-        let goal = "pattern=random&writes_at_least=300&wa_above=4";
+        let goal = "writes_at_least=500&wa_above=4";
         assert!(!f.reached(goal));
         f.act(&choose("pattern", 1));
-        for _ in 0..3 {
+        for n in 1..=5 {
             f.act(&press("write"));
-            assert!(f.drive.last_wa().is_some_and(|w| w > 4.0 && w < 6.0));
+            assert_eq!(f.reached(goal), n == 5, "{n}");
         }
-        assert!(f.reached(goal));
-        assert!(f.draw().contains("last 100 writes"));
+        assert!(f.draw().contains("last 500 writes"));
         // The oldest-first collector is worse still.
         f.act(&hit("collector"));
         assert_eq!(f.drive.host, 0, "a setting starts a fresh drive");
@@ -1961,6 +2006,7 @@ mod tests {
             f.act(&press("write"));
         }
         assert!(f.drive.last_wa().is_some_and(|w| w > 6.5));
+        assert!(f.draw().contains("last 100 writes"));
         // Every page is accounted for.
         let d = &f.drive;
         let cells: usize = (0..BLOCKS).map(|b| d.used[b]).sum();
@@ -1968,6 +2014,7 @@ mod tests {
         assert_eq!(d.live_pages(), 112);
     }
 
+    /// Presses `presses` times; the last batch's amplification.
     fn run(f: &mut Ftl, presses: usize) -> f64 {
         for _ in 0..presses {
             f.act(&press("write"));
@@ -1975,73 +2022,119 @@ mod tests {
         f.drive.last_wa().unwrap_or(f64::NAN)
     }
 
+    /// Each batch's amplification and the steady one after it, over
+    /// `presses` presses from a fresh figure.
+    fn series(spec: &FigureSpec, presses: usize) -> (Vec<f64>, Vec<f64>) {
+        let mut f = Ftl::new(spec);
+        let mut batch = Vec::new();
+        let mut steady = Vec::new();
+        for _ in 0..presses {
+            batch.push(run(&mut f, 1));
+            if let Some(s) = f.drive.steady_wa() {
+                steady.push(s);
+            }
+        }
+        (batch, steady)
+    }
+
+    fn within(v: &[f64], lo: f64, hi: f64) -> bool {
+        !v.is_empty() && v.iter().all(|w| *w >= lo && *w <= hi)
+    }
+
     #[test]
-    fn trim_or_spare_brings_it_back() {
-        let goal = "pattern=random&writes_at_least=300&wa_below=1.5";
-        let start = fig("ftl-gc").set("pattern", "random");
-        // TRIM with the files at half.
-        let mut f = Ftl::new(&start);
-        assert!(!f.reached(goal));
-        assert!(run(&mut f, 3) > 4.0);
+    fn the_victims_are_mostly_six_or_seven_live() {
+        let mut f = Ftl::new(&fig("ftl-gc").set("pattern", "random"));
+        run(&mut f, 30);
+        assert_eq!(f.drive.host, 3000);
+        let v = f.drive.victims;
+        assert_eq!((v[4], v[5], v[6], v[7]), (1, 48, 1065, 714));
+        assert_eq!(v.iter().sum::<u32>(), 1 + 48 + 1065 + 714);
+    }
+
+    #[test]
+    fn the_quoted_amplifications() {
+        let random = fig("ftl-gc").set("pattern", "random");
+        let (batch, steady) = series(&random, 40);
+        assert!(within(&batch[..30], 4.09, 5.44));
+        let mostly = batch.iter().filter(|w| **w >= 4.5 && **w <= 5.4).count();
+        assert!(mostly >= 30, "{mostly}");
+        assert!(within(&steady, 4.6, 5.1));
+        let (_, hot) = series(&fig("ftl-gc").set("pattern", "hot"), 40);
+        assert!(within(&hot, 4.55, 5.6) && hot.iter().all(|w| *w > 4.0));
+        let (old, _) = series(&random.clone().set("collector", "oldest"), 10);
+        assert!(within(&old, 7.0, 8.7));
+        let (_, trim50) = series(&random.clone().set("fill", 50).set("trim", 1), 40);
+        assert!(within(&trim50, 1.09, 1.17));
+        let (_, keep50) = series(&random.clone().set("fill", 50), 40);
+        assert!(within(&keep50, 3.3, 3.6));
+        let (_, trim75) = series(&random.clone().set("fill", 75).set("trim", 1), 40);
+        assert!(trim75.iter().all(|w| *w > 1.5));
+        // Six spare blocks: batches either side of 1.5, the last 500 never under.
+        let (six_batches, six) = series(&random.clone().set("spare", 6), 40);
+        assert!(six_batches.iter().any(|w| *w < 1.5) && six_batches.iter().any(|w| *w > 1.5));
+        assert!(within(&six, 1.52, 1.64));
+        let (_, seven) = series(&random.clone().set("spare", 7), 40);
+        assert!(within(&seven, 1.32, 1.41));
+        let (_, eight) = series(&random.set("spare", 8), 40);
+        assert!(within(&eight, 1.19, 1.29));
+    }
+
+    #[test]
+    fn the_steady_goal_by_spare_blocks() {
+        let goal = "pattern=random&writes_at_least=500&wa_below=1.5";
+        for spare in 2..=8 {
+            let mut f = Ftl::new(&fig("ftl-gc").set("pattern", "random"));
+            assert!(!f.reached(goal));
+            f.act(&set("spare", f64::from(spare)));
+            for n in 1..=40 {
+                f.act(&press("write"));
+                let want = spare >= 7 && n >= 5;
+                assert_eq!(f.reached(goal), want, "spare {spare}, press {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn trim_brings_it_back_and_deleting_alone_does_not() {
+        let goal = "pattern=random&writes_at_least=500&wa_below=1.5";
+        let mut f = Ftl::new(&fig("ftl-gc").set("pattern", "random"));
+        run(&mut f, 5);
+        assert!(!f.reached(goal) && f.reached("writes_at_least=500&wa_above=4"));
         f.act(&set("fill", 1.0));
         f.act(&hit("trim"));
         assert_eq!(f.drive.live_pages(), 56);
-        assert!(run(&mut f, 3) < 1.5);
+        run(&mut f, 4);
+        assert!(!f.reached(goal), "not before 500 writes");
+        run(&mut f, 1);
         assert!(f.reached(goal));
-        // Deleting without TRIM does not help.
+        // Deleting without TRIM: seven blocks of live data never collected.
         f.act(&hit("trim"));
         assert_eq!(f.drive.live_pages(), 112);
-        let untrimmed = run(&mut f, 3);
-        assert!(untrimmed > 3.0, "{untrimmed}");
+        run(&mut f, 30);
         assert!(!f.reached(goal));
-        // Eight spare blocks with the files full.
-        let mut g = Ftl::new(&start);
-        g.act(&set("spare", 8.0));
-        assert_eq!(g.drive.live_pages(), 64);
-        for _ in 0..10 {
-            g.act(&press("write"));
-            assert!(g.drive.last_wa().is_some_and(|w| w < 1.5));
-        }
-        assert!(g.reached(goal));
+        let d = &f.drive;
+        assert!(d.erases[7..14].iter().all(|e| *e == 0));
+        let busy: Vec<u32> = d.erases[..7]
+            .iter()
+            .chain(&d.erases[14..])
+            .copied()
+            .collect();
+        assert!(busy.iter().all(|e| (129..=149).contains(e)), "{busy:?}");
+        assert_eq!(tidy(d.total_wa().unwrap_or(0.0), 1), "3.5");
+        // Oldest-first evens the wear out, at a far higher price.
+        f.act(&hit("collector"));
+        run(&mut f, 30);
+        let d = &f.drive;
+        assert!(
+            d.erases.iter().all(|e| (201..=202).contains(e)),
+            "{:?}",
+            d.erases
+        );
+        assert_eq!(tidy(d.total_wa().unwrap_or(0.0), 1), "8.6");
     }
 
-    /// The ranges the explanations quote, batch by batch.
-    #[test]
-    fn the_quoted_amplifications() {
-        let batches = |spec: FigureSpec, n: usize| {
-            let mut f = Ftl::new(&spec);
-            (0..n).map(|_| run(&mut f, 1)).collect::<Vec<f64>>()
-        };
-        let within = |v: &[f64], lo: f64, hi: f64| v.iter().all(|w| *w >= lo && *w <= hi);
-        let random = fig("ftl-gc").set("pattern", "random");
-        assert!(within(&batches(random.clone(), 10), 4.5, 5.3));
-        assert!(within(
-            &batches(random.clone().set("collector", "oldest"), 10),
-            7.0,
-            8.7
-        ));
-        assert!(within(
-            &batches(random.clone().set("fill", 50).set("trim", 1), 10),
-            1.0,
-            1.2
-        ));
-        assert!(within(
-            &batches(random.clone().set("fill", 50), 10),
-            3.1,
-            3.7
-        ));
-        assert!(within(
-            &batches(random.clone().set("spare", 8), 10),
-            1.1,
-            1.3
-        ));
-        let six = batches(random.set("spare", 6), 10);
-        assert!(within(&six, 1.3, 1.7) && six.iter().any(|w| *w > 1.5));
-        let hot = batches(fig("ftl-gc").set("pattern", "hot"), 10);
-        assert!(within(&hot[2..], 4.5, 6.1));
-    }
-
-    /// No setting can leave the drive without a free block.
+    /// No setting can leave the drive without a free block, and sequential
+    /// writes never pass the first goal.
     #[test]
     fn every_setting_runs() {
         for spare in 2..=8 {
@@ -2050,10 +2143,13 @@ mod tests {
                     for greedy in [false, true] {
                         for writes in Writes::ALL {
                             let mut d = Drive::new(spare, fill, trim, writes, greedy);
-                            for _ in 0..6 {
+                            for _ in 0..10 {
                                 d.batch(100);
+                                if writes == Writes::Sequential {
+                                    assert!(d.steady_wa().is_none_or(|w| w <= 4.0));
+                                }
                             }
-                            assert_eq!(d.host, 600);
+                            assert_eq!(d.host, 1000);
                             let live = d.live_pages();
                             let expect = if trim { d.working } else { d.logical };
                             assert_eq!(live, expect);
@@ -2065,19 +2161,14 @@ mod tests {
     }
 
     #[test]
-    fn hot_writes_wear_blocks_unevenly_under_greedy() {
-        let mut f = Ftl::new(&fig("ftl-gc").set("pattern", "hot"));
-        run(&mut f, 10);
-        let spread = |d: &Drive| {
-            d.erases.iter().max().copied().unwrap_or(0)
-                - d.erases.iter().min().copied().unwrap_or(0)
-        };
-        assert!(spread(&f.drive) > 10);
-        f.act(&hit("collector"));
-        run(&mut f, 10);
-        assert!(spread(&f.drive) <= 2);
+    fn hot_writes_reach_the_first_goal_too() {
+        let mut f = Ftl::new(&fig("ftl-gc"));
+        f.act(&choose("pattern", 2));
+        run(&mut f, 5);
+        assert!(f.reached("writes_at_least=500&wa_above=4"));
         let draw = f.draw();
-        assert!(draw.contains("Collector: oldest first") && draw.contains("TRIM on delete: off"));
+        assert!(draw.contains("Collector: greedy") && draw.contains("TRIM on delete: off"));
+        f.act(&hit("collector"));
         assert!(f.readout().contains("oldest-first collector"));
     }
 
@@ -2149,10 +2240,21 @@ mod tests {
             let want = *depth as f64;
             assert!((l - want).abs() < 0.02 * want, "{depth}: {l}");
         }
-        // AHCI stops at 32 commands at the device.
+        // Through AHCI the SATA link, 600 MB/s, caps it: 146 484 reads a
+        // second of 4 KiB, below what 32 slots at 80 µs would give.
+        let cap = 600e6 / 4096.0;
+        assert_eq!(whole(cap), whole(146_484.0));
         f.act(&choose("bus", 1));
-        f.act(&set("depth", 8.0));
-        assert!((f.flow().iops - 400_000.0).abs() < 1e-6);
+        for (at, depth) in DEPTHS.iter().enumerate() {
+            f.act(&set("depth", at as f64));
+            let g = f.flow();
+            assert!(g.iops <= cap + 1e-6, "{depth}");
+            let l = g.iops * g.latency_us / 1e6;
+            let want = *depth as f64;
+            assert!((l - want).abs() < 0.03 * want, "AHCI {depth}: {l}");
+        }
+        assert!(f.flow().iops > 0.995 * cap);
+        assert!(f.draw().contains("SATA link 600 MB/s"));
         // The disk: one head, the same reads a second at any depth.
         f.act(&choose("device", 1));
         let disk = f.flow();
