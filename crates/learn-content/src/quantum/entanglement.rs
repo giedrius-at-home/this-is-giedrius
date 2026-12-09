@@ -281,7 +281,7 @@ So entanglement sends nothing. This is the **no-signalling** property, and it ho
                 "Whatever angle Bob chooses, Alice's qubit reads 1 half the time",
                 "Bob can send Alice one bit by choosing β = 0° for a 0 and β = 180° for a 1",
                 "If both choose the same angle, their readings always agree",
-                "After Alice reads 0 at angle 0°, the simulator's vector holds only |00⟩",
+                "After Alice reads 0 at angle 0° and before Bob rotates, the simulator's vector holds only |00⟩",
                 "Alice's counts change the moment Bob rotates his qubit",
             ],
             &[0, 2, 3],
@@ -310,7 +310,7 @@ For |Φ⁺⟩, E = cos(α − β). At a = 0°, a′ = 90°, b = 45° and b′ = 
             "Set the four angles so that S from the state is above 2.8.",
             fig("ent-chsh"),
             "s_min=2.8",
-            "a = 0°, a′ = 90°, b = 45°, b′ = 315°, or the same turned by any common angle: S = 2.83. The three added pairs are 45° apart and the subtracted pair 225°, cos 225° = −0.707, so all four terms push S up. From 1 000 shots a setting, S lands near 2.83 by its own luck, within a few hundredths.
+            "a = 0°, a′ = 90°, b = 45°, b′ = 315°, or the same turned by any common angle: S = 2.83. The three added pairs are 45° apart and the subtracted pair 225°, cos 225° = −0.707, so all four terms push S up. From 1 000 shots a setting, S lands near 2.83 by its own luck, within about 0.05.
 
 The 16 pre-agreed strategies stay at 2 whatever the angles, because their S does not depend on the angles at all. On the figure's grid of 15° no setting gives more than 2.83 for this state.",
         )
@@ -329,7 +329,7 @@ Forgetting that the last term is subtracted gives 1.73, under the limit, and tak
         .hint("E = cos(α − β) for each of the four pairs, and subtract the last.")
         .text(
             r"
-The experiment was done in Delft. Hensen and others (Nature 526, 682, 2015) entangled the electron spins of two nitrogen-vacancy centres in diamond, in labs 1 280 m apart on the campus of TU Delft. The distance mattered: it gave each side time to choose its setting at random and read its spin before light could carry news of the other side's choice. In 245 trials, during 220 hours of measurement, they found **S = 2.42 ± 0.20**, and the paper puts the probability that a model with pre-agreed answers, for sites that far apart, produces such data at p = 0.039. Two things in that line are this course's. The result is below 2.83 because the state was imperfect: the paper estimates its fidelity to the ideal state at 0.92 ± 0.03 and expected S = 2.30 ± 0.07. And the ± 0.20 is wide because 245 samples are few: the √N of the first lesson.
+The experiment was done in Delft. Hensen and others (Nature 526, 682, 2015) entangled the electron spins of two nitrogen-vacancy centres in diamond, in labs 1 280 m apart on the campus of TU Delft. The distance mattered: it gave each side time to choose its setting at random and read its spin before light could carry news of the other side's choice. In 245 trials, during 220 hours of measurement, they found **S = 2.42 ± 0.20**, and the paper puts the probability that a model with pre-agreed answers, for sites that far apart, produces such data at p = 0.039. Two things in that line are this course's. The result is below 2.83 because the state and its readout were imperfect: the paper estimates its fidelity to the ideal state at 0.92 ± 0.03 and, with the readout fidelities, expected S = 2.30 ± 0.07. And the ± 0.20 is wide because 245 samples are few: the √N of the first lesson.
 
 Entanglement is not limited to pairs. The **GHZ** state of n qubits, (|0…0⟩ + |1…1⟩)/√2, is made by H on one qubit and a chain of CNOTs, and one reading settles every qubit. It has 2 non-zero amplitudes out of 2ⁿ, so the count of non-zero amplitudes does not measure entanglement either.
 
