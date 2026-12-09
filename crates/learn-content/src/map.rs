@@ -92,26 +92,7 @@ pub fn stages() -> Vec<StageDef> {
             title: "Compute at scale",
             about: "Many cores, many GPUs, many machines: training and serving models where one machine is not enough.",
             courses: vec![
-                planned(
-                    "parallel",
-                    "Parallel programming",
-                    "Shared memory and message passing: the two ways programs run on many cores and many machines.",
-                    50,
-                    (
-                        "A heat solver with a scaling study",
-                        "A stencil code on threads, then across machines with MPI, with strong- and weak-scaling curves you measured.",
-                    ),
-                    &[
-                        "Races, and why they are hard to see",
-                        "Data parallelism with Rayon and OpenMP",
-                        "Work stealing",
-                        "Message passing: ranks, sends, receives",
-                        "Collectives: broadcast, reduce, scatter, gather",
-                        "Domain decomposition and halo exchange",
-                        "Deadlock and how to design it out",
-                        "Strong and weak scaling, measured honestly",
-                    ],
-                ),
+                crate::parallel::course(),
                 planned(
                     "gpus",
                     "GPUs",
