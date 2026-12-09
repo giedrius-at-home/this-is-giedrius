@@ -203,7 +203,7 @@ A server that is idle whenever a request arrives gives every request the best la
         r#"
 **Latency is a distribution.** An hour of the help desk is thousands of requests, each with its own time. The mean summarises them badly: a few very slow requests move it, and many fast ones hide them. Percentiles say what each part of the distribution promises. Precisely: sort the n times; the p-th percentile by the **nearest-rank** rule is the time at rank ⌈p/100 × n⌉. The p50 is the median; the p99 is the time that 99% of requests stay at or under; the p99.9, the time all but one in a thousand do. Monitoring systems interpolate between ranks or estimate from buckets, as you will see; for large n the methods agree closely, for small n they do not.
 
-**How many requests make a percentile mean anything?** The p99.9 is decided by the requests beyond it, and on average there are only n × 0.001 of them. Among 1 000 requests it is the time at rank 999, the second slowest: one request decides it, and the next thousand give another value. Among a million it is the 1 000th-slowest, with 999 others behind it, and steady from hour to hour. The count beyond a percentile varies like a count of rare events, by about its square root: with 10 requests beyond it the count is uncertain by about a third, with 100 by about a tenth. So an estimate of the p-th percentile needs n ≥ k ÷ (1 − p/100) requests for k of them in the tail, and k should be some tens.
+**How many requests make a percentile mean anything?** The p99.9 is decided by the requests beyond it, and on average there are only n × 0.001 of them. Among 1 000 requests it is the time at rank 999, the second slowest: one request decides it, and the next thousand give another value. Among a million it is the 1 001st-slowest, with 1 000 others behind it, and steady from hour to hour. The count beyond a percentile varies like a count of rare events, by about its square root: with 10 requests beyond it the count is uncertain by about a third, with 100 by about a tenth. So an estimate of the p-th percentile needs n ≥ k ÷ (1 − p/100) requests for k of them in the tail, and k should be some tens.
 "#,
     )
     .figure(
@@ -216,7 +216,7 @@ A server that is idle whenever a request arrives gives every request the best la
         fig("lat-hist"),
         "mean100=1&p99s=1",
         &format!(
-            "Two conditions, and both sliders matter. A p99 over a second needs the request at rank 990 to be a slow one, so more than 1% of the 1 000 must be slow (11 or more), and the factor must lift the slow requests over 1 000 ms: with a factor of 41 or more even the fastest possible, 25 ms × the factor, is over. The mean is then about {} ms × (1 + share × (factor − 1)). With 1.5% slow at 45 times: mean {} ms, p50 {} ms, p99 {} ms.
+            "Two conditions, and both sliders matter. A p99 over a second needs the request at rank 990 to be a slow one, so more than 1% of the 1 000 must be slow (11 or more), and the slow request at rank 990 must pass 1 000 ms. The surest way is a factor of 41 or more, where even the fastest possible slow request, 25 ms × the factor, is over; with a larger slow share a smaller factor also works, because rank 990 then falls on a slower one of them. The mean is then about {} ms × (1 + share × (factor − 1)). With 1.5% slow at 45 times: mean {} ms, p50 {} ms, p99 {} ms.
 
 A dashboard that shows the mean says the service is fine. One question in 67 waits over a second. As it started, with no slow requests, the mean was {} ms and the p99 {} ms: the mean moved by less than a factor of two while the p99 grew more than tenfold.",
             tidy(start.mean, 0),
@@ -227,7 +227,7 @@ A dashboard that shows the mean says the service is fine. One question in 67 wai
             tidy(start.p99, 0),
         ),
     )
-    .hint("Start with the factor: what must it be for 25 ms × factor to pass 1 000 ms? Then find the smallest share that puts a slow request at rank 990.")
+    .hint("Put a slow request at rank 990 (more than 1% slow), then raise the factor until that request passes 1 000 ms.")
     .number(
         "samples",
         "You want the help desk's p99.9 latency to rest on about 10 requests beyond it, so that it is steady enough to raise an alarm on. How many requests must the window hold?",
@@ -299,7 +299,7 @@ Replica B served a tenth as many requests as A, eight times slower. The average 
     )
     .figure(
         fig("lat-merge"),
-        "Replica A serves 1 000 requests of 25 to 75 ms; replica B serves the number you set, slower by the factor you set (as it starts, the run above). Each row is a histogram, log scale of time, square-root heights; the solid lines are each row's own p99, the dashed one the average of A's and B's. Under Buckets, the p99 of all requests is also estimated from fixed buckets (client_golang's defaults, interpolated as Prometheus does) or from log-linear ones (a model in the manner of HdrHistogram: 128 steps to every doubling above 256 µs, each reported by its upper edge).",
+        "Replica A serves 1 000 requests of 25 to 75 ms; replica B serves the number you set, slower by the factor you set (as it starts, the run above). Each row is a histogram, log scale of time, square-root heights; the solid lines are each row's own p99, the dashed one the average of A's and B's. Under Buckets, the p99 of all requests is also estimated from fixed buckets (client_golang's defaults, interpolated as Prometheus does) or from log-linear ones (a model in the manner of HdrHistogram at 2 significant digits: 128 steps to every doubling above 256 µs, each reported by its upper edge).",
     )
     .goal(
         "merge",
@@ -307,7 +307,7 @@ Replica B served a tenth as many requests as A, eight times slower. The average 
         fig("lat-merge"),
         "off2=1",
         &format!(
-            "Give replica B 10 requests, the fewest. With B 10 times slower, B's p99 is its slowest request but one, {} ms, and A's is {} ms, so the average is {} ms. All 1 010 requests together have their p99 at rank 1 000, and only B's 10 requests lie beyond it: the p99 of all is A's slowest, {} ms. The average is {} times too high.
+            "Give replica B 10 requests, the fewest. With B 10 times slower, B's p99 is its slowest request, {} ms (among 10 requests the rank ⌈0.99 × 10⌉ is the 10th), and A's is {} ms, so the average is {} ms. All 1 010 requests together have their p99 at rank 1 000, and only B's 10 requests lie beyond it: the p99 of all is A's slowest, {} ms. The average is {} times too high.
 
 That is the quiet replica: a percentile computed on few requests is ruled by its slowest one or two, and averaging gives it the same weight as a busy replica's. The other way, a slow replica with much of the traffic pulls the true p99 above the average, as in the run. Merging histograms gets both right, because every request counts once.",
             tidy(merge_off.pb, 1),
@@ -383,13 +383,13 @@ Two lessons. The knee: from 0.90 to 0.95, five points of load, the mean and the 
 {PROGRAM}
 ```
 
-Built with `rustc -O` (1.99.1) and run on the server; these numbers come from the seed, not from the clock, so they are the same on any machine:
+Built with `rustc -O` (1.99.1) and run on the server; these numbers come from the seed, not from the clock. The listing leaves out the generator and `main`; every row starts again from seed 42, and with that another machine prints the same table, barring a last-digit difference in its `ln`:
 
 ```
 {RUN}
 ```
 
-The means agree with the formulas within 1% at 0.5 and 0.8, and drift by up to {} at 0.95; the M/M/1 p99 at 0.90 came out 3% under its formula. Near full the queue swings slowly between long and empty, and a million requests hold fewer independent swings than they seem to. M/D/1 has no short formula for its percentiles, so the simulation gives them: its p99 at 0.95 is 53 service times against M/M/1's 92.
+The means agree with the formulas within 1% at 0.5 and 0.8, and drift by up to {} at 0.95; the M/M/1 p99 at 0.90 came out 3% under its formula. Near full the queue swings slowly between long and empty, and a million requests hold fewer independent swings than they seem to. M/D/1 has no short formula for its percentiles, so the simulation gives them: its p99 at 0.95 came out at 53 service times in this run, and between about 41 and 51 with twelve other seeds, about half of M/M/1's 92.
 "#,
         pct((10.68 - 10.5) / 10.5),
     ))
@@ -496,16 +496,16 @@ The tempting answer, {} s, counts one gap too many. The other lesson is in the p
     )
     .text(
         r#"
-**Objectives.** Google's book *Site Reliability Engineering*, in its chapter on service level objectives, separates three words. "An SLI is a service level indicator", a measure such as the TTFT; "An SLO is a service level objective: a target value or range of values for a service level that is measured by an SLI"; and "SLAs are service level agreements: an explicit or implicit contract with your users", with consequences when it is missed. An SLO on latency is a percentile over a window: "95% of questions on a working day get their first token within 1 s, over each calendar month". The 5% it allows is the **error budget**, a number of slow questions the month may spend: on a deploy, an experiment, a busy Monday. In the book's words, "An error budget is just an SLO for meeting other SLOs!" An SLA, the contract, is set looser than the SLO, so that the team learns of trouble before the customer has a claim.
+**Objectives.** Google's book *Site Reliability Engineering*, in its chapter on service level objectives, separates three words. "An SLI is a service level indicator", a measure such as the TTFT; "An SLO is a service level objective: a target value or range of values for a service level that is measured by an SLI"; and "SLAs are service level agreements: an explicit or implicit contract with your users", with consequences when it is missed. An SLO on latency is a percentile over a window: "95% of questions on a working day get their first token within 1 s, over each calendar month". The 5% it allows is the **error budget**, a number of slow questions the month may spend: on a deploy, an experiment, a busy Monday. In the book's words, "An error budget is just an SLO for meeting other SLOs!" An SLA, the contract, is usually set looser than the internal SLO (the book advises a safety margin between the objective kept inside and the one advertised), so that the team learns of trouble before the customer has a claim.
 
-**Goodput** is the throughput of requests that met their objectives. `vllm bench serve --goodput ttft:1000 tpot:50` counts a request as good if every named metric is at or under its value in milliseconds, and reports the good requests a second. DistServe (Zhong and others, OSDI 2024) states its aim as "the maximum rate that can be served within both TTFT and TPOT constraints on each GPU". Throughput rewards a server for finishing answers nobody waited for; goodput does not, and it is the number to optimise.
+**Goodput** is the throughput of requests that met their objectives. `vllm bench serve --goodput ttft:1000 tpot:50` counts a request as good if every named metric is at or under its value in milliseconds, and reports the good requests a second. DistServe (Zhong and others, OSDI 2024) states its aim as "the maximum rate that can be served within both TTFT and TPOT constraints on each GPU", at a target share of requests that meet them (90% in its examples); `vllm bench serve` counts good requests a second at the load you gave it, which is not the same number. Throughput rewards a server for finishing answers nobody waited for; goodput does not, and it is the number to optimise.
 
 **Open and closed measurement**, in a paragraph, because *Load testing and capacity planning* owns it. A **closed** load test has N clients that each wait for an answer before sending the next question: when the server slows, the clients slow with it, the arrival rate falls, and the queue that real users would build never forms. An **open** test sends at a schedule, whatever the answers do, as residents do. Only an open test shows the knee. `vllm bench serve` is open with `--request-rate` (its default burstiness of 1 "follows Poisson process"); with `--max-concurrency` it caps the requests in flight, which closes the loop.
 "#,
     )
     .task(
         r#"
-Measure TTFT, ITL and goodput on an Acer (Linux, Nvidia GPU). vLLM's quickstart (v0.34.0) lists Linux as the OS, so this is not for the Mac. The model is `HuggingFaceTB/SmolLM2-360M-Instruct`: 360 million parameters, small enough for any laptop GPU, Apache 2.0 and not gated, and English first, so it stands in for the help desk's model only as a load. In one terminal, from the quickstart:
+Measure TTFT, ITL and goodput on laptopone (Linux, RTX 3050 Ti with 4 GB). vLLM v0.34.0 asks for an Nvidia GPU of compute capability 7.5 or higher, which laptoptwo's MX150 is not, and its quickstart lists Linux as the OS, so this is not for the Mac. The model is `HuggingFaceTB/SmolLM2-360M-Instruct`: 360 million parameters, small enough for 4 GB, Apache 2.0 and not gated, and English first, so it stands in for the help desk's model only as a load. In one terminal, from the quickstart:
 
 ```bash
 uv venv --python 3.12 --seed
@@ -521,7 +521,7 @@ When it listens on port 8000, in a second terminal, in the same folder:
 source .venv/bin/activate
 vllm bench serve --model HuggingFaceTB/SmolLM2-360M-Instruct \
   --dataset-name random --random-input-len 400 --random-output-len 250 \
-  --num-prompts 500 --request-rate 2 \
+  --num-prompts 500 --request-rate 2 --ignore-eos \
   --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 \
   --goodput ttft:1000 tpot:50
 ```
