@@ -123,7 +123,7 @@ Adding the durations instead gives 30 + 360 + 140 + 150 = 680 s and counts the 2
 - an `Exchange`: `data size`, `shuffle bytes written`, `shuffle records written`, `fetch wait time`, `local blocks read`, `remote blocks read`;
 - `Sort`: `sort time`, `peak memory`, `spill size`; `HashAggregate` has `time in aggregation build` beside the last two, and `SortMergeJoin` has `spill size`;
 - `BroadcastExchange`: `data size`, `time to collect`, `time to build`, `time to broadcast`;
-- a Python UDF's node (`BatchEvalPython`; `ArrowEvalPython` for a pandas UDF): `data sent to Python workers`, `data returned from Python workers`, `time to run Python workers`, `time to execute Python code`.
+- a Python UDF's node (`ArrowEvalPython`: since Spark 4.2 a plain `@udf` is Arrow-optimised by default, like a pandas UDF; `BatchEvalPython` only with `useArrow=False` or `spark.sql.execution.pythonUDF.arrow.enabled` set to `false`): `data sent to Python workers`, `data returned from Python workers`, `time to run Python workers`, `time to execute Python code`.
 
 A metric counted once, or simply added up, is printed as one number. One measured in each task is printed as a total and its spread, in this form (Spark's `MetricUtils.stringValue`):
 
@@ -132,7 +132,7 @@ A metric counted once, or simply added up, is printed as one number. One measure
 {spill_value}
 ```
 
-The spread is a stage's summary in one line, and it names the task that holds the maximum. A total of {spill_total} with a median of 0 is one task that spilled. Read each node's `number of output rows` against its children's: a `Filter` loses rows, a join of a key to its one dimension row keeps them, and a node whose output is many times its input is a join that multiplies, the explosion of the skew lesson.
+The spread is a stage's summary in one line, and it names the task that holds the maximum. A maximum equal to the total, {spill_total}, with a median of 0, is one task that spilled. Read each node's `number of output rows` against its children's: a `Filter` loses rows, a join of a key to its one dimension row keeps them, and a node whose output is many times its input is a join that multiplies, the explosion of the skew lesson.
 "#,
                 spill_total = spill_value.split(' ').take(2).collect::<Vec<_>>().join(" "),
             ),
@@ -151,7 +151,7 @@ The spread is a stage's summary in one line, and it names the task that holds th
 
 Both point at one key. The cure is the skew lesson's: take card 0 out of the join, or put the date into the join key. Raising the memory would only stop the spill; the 40 billion rows would remain.
 
-`BatchEvalPython` is costly too, {} of Python time in all, but evenly: its minimum, median and maximum are close. That is a price to lower (the lesson on Python), not a fault in one place.",
+`ArrowEvalPython` is costly too, {} of Python time in all, but evenly: its minimum, median and maximum are close. That is a price to lower (the lesson on Python), not a fault in one place.",
                 us_number(JOIN_ROWS),
                 tidy(JOIN_ROWS as f64 / 900_000_000.0, 1),
                 spill_value.split(' ').take(2).collect::<Vec<_>>().join(" "),
@@ -162,11 +162,11 @@ Both point at one key. The cure is the skew lesson's: take card 0 out of the joi
         .hint("Compare each node's output rows with its inputs', and open the two Sorts.")
         .text(
             r#"
-**The stage page** takes one stage's time apart. Its top gives the total time across all tasks, the locality summary and the shuffle read; then comes a table headed **Summary Metrics for N Completed Tasks**, one row per metric, with the columns `Min`, `25th percentile`, `Median`, `75th percentile` and `Max`. Spark takes the quantiles by position: with the n values sorted, quantile q is the value at index min(⌊q × n⌋, n − 1), counting from 0 (`AppStatusStore`). The rows, with the documentation's meanings (Spark 4.3.0):
+**The stage page** takes one stage's time apart. Its top gives the total time across all tasks, the locality summary and the shuffle read; then comes a table headed **Summary Metrics for N Completed Tasks**, one row per metric, with the columns `Min`, `25th percentile`, `Median`, `75th percentile` and `Max`. Spark takes the quantiles by position: with the n values sorted, quantile q is the value at index min(⌊q × n⌋, n − 1), counting from 0 (`AppStatusStore`). Some rows (Scheduler Delay, Task Deserialization Time, Result Serialization Time, Getting Result Time, Peak Execution Memory, Shuffle Read Fetch Wait Time, Shuffle Remote Reads, Shuffle Write Time) appear only after you tick them under **Show Additional Metrics**. The rows, with the documentation's meanings (Spark 4.3.0):
 
 - **Duration**: the task's run time on the executor (`executorRunTime` in the source).
 - **GC Time**: 'the total JVM garbage collection time' while the task ran.
-- **Scheduler Delay**: in the source, what is left of a task's time from its launch to its end after the run, the deserialisation, the result's serialisation and getting the result. Its tooltip: 'time to ship the task from the scheduler to the executor, and time to send the task result from the executor to the scheduler'. A task that waits for a free slot is not yet launched, so that wait is not in it.
+- **Scheduler Delay**: in the source, what is left of a task's time from its launch to its end after the run, the deserialisation, the result's serialisation and getting the result. Its tooltip: 'time to ship the task from the scheduler to the executor, and time to send the task result from the executor to the scheduler'. A task that waits for a free slot is not yet launched, so that wait is not in it. (The Web UI page says 'the time the task waits to be scheduled for execution'; the code does not measure that.)
 - **Task Deserialization Time**: unpacking the task's closure on the executor, 'including the time to read the broadcasted task' (tooltip).
 - **Result Serialization Time** and **Getting Result Time**: the result on its way back to the driver. Large when tasks return large results.
 - **Peak Execution Memory**: 'the maximum memory used by the internal data structures created during shuffles, aggregations and joins'.
@@ -196,7 +196,7 @@ By how many times does the maximum shuffle read exceed the 75th percentile?",
             0.6,
             "times",
             &format!(
-                "{} ÷ {} ≈ {}. Three quarters of the tasks read at most {}, and one reads {} times that. The Duration row says the same, {} against {}: the task that reads the most is the one that takes the longest. A maximum far above the 75th percentile in *both* rows is skew. (This is the first stage of the figure below.)
+                "{} ÷ {} ≈ {} from the stage's exact sizes; the cells are rounded, so your own division may differ in the first decimal. Three quarters of the tasks read at most {}, and one reads {} times that. The Duration row says the same, {} against {}: the task that reads the most is the one that takes the longest. A maximum far above the 75th percentile in *both* rows is skew. (This is the first stage of the figure below.)
 
 Why the 75th percentile and not the median: a stage with a few large partitions spread over the top quarter is uneven but not skewed, and its 75th percentile rises with them. One partition alone moves only the maximum. And why both rows: a long maximum Duration with an ordinary read is a slow machine, GC, or a straggler, not a hot key.",
                 read.cells[4],
@@ -215,7 +215,7 @@ Every fault of this course leaves a signature in these pages. Learn them by sigh
 
 - **Skew** (*Skew, and four ways to deal with it*): `Max` far above the `75th percentile` in Duration *and* in Shuffle Read Size. When adaptive execution split it, the plan's read node says `AQEShuffleRead skewed` (or `coalesced and skewed`), with `number of skewed partitions` and `number of skewed partition splits`.
 - **Partitions too large for their memory** (the shuffle lesson, and the lesson on memory): the Spill rows are there, with a median above zero. Spill in the `Max` alone is the skewed task again.
-- **Too many partitions, or too many small files**: thousands of tasks, a median Duration of tens of milliseconds, and Scheduler Delay and Task Deserialization Time as large as the work. The tuning guide says Spark 'can efficiently support tasks as short as 200 ms'; these are far shorter.
+- **Too many partitions** (a shuffle with far too many partitions and adaptive execution's coalescing off, or files read through the RDD API): thousands of tasks, a median Duration of tens of milliseconds, and Scheduler Delay and Task Deserialization Time as large as the work. A DataFrame read packs small files into splits of up to 128 MiB (`spark.sql.files.maxPartitionBytes`), so there small files show instead as a large `number of files read` on the scan and a long gap on the Jobs time line while they are listed. The tuning guide says Spark 'can efficiently support tasks as short as 200 ms'; these are far shorter.
 - **A file that cannot be split** (*Compression: what it costs and what it saves*): one task whose Input Size is a whole large file, a gzip CSV for instance, and every other task small.
 - **Memory pressure** (the lesson on memory): GC Time a large share of Duration at every quantile, not only at the maximum.
 - **The network or the serving disks**: Shuffle Read Fetch Wait Time a large share of Duration (the shuffle lesson).
@@ -227,7 +227,7 @@ Every fault of this course leaves a signature in these pages. Learn them by sigh
         )
         .figure(
             fig("sui-stage"),
-            "A stage page rebuilt from a model stage whose fault you are not told: the summary table, and under it the tasks sorted by the column you choose, largest first. Press the row of the table that gives the fault away. Another stage draws the next one; there are six, each made from one stated cause. Sizes are shown without their record counts. The model's choices: a task works through 50 MiB a second, has 1 GiB of memory, holds a partition at 5 times its size on disk, and spills at 100 MiB a second.",
+            "A stage page rebuilt from a model stage whose fault you are not told: the summary table, and under it the tasks sorted by the column you choose, largest first. Press the row of the table that gives the fault away. Another stage draws the next one; there are six, each made from one stated cause, and the row to press is the one that shows the symptom. (The stage of tiny tasks reads its files through the RDD API, one task a file; a DataFrame read would pack them.) Sizes are shown without their record counts. The model's choices: a task works through 50 MiB a second, has 1 GiB of memory, holds a partition at 5 times its size on disk, and spills at 100 MiB a second.",
         )
         .goal(
             "three",
@@ -252,10 +252,10 @@ Duration is the effect in nearly every stage; the useful row is the one that say
 
 Two numbers come out of it at once:
 
-- **Task Time** is the sum of the durations of the executor's tasks: core-seconds of work. Divided by `Total Tasks` it is the average task. Divided by the cores times the wall time, it is the share of the paid cores that did work.
+- **Task Time** is the sum of the durations of the executor's tasks, from launch to finish, failed attempts included (not the stage page's Duration row, which is run time only): core-seconds of work. Divided by `Total Tasks` it is the average task. Divided by the cores times the wall time, it is the share of the paid cores that did work.
 - **GC Time** over Task Time is the share lost to garbage collection. The tab shades the cell red when GC time is 'over 10% of task time' (its tooltip).
 
-Durations here are printed the way the UI's JavaScript prints them: whole seconds under a minute, minutes with one decimal under ten, then whole minutes, then hours with one decimal.
+Durations here are printed the way the UI's JavaScript prints them: milliseconds under 100 ms, tenths of a second under 1 s, whole seconds under a minute, minutes with one decimal under ten, then whole minutes, then hours with one decimal.
 "#,
         )
         .about(
@@ -281,9 +281,9 @@ The cores do not enter the average: Task Time is already summed over all of them
         .hint("Task Time is the sum over all tasks. Divide by their number.")
         .text(
             r#"
-**A lost executor** leaves marks in three places. On the Jobs time line an executor is `Removed`, with a reason when you hover over it. In the Executors tab its `Status` is `Dead` and `Exec Loss Reason` says why. The tasks it was running fail and run again elsewhere. If it held shuffle files that a later stage still needed, that stage's tasks fail with a fetch failure, the lost map outputs are made again, and the stages list shows the stage a second time as `14 (retry 1)`. A stage may run up to `spark.stage.maxConsecutiveAttempts` times in a row, 4 by default (Spark 4.3.0, from the source), before the job fails. *Fault tolerance by lineage* counts what that costs.
+**A lost executor** leaves marks in three places. On the Jobs time line an executor is `Removed`, with a reason when you hover over it. In the Executors tab its `Status` is `Dead` and `Exec Loss Reason` says why. The tasks it was running fail and run again elsewhere. If it held shuffle files that a later stage still needed (and no external shuffle service or decommissioning kept them), that stage's tasks fail with a fetch failure, the lost map outputs are made again, and the stages list shows the stage a second time as `14 (retry 1)`. A stage may run up to `spark.stage.maxConsecutiveAttempts` times in a row, 4 by default (Spark 4.3.0, from the source), before the job fails. *Fault tolerance by lineage* counts what that costs.
 
-**Storage** lists the cached frames with `Storage Level`, `Cached Partitions`, `Fraction Cached`, `Size in Memory` and `Size on Disk`. A frame appears only once an action has computed it, and a `Fraction Cached` under 100% means the partitions that are not there are recomputed each time the frame is used. **Environment** shows the `Spark Properties` the application actually runs with: check there, not in your notebook, that a setting took effect.
+**Storage** lists the cached frames with `Storage Level`, `Cached Partitions`, `Fraction Cached`, `Size in Memory` and `Size on Disk`. A frame appears only once an action has computed it, and a `Fraction Cached` under 100% means some partitions are not stored, because they did not fit or were never computed; an action that needs one recomputes it from its lineage. **Environment** shows the `Spark Properties` the application actually runs with: check there, not in your notebook, that a setting took effect.
 "#,
         )
         .choice(
@@ -304,7 +304,7 @@ Stage 14 had succeeded, so it did not fail by itself. Speculation is off by defa
             r#"
 **What the UI cannot tell you.**
 
-- What happens inside a Python function. The task's Duration includes the Python worker's time, and the UDF's node says how long the workers ran (`time to run Python workers`) and how much of that was your code (`time to execute Python code`), but not which line. Profile the function itself, in Python, on a sample (the lesson on Python on the JVM).
+- What happens inside a Python function. The task's Duration includes the Python worker's time, and the UDF's node says how long the workers ran (`time to run Python workers`) and how much of that the worker spent processing rows (`time to execute Python code`: your function together with reading and writing the batches), but not which line. Profile the function itself, in Python, on a sample (the lesson on Python on the JVM).
 - What the driver did between jobs. The time line shows the gap; the driver's log, or a profiler on the driver, says what filled it.
 - Money. The UI counts task time, not the hours you pay for: an idle executor in a gap costs as much as a busy one. Paid core-hours are cores × wall time; Task Time over that is the share that worked.
 - Why a machine was slow. The `Host` column says which one; that machine's own counters (*Fluent Linux*: `/proc`) say why.
@@ -338,7 +338,7 @@ The method, as a list to keep:
         )
         .figure(
             fig("sui-fix"),
-            "Four sick stages, each shown by its summary, and four changes. Choose a job and a change and press Apply: the summary after the change is computed from the model and shown beside the one before. A change goes to one job at a time. In the model, a task starts in 0.1 s, works through 50 MiB a second, has 1 GiB of memory and holds a partition at 5 times its size on disk, on 64 slots; a stage is healthy when no task spills, the largest task reads at most 4 times the median, and the median task lasts at least 200 ms.",
+            "Four sick stages, each shown by its summary, and four changes. Choose a job and a change and press Apply: the summary after the change is computed from the model and shown beside the one before. A change goes to one job at a time. In the model, a task starts in 0.1 s, works through 50 MiB a second, has 1 GiB of memory and holds a partition at 5 times its size on disk, on 64 slots, with adaptive execution's coalescing off; a stage is healthy when no task spills, the largest task reads at most 4 times the median, and the median task lasts at least 200 ms.",
         )
         .goal(
             "paired",
@@ -1045,7 +1045,7 @@ const NODES: [Node; 10] = [
         parent: Some(2),
     },
     Node {
-        name: "BatchEvalPython",
+        name: "ArrowEvalPython",
         column: 0,
         level: 4,
         parent: Some(3),
@@ -2301,7 +2301,7 @@ impl Fix {
                 ui_duration(before.time * 1000.0),
             ));
         }
-        out.push_str("\nThe tempting wrong pairs are the partition counts. 2 400 partitions on job 3 make every other partition small and leave the hot one as it was, and on job 4 they leave tasks as tiny as before. 16 partitions on job 1 make partitions of nearly 19 GiB, and every task spills far more. A count is a cure for partitions that are all too large or all too small, never for one.");
+        out.push_str("\nThe tempting wrong pairs are the partition counts. 2 400 partitions on job 3 make every other partition small and leave the hot one as it was, and on job 4 they make the stage faster but leave the median task under the 200 ms the model asks for. 16 partitions on job 1 make partitions of about 19 GiB, and every task spills far more. A count is a cure for partitions that are all too large or all too small, never for one.");
         out
     }
 }
