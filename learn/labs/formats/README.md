@@ -3,7 +3,8 @@
 The material of the lab "Take a file apart" in the course "File formats
 and memory layout": five short Rust programs with no dependencies that
 write the course's table `trips` in several layouts and take a Parquet
-file apart, and five Python scripts for pyarrow and DuckDB. The lab
+file apart, and six Python scripts for pyarrow and DuckDB (five to run
+and `trips.py`, which they share). The lab
 lesson in Learn says what to predict before each run and what to look
 for after it.
 

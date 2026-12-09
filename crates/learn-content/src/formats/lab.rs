@@ -4,7 +4,7 @@
 //! with no dependencies (a generator of `trips` in three layouts, the
 //! encodings printed in hex, the Parquet writer of the lesson "Parquet
 //! from the footer up", a footer dump written from the Thrift rules, and
-//! a reader that fetches only a query's byte ranges), and five Python
+//! a reader that fetches only a query's byte ranges), and six Python
 //! scripts for pyarrow 26.0.1 and DuckDB 2.0.1. Every output the lab
 //! quotes came from running them on a 2-core ARM server, both parts; the
 //! one call that needs NumPy, which that server does not have, is written
@@ -68,7 +68,7 @@ test the_table_is_the_same_every_time ... ok
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
 ```
 
-The encoders are checked against the worked examples of Parquet's `Encodings.md`, and `the_parquet_file_is_the_lesson_s` checks that the lab's writer makes the 1 496 bytes of the lesson's `trips.parquet`, byte for byte. If `cargo` says it could not choose a version, the machine has no default toolchain: `rustup default stable` sets one. On a Mac, `gzip` and `xxd` are there and `zstd` comes with `brew install zstd`. From here on a program is run as `cargo run -q --release --bin` and its name; `-q` keeps Cargo's own lines out of the output."#,
+The encoders are checked against the worked examples of Parquet's `Encodings.md` and a few of the course's own, and `the_parquet_file_is_the_lesson_s` checks that the lab's writer makes the 1 496 bytes of the lesson's `trips.parquet`, byte for byte. If `cargo` says it could not choose a version, the machine has no default toolchain: `rustup default stable` sets one. On a Mac, `gzip` and `xxd` are there and `zstd` comes with `brew install zstd`. From here on a program is run as `cargo run -q --release --bin` and its name; `-q` keeps Cargo's own lines out of the output."#,
         )
         .choice(
             "sizes",
@@ -174,7 +174,7 @@ for f in trips.csv trips.rows trips.cols; do zstd -c $f | wc -c; done
 2523998
 ```
 
-The column file shrinks most, by both codecs: 17% less than the row file with gzip, which holds the same bytes. Neither codec knows a column from a row; what changed is what lies near a value. In `trips.cols` a station name is followed by another name, a time by another time a little later, and a repeat is found a few bytes back. This is the measurement of *Rows against columns* again, on binary files. (On these files gzip edges out zstd at its default level; zstd's higher levels, `zstd -19`, go well past it.)
+The column file shrinks most, by both codecs: 17% less than the row file with gzip, which holds the same bytes. Neither codec knows a column from a row; what changed is what lies near a value. In `trips.cols` a station name is followed by another name, a time by another time a little later, and a repeat is found a few bytes back. This is the measurement of *Rows against columns* again, on binary files. (On the CSV and the column file gzip edges out zstd at its default level, and on the row file zstd wins by less than 1%; zstd's higher levels, `zstd -19`, go well past both.)
 
 Now the same table sorted by `station`:
 
@@ -232,7 +232,7 @@ cut -d, -f1 by_station.csv | zstd -c | wc -c
 598856
 ```
 
-As text in arrival order the ids are a counter, `48001`, `48002`, ..., each line nearly the one before it, and zstd needed 62 968 bytes for 200 000 of them. Sorted, they cost 598 856. In the text file the ids lost more than the names gained (`cut -d, -f3` gives 391 003 and 1 197 bytes for `station`); in the binary files the names won. Which columns a sort helps and which it hurts is a question for each table, and the answer is cheap to measure before you choose."#,
+As text in arrival order the ids are a counter, `48001`, `48002`, ..., each line nearly the one before it, and zstd needed 62 968 bytes for 200 000 of them. Sorted, they cost 598 856. In the text file the ids lost more than the names gained (`cut -d, -f3` gives 391 003 and 1 197 bytes for `station`); in the binary files the names won. Which columns a sort helps and which it hurts is a question for each table, and the answer is cheap to measure before you choose. This does not undo *Compression*'s advice to sort before raising the level: that advice is about the encodings of the column you sort on, and the price is paid by the columns whose order the sort breaks."#,
         )
         .number(
             "business",
@@ -303,7 +303,7 @@ hybrid runs at 2 bits: 16 bytes in 4 runs
   86 d8 0a | 03                          run-length: 87 555 times one value
 ```
 
-In arrival order the runs are bit-packed, about 2 bits a value; each holds 504 values, 63 groups, because parquet-java ends a packed run there so that its header, `7f`, stays one byte. Sorted, the column is four runs, each a 3-byte varint and a byte of value: 16 bytes for 200 000 rows, where PLAIN takes 2 474 912. Last, a column that rises:
+In arrival order nearly all the runs are bit-packed, about 2 bits a value; each holds 504 values, 63 groups, because parquet-java ends a packed run there so that its header, `7f`, stays one byte. Sorted, the column is four runs, each a 3-byte varint and a byte of value: 16 bytes for 200 000 rows, where PLAIN takes 2 474 912. Last, a column that rises:
 
 ```bash
 cargo run -q --release --bin encodings -- column=trip_id rows=200000
@@ -374,7 +374,7 @@ Read the first fields with the rules of the compact protocol, on paper: `15 02` 
 cargo run -q --release --bin footer -- trips.parquet
 ```
 
-It prints 219 lines, one a field: the byte where the field's header is, its first bytes, the field's id and name, and the value. The start:
+It prints 219 lines: one for each of the footer's 193 fields (the byte where the field's header is, its first bytes, the field's id and name, and the value), a line for each element of a list, and a summary at the end. The start:
 
 ```
 offset  bytes                       field
@@ -424,7 +424,7 @@ Check one varint yourself: `d4 03` is 0x54 + 3 × 128 = 468, and zigzag makes it
             "Predict before the next task. The data page of `station` in row group 0 holds 12 values (its header's `num_values`). After the header its body is 6 bytes: `02 05 84 34 49 00`. The first byte is the bit width of an index, 2. The next is the header of a run. How many indices does that run hold, counting any padding?",
             16.0,
             "indices",
-            "`05` is odd, so a bit-packed run of 5 >> 1 = 2 groups: 16 indices in 2 × 2 = 4 bytes, `84 34 49 00`. The page has 12 rows, so the last 4 indices, the high half of `49` and all of `00`, are padding, and a reader stops at 12 because the page header told it to.
+            "`05` is odd, so a bit-packed run of 5 >> 1 = 2 groups: 16 indices in 2 × 2 = 4 bytes, `84 34 49 00`. The page has 12 rows, and 12 indices at 2 bits fill the first three bytes exactly, so the last 4 indices, all of `00`, are padding, and a reader stops at 12 because the page header told it to.
 
 Decoded from the lowest bits: `84` is 0 1 0 2, `34` is 0 1 3 0, `49` is 1 2 0 1. Twelve indices into the dictionary of four stations, which you will read in the next task.",
         )
@@ -526,7 +526,7 @@ bytes       692 to       714           23  note of row group 1
 Part two needs Python 3 and two libraries, in a virtual environment inside the lab's folder. The next task makes it, once. It installs exactly the versions this lab was run with, pyarrow 26.0.1 and DuckDB 2.0.1, so that your sizes match the ones quoted to the byte; another version may write slightly different files. On the server where the lab was written there is no `pip`: the scripts ran there with `python3` and those two libraries on its path, which is the same Python code. The scripts are in `py/`. Read each one before you run it; they are short.",
         )
         .task(
-            r#"**Is a file written by hand a real Parquet file?** Make the environment:
+            r#"**Is a file written by hand a real Parquet file?** Make the environment, with Python 3.11 or newer (`brew install python` on a Mac):
 
 ```bash
 python3 -m venv .venv
@@ -580,7 +580,7 @@ DuckDB read 16 rows, the same as pyarrow's: True
   10 rows                              5 columns
 ```
 
-Two readers that share no code with the lab, or with each other, read the 1 496 bytes and agree with each other and with you. Every line of the footer part is one you read by hand: `REQUIRED` became `not null`, the `TIMESTAMP` with `isAdjustedToUTC` became `tz=UTC`, `OPTIONAL` left `note` nullable, the nulls of row 9 came back from the definition levels, and the offsets and sizes are the footer's fields. `note` in row group 1 has no dictionary page: all four rows are null, so the writer had nothing to put in one. None of the `read_metadata` lines needed a page; they read the tail and the footer."#,
+Two independent readers that share no code with the lab read the 1 496 bytes and agree with each other and with you. Every line of the footer part is one you read by hand: `REQUIRED` became `not null`, the `TIMESTAMP` with `isAdjustedToUTC` became `tz=UTC`, `OPTIONAL` left `note` nullable, the nulls of row 9 came back from the definition levels, and the offsets and sizes are the footer's fields. `note` in row group 1 has no dictionary page: all four rows are null, so the writer had nothing to put in one. None of the `read_metadata` lines needed a page; they read the tail and the footer."#,
         )
         .order(
             "settings",
@@ -755,7 +755,7 @@ print(note.to_numpy())
 The reference of `pyarrow.Array` for 26.0.1 says that `to_numpy` "tries to return a view of this array", and that with `zero_copy_only`, `True` by default, "an exception will be raised if the conversion to a numpy array would require copying the underlying data (e.g. in presence of nulls, or for non-primitive types)". So expect the 16 fares as an `int32` array that shares the buffer you printed, and an exception for `note`, which is a string column with nulls on both counts. `note.to_numpy(zero_copy_only=False)` makes the copy, an array of Python objects. When you are done, remove what the lab wrote, about 120 MB:
 
 ```bash
-rm -rf *.csv *.rows *.cols *.parquet .venv
+rm -rf *.csv *.rows *.cols *.parquet .venv target
 ```"#,
         )
         .text(
