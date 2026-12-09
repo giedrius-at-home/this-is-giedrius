@@ -167,7 +167,7 @@ Which versions exist, and when each was made, is in `DESCRIBE HISTORY trips`: a 
             resolved as f64,
             "",
             "42. Delta first makes the times increase with the versions: in the `v4.4.1` source (`DeltaHistoryManager.scala`, `monotonizeCommitTimestamps`) a commit whose time is not later than the one before it gets that time plus 1 ms. Version 43 becomes 09:01:00.001. The newest commit at or before 09:01:00.000 is then 42.
-\nThe tempting answer is 43, the newest version whose raw time, 09:00:59, is before the query's. Without the adjustment, version 42 could never be the answer for a time between 09:00:59 and 09:01:00, and the same timestamp would give different versions depending on which files were listed. The log clean-up even keeps older commit files that a later commit's adjusted time depends on, so that a timestamp always gives the same version.",
+\nThe tempting answer is 43, the newest version whose raw time, 09:00:59, is before the query's. Without the adjustment, version 42 would never be the answer, at any time, and the same timestamp would give different versions depending on which files were listed. The log clean-up even keeps older commit files that a later commit's adjusted time depends on, so that a timestamp always gives the same version.",
         )
         .hint("First make the times increase: a time not later than the one before becomes that one plus 1 ms. Then take the newest commit at or before the query's time.")
         .text(
@@ -197,7 +197,7 @@ Time travel costs nothing to write: a reader stops replaying early. What it cost
 2. keeps every file a live `add` names, and every file whose tombstone's `deletionTimestamp` is at or after the cut-off;
 3. lists the table's directory (skipping `_delta_log` and, in the documentation's words, "directories beginning with `_`") and deletes each other file whose modification time is before the cut-off.
 
-So it deletes old tombstones' files and also files that no commit ever named, a failed job's leftovers, but only once they are older than *R*. A version stays whole as long as the tombstones of its files are younger than *R*: in effect, the version that was current at *now* − *R* and every one after it. On the small table at 2026-12-09 09:00, dry runs first:
+So it deletes old tombstones' files and also files that no commit ever named, a failed job's leftovers, but only once they are older than *R*. A version stays whole as long as the tombstones of its files are younger than *R*: in effect, the version that was current at *now* − *R* and every one after it. On the small table at 2026-12-09 09:00, dry runs first; the `RETAIN 0 HOURS` runs are what Delta does with the check switched off (below):
 
 ```
 RETAIN 168 HOURS DRY RUN: deletes ['dt=2026-12-08/dead.parquet']
@@ -207,12 +207,12 @@ version 1: IOException IO Error: No files found that match the pattern "trips/dt
 version 2 still counts 9
 ```
 
-In Spark SQL that is `VACUUM trips DRY RUN`, then `VACUUM trips` or `VACUUM trips RETAIN 168 HOURS`. (`VACUUM trips LITE`, since Delta 3.3, takes its candidates from the log instead of listing the directory, so it is faster and leaves files no commit named.)
+In Spark SQL that is `VACUUM trips DRY RUN`, then `VACUUM trips` or `VACUUM trips RETAIN 168 HOURS` (in 4.4.1 a `RETAIN` other than 0 is ignored, so this is the same as `VACUUM trips`). (`VACUUM trips LITE`, since Delta 3.3, takes its candidates from the log instead of listing the directory, so it is faster and leaves files no commit named.)
 "#,
         )
         .figure(
             fig("snap-pin"),
-            "A dashboard query loads version 5 of `trips` at minute 0 and reads its five files, `p1` to `p5`, opening one every two minutes. Meanwhile a commit lands every minute: stream batches, each writing its file 40 s before its commit, and at minute 3 an `OPTIMIZE` that replaces `p1` to `p5` with `o1`. Press **Next minute** to move on; **VACUUM now** runs at half past the minute with the retention you pick (the table's own is 7 days). Below, every data file on storage and its state. The times are the model's.",
+            "A dashboard query loads version 5 of `trips` at minute 0 and reads its five files, `p1` to `p5`, opening one every two minutes. Meanwhile a commit lands every minute: stream batches, each writing its file 40 s before its commit, and at minute 3 an `OPTIMIZE` that replaces `p1` to `p5` with `o1`. Press **Next minute** to move on; **VACUUM now** runs at half past the minute with the retention you pick: the table's own 7 days, the table's property lowered to 1 hour, or `VACUUM trips RETAIN 0 HOURS`. Below, every data file on storage and its state. The times are the model's.",
         )
         .goal(
             "untroubled",
@@ -220,9 +220,9 @@ In Spark SQL that is `VACUUM trips DRY RUN`, then `VACUUM trips` or `VACUUM trip
             fig("snap-pin"),
             "finished=1&failed=0&vacuumed=1&corrupt=0",
             "Keep the retention at 7 days, press **VACUUM now** at any minute, and step to minute 10. The `VACUUM` deletes one file, `x1`, which a failed job left ten days ago and no commit names. `p1` to `p5` became tombstones at minute 3, minutes ago, far inside the retention, so the query opens `p5` at minute 8 although version 8 removed it five minutes before. Ten commits landed during the query, and it saw none of them.
-\nThat is what the retention is for. The source's own comment on `delta.deletedFileRetentionDuration`: it \"should be larger than the longest possible duration of a job\" whenever `VACUUM` runs while others read or write the table. Here 1 hour would do as well, but the check refuses it: it compares with the table's 7 days, not with your jobs.",
+\nThat is what the retention is for. The source's own comment on `delta.deletedFileRetentionDuration`: it \"should be larger than the longest possible duration of a job\" whenever `VACUUM` runs while others read or write the table. Here a 1-hour retention would do as well. But in Delta 4.4.1 `VACUUM trips RETAIN 1 HOURS` is neither refused nor obeyed: since 4.1 the source ignores any `RETAIN` other than 0 (an internal setting, `spark.databricks.delta.vacuum.retentionWindowIgnore.enabled`, on by default) and uses the table's 7 days. To vacuum at 1 hour you must lower the table's own `delta.deletedFileRetentionDuration`, the figure's middle choice.",
         )
-        .hint("With the safety check on, only one retention is accepted. What does that VACUUM find to delete?")
+        .hint("The query's files become tombstones at minute 3. Which retention keeps them until minute 8, and what is old enough to go anyway?")
         .text(
             r#"
 A retention of zero breaks two things, and the documentation names both: "If `VACUUM` cleans up active files, concurrent readers can fail or, worse, tables can be corrupted when `VACUUM` deletes files that have not yet been committed."
@@ -230,13 +230,15 @@ A retention of zero breaks two things, and the documentation names both: "If `VA
 - **A reader on an older version.** Its files become tombstones the moment a newer commit removes them, and at *R* = 0 the next `VACUUM` deletes them under it.
 - **A writer between writing its files and committing them.** Those files are in no commit, so to `VACUUM` they look exactly like a failed job's, and only their age tells them apart. At *R* = 0 they go; the writer then commits an `add` of a file that no longer exists, and every reader of the newest version fails.
 
-So the source refuses a retention below the table's `delta.deletedFileRetentionDuration`, unless the session switches the check off with `spark.databricks.delta.retentionDurationCheck.enabled = false` (error class `DELTA_VACUUM_RETENTION_PERIOD_TOO_SHORT`):
+So the source refuses `RETAIN 0 HOURS` unless the session switches the check off with `spark.databricks.delta.retentionDurationCheck.enabled = false` (error class `DELTA_VACUUM_RETENTION_PERIOD_TOO_SHORT`):
 
 ```
 The specified VACUUM retention period is too low and may corrupt this Delta table if any writes are in progress.
 ...
 Otherwise, use a retention period of at least 168 hours.
 ```
+
+Since 4.1 it ignores any other `RETAIN` value with a warning and uses the table's `delta.deletedFileRetentionDuration`, which the check never questions. A table whose own retention is set too short is not guarded at all. (The documentation still shows `VACUUM ... RETAIN 100 HOURS` as if it took effect; this lesson follows the source.)
 
 The rule behind the number, from the documentation: an interval "longer than the longest running concurrent transaction and the longest period that any stream can lag behind the most recent update to the table."
 "#,
@@ -246,10 +248,10 @@ The rule behind the number, from the documentation: an interval "longer than the
             "Now break it: switch the safety check off and make a `VACUUM` delete a file that the query has not read yet.",
             fig("snap-pin"),
             "failed=1",
-            "Switch the check off, pick 0 hours, step to a minute from 3 to 7 and press **VACUUM now**, then step on. The `OPTIMIZE` of minute 3 made `p1` to `p5` tombstones at 3:00; a `VACUUM` at 0 hours after that deletes every one the query has not opened yet, and the query fails at its next open with the error the script got from DuckDB: the file is not there.
-\nLook at what else went: the stream's next file, written 10 s before the `VACUUM` and committed 30 s after it. The newest version of the table now names a file that does not exist, and every reader of the table fails, not only the old query. With 1 hour instead of 0, nothing the query or the stream needs is touched: the danger is a retention shorter than your work, and the check guards it bluntly, by the table's 7 days.",
+            "Switch the check off, pick `RETAIN 0 HOURS`, step to a minute from 3 to 7 and press **VACUUM now**, then step on. The `OPTIMIZE` of minute 3 made `p1` to `p5` tombstones at 3:00; a `VACUUM` at 0 hours after that deletes every one the query has not opened yet, and the query fails at its next open with the error the script got from DuckDB: the file is not there.
+\nLook at what else went: the stream's next file, written 10 s before the `VACUUM` and committed 30 s after it. The newest version of the table now names a file that does not exist, and every reader of the table fails, not only the old query. With 1 hour instead of 0, nothing the query or the stream needs is touched. The danger is a retention shorter than your work. The check catches only `RETAIN 0`; a short table property passes unchecked.",
         )
-        .hint("The query's files become tombstones at minute 3, and it opens the last at minute 8.")
+        .hint("Only `RETAIN 0 HOURS` is short enough here, and the check refuses it. The query's files become tombstones at minute 3.")
         .number(
             "deleted",
             "On 9 December at 12:00, `VACUUM trips` runs with the default retention. Since 1 December: an `OPTIMIZE` at 03:00 on 1 December removed 40 files; the nightly `MERGE` at 02:00 each night from 2 to 9 December removed 3 files each night; a job that failed on 5 December at 12:00 left 5 files that no commit names; and a `MERGE` still running wrote 2 files at 11:50. Everything removed before 1 December was vacuumed last week. How many files does this `VACUUM` delete?",
@@ -271,7 +273,7 @@ So a version can be listed by `DESCRIBE HISTORY`, which reads the commits, and s
         )
         .text(
             r#"
-The `v4.4.1` source is stricter than that page. `SnapshotManagement.scala` refuses any version but the newest whose commit timestamp is older than *now* − `delta.deletedFileRetentionDuration`, whether `VACUUM` has run or not. The switch is an internal setting, `spark.databricks.delta.vacuum.enforceTimeTravelWithinDeletedFileRetentionDuration`, on by default, and `RESTORE` is held to the same rule:
+The `v4.4.1` source is stricter than that page. `SnapshotManagement.scala` refuses any version but the newest whose commit timestamp is older than *now* − `delta.deletedFileRetentionDuration`, whether `VACUUM` has run or not. The switch is an internal setting, `spark.databricks.delta.vacuum.enforceTimeTravelWithinDeletedFileRetentionDuration`, on by default, present since 4.1. It guards the SQL `VERSION AS OF` and `TIMESTAMP AS OF`, the reader options `versionAsOf` and `timestampAsOf`, the `@` forms on a path, and `RESTORE`; not a stream's `startingVersion`, not change data feed reads, and not `DESCRIBE HISTORY`:
 
 ```
 Cannot time travel beyond delta.deletedFileRetentionDuration (168 HOURS) set on the table.
@@ -279,7 +281,7 @@ Cannot time travel beyond delta.deletedFileRetentionDuration (168 HOURS) set on 
 
 The documentation still says 30 days; this lesson follows the source. **Databricks** documents the same block for its runtime: "In Databricks Runtime 18.0 and above, time travel queries are blocked if they request a version older than the `deletedFileRetentionDuration` table property (default 7 days)", and for Unity Catalog managed tables from Runtime 12.2 LTS.
 
-So the horizon is set by the shorter of the two, and by default that is the data files' 7 days. Keeping 30 days readable means raising both:
+So the horizon is set by the shorter of the two retentions, and by rule that is the data files': since 4.1 the source refuses a `delta.logRetentionDuration` shorter than `delta.deletedFileRetentionDuration` (an internal setting, `spark.databricks.delta.vacuum.enforceDeletedFileAndLogRetentionDurationCompatibility`, on by default), and Databricks does from Runtime 18.0. By default that is 7 days. Keeping 30 days readable means raising both:
 
 ```sql
 ALTER TABLE trips SET TBLPROPERTIES (
@@ -290,7 +292,7 @@ ALTER TABLE trips SET TBLPROPERTIES (
         )
         .figure(
             fig("snap-vacuum"),
-            "`trips` over 31 nights: version *v* is the nightly `MERGE` of 9 November + *v* days at 02:00, each replacing one of the table's ten files of 10 GiB, with a checkpoint every 10 versions. Today is Wednesday 9 December: the log was cleaned up after this night's checkpoint and, with the switch on, `VACUUM` ran at noon with the data retention. Each column is a version; the rows say whether its commit is still in the log, whether its files are all on storage, whether Delta 4.4.1's time-travel check allows it, and so whether it can be read. Sizes and times are the model's.",
+            "`trips` over 31 nights: version *v* is the nightly `MERGE` of 9 November + *v* days at 02:00, each replacing one of the table's ten files of 10 GiB, with a checkpoint every 10 versions. Today is Wednesday 9 December: the log was cleaned up after this night's checkpoint and, with the switch on, `VACUUM` ran at noon with the data retention. Each column is a version; the rows say whether its commit is still in the log, whether its files are all on storage, whether Delta 4.4.1's time-travel check allows it, and so whether it can be read. As in Delta 4.4.1, the log retention cannot be set below the data retention. Sizes and times are the model's.",
         )
         .goal(
             "monday",
@@ -298,7 +300,7 @@ ALTER TABLE trips SET TBLPROPERTIES (
             fig("snap-vacuum"),
             "monday=1&shortest=1&check=1",
             "10 days. Monday's version, 21, was committed on 30 November at 02:00, 9 days and 10 hours before now, and the check wants its commit time within the retention: 9 days are too few. The log is no obstacle: it still reaches version 0 at 30 days.
-\nNow switch the check off. `VACUUM` alone needs less: version 21's files are kept while the tombstone of the first of them to go, removed by version 22 on 1 December at 02:00, is younger than the retention, 8 days and 10 hours, so 9 days. The check counts from when a version was made, `VACUUM` from when it stopped being current; they differ by one commit's lifetime. With `VACUUM` off as well, any retention reads Monday: nothing deletes its files.\nLast, lower the log retention to 1 day: Monday stays readable, because the log is cut only at checkpoints, and checkpoint 20 of 29 November is still the oldest file left.",
+\nNow switch the check off. `VACUUM` alone needs less: version 21's files are kept while the tombstone of the first of them to go, removed by version 22 on 1 December at 02:00, is younger than the retention, 8 days and 10 hours, so 9 days. The check counts from when a version was made, `VACUUM` from when it stopped being current; they differ by one commit's lifetime. With `VACUUM` off as well, any retention reads Monday: nothing deletes its files.\nLast, lower the log retention as far as Delta 4.4.1 lets you: since 4.1 `delta.logRetentionDuration` may not be shorter than `delta.deletedFileRetentionDuration` (Databricks: from Runtime 18.0), so 10 days. Monday stays readable, because the log is cut only at checkpoints, and checkpoint 20 of 29 November is still the oldest file left.",
         )
         .hint("Monday's version was committed at 02:00 on 30 November, and now is noon on 9 December. How many whole days cover that?")
         .number(
@@ -316,7 +318,7 @@ ALTER TABLE trips SET TBLPROPERTIES (
 
 size × (1 + *s* × *d*).
 
-`trips` is 100 GiB, and its nightly `MERGE` of corrections rewrites a tenth of it: a correction touches rows in many files, and every file touched is rewritten whole (the next lesson). With the default 7 days, 1 + 0.1 × 7 = 1.7 times the table, 70 GiB of history beside 100 GiB of rows. That is the floor, just after a `VACUUM`. Between two runs the tombstones of every night since the last one pile up on top, so how often `VACUUM` runs matters as much as the retention. The price is the one *Files on object storage* found: €0.0179 for a GB a month, Azure Blob Storage, hot tier, West Europe.
+`trips` is 100 GiB, and its nightly `MERGE` of corrections rewrites a tenth of it: a correction touches rows in many files, and every file touched is rewritten whole (the next lesson). With the default 7 days, 1 + 0.1 × 7 = 1.7 times the table, 70 GiB of history beside 100 GiB of rows. That is the floor, just after a `VACUUM`. Between two runs the tombstones of every night since the last one pile up on top, so how often `VACUUM` runs matters as much as the retention. The price is the one *Files on object storage* found: €0.0179 for a GB a month, Azure Blob Storage, hot tier, LRS, West Europe, on the retail price list of 8 December 2026.
 "#,
         )
         .figure(
@@ -366,7 +368,7 @@ RESTORE TABLE trips TO VERSION AS OF 6;
 RESTORE TABLE trips TO TIMESTAMP AS OF '2026-12-08 21:00:00';
 ```
 
-In the `v4.4.1` source (`RestoreTableCommand.scala`) the commit holds an `add`, with `dataChange` true, of every file live at the old version and not now; a `remove` of every file live now and not at the old version; and the old version's `metaData`, while the protocol is only ever raised, never lowered. Nothing is erased: the bad commits stay in the history, and a restore can itself be undone by restoring the version before it. The version must be older than the newest and its files must still exist, or the command fails with "Not all files from version 6 are available in file system" (setting `spark.sql.files.ignoreMissingFiles` lets it restore what remains). It reports `num_restored_files` and `num_removed_files`.
+In the `v4.4.1` source (`RestoreTableCommand.scala`) the commit holds an `add`, with `dataChange` true, of every file live at the old version and not now; a `remove` of every file live now and not at the old version; and the old version's `metaData`, while the protocol is only ever raised, never lowered by default (`spark.databricks.delta.restore.protocolDowngradeAllowed` is false). Nothing is erased: the bad commits stay in the history, and a restore can itself be undone by restoring the version before it. The version must be older than the newest and its files must still exist, or the command fails with "Not all files from version 6 are available in file system" (setting `spark.sql.files.ignoreMissingFiles` lets it restore what remains). It reports `num_restored_files` and `num_removed_files`.
 
 Because its `add`s carry `dataChange` true, a stream that reads the table takes the restored files as new data and processes rows it already had. The documentation warns of exactly this: they "will be considered as newly added data and will be processed again."
 "#,
@@ -394,7 +396,7 @@ Because its `add`s carry `dataChange` true, a stream that reads the table takes 
 
 **A stream reads the log.** A stream whose source is a Delta table does what *The log: append-only, ordered, replayable* described: it keeps the version it has reached in its checkpoint and reads the commits after it one by one (`startingVersion` or `startingTimestamp` choose where a new stream begins, and are ignored once it has a checkpoint). Stopped too long, it meets both retentions. If the next commit it needs has been cleaned from `_delta_log`, the `v4.4.1` source fails it on restart, "Delta stream cannot resume from version <startVersion>; transaction log starts at <earliestVersion>", unless the option `failOnDataLoss` is `false`, which skips what is gone (the documentation says it skips by default; the source's default is `true`). And sooner: a file added by a commit it has not read yet, then compacted away and vacuumed, is not there when it arrives. The source's comment on `delta.deletedFileRetentionDuration` asks that a stream "doesn't stop longer than this value."
 
-**Clones.** `CREATE TABLE trips_test SHALLOW CLONE trips VERSION AS OF 1234` (open-source Delta since 2.3) writes a new log whose `add`s point at the source's files: a copy of a version in seconds, with its own history from version 0. It reads the source's files, so a `VACUUM` of the source can break it with a `FileNotFoundException`. Open-source Delta 4.4.1 has no deep clone ("Deep clone is not supported by this Delta version"). **Databricks** has: a deep clone "copies both the data and metadata", so it outlives the source's retention, the way to keep a training set for a year.
+**Clones.** `CREATE TABLE trips_test SHALLOW CLONE trips VERSION AS OF 1234` (open-source Delta since 2.3) writes a new log whose `add`s point at the source's files: a copy of a version in seconds, with its own history from version 0. It reads the source's files, so a `VACUUM` of the source can break it with a `FileNotFoundException`. Open-source Delta 4.4.1 has no deep clone: its SQL grammar has only `SHALLOW CLONE`, and asking for a deep clone through the Python or Scala API fails with "Deep clone is not supported by this Delta version". **Databricks** has: a deep clone "copies both the data and metadata", so it outlives the source's retention, the way to keep a training set for a year.
 "#,
         )
         .multi(
@@ -469,10 +471,17 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 // A query pinned to version 5 while commits land and VACUUM runs.
 
-/// The retentions he can pick, with their hours.
-const RETENTIONS: [(&str, u32); 3] = [("0 hours", 0), ("1 hour", 1), ("7 days", 168)];
-/// The table's own `delta.deletedFileRetentionDuration`, in hours.
-const TABLE_HOURS: u32 = 168;
+/// The retentions he can pick, with their hours. Only the first is a
+/// `RETAIN` argument, the one the safety check looks at: since 4.1 Delta
+/// ignores any other `RETAIN`, and a lowered table property
+/// (`delta.deletedFileRetentionDuration`) is applied without a check.
+const RETENTIONS: [(&str, u32); 3] = [
+    ("RETAIN 0 HOURS", 0),
+    ("property: 1 hour", 1),
+    ("property: 7 days", 168),
+];
+/// The one choice the safety check refuses.
+const RETAIN_ZERO: usize = 0;
 /// The minutes the query runs.
 const END: u32 = 10;
 /// The files of version 5 the query reads, one opened every two minutes.
@@ -556,7 +565,8 @@ pub struct Pin {
 }
 
 impl Pin {
-    /// `retention`: 0 to 2 (0 hours, 1 hour, 7 days); `check`: 0 or 1.
+    /// `retention`: 0 to 2 (`RETAIN 0 HOURS`, the table property at 1 hour,
+    /// at 7 days); `check`: 0 or 1.
     pub fn new(spec: &FigureSpec) -> Self {
         Self {
             minute: 0,
@@ -608,7 +618,7 @@ impl Pin {
             return;
         }
         let hours = RETENTIONS[self.retention].1;
-        if self.check && hours < TABLE_HOURS {
+        if self.check && self.retention == RETAIN_ZERO {
             self.runs.push(Ran::Refused(self.minute));
             return;
         }
@@ -688,7 +698,7 @@ impl Pin {
         }
         if let Some(Ran::Refused(_)) = self.runs.last() {
             return format!(
-                "Refused: a retention of {} is below the table's 168 hours while the check is on.",
+                "Refused: {} is below the table's 168 hours while the check is on.",
                 RETENTIONS[self.retention].0
             );
         }
@@ -765,7 +775,7 @@ impl Figure for Pin {
             (4.0, 164.0),
             "lf-small lf-bold",
             &format!(
-                "data files on storage; VACUUM keeps {}",
+                "data files on storage; VACUUM with {}",
                 RETENTIONS[self.retention].0
             ),
         );
@@ -897,17 +907,41 @@ pub struct Horizon {
     log: u32,
     vacuum: bool,
     check: bool,
+    /// Whether the last setting asked for a log retention shorter than the
+    /// data retention, which Delta 4.4.1 refuses.
+    refused: bool,
 }
 
+/// What Delta 4.4.1 says when the log retention would be the shorter.
+const LOG_RULE: &str = "refused: the log may not be kept shorter than the data files";
+
 impl Horizon {
-    /// `data` (0 to 30 days, default 7), `log` (1 to 30, default 30).
+    /// `data` (0 to 30 days, default 7), `log` (1 to 30, default 30, and
+    /// never below `data`: since 4.1 Delta refuses a
+    /// `delta.logRetentionDuration` shorter than
+    /// `delta.deletedFileRetentionDuration`).
     pub fn new(spec: &FigureSpec) -> Self {
+        let data = stop(spec.number("data", 7.0), 0, 30);
+        let log = stop(spec.number("log", 30.0), 1, 30);
         Self {
-            data: stop(spec.number("data", 7.0), 0, 30),
-            log: stop(spec.number("log", 30.0), 1, 30),
+            data,
+            log: log.max(data.max(1)),
             vacuum: spec.number("vacuum", 1.0) != 0.0,
             check: spec.number("check", 1.0) != 0.0,
+            refused: log < data,
         }
+    }
+
+    /// Set the data retention, kept no longer than the log's.
+    fn set_data(&mut self, days: u32) {
+        self.refused = days > self.log;
+        self.data = days.min(self.log);
+    }
+
+    /// Set the log retention, kept no shorter than the data's.
+    fn set_log(&mut self, days: u32) {
+        self.refused = days < self.data;
+        self.log = days.max(self.data).max(1);
     }
 
     /// The oldest version the log can rebuild after the clean-up that
@@ -993,7 +1027,7 @@ impl Horizon {
 
 impl Figure for Horizon {
     fn size(&self) -> (u32, u32) {
-        (400, 270)
+        (400, 280)
     }
 
     fn draw(&self) -> String {
@@ -1065,14 +1099,21 @@ impl Figure for Horizon {
                 10 * self.tombstones()
             ),
             format!("Monday 30 Nov, version {MONDAY}: {}", self.monday_reason()),
+            if self.refused {
+                LOG_RULE.to_owned()
+            } else {
+                String::new()
+            },
         ];
         for (i, line) in lines.iter().enumerate() {
-            let class = if i == 3 {
-                "lf-small lf-bold"
-            } else {
-                "lf-small"
+            let class = match i {
+                3 => "lf-small lf-bold",
+                4 => "lf-small lf-bad",
+                _ => "lf-small",
             };
-            svg.text((4.0, 182.0 + 20.0 * i as f64), class, line);
+            if !line.is_empty() {
+                svg.text((4.0, 182.0 + 20.0 * i as f64), class, line);
+            }
         }
         svg.done()
     }
@@ -1100,10 +1141,10 @@ impl Figure for Horizon {
 
     fn act(&mut self, action: &Action) {
         if let Some(v) = action.set("data") {
-            self.data = stop(v, 0, 30);
+            self.set_data(stop(v, 0, 30));
         }
         if let Some(v) = action.set("log") {
-            self.log = stop(v, 1, 30);
+            self.set_log(stop(v, 1, 30));
         }
         match action.pressed() {
             Some("vacuum") => self.vacuum = !self.vacuum,
@@ -1113,8 +1154,13 @@ impl Figure for Horizon {
     }
 
     fn readout(&self) -> String {
+        let note = if self.refused {
+            " A shorter log retention than the data's was refused, as Delta 4.4.1 refuses it."
+        } else {
+            ""
+        };
         format!(
-            "With {} of data retention and {} of log retention, the log can rebuild versions {} to {LAST}, versions {} to {LAST} can be read, storage holds {} GiB, and Monday's version {MONDAY} is {}.",
+            "With {} of data retention and {} of log retention, the log can rebuild versions {} to {LAST}, versions {} to {LAST} can be read, storage holds {} GiB, and Monday's version {MONDAY} is {}.{note}",
             counted(self.data as usize, "day", "days"),
             counted(self.log as usize, "day", "days"),
             Self::earliest(self.log),
@@ -1132,6 +1178,8 @@ impl Figure for Horizon {
             "vacuum" => flag(want, self.vacuum),
             "data" => is(want, f64::from(self.data)),
             "oldest" => is(want, f64::from(self.oldest())),
+            "log" => is(want, f64::from(self.log)),
+            "refused" => flag(want, self.refused),
             _ => false,
         })
     }
@@ -1870,18 +1918,35 @@ mod tests {
         // Pressing again starts over.
         f.act(&press("step"));
         assert!(f.reached("minute=0&vacuumed=0&deleted=0"));
-        // With the check on, shorter retentions are refused.
+        // With the check on, RETAIN 0 HOURS is refused.
         let mut g = Pin::new(&fig("snap-pin"));
-        g.act(&choose("retention", 1));
+        g.act(&choose("retention", 0));
         g.act(&press("vacuum"));
         assert!(g.reached("refused=1&vacuumed=0"));
-        assert!(told(&g).contains("below the table's 168 hours"));
-        // With it off, 1 hour is as safe here.
-        g.act(&press("check"));
+        assert!(told(&g).contains("RETAIN 0 HOURS is below the table's 168 hours"));
+        // A table property of 1 hour is not checked, and is as safe here.
+        g.act(&choose("retention", 1));
         steps(&mut g, 5);
         g.act(&press("vacuum"));
+        assert!(g.reached("refused=0&vacuumed=1&deleted=1"));
         steps(&mut g, 5);
         assert!(g.reached("finished=1&failed=0&corrupt=0&deleted=1"));
+        // The same with the check off: it changes nothing but RETAIN 0.
+        let mut h = Pin::new(&fig("snap-pin").set("check", 0).set("retention", 1));
+        steps(&mut h, 5);
+        h.act(&press("vacuum"));
+        steps(&mut h, 5);
+        assert!(h.reached("finished=1&failed=0&corrupt=0&deleted=1"));
+        // No VACUUM the check allows can break the query.
+        for r in 0..RETENTIONS.len() {
+            for m in 0..END {
+                let mut k = Pin::new(&fig("snap-pin").set("retention", r));
+                steps(&mut k, m);
+                k.act(&press("vacuum"));
+                steps(&mut k, END - m);
+                assert!(k.reached("failed=0&corrupt=0"), "{r} at {m}");
+            }
+        }
     }
 
     #[test]
@@ -1983,8 +2048,21 @@ mod tests {
         f.act(&press("check"));
         f.act(&set("data", 10.0));
         f.act(&set("log", 1.0));
-        assert!(f.reached("monday=1"));
+        // The log may not go below the data retention: it stops at 10.
+        assert!(f.reached("monday=1&log=10&refused=1"));
         assert!(told(f.as_ref()).contains("rebuild versions 20 to 30"));
+        assert!(told(f.as_ref()).contains("was refused"));
+        assert!(f.draw().contains(LOG_RULE));
+        // Nor may the data retention rise above the log's.
+        f.act(&set("data", 20.0));
+        assert!(f.reached("data=10&log=10&refused=1"));
+        f.act(&set("log", 15.0));
+        assert!(f.reached("log=15&refused=0"));
+        // The question's settings are allowed.
+        let q = Horizon::new(&fig("snap-vacuum").set("log", 15));
+        assert!(q.reached("log=15&data=7&refused=0"));
+        let low = Horizon::new(&fig("snap-vacuum").set("log", 3));
+        assert!(low.reached("log=7&refused=1"));
     }
 
     #[test]
