@@ -25,7 +25,9 @@ file wins over all of them:
   branch, `git stash`, `git rebase` or `git push`; skip every "set up"
   step of the briefs that names a base commit. Touch only the files
   your prompt names; commit only those (`git add <your files>`, never
-  `git add -A`). A checker edits and commits nothing.
+  `git add -A`), and never `git commit --amend`: other commits may have
+  landed on the branch while you worked. A checker edits and commits
+  nothing.
 - **Compiling.** Every cargo or rustc command is
 
       export CARGO_BUILD_JOBS=1 RUSTUP_AUTO_INSTALL=0 CARGO_TARGET_DIR=/home/dev/.cache/learn-compute-target
