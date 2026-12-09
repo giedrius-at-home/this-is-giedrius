@@ -17,7 +17,11 @@
 //! `delta-clustering.mdx`, `optimizations-oss/index.mdx`), and, for what is
 //! Databricks' own, from Databricks' documentation as it stood in December
 //! 2026. The layouts measured were written with pyarrow 26.0.1 and counted
-//! from their log with DuckDB 2.0.1 on this machine.
+//! from their log with DuckDB 2.0.1 on this machine, by two scripts kept
+//! outside the repository (`zord/layouts.py`, random seed 20261209, and
+//! `zord/count.py`, in the writer's scratch folder): Z-order and Hilbert
+//! order on range ids 0..999 for `started_at` and 0..399 for `station_id`,
+//! one per station, as Delta's range ids never outnumber distinct values.
 
 use learn_types::{FigureSpec, Lesson, fig};
 
@@ -120,7 +124,7 @@ fn layout() -> Lesson {
     let week = stream_requests(7);
     let rerun = Pack::rerun_bytes();
     let station = kept_by_curve(100.0, 2);
-    let paid = breakeven(100.0, 15.0, 64.0);
+    let paid = breakeven(100.0, 26.0, 64.0);
     Lesson::new(
         "lakehouse",
         "layout",
@@ -130,7 +134,7 @@ fn layout() -> Lesson {
     .summary("Count the small files a stream leaves and what OPTIMIZE rewrites, interleave bits into a Z-order by hand, predict the files a query keeps under a sort, a Z-order and a Hilbert curve, choose between partitioning and liquid clustering, and say when a rewrite pays for itself.")
     .text(
         r#"
-Every `add` in the log carries `numRecords` and, per column, `minValues`, `maxValues` and `nullCount`, and *The transaction log* showed a reader keeping only the files whose ranges may hold a match. How many it can skip is not up to the reader. It is set by two faults that every table grows by itself:
+An `add` in the log may carry statistics: `numRecords` and, per column, `minValues`, `maxValues` and `nullCount` (with `tightBounds`, from *Updates and deletes*, saying whether the bounds are exact). The protocol makes them optional, and the Spark connector writes them for the first 32 columns. *The transaction log* showed a reader keeping only the files whose ranges may hold a match. How many it can skip is not up to the reader. It is set by two faults that every table grows by itself:
 
 - **too many small files**: each costs a log entry, a footer and a request, whatever it holds (*Files on object storage*);
 - **rows in no useful order**: when every file holds a bit of everything, every file's range spans everything, and nothing is skipped (*Skipping the data you do not need*, one level up).
@@ -156,7 +160,7 @@ The cures are rewrites, compaction for the first and clustering for the second, 
 1. **Candidates**: the live files that match the `WHERE`, which may name partition columns only, and that are smaller than `spark.databricks.delta.optimize.minFileSize` or have more than `optimize.maxDeletedRowsRatio` (0.05) of their rows deleted by deletion vectors. The size settings are internal, and both `minFileSize` and the target, `optimize.maxFileSize`, default to 1 GiB (1 073 741 824 bytes).
 2. **Bins**, per partition: the candidates sorted by size, smallest first, each joining the current bin while the bin stays within the target, and otherwise starting the next.
 3. A bin of one file is dropped: rewriting a file by itself gains nothing. Every other bin is read and written as one new file (`coalesce(1)`).
-4. **One commit**: an `add` of each new file and a `remove` of each old one, all with `dataChange` false.
+4. **One commit** by default (the internal `optimize.batchSize` splits a run into several): an `add` of each new file and a `remove` of each old one, all with `dataChange` false.
 
 That `false` is what the log lesson promised: no row is new, so a stream reading `trips` skips the commit, and the documentation: "Performing `OPTIMIZE` on a table that is a streaming source does not affect any current or future streams that treat this table as a source." For a day of the stream (shortened at `…`):
 
@@ -166,12 +170,12 @@ That `false` is what the log lesson promised: no row is new, so a stream reading
 {"add":{"path":"dt=2026-12-08/part-00000-….snappy.parquet","partitionValues":{"dt":"2026-12-08"},"size":…,"modificationTime":…,"dataChange":false,"stats":"…"}}
 ```
 
-Its `commitInfo` says `"operation":"OPTIMIZE"`, with the parameters `predicate`, `zOrderBy`, `clusterBy` and `auto`, and metrics that `DESCRIBE HISTORY` shows: `numRemovedFiles`, `numAddedFiles`, `numRemovedBytes`, `numAddedBytes` and the file-size percentiles. **Databricks** sets the target its own way: the table property `delta.targetFileSize`, or, without it, a size it tunes to the table, 256 MB below 2.56 TB and growing to 1 GB at 10 TB (its page "Control data file size", updated 11 September 2026).
+Its `commitInfo` says `"operation":"OPTIMIZE"`, with the parameters `predicate`, `zOrderBy`, `clusterBy` and `auto` (and `isFull` on a clustered table), and metrics that `DESCRIBE HISTORY` shows: `numRemovedFiles`, `numAddedFiles`, `numRemovedBytes`, `numAddedBytes` and the file-size percentiles. **Databricks** sets the target its own way: the table property `delta.targetFileSize`, or, without it, a size it tunes to the table, 256 MB below 2.56 TB and growing to 1 GB at 10 TB (its page "Control data file size", updated 11 September 2026).
 "##,
     )
     .figure(
         fig("zord-pack"),
-        "A partition of 65 files of mixed sizes, one cell a file, largest first. Slide the target: the plan shows which files `OPTIMIZE` would pack by the `v4.4.1` rules (smaller than the target, smallest first, bins filled in turn, a bin of one file left alone) and, below, the new files as bars against the target. **Run OPTIMIZE** commits the plan; **Stream an hour** adds 60 files of 200 KiB. The sizes are the model's, and a new file's size is the sum of its inputs (real ones compress a little differently).",
+        "A partition of 65 files of mixed sizes, one cell a file, largest first. Slide the target: the plan shows which files `OPTIMIZE` would pack by the `v4.4.1` rules with only the target lowered (every file under 1 GiB a candidate, smallest first, bins filled in turn up to the target, a bin of one file left alone, so a file at or above the target always ends alone) and, below, the new files as bars against the target. **Run OPTIMIZE** commits the plan; **Stream an hour** adds 60 files of 200 KiB. The sizes are the model's, and a new file's size is the sum of its inputs (real ones compress a little differently).",
     )
     .goal(
         "pack",
@@ -189,7 +193,7 @@ Its `commitInfo` says `"operation":"OPTIMIZE"`, with the parameters `predicate`,
         1.0,
         "MiB",
         "About 833.7. The first run leaves files of 822 and 900 MiB beside the two of 1 GiB. An hour later the candidates, all under 1 GiB, are the 60 new files (11.7 MiB), the 822 and the 900. Smallest first: the 60, then the 822 make 833.7 MiB, and the 900 would pass 1 GiB, so it starts a bin of its own and is left. The run rewrites 822 MiB of old rows to take in 11.7 MiB of new ones, about 71 bytes for each new byte, every time it runs.
-\nThe documentation calls bin-packing *idempotent*: \"if it is run twice on the same dataset, the second run has no effect.\" True, and the stream makes sure the data is never the same. Two cures: compact only the days the stream has finished with, `WHERE dt < current_date()`; or choose a target the compacted files reach, so they stop being candidates. At 64 MiB the same second run rewrites 43.7 MiB.",
+\nThe documentation calls bin-packing *idempotent*: \"if it is run twice on the same dataset, the second run has no effect.\" True, and the stream makes sure the data is never the same. Two cures: compact only the days the stream has finished with, `WHERE dt < current_date()`; or choose a target the compacted files reach: each then fills a bin by itself, and a bin of one file is left alone. At 64 MiB the same second run rewrites 43.7 MiB.",
     )
     .hint("After the first run, which files are still smaller than 1 GiB? Sort them, smallest first, and fill a bin.")
     .with(fig("zord-pack"))
@@ -203,7 +207,7 @@ OPTIMIZE trips WHERE dt < current_date();
 
 **Fewer small files in the first place.** Two features act at write time, both in open-source Delta since 3.1.0, and both **off** by default at `v4.4.1`:
 
-- **Optimized writes**, `delta.autoOptimize.optimizeWrite` (or `spark.databricks.delta.optimizeWrite.enabled`): a shuffle before the write gathers each partition's rows into few tasks, aiming at 512 MiB of rows in memory a task (`optimizeWrite.binSize`). It costs that shuffle on every write.
+- **Optimized writes**, `delta.autoOptimize.optimizeWrite` (or `spark.databricks.delta.optimizeWrite.enabled`): a shuffle before the write gathers each partition's rows into few tasks, aiming at 512 MiB of rows in memory a task (`optimizeWrite.binSize`). It costs that shuffle on every write. The documentation gives the precedence: a writer option beats the session setting, which beats the table property.
 - **Auto compaction**, `delta.autoOptimize.autoCompact` (or `spark.databricks.delta.autoCompact.enabled`): after a commit, synchronously and on the same cluster, an `OPTIMIZE` of the partitions it wrote to that hold at least 50 small files (`autoCompact.minNumFiles`), packing files under 64 MiB towards 128 MiB (`autoCompact.maxFileSize`). The history shows it as an `OPTIMIZE` with `auto` true.
 
 **Databricks** turns them on for you in places. Its documentation: auto compaction and optimized writes "are always enabled for `MERGE`, `UPDATE`, and `DELETE` operations. You can't turn off this functionality"; it adds an `auto` setting that tunes the size; and on Unity Catalog managed tables **predictive optimization**, on by default, runs `OPTIMIZE`, `VACUUM` and `ANALYZE` by itself on serverless compute.
@@ -253,7 +257,7 @@ Sorting by `z` is sorting along the **Z-order curve** (also called the Morton or
         r#"
 **`ZORDER BY` in Delta.** `OPTIMIZE trips ZORDER BY (started_at, station_id)` does this with real values. In the `v4.4.1` source (`MultiDimClustering.scala`, `InterleaveBits.scala`):
 
-1. Each column becomes a **range id**: `range_partition_id` cuts the column's values into 1 000 ranges of about equal row counts (`spark.databricks.io.skipping.mdc.rangeId.max`), so a skewed column gets as many steps as an even one, and each id fits in 10 bits.
+1. Each column becomes a **range id**: `range_partition_id` cuts the column's values into at most 1 000 ranges of about equal row counts (`spark.databricks.io.skipping.mdc.rangeId.max`), but never more ranges than the column has distinct values: a column of 400 stations gets about 400 ids, one per station, and a value that fills half the rows is still one id.
 2. `interleave_bits` takes the ids as 32-bit integers and interleaves them from the top bit down, one bit of each column in the order you named them.
 3. The rows are range-partitioned on that value, with a random byte added against skew (`mdc.addNoise`, on), into the partition's size ÷ 1 GiB files.
 
@@ -277,7 +281,7 @@ What it buys, on a grid you can see whole: 64 rows, one for each cell, written a
     .hint("Pick a 2 × 2 square whose corner is at a multiple of 2, away from the middle of the grid.")
     .text(
         r#"
-**The same on files you can open.** A script wrote a small `trips` on this machine with pyarrow 26.0.1: 1 048 576 check-ins over 64 days at 400 stations, as 64 Parquet files in four layouts: as they arrived (up to 30 minutes late), sorted on `station_id`, Z-ordered on (`started_at`, `station_id`) as Delta does it (1 000 range ids each, bits interleaved), and in Hilbert order on the same ids. For each it wrote a commit whose 64 `add`s carry the files' statistics, and DuckDB 2.0.1 counted, from the log alone, the files a predicate keeps:
+**The same on files you can open.** A script (`layouts.py`, random seed 20261209) wrote a small `trips` on this machine with pyarrow 26.0.1: 1 048 576 check-ins over 64 days from 1 October 2026 at 400 stations, `started_at` spread evenly, as 64 Parquet files of 16 384 rows in four layouts: as they arrived (up to 30 minutes late), sorted on `station_id`, Z-ordered on (`started_at`, `station_id`) from their range ids (1 000 for `started_at`; `station_id` has only 400 values and so, in Delta, about 400 ids), bits interleaved, and in Hilbert order on the same ids. Equal slices of the sorted rows stand in for Spark's range partitioning. For each layout it wrote a commit whose 64 `add`s carry the files' statistics, and DuckDB 2.0.1 counted, from the log alone, the files a predicate keeps:
 
 ```sql
 WITH adds AS (
@@ -293,11 +297,11 @@ FROM adds;
            files  one day (20 November)  one station  both
 arrival       64                      3           64     3
 by_station    64                     64            1     1
-zorder        64                      9           15     1
-hilbert       64                     11            9     1
+zorder        64                      7           26     3
+hilbert       64                      8           16     2
 ```
 
-One day is 1.6% of the rows and one station 0.25%. Each sort serves its own column and not the other; the curves serve both, each about as well as √64 = 8 files. Z-order's 15 for a station is its jumps: that station's range ids straddle a place where the curve leaps. With *N* files and *d* columns, an equality on one column keeps about *N*^((*d* − 1)/*d*) files: of 4 096, 64 with two columns, 256 with three, 512 with four. So it stops paying with **more columns** (the documentation: "the effectiveness of the locality drops with each extra column"), with **a column no query filters on**, which takes bits from those that are, with **columns already correlated** (`started_at` and an id that grows with time: name one), and with **long string keys**, whose statistics keep 32 characters (the log lesson), so URLs that share a prefix all get the same bounds. The **Hilbert curve** visits the cells in an order where every step goes to a neighbouring cell, with no jumps, so its files stay compact: liquid clustering uses it.
+One day is 1.6% of the rows (16 654) and one station 0.24% (2 545). Each sort serves its own column and not the other; the curves serve both, but not equally. With *N* files and *d* columns whose range ids are equally fine, an equality on one column keeps about *N*^((*d* − 1)/*d*) files: √64 = 8 here, and of 4 096, 64 with two columns, 256 with three, 512 with four. That holds when both columns have enough distinct values to fill their range ids. `station_id` has 400, so its ids run 0 to 399 and never set the top of the 10 bits `started_at`'s 0 to 999 use: the curve cuts time more finely than stations, and a station keeps 26 files in Z-order and 16 in Hilbert order, where the rule says 8, while a day keeps 7 and 8. Hilbert's lower counts are its lack of jumps. So it stops paying with **more columns** (the documentation: "the effectiveness of the locality drops with each extra column"), with **a column no query filters on**, which takes bits from those that are, with **columns already correlated** (`started_at` and an id that grows with time: name one), and with **long string keys**, whose statistics keep 32 characters (the log lesson), so URLs that share a prefix all get the same bounds. The **Hilbert curve** visits the cells in an order where every step goes to a neighbouring cell, with no jumps, so its files stay compact: liquid clustering uses it.
 "#,
     )
     .about(
@@ -306,7 +310,7 @@ One day is 1.6% of the rows and one station 0.25%. Each sort serves its own colu
         station,
         2.0,
         "files",
-        "About 10. 100 GiB in files of 1 GiB is 100 files, and with two columns each file covers about 1/√100 of each column's range, so one station keeps about √100 = 10: 10 GiB read for 0.25% of the rows, where the day-by-day layout read all 100. A query for one day keeps about 10 as well, where partitioning by day kept 1.
+        "About 10, by the rule. 100 GiB in files of 1 GiB is 100 files, and with two columns each file covers about 1/√100 of each column's range, so one station keeps about √100 = 10, when both columns have enough distinct values to fill their range ids. With 400 stations against 1 000 time ranges they do not, and as in the measurement a station keeps more than the rule says, about 3 times as many there in Z-order and 2 in Hilbert order. By the rule: 10 GiB read for 0.25% of the rows, where the day-by-day layout read all 100. A query for one day keeps about 10 as well, where partitioning by day kept 1.
 \nWith three columns it would be 100^(2/3) ≈ 22. With Databricks' tuned 256 MB files the table is 400 files, and one station keeps about √400 = 20 of them, 5 GB: smaller files skip at a finer grain. The tempting answer is 1, what a sort on `station_id` alone gives; but that sort costs every query on time all 100.",
     )
     .hint("How many files is the table? A file covers about 1/√N of each of two columns.")
@@ -321,24 +325,24 @@ USING delta CLUSTER BY (started_at, station_id);
 
 ALTER TABLE trips CLUSTER BY (station_id);  -- new keys; nothing is rewritten
 OPTIMIZE trips;                              -- cluster what is not clustered
-OPTIMIZE trips FULL;                         -- recluster everything, after new keys
+OPTIMIZE trips FULL;                         -- after new keys: recluster on them
 ```
 
 In the protocol at `v4.4.1` it is the writer feature `clustering` (writer version 7, with `domainMetadata`): the keys live in a `domainMetadata` action of domain `delta.clustering`, every `add` must carry statistics for them, and a file written by clustering says so in `clusteringProvider`, `"liquid"`. A clustered table may not also be partitioned. In the `v4.4.1` source:
 
 - at most 4 keys (`clusteredTable.numClusteringColumnsLimit`), each with statistics; `ALTER TABLE ... CLUSTER BY` works on an unpartitioned table (since 3.3.0);
-- `OPTIMIZE` range-sorts on one key and follows a **Hilbert** curve on two or more, and refuses a `WHERE` or a `ZORDER BY`;
-- it is incremental in **ZCubes**: the files one run clusters together share a `ZCUBE_ID` tag. A cube that has reached 100 GiB (`optimize.clustering.mergeStrategy.minCubeSize.threshold`, 100 × the 1 GiB file size) is left alone; new files and smaller cubes are clustered together into cubes of up to about 150 GiB. So a 60 GiB table is reclustered whole by every `OPTIMIZE` that finds a new file, and a 10 TB table only around its new data;
+- `OPTIMIZE` range-partitions rows into files by one key's range id, or by their position on a **Hilbert** curve for two or more keys (rows inside a file are not sorted), and refuses a `WHERE` or a `ZORDER BY`;
+- it is incremental in **ZCubes**: each bin a run clusters, one cube of up to about 150 GiB, gets its own `ZCUBE_ID` tag on all its files, and a run can make several cubes. A cube that has reached 100 GiB (`optimize.clustering.mergeStrategy.minCubeSize.threshold`, 100 × the 1 GiB file size) is left alone; new files and smaller cubes are clustered together into cubes of up to about 150 GiB. So a 60 GiB table is reclustered whole by every `OPTIMIZE` that finds a new file, and a 10 TB table only around its new data. `FULL` too leaves alone cubes of 100 GiB or more already clustered on the current keys: after an earlier `FULL` with no change of keys, the documentation says, "`OPTIMIZE FULL` runs the same as `OPTIMIZE`";
 - only `OPTIMIZE` clusters: rows written in between land as they come.
 
-**Databricks** adds (its page "Use liquid clustering for tables", updated 1 December 2026): **automatic liquid clustering**, `CLUSTER BY AUTO`, where predictive optimization chooses the keys from the table's queries and changes them "only when the predicted cost savings from data skipping improvements outweigh the data clustering cost"; clustering on write above a size threshold; hierarchical keys; and `ALTER TABLE ... REPLACE PARTITIONED BY WITH CLUSTER BY` (Runtime 18.1) to convert a partitioned table.
+**Databricks** adds (its pages "Use liquid clustering for tables" and "Use automatic liquid clustering", both updated 1 December 2026): **automatic liquid clustering**, `CLUSTER BY AUTO`, which needs predictive optimization enabled, and where predictive optimization chooses the keys from the table's queries and changes them only when "the predicted cost savings from data skipping improvements outweigh the data clustering cost"; clustering on write above a size threshold; hierarchical keys; and `ALTER TABLE ... REPLACE PARTITIONED BY WITH CLUSTER BY` (Runtime 18.1) to convert a partitioned table.
 "#,
     )
     .text(
         r#"
 **Partition or cluster.** A partition is a hard boundary that every file respects: no file holds two days. That makes a filter on the partition column exact before any statistics, and `DELETE FROM trips WHERE dt < '2025-12-09'` a commit of `remove`s that opens no file (the second path of the last lesson). It is also the price: at least one file for each partition a task writes to, whatever the partition holds.
 
-Databricks' advice, from "When to partition tables on Databricks" (updated 1 December 2026): "Most tables on Databricks with less than 100 TB of data don't need partitioning"; under 1 TB, do not partition; from 1 TB to 100 TB, use liquid clustering instead; and make sure every partition holds at least 1 GB. Part of the reason is Databricks' own, ingestion-time clustering of unpartitioned tables, which open-source Delta lacks (though a table appended in time order is nearly sorted on time anyway: the `arrival` layout above kept 3 files for a day). The arithmetic holds anywhere:
+Databricks' advice, from "When to partition tables on Databricks" (updated 1 December 2026): "Most tables on Databricks with less than 100 TB of data don't need partitioning"; under 1 TB, do not partition; from 1 TB to 100 TB, use liquid clustering instead; and make sure every partition holds at least 1 GB. For part of the reason the page credits ingestion-time clustering of unpartitioned tables, a Databricks Runtime feature (11.2 and above) that open-source Delta lacks. A table appended in time order is nearly sorted on time anyway: the `arrival` layout above kept 3 files for a day. But that holds before compaction: open-source bin-packing feeds each bin in order of file size, not time (`prepareFilesPerPartition` sorts by size), so compacting an unpartitioned table can widen each file's time range. The arithmetic holds anywhere:
 
 - `trips` by `dt`: 365 partitions of 280 MiB, under the 1 GB line; one file a day once compacted, and a day's filter keeps 1 file of 365;
 - by `dt` and `station_id`: 146 000 partitions of 0.7 MiB, one file each at the very least, and every query that is not about one station opens 400 times the files.
@@ -356,10 +360,10 @@ Partition on a column of few values that nearly every query filters on and that 
             "Partition by `dt` and `station_id`",
         ],
         2,
-        "The unpartitioned rewrite. About 100 files of 1 GiB along a Hilbert curve: one station keeps about 10, and one day about 10 as well, where the partition kept 1. You trade the day's exactness for the station's; which is better depends on which filter the dashboards use more, and on what the rewrite costs (the next figure).
-\n`ZORDER BY` works inside each partition and writes the partition's size ÷ 1 GiB files, at least one: each day stays one file, now sorted by station inside, which helps its row groups and skips no file. `ALTER TABLE ... CLUSTER BY` is refused: the protocol forbids a table that is clustered and partitioned at once (Databricks' Runtime 18.1 converts one with `REPLACE PARTITIONED BY WITH CLUSTER BY`). And partitioning by station as well makes 146 000 partitions of 0.7 MiB.",
+        "The unpartitioned rewrite. About 100 files of 1 GiB along a Hilbert curve: by the rule one station keeps about 10 (more, as measured, since 400 stations fill fewer range ids than time does), and one day about 10 as well, where the partition kept 1. You trade the day's exactness for the station's; which is better depends on which filter the dashboards use more, and on what the rewrite costs (the next figure).
+\n`ZORDER BY` works inside each partition and writes the partition's size ÷ 1 GiB files, at least one: each day stays one file, and since open-source Delta does not sort rows within a file by default (`mdc.sortWithinFiles` is off), the file is not even ordered by station inside: it skips no file and helps no row group. `ALTER TABLE ... CLUSTER BY` is refused: the protocol forbids a table that is clustered and partitioned at once (Databricks' Runtime 18.1 converts one with `REPLACE PARTITIONED BY WITH CLUSTER BY`). And partitioning by station as well makes 146 000 partitions of 0.7 MiB.",
     )
-    .hint("How many files does one day's partition hold after compaction, and what can a sort inside one file do for file skipping?")
+    .hint("How many files does one day's partition hold after compaction, and what can a rewrite that keeps it one file do for file skipping?")
     .text(
         r#"
 **When the rewrite pays.** A clustering run costs once what it reads and writes. It saves on every query after, for as long as the layout lasts, and writes undo it: the stream adds unclustered files, and a `MERGE` rewrites the files it touches without their order. Measure before you pay, and after:
@@ -387,10 +391,10 @@ In bytes moved, a run that reads and writes *R* bytes has paid for itself after 
     .hint("Make the queries few and the share they still read large, then let the writes undo most of the layout each night.")
     .number(
         "breakeven",
-        "`trips` (100 GiB) is Z-ordered once on (`started_at`, `station_id`), which reads and writes it whole. Before, a query for one station read all of it; after, it keeps 15 files of 64, as in the measurement. Nothing undoes the layout. After how many such queries has the rewrite paid for itself, in bytes moved?",
+        "`trips` (100 GiB) is Z-ordered once on (`started_at`, `station_id`), which reads and writes it whole. Before, a query for one station read all of it; after, it keeps 26 files of 64, as in the measurement. Nothing undoes the layout. After how many such queries has the rewrite paid for itself, in bytes moved?",
         f64::from(paid),
         "queries",
-        "3. The rewrite moves 200 GiB: 100 read and 100 written. Each query now reads 15/64 of the table, 23.4 GiB, and so saves 76.6 GiB. 200 / 76.6 = 2.6, so the third query completes the payment.
+        "4. The rewrite moves 200 GiB: 100 read and 100 written. Each query now reads 26/64 of the table, 40.6 GiB, and so saves 59.4 GiB. 200 / 59.4 = 3.37, so the fourth query completes the payment. Had `station_id` had enough values to fill its range ids, keeping 8 files of 64, it would have been the third.
 \nThe tempting answer is 2, from 200 / 100: it forgets that a query still reads the files it keeps. And bytes are only one currency: a write costs more than a read on every store's price list, and the rewrite runs on a cluster you pay by the hour. But the shape holds: a table queried a hundred times a day repays a rewrite before lunch.",
     )
     .hint("What does the rewrite move, counting both directions? What does one query save?")
@@ -464,9 +468,12 @@ fn start_files() -> Vec<u64> {
 }
 
 /// The bins `OPTIMIZE` packs `files` into at `target`, by the `v4.4.1`
-/// rules, as indices into `files`: candidates are smaller than the target,
-/// taken smallest first; a file that would take its bin past the target
-/// starts the next; a bin of one file is dropped.
+/// rules, as indices into `files`. Delta's candidates are the files under
+/// `optimize.minFileSize` (1 GiB), taken smallest first; a file that would
+/// take its bin past the target starts the next; a bin of one file is
+/// dropped. A file at or above a lowered target therefore always ends
+/// alone, so taking only the files under the target gives the same bins
+/// (a test checks it).
 pub fn bins(files: &[u64], target: u64) -> Vec<Vec<usize>> {
     let mut candidates: Vec<usize> = (0..files.len()).filter(|&i| files[i] < target).collect();
     candidates.sort_by_key(|&i| files[i]);
@@ -1781,9 +1788,11 @@ mod tests {
         assert_eq!(rerun, 822 * MIB + 60 * 200 * KIB);
         assert!((asked(&lesson, "rerun") - 833.7).abs() < 0.05);
         assert!((asked(&lesson, "dims") - 10.0).abs() < 1e-9);
-        assert_eq!(asked(&lesson, "breakeven"), 3.0);
-        // 200 / (100 × 49/64) ≈ 2.61.
-        assert!((200.0 / (100.0 * 49.0 / 64.0) - 2.61_f64).abs() < 0.01);
+        // 26 files of 64 kept, as measured: 200 / (100 × 38/64) ≈ 3.37.
+        assert_eq!(asked(&lesson, "breakeven"), 4.0);
+        assert!((200.0 / (100.0 * 38.0 / 64.0) - 3.37_f64).abs() < 0.01);
+        // With 8 of 64, as the rule says for equally fine ids, the third.
+        assert_eq!(breakeven(100.0, 8.0, 64.0), 3);
         // More columns keep more files.
         assert!((kept_by_curve(4096.0, 2) - 64.0).abs() < 1e-6);
         assert!((kept_by_curve(4096.0, 3) - 256.0).abs() < 1e-6);
@@ -1841,6 +1850,31 @@ mod tests {
     fn optimize_packs_by_the_rules() {
         let files = start_files();
         assert_eq!(files.len(), 65);
+        // Delta's own rule: candidates under minFileSize (1 GiB), the target
+        // only closing bins. Same bins as the model at every target, also
+        // after an hour of the stream.
+        let delta = |files: &[u64], target: u64| -> Vec<Vec<usize>> {
+            let mut c: Vec<usize> = (0..files.len()).filter(|&i| files[i] < GIB).collect();
+            c.sort_by_key(|&i| files[i]);
+            let (mut out, mut bin, mut size) = (Vec::new(), Vec::new(), 0);
+            for i in c {
+                if files[i] + size > target {
+                    out.push(std::mem::take(&mut bin));
+                    size = 0;
+                }
+                bin.push(i);
+                size += files[i];
+            }
+            out.push(bin);
+            out.retain(|b: &Vec<usize>| b.len() > 1);
+            out
+        };
+        let mut streamed = files.clone();
+        streamed.extend([STREAM_FILE; STREAM_FILES]);
+        for t in TARGETS {
+            assert_eq!(bins(&files, t * MIB), delta(&files, t * MIB), "{t}");
+            assert_eq!(bins(&streamed, t * MIB), delta(&streamed, t * MIB), "{t}");
+        }
         let total = |bins: &[Vec<usize>]| -> u64 { bins.iter().flatten().map(|&i| files[i]).sum() };
         let after = |bins: &[Vec<usize>]| -> usize {
             files.len() - bins.iter().map(Vec::len).sum::<usize>() + bins.len()
