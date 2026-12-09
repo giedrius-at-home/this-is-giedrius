@@ -86,7 +86,7 @@ fn reading() -> Vec<Reading> {
         read(
             "The Log: What every software engineer should know about real-time data's unifying abstraction",
             "Jay Kreps",
-            "https://engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying",
+            "https://web.archive.org/web/20250105192530/https://engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying",
             "The essay the first lesson stands on. Long, and worth all of it.",
         ),
         read(

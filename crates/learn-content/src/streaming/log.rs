@@ -156,7 +156,7 @@ The queue removed each message when the buggy job acknowledged it, so the input 
     )
     .figure(
         fig("log-read"),
-        "One log of the topic `checkins`, stored in segments of 4 records. In this model the log keeps at most 4 segments: when a fifth starts, the oldest is deleted, which is retention by size. Three readers, A, B and C, each hold one number, the offset they will read next. Pick a reader, read with it, rewind it, and append records.",
+        "One log of the topic `checkins`, stored in segments of 4 records. In this model the log keeps at most 4 segments: when a fifth starts, the oldest is deleted at once: a simplified retention by size (Kafka deletes the oldest segment only when the rest still hold at least `log.retention.bytes`, and checks every 5 minutes). Three readers, A, B and C, each hold one number, the offset they will read next. Pick a reader, read with it, rewind it, and append records.",
     )
     .goal(
         "replay",
@@ -268,7 +268,7 @@ With the default retention of 168 hours the log keeps a week of it, {} GB, in se
         entries as f64,
         "entries",
         &format!(
-            "The segment holds 2³⁰ ÷ 2¹⁴ = 65 536 batches. The broker adds an entry when more than 4096 bytes were appended since the last one. Before the first batch nothing was, so it gets none; before every later batch 16 384 bytes were, so each of them gets one: {} entries. The index is {} entries × 8 bytes, {} bytes, just under 512 KiB, and a binary search needs at most {} probes.
+            "The segment holds 2³⁰ ÷ 2¹⁴ = 65 536 batches. The broker adds an entry when more than 4096 bytes were appended since the last one. Before the first batch nothing was, so it gets none; before every later batch 16 384 bytes were, so each of them gets one: {} entries. The index is {} entries × 8 bytes, {} bytes, just under 512 KiB, and a plain binary search needs at most {} probes. (Kafka's own search tries the last 8 KiB of the index first, where most reads land.)
 
 The interval did not decide the count: every batch is larger than 4 KiB, so every batch is indexed, and the scan after the search passes at most a batch or two. The interval matters when batches are small. At 400-byte batches the same segment gets {} entries, one for every 11 batches.",
             grouped(u128::from(entries)),
@@ -302,7 +302,7 @@ Two details of Kafka's code show in the figure. An entry holds the *last* offset
     .hint("Try each interval and read the two numbers at the foot of the drawing: the entries of the index and the worst scan.")
     .text(
         r#"
-**Records travel in batches.** A producer does not send records one by one. It collects the records for one partition into a **record batch** and sends the batch; the broker writes the batch to the segment as it is, and a consumer receives it as it is. The batch is the unit on the wire, on the disk and in the index. Its header in the current format, version 2, has these fields (Kafka 4.4's implementation section):
+**Records travel in batches.** A producer does not send records one by one. It collects the records for one partition into a **record batch** and sends the batch; the broker writes the batch to the segment as it is, apart from filling in its offsets, and a consumer receives it as it is. The batch is the unit on the wire, on the disk and in the index. Its header in the current format, version 2, has these fields (Kafka 4.4's implementation section):
 
 ```
 baseOffset: int64              lastOffsetDelta: int32
@@ -378,7 +378,7 @@ So the linger is a ceiling on the wait, not the wait. At high rates the batch si
 
 Data is deleted a segment at a time, never a record at a time, so the log usually holds somewhat more than its retention.
 
-A reader that falls behind further than retention loses records, as C did in the first figure. Its client decides what happens next, by `auto.offset.reset`, whose documentation covers both cases: "when there is no initial offset in Kafka or if the current offset does not exist any more on the server (e.g. because that data has been deleted)". The default, `latest`, jumps to the end and skips the rest. A job that must not lose data sets `earliest` or `none` and is watched, so that its lag never approaches the retention.
+A reader that falls behind further than retention loses records, as C did in the first figure. Its client decides what happens next, by `auto.offset.reset`, whose documentation covers both cases: "when there is no initial offset in Kafka or if the current offset does not exist any more on the server (e.g. because that data has been deleted)". The default, `latest`, jumps to the end and skips the rest. A job that must not lose data sets `none`, so that a loss is an error and not a silent jump, and is watched, so that its lag never approaches the retention.
 "#,
     )
     .text(
@@ -389,7 +389,7 @@ A reader that falls behind further than retention loses records, as C did in the
 - "Ordering of messages is always maintained."
 - "The offset for a message never changes." A cleaned log has gaps in its offsets, and a reader simply steps over them.
 
-The active segment is never cleaned. A record whose value is null is a **tombstone**: it says 'this key is deleted'. The cleaner keeps a tombstone for `delete.retention.ms` after it cleans it (1 day by default), so that readers have time to see the deletion, and then removes it too. A log is cleaned when at least half of it has not been cleaned yet (`min.cleanable.dirty.ratio`, 0.5).
+The active segment is never cleaned. A record whose value is null is a **tombstone**: it says 'this key is deleted'. The cleaner keeps a tombstone for at least `delete.retention.ms` (1 day by default) after the pass that first cleans it, so that readers have time to see the deletion; the first pass after that time removes it too, and that pass comes only when the log is due for cleaning again. A log becomes due when more than half of it, outside the active segment, has not been cleaned yet (`min.cleanable.dirty.ratio`, 0.5).
 
 A compacted log of keyed records is a **table**: read it from the start, keep the last value of each key, drop the keys whose last record is a tombstone, and you have the table's current state. That is why Kafka keeps the committed offsets of consumer groups in a compacted topic, and why the lesson on change data capture can send a database table through a log and rebuild it on the other side.
 "#,
@@ -415,14 +415,14 @@ Two of those surprise most people. E at 7, A at 8 and D at 9 stay although newer
         "gone_min=1",
         "Card B: its last record is at offset 11, outside the active segment. Make offset 11 a tombstone and clean: B's older records go and the tombstone stays. Switch on 'a day has passed' and clean again: the tombstone is past `delete.retention.ms`, and the cleaner removes it. B has no record left.
 
-The other keys cannot vanish this way, because each has a record in the active segment, which no pass touches. This is also the only way to delete a key from a compacted topic for good, which matters when the key stands for a person who has asked to be erased under the GDPR: the topic forgets the key only through a tombstone, two passes of the cleaner and the delay between them.",
+The other keys cannot vanish this way, because each has a record in the active segment, which no pass touches. This matters when the key stands for a person who has asked for their personal data to be erased (the GDPR's right to erasure, Article 17): short of deleting the topic, a compacted topic forgets the key only through a tombstone, two passes of the cleaner and the delay between them. Copies that readers made are another matter.",
     )
     .hint("Choose a key that has no record in the active segment, offsets 12 to 15. A tombstone needs two passes, and time in between.")
     .text(
         r#"
 **You have met logs before**, under other names.
 
-- **A database's write-ahead log.** PostgreSQL writes every change to its WAL before it changes a table's pages, so that after a crash it can replay the log; replicas follow the same log. The lesson on change data capture reads it.
+- **A database's write-ahead log.** PostgreSQL writes every change to its WAL, and flushes it, before the changed table pages may be written to disk, so that after a crash it can replay the log; replicas follow the same log. The lesson on change data capture reads it.
 - **A Delta table's `_delta_log`.** Every commit to the table is a numbered file in that directory, the next number after the last, and the table at version 42 is what you get by replaying commits 0 to 42. The next course takes it apart.
 - **Azure Event Hubs.** Microsoft's documentation says it "provides an Apache Kafka endpoint on an event hub" and maps the words: a namespace is a cluster, an event hub is a topic, and partitions, consumer groups and offsets keep their names. Both are, in its words, "partitioned logs built for streaming data, whereby the client controls which part of the retained log it wants to read." If you have read an event hub from Databricks, you have read a log.
 - **Amazon Kinesis Data Streams.** A stream is a set of **shards**, and a shard is a sequence of records, each with a sequence number assigned by Kinesis: a log under another name.
