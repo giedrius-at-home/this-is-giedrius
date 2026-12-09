@@ -185,7 +185,7 @@ while (ibv_poll_cq(cq, 1, &wc) == 0)
                 "ibv_post_send",
             ],
             "A QP is created inside a protection domain, so the PD comes first, and a new QP is in RESET. The man page of `ibv_modify_qp` gives the only way forward for an RC QP, \"Reset --> Init --> RTR --> RTS\", with the attributes each step requires: INIT needs the port and the access flags; RTR needs `IBV_QP_DEST_QPN` and `IBV_QP_RQ_PSN`, facts about the *other* side, which is why the two programs must have talked before this step; RTS needs the QP's own `IBV_QP_SQ_PSN`, its timeout and retry counts. Only a QP in RTS sends.
-\nThe tempting mistake is to think RTR comes after the first send, as if the QP learned its peer from the traffic. An RC QP is bound to one remote QP before it can receive anything at all: \"If any of the modify attributes or the modify mask are invalid, none of the attributes will be modified (including the QP state).\"",
+\nThe tempting mistake is to think RTR comes after the first send, as if the QP learned its peer from the traffic. The man page's table for an RC QP names the peer among the attributes the move to RTR requires: \"RTR: IBV_QP_STATE, IBV_QP_AV, IBV_QP_PATH_MTU, IBV_QP_DEST_QPN, IBV_QP_RQ_PSN, IBV_QP_MAX_DEST_RD_ATOMIC, IBV_QP_MIN_RNR_TIMER\". Without the peer's QP number and PSN the QP cannot reach RTR, so it cannot receive at all.",
         )
         .hint("A QP lives inside a PD. And RTR is the step that needs facts about the other side.")
         .text(
@@ -194,13 +194,12 @@ while (ibv_poll_cq(cq, 1, &wc) == 0)
 
 So the set-up is system calls: opening the device, allocating the PD, registering memory, creating and moving the QP are each a system call on that file. The kernel keeps track of every object, "so that kernel pointers are never exposed to userspace" and so that it can clean up when the process exits. The data path is not: `ibv_post_send` writes the work request into the send queue, which is memory the NIC reads, and then writes to the **doorbell**, a register of the NIC mapped into the program's address space, to say there is work. Completions come back the same way: the NIC writes them into the CQ in memory, and `ibv_poll_cq` reads them there.
 
-There is one exception you will meet. Software RoCE, the kernel driver `rdma_rxe` that the lab uses, has no hardware to ring. In rdma-core 61.0, `providers/rxe/rxe.c`, its doorbell, `post_send_db`, is a `write()` to the device file: a system call for every post. It speaks the verbs, so programs run unchanged, but it costs what a kernel path costs.
+There is one exception you will meet. Software RoCE, the kernel driver `rdma_rxe` that the lab uses, has no hardware to ring. In rdma-core 61.0, `providers/rxe/rxe.c`, its doorbell, `post_send_db`, is a `write()` to the device file: a system call for every post. It speaks the verbs, so programs run unchanged, but it costs what a kernel path costs; and on the target it is the kernel, on the target's CPU, that checks the keys, writes the bytes and acknowledges: the one-sided promise holds only with hardware.
 
-**On this server** there is no RDMA device. The core module is loaded and the soft RoCE driver is on disk, but adding a soft RoCE link needs root:
+**On this server** there is no RDMA device. The core module, `ib_core`, is loaded and the soft RoCE driver is on disk, but adding a soft RoCE link needs root:
 
 ```
 $ ls /sys/class/infiniband
-ls: cannot access '/sys/class/infiniband': No such file or directory
 $ rdma link show
 $ lsmod | grep ib_core
 ib_core               573440  0
@@ -212,7 +211,7 @@ $ ulimit -l
 8192
 ```
 
-`rdma link show` (iproute2 6.19.0) printed nothing: no links. The last line comes back below.
+The directory is there but empty: `ib_core` is loaded (running `rdma` loads it by itself, through its netlink alias: `modinfo ib_core` lists `alias: net-pf-16-proto-20`, NETLINK_RDMA), but no RDMA device is registered. `rdma link show` (iproute2 6.19.0) printed nothing: no links. The last line comes back below.
 "#,
         )
         .text(
@@ -242,7 +241,7 @@ One-sided does not mean unchecked. The first packet of a WRITE carries the remot
             "path=rdma&ok=1&target_cpu=0",
             &format!(
                 "Nine presses with RDMA WRITE and no fault. On the data path: 0 system calls, 0 copies by a CPU, 0 interrupts, and B's CPU did nothing; A's CPU wrote a work request, rang the doorbell and read one completion. Pick TCP sockets and step the same 64 KiB: two system calls, two copies, an interrupt on each side, and about {} of B's core in lesson 3's prices.
-\nRDMA did not make the work vanish. The set-up still went through the kernel, four system calls here, paid once for buffers used again and again. And the work moved to the NICs: they check keys, cut packets, acknowledge and retransmit. One more thing is missing on B's side: any word that the bytes arrived. B's program must learn it another way: a WRITE with immediate, a SEND after the WRITE, or a flag in the data that it polls.",
+\nRDMA did not make the work vanish. The set-up still went through the kernel, four of them counted here (the two registrations and the key exchange); opening the device, the PD, the CQ, the QP and its three moves are more, paid once for buffers used again and again. And the work moved to the NICs: they check keys, cut packets, acknowledge and retransmit. One more thing is missing on B's side: any word that the bytes arrived. B's program must learn it another way: a WRITE with immediate, a SEND after the WRITE, or a flag in the data that it polls.",
                 ns_label(target)
             ),
         )
@@ -267,21 +266,21 @@ One-sided does not mean unchecked. The first packet of a WRITE carries the remot
             ],
             0,
             "The first packet of the WRITE carries the address, the rkey and the length of all 64 KiB, and B's NIC checks the whole range against the region before it writes anything. In rxe, `mr_check_range` fails, the responder answers with a NAK of class \"remote access error\", and the requester completes the work request with `IBV_WC_REM_ACCESS_ERR`.
-\n`IBV_WC_REM_INV_REQ_ERR` is the tempting one: it is what a *SEND* gets when it is longer than the buffer the receiver posted (rxe's `RESPST_ERR_LENGTH`), but a WRITE uses no posted buffer. `IBV_WC_LOC_PROT_ERR` is about A's own side, its lkey and its buffer, which are fine here. And there is no partial write: an RC operation is checked first and done whole, or refused.",
+\n`IBV_WC_REM_INV_REQ_ERR` is the tempting one: it is what a *SEND* gets when it is longer than the buffer the receiver posted (rxe's `RESPST_ERR_LENGTH`), but a WRITE uses no posted buffer. `IBV_WC_LOC_PROT_ERR` is about A's own side, its lkey and its buffer, which are fine here. And the range check refuses it whole: nothing is written. (A write that fails later, after the retries run out, can leave part of the buffer written; on error, the target's buffer is not to be trusted.)",
         )
         .text(&format!(
             r#"
 **Two-sided: SEND and the receive queue.** A SEND carries no address. It lands in the next buffer the receiver posted with `ibv_post_recv`, in order, and if the receiver has posted none, an RC responder cannot drop it silently. It answers **receiver not ready**, an RNR NAK, and the sender waits and tries again. The software RoCE driver shows the rules (Linux 7.0):
 
 - The NAK carries the receiver's `min_rnr_timer`, a 5-bit code for how long to wait. `rc_pingpong.c` in rdma-core sets 12, which `include/rdma/ib_verbs.h` names `IB_RNR_TIMER_000_64` and `rxe_comp.c` turns into 640 µs.
-- The sender's `rnr_retry`, set on the move to RTS, counts the retries. `rxe_comp.c` takes one away for each RNR NAK, "if (qp->comp.rnr_retry != 7)": so 7 means for ever, and `rc_pingpong.c` sets 7.
+- The sender's `rnr_retry`, set on the move to RTS, counts the retries. `rxe_comp.c` takes one away for each RNR NAK, "if (qp->comp.rnr_retry != 7)": so 7 means for ever, and `rc_pingpong.c` sets 7. And an ACK sets the count back to the full value (`reset_retry_counters`), so it counts RNR NAKs in a row, not in all.
 - When none is left, the work request completes with `IBV_WC_RNR_RETRY_EXC_ERR`, the QP goes to the error state, and every request queued behind it completes with `IBV_WC_WR_FLUSH_ERR`.
 
-And RC delivers in order. Once message 5 is refused, messages 6, 7 and 8, already on the wire, arrive out of sequence and the responder drops them (`check_psn` in `rxe_resp.c`). After the wait, the sender starts again from message 5: `req_retry` in `rxe_req.c` rewinds to the oldest request not yet acknowledged. That is **go-back-N**.
+And RC delivers in order. Once message 5 is refused, messages 6, 7 and 8, already on the wire, arrive out of sequence, and the responder answers the first with a sequence-error NAK and drops them (`check_psn` in `rxe_resp.c`). After the wait, the sender starts again from message 5: `req_retry` in `rxe_req.c` rewinds to the oldest request not yet acknowledged. That is **go-back-N**.
 
-A receiver must therefore keep receives posted ahead of the traffic. `ibv_rc_pingpong` posts {} of them by default ("post DEPTH receives at a time (default 1000)").
+A receiver must therefore keep receives posted ahead of the traffic. `ibv_rc_pingpong` posts {} of them by default (`rx_depth = 500` in `rc_pingpong.c`; its man page says 1000, the code and its `--help` say 500).
 "#,
-            grouped(1000),
+            grouped(500),
         ))
         .figure(
             fig("rdma-send").set("posted", 2),
@@ -294,7 +293,7 @@ A receiver must therefore keep receives posted ahead of the traffic. `ibv_rc_pin
             "posted=6&reposts=1&clean=1",
             &format!(
                 "Six. Messages arrive every microsecond, and the program gives a receive back only every 2.5 µs, so it falls behind: by the eighth arrival, at 8 µs, it has reposted 2, and 6 + 2 = 8 receives cover 8 messages. With 5 the eighth message finds the queue empty: one RNR NAK, a wait of 640 µs, and the burst takes {} instead of {}, about {} times longer for one missing buffer.
-\nWithout reposting it takes all 8. With 5 and no reposting the three last messages never find a receive, and with rnr_retry 7 the sender tries for ever ({} tries shown, still stuck). With 5 and rnr_retry 0, the first RNR NAK is fatal: message {} completes with `IBV_WC_RNR_RETRY_EXC_ERR` and the QP is in error. This is why receivers post deep, and why a QP that receives from many senders shares one deep queue, the shared receive queue of the next section.",
+\nWithout reposting it takes all 8. With 5 and no reposting the three last messages never find a receive, and with rnr_retry 7 the sender tries for ever ({} tries shown, still stuck). With 5 and rnr_retry 0, the first RNR NAK is fatal: message {} completes with `IBV_WC_RNR_RETRY_EXC_ERR` and the QP is in error. This is why receivers post deep, and why a process that receives from many senders, over many QPs, lets them share one deep queue: the shared receive queue of the next section.",
                 us_label(one_short.done_at.unwrap_or(0.0)),
                 us_label(clean.done_at.unwrap_or(0.0)),
                 tidy(one_short.done_at.unwrap_or(0.0) / clean.done_at.unwrap_or(1.0), 0),
@@ -311,7 +310,7 @@ A receiver must therefore keep receives posted ahead of the traffic. `ibv_rc_pin
 - **UC**, unreliable connected: connected, but nothing is acknowledged; SEND and WRITE, no READ or atomics.
 - **UD**, unreliable datagram: one QP sends to any QP, each work request naming its destination (the `ud` part of `struct ibv_send_wr`); SEND only, of one MTU at most, with no guarantee of delivery.
 
-The table in `ibv_post_send(3)` gives exactly which opcodes each type takes. RC is the default because it is the only one that gives a program one-sided operations *and* reliability in the NIC. Its price is state: a QP for every peer, on both ends, each with its queues, sequence numbers and timers, which the NIC must keep at hand. In an **all-to-all**, where each of N processes talks to every other, each process needs N − 1 QPs and the job N(N − 1): 64 processes need 63 each, {} in all. A ring all-reduce needs only two neighbours per process; a shuffle, as in a Spark job, or `MPI_Alltoall`, needs them all.
+The table in `ibv_post_send(3)` gives exactly which opcodes each type takes. RC is the default because it is the only one of these three that gives a program one-sided operations *and* reliability in the NIC. Its price is state: a QP for every peer, on both ends, each with its queues, sequence numbers and timers, which the NIC must keep at hand. In an **all-to-all**, where each of N processes talks to every other, each process needs N − 1 QPs and the job N(N − 1): 64 processes need 63 each, {} in all. A ring all-reduce needs only two neighbours per process; a shuffle, as in a Spark job, or `MPI_Alltoall`, needs them all.
 
 Vendors answer the square with transports of their own. NVIDIA's mlx5 NICs have **dynamically connected** QPs: one initiator QP, a DCI, reaches any target, each work request naming the target's DCT number (`mlx5dv_create_qp(3)` and `mlx5dv_wr_post(3)` in rdma-core). AWS's EFA has **SRD**, which "provides reliable out-of-order delivery, transparently utilizing multiple network paths to reduce network tail latency", with an interface "similar to UD" (`efadv_create_qp_ex(3)`). RDMA also runs over TCP, as iWARP, whose RFC 5040 protocol "enables a kernel bypass implementation"; and over UDP, as RoCEv2. The next lesson compares the fabrics.
 "#,
@@ -431,14 +430,14 @@ So programs register once and reuse. NCCL, by default, moves data through intern
             r#"
 **Waiting for a completion.** `ibv_poll_cq` never blocks: it returns the completions the queue holds, perhaps none. A program that spins on it sees a completion as soon as the NIC writes it, and uses a whole core to do so: the same trade as busy polling in *Where the kernel costs time*. The other way is events. `ibv_req_notify_cq` asks for one, and `ibv_get_cq_event` "waits for the next completion event in the completion event channel", asleep in the kernel until the NIC's interrupt. The request is "one shot": after each event the program asks again and then empties the CQ with `ibv_poll_cq`, since more may have arrived meanwhile. `ibv_rc_pingpong` polls by default; `-e` makes it "sleep while waiting for work completion events".
 
-**GPUDirect RDMA.** Gradients live in GPU memory. Without help the NIC reaches them only after a copy into pinned host memory: a trip over PCIe and a pass through the host's memory. NVIDIA's documentation (for CUDA 13.5): "GPUDirect RDMA is a technology introduced in Kepler-class GPUs and CUDA 5.0 that enables a direct path for data exchange between the GPU and a third-party peer device using standard features of PCI Express", network interfaces first among its examples. The NIC then DMAs straight from the GPU's memory, registered like any region. `ibv_reg_dmabuf_mr` "registers a dma-buf based memory region", and NCCL 2.32.3 uses it by default (`NCCL_DMABUF_ENABLE` is 1): "The Linux dma-buf subsystem allows GPU Direct RDMA capable NICs to read and write CUDA buffers directly without CPU involvement." That is how NCCL moves gradients between nodes. The catch is the PCIe tree of *More than one GPU in a machine*: the documentation warns that "the two devices must share the same upstream PCI Express root complex", and NCCL's `NCCL_NET_GDR_LEVEL` sets how far apart a GPU and a NIC may be for it, from `PIX`, "on the same PCI switch", to `SYS`, "even across the SMP interconnect between NUMA nodes". Which NIC sits under which switch decides it.
+**GPUDirect RDMA.** Gradients live in GPU memory. Without help the NIC reaches them only after a copy into pinned host memory: a trip over PCIe and a pass through the host's memory. NVIDIA's documentation (for CUDA 13.5): "GPUDirect RDMA is a technology introduced in Kepler-class GPUs and CUDA 5.0 that enables a direct path for data exchange between the GPU and a third-party peer device using standard features of PCI Express", network interfaces first among its examples. The NIC then DMAs straight from the GPU's memory, registered like any region. `ibv_reg_dmabuf_mr` "registers a dma-buf based memory region", and NCCL 2.32.3 uses it by default (`NCCL_DMABUF_ENABLE` is 1): "The Linux dma-buf subsystem allows GPU Direct RDMA capable NICs to read and write CUDA buffers directly without CPU involvement." That is how NCCL moves gradients between nodes. The catch is the PCIe tree of *More than one GPU in a machine*: the documentation warns that "the two devices must share the same upstream PCI Express root complex", and NCCL's `NCCL_NET_GDR_LEVEL` sets how far apart a GPU and a NIC may be for it, from `LOC`, "Never use GPU Direct RDMA", through `PIX`, "on the same PCI switch", to `SYS`, "even across the SMP interconnect between NUMA nodes". Which NIC sits under which switch decides it.
 "#,
         )
         .text(&format!(
             r#"
-**What RDMA assumes of the network.** RC's reliability lives in the NIC, and it is simple. Every packet has a sequence number and the responder accepts only the next one. A lost packet is noticed when its acknowledgement does not come within the **local ACK timeout**, and then the sender resends everything from the oldest unacknowledged request: go-back-N again. The timeout is the QP's `timeout` attribute, set on the move to RTS, a 5-bit code: NCCL's documentation gives it as "4.096 µs * 2 ^ timeout", and so does a comment in `rxe_qp.c`, "According to the spec, timeout = 4.096 * 2 ^ attr->timeout [us]" (the specification itself is not free, and was not read). `rc_pingpong.c` sets 14: 4.096 µs × 2¹⁴ = {} ms. NCCL 2.32.3's `NCCL_IB_TIMEOUT` is 20 by default, with `NCCL_IB_RETRY_CNT` 7.
+**What RDMA assumes of the network.** RC's reliability lives in the NIC, and it is simple. Every packet has a sequence number and the responder accepts only the next one. A lost packet that no later packet reveals is noticed only when its acknowledgement does not come within the **local ACK timeout**, and then the sender resends everything from the oldest unacknowledged request: go-back-N again. The timeout is the QP's `timeout` attribute, set on the move to RTS, a 5-bit code: NCCL's documentation gives it as "4.096 µs * 2 ^ timeout", and so does a comment in `rxe_qp.c`, "According to the spec, timeout = 4.096 * 2 ^ attr->timeout [us]" (the specification itself is not free, and was not read). `rc_pingpong.c` sets 14: 4.096 µs × 2¹⁴ = {} ms. NCCL 2.32.3's `NCCL_IB_TIMEOUT` is 20 by default, with `NCCL_IB_RETRY_CNT` 7. The two sources differ on what a retry count of 7 means: `rxe_comp.c` takes a retry away only "if (qp->comp.retry_cnt != 7)", so under rxe 7 never gives up, while NCCL's documentation counts 7 retries, "30 seconds" in all.
 
-Compare TCP in *TCP: reliability and congestion control*: SACK, fast retransmit after three duplicate ACKs, a retransmission timeout from measured round trips with a floor of 200 ms. RC has none of that. One lost packet costs a whole timeout and a resend of everything sent after it. The design is right only on a fabric that almost never drops a packet.
+Compare TCP in *TCP: reliability and congestion control*: SACK, fast retransmit after three duplicate ACKs, a retransmission timeout from measured round trips with a floor of 200 ms. RC has none of that. A gap is noticed when the next packet arrives out of sequence: the responder sends a sequence-error NAK and the sender goes back N from the lost packet, resending everything after it. If nothing follows the lost packet, or the NAK is lost too, only the timeout reveals it. The design is right only on a fabric that almost never drops a packet.
 "#,
             tidy(pingpong_ms, 1),
         ))
@@ -449,7 +448,7 @@ Compare TCP in *TCP: reliability and congestion control*: SACK, fast retransmit 
             0.01,
             "s",
             &format!(
-                "{} s: 4.096 µs × 2²⁰ = 4.096 × 1 048 576 µs = {} µs. NCCL's own table says \"4.3 seconds\", and with `NCCL_IB_RETRY_CNT` 7, \"30 seconds\" before NCCL raises an error. The running example's step puts its 4.875 GB on the wire in {} s: one lost packet stalls that QP for about {} steps' worth of transfer.
+                "{} s: 4.096 µs × 2²⁰ = 4.096 × 1 048 576 µs = {} µs. NCCL's own table says \"4.3 seconds\", and with `NCCL_IB_RETRY_CNT` 7, \"30 seconds\" before NCCL raises an error. The running example's step puts its 4.875 GB on the wire in {} s: a lost packet that no later packet reveals stalls that QP for about {} steps' worth of transfer.
 \nWhy so long? A timeout shorter than the worst delay in the fabric resends packets that were only queued, and NCCL says a larger value \"can help on very large networks\". The timeout is there for failures, not for congestion: RC leaves it to the fabric not to drop packets at all. How InfiniBand and RoCE manage that is the next lesson.",
                 tidy(nccl_s, 2),
                 grouped(ack_timeout_us(20).round() as u128),
@@ -1220,6 +1219,8 @@ fn burst(posted: usize, reposts: bool, retry: u32) -> BurstRun {
                 avail -= 1;
                 *fate = Fate::Ok;
                 last = arrive;
+                // Its ACK sets the RNR count back to the full value.
+                left = retry;
                 if reposts {
                     busy = busy.max(arrive) + HANDLE_US;
                     pending.push(busy);
@@ -2174,6 +2175,7 @@ mod tests {
             let mut f = Write::new(&fig("rdma-write"));
             f.act(&choose("fault", i));
             assert!(!f.reached("path=rdma&refused=1"));
+            assert!(f.reached(&format!("fault={}", Fault::ALL[i].key())));
             for _ in 0..6 {
                 f.act(&press("next"));
             }
@@ -2237,10 +2239,22 @@ mod tests {
         assert_eq!(two.tries.len(), 4);
         assert_eq!(two.tries[0].fates[3], Fate::Drop);
         assert_eq!(two.done_at, Some(1931.0));
-        // rnr_retry 1 lets one retry through and fails on the second NAK.
+        // An ACK resets the RNR count, so rnr_retry 1 survives NAKs that
+        // are not in a row.
         let once = burst(2, true, 1);
-        assert_eq!(once.naks, 2);
-        assert_eq!(once.error_at, Some(4));
+        assert_eq!(once.naks, 3);
+        assert_eq!(once.error_at, None);
+        assert_eq!(once.done_at, Some(1931.0));
+        for retry in [1, 3] {
+            let one = burst(1, true, retry);
+            assert_eq!(one.done_at, Some(4495.0));
+            assert_eq!(one.naks, 7);
+            assert!(!one.stuck);
+        }
+        // Two NAKs in a row are still fatal with rnr_retry 1.
+        let row = burst(5, false, 1);
+        assert_eq!(row.naks, 2);
+        assert_eq!(row.error_at, Some(5));
         // Six is the smallest that is clean.
         assert!((0..6).all(|p| !burst(p, true, 7).clean()));
     }
