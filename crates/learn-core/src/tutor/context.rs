@@ -103,10 +103,11 @@ pub fn shortened(text: &str, max: usize) -> String {
     format!("{cut} […]")
 }
 
-/// `text` without any line that points at the reference solutions.
+/// `text` without any line that points at the reference solutions, in
+/// whatever case of letters.
 pub fn without_reference(text: &str) -> String {
     text.lines()
-        .filter(|line| !line.contains(".reference"))
+        .filter(|line| !line.to_lowercase().contains(".reference"))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -540,6 +541,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_line_naming_the_reference_goes_in_any_case() {
+        assert_eq!(
+            without_reference("a\nsee learn/builds/.REFERENCE/riscv-emu\nb\n.Reference too"),
+            "a\nb"
+        );
     }
 
     #[test]
