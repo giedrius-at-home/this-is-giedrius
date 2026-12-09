@@ -36,7 +36,7 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn Figure>> {
 const LOCKS_RUN: &str = "opposite: no progress for 500 ms: thread 1 at 96450 and thread 2 at 60691 of 1000000 transfers; deadlock
 opposite: no progress for 500 ms: thread 1 at 22110 and thread 2 at 96851 of 1000000 transfers; deadlock
 ordered: both threads finished 1000000 transfers in 150 ms, 0 retries
-trylock: both threads finished 1000000 transfers in 101 ms, 472 retries
+trylock: both threads finished 1000000 transfers in 81 ms, 59214 retries
 owner: both threads finished 1000000 transfers in 351 ms, 0 retries";
 
 /// `philo naive` and `philo ordered`: five threads, five mutexes.
@@ -111,7 +111,7 @@ fn deadlock() -> Lesson {
         r#"
 *Message passing: ranks, sends, receives* ended on a program that runs with messages of 1 KiB and hangs with messages of 1 MiB. This lesson is about that hang and its relatives. On a cluster a hung job is the worst kind of failure: no error, no core dump, no line in a log. Every rank sits in a call that will never return, the job holds its nodes until the scheduler's time limit ends it, and the allocation is spent.
 
-A **deadlock** is a set of threads or processes in which each waits for something that only another member of the set can give. Drawn as arrows from each waiter to the one it waits for, it is a **cycle of waiting**. Coffman, Elphick and Shoshani (*System Deadlocks*, ACM Computing Surveys 3(2), June 1971) named four conditions that must all hold for one to happen:
+A **deadlock** is a set of threads or processes in which each waits for something that only another member of the set can give. Drawn as arrows from each waiter to the one it waits for, it is a **cycle of waiting**. Coffman, Elphick and Shoshani (*System Deadlocks*, ACM Computing Surveys 3(2), June 1971) gave four conditions that must all hold for one to happen; in today's names:
 
 1. **Mutual exclusion**: a resource, a lock or a buffer, is held by one at a time.
 2. **Hold and wait**: a holder keeps what it has while it waits for more.
@@ -199,11 +199,12 @@ In real code the rank is a field (an account number) or, when there is none, the
 - **One owner** (no mutual exclusion between threads): a single thread owns both balances, and the others send it requests on a channel. Nothing is shared, so nothing is locked; every transfer costs a message, and the owner is one thread doing all the work.
 
 ```rust
-// one order
+// one order: lock `first`, then `second`
 let (first, second) = (from.min(to), from.max(to));
-// try and back off
-let mut g1 = accounts[first].lock().unwrap();
-let mut g2 = match accounts[second].try_lock() {{
+
+// try and back off, with the locks in the opposite orders that deadlocked
+let mut g1 = accounts[from].lock().unwrap();
+let mut g2 = match accounts[to].try_lock() {{
     Ok(g) => g,
     Err(TryLockError::WouldBlock) => {{ drop(g1); thread::yield_now(); continue; }}
     Err(e) => panic!("{{e}}"),
@@ -216,7 +217,7 @@ Run here, the same million transfers a thread (times are about, on two shared co
 {}
 ```
 
-All three finish. `try_lock` found the second account taken a few hundred times in two million transfers, and each time let go and tried again. The owner thread took two to three times as long as the two lock designs: every transfer became a message through a bounded channel, `sync_channel(1024)`, and one thread did all the arithmetic.
+All three finish. `try_lock`, with the two threads locking in opposite orders, found the second account taken about 59 000 times in two million transfers, and each time let go and tried again (that line is from the run made when this lesson was checked, on the same server). The owner thread took two to four times as long as the two lock designs: every transfer became a message through a bounded channel, `sync_channel(1024)`, and one thread did all the arithmetic.
 "#,
             others(LOCKS_RUN)
         ),
@@ -226,7 +227,7 @@ All three finish. `try_lock` found the second account taken a few hundred times 
             r#"
 **What Rust promises, and what it does not.** The Rustonomicon: "Safe Rust guarantees an absence of data races", and "Rust does not prevent general race conditions", so "it is considered “safe” for Rust to get deadlocked". The borrow checker sees who may touch data, not who waits for whom. A thread can even deadlock with itself: the documentation of `Mutex::lock` in 1.99.1 says that locking a mutex the same thread already holds "is left unspecified. However, this function will not return on the second call (it might panic or deadlock, for example)."
 
-**Poisoning** is a different thing. A `Mutex` whose holder panicked is poisoned, and later `lock` calls return `Err`: nothing waits, the program is told. A deadlock tells you nothing.
+**Poisoning** is a different thing. A `Mutex` whose holder panicked is poisoned, and later `lock` calls return `Err` once they get the lock: the program is told, instead of left waiting. A deadlock tells you nothing.
 
 The standard picture of all this is the **dining philosophers**: five at a round table, a fork between each two, and each needs both neighbouring forks to eat. In Rust it is five lines:
 
@@ -354,7 +355,7 @@ MPI_Waitall(4, req, MPI_STATUSES_IGNORE);
 
 - **`MPI_Bsend` with a buffer you size** (4.6): case (b) made safe by buffering you pay for. `MPI_Buffer_attach(void *buffer, int size)` gives MPI the space; each pending message needs what `MPI_Pack_size` returns for its data plus `MPI_BSEND_OVERHEAD`, "an upper bound on the additional space consumed by the entry" (4.6.1). Too small is an error, not a hang, and every message is copied once more.
 
-**Hangs that are not cycles.** A receive that nothing will ever match waits for ever with no cycle at all: a tag that no sender uses, or an `MPI_ANY_SOURCE` receive that took the message another receive was waiting for. And a collective that only some ranks call: *Collectives: broadcast, reduce, scatter, gather* quoted the rule that every rank of the communicator calls them, in the same order; a rank that skips a `MPI_Bcast` leaves the others in it.
+**Hangs that are not cycles.** A receive that nothing will ever match waits for ever with no cycle at all: a tag that no sender uses, or an `MPI_ANY_SOURCE` receive that took the message another receive was waiting for. And a collective that only some ranks call: *Collectives: broadcast, reduce, scatter, gather* quoted the rule that every rank of the communicator calls them, in the same order; a rank that skips a `MPI_Bcast` can leave the others in it for ever.
 "#,
     )
     .choice(
