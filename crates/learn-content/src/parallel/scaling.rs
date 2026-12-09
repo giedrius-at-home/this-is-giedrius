@@ -294,11 +294,13 @@ The whole table: speed-ups {}, {} and {}; efficiencies {}, {} and {}; e = {}, {}
     .hint("First S = T(1) ÷ T(64). Then e = (1/S − 1/p) ÷ (1 − 1/p) with p = 64.")
     .text(&format!(
         r#"
-**The table, run here.** The stencil of *Data parallelism with Rayon and OpenMP*, timed three ways: `serial`, a plain double loop with no threads (the baseline); `1 thread`, that lesson's parallel `sweep`, which forks and joins its threads with `thread::scope` on every sweep, run with one thread; and `2 threads`. Three plates, chosen from this machine's caches. Its `/sys/devices/system/cpu/cpu0/cache/` lists an L1 data cache and a unified L2 but, inside this virtual machine, no sizes; its Neoverse-N1 cores are configured here with 64 KiB of L1 data cache and 1 MiB of L2 each. Two grids of `f64`: 48 × 48 is 36 KiB, inside L1; 320 × 320 is 1 600 KiB, more than one core's L2 and less than two; 2 048 × 2 048 is 64 MiB, outside every cache. The harness times the solve alone, after one warm-up run, five times:
+**The table, run here.** The stencil of *Data parallelism with Rayon and OpenMP*, timed three ways: `serial`, a plain double loop with no threads (the baseline); `1 thread`, that lesson's parallel `sweep`, which forks and joins its threads with `thread::scope` on every sweep, run with one thread; and `2 threads`. Three plates, chosen from this machine's caches. Its `/sys/devices/system/cpu/cpu0/cache/` lists an L1 data cache and a unified L2 but, inside this virtual machine, no sizes, and `lscpu` names the core, Neoverse-N1, but not the chip. Arm builds that core with a 64 KB L1 data cache and lets the chip maker choose 256 KB, 512 KB or 1 MB of L2 a core (Arm's Neoverse N1 platform paper); Ampere's Altra, the usual server chip of these cores, takes 1 MB, behind a system-level cache of 32 MB (16 MB on the Altra Max) shared by all cores (Ampere's Altra product brief). So the sizes below are an Altra's, assumed and not read here. Two grids of `f64`: 48 × 48 is 36 KiB, inside L1; 320 × 320 is 1 600 KiB, more than one core's L2 and less than two, though inside the shared system-level cache; 2 048 × 2 048 is 64 MiB, outside every cache. The harness times the solve alone, after one warm-up run, five times:
 
 ```rust
 {PROGRAM}
 ```
+
+The listing leaves out three lines that the file needs at its top, `use std::hint::black_box;`, `use std::thread;` and `use std::time::Instant;`, and the body of `sweep`, which is that lesson's with the side passed in as `n`.
 
 Built with `rustc -O` (1.99.1), run on the server:
 
@@ -387,7 +389,7 @@ The check: the line predicts {} s at 64 cores, and set A measured {} s, a miss o
         "Give each of the three sets its verdict: a serial part, an overhead that grows with the cores, or a ceiling.",
         fig("scal-fit"),
         "right=3",
-        "Set A is the serial part: e stays near 4% in every row (the 2-core row reads 4.8% because of noise, as the last step warned), and a fit through any two points eight or more times apart predicts every other within 2%.
+        "Set A is the serial part: e stays near 4% in every row (the 2-core row reads 4.8% because of noise, as the last step warned), and a fit through any two points eight or more times apart predicts every other within about 2%.
 
 Set B is the overhead: e falls to nearly zero at 4 cores and then climbs, 0.5%, 0.9%, 1.9%, 3.8%, and at 64 cores the time *rises* again. A fit through 4 and 16 cores misses the 64-core point by half. Something costs more with every core: communication, a lock, a reduction.
 
@@ -399,12 +401,12 @@ Set C is the ceiling: near-perfect to 8 cores, e at most 1.3%, and then the time
 **What bends the curve, and how to tell which.** Each cause has its own signature; the point is to find it before naming it.
 
 - **A serial part.** e is level. Confirm it in a profile of the one-core run: the share of time outside the parallel loops.
-- **Memory bandwidth.** The speed-up stops at the core count where the channels are full, and e jumps there. A sweep of a plate out of cache moves about 24 bytes a cell (8 read from the old grid's next row, the other neighbours still in cache; 8 written; 8 read for the write-allocate), so one LUMI-C socket at {} GB/s can update at most {} ÷ 24 ≈ {} billion cells a second, whatever its 64 cores do. Confirm by timing the same kernel on a plate that fits the caches: if that one scales on, the memory was the ceiling.
+- **Memory bandwidth.** The speed-up stops at the core count where the channels are full, and e jumps there. A sweep of a plate out of cache moves about 24 bytes a cell (8 read from the old grid's next row, the other neighbours still in cache; 8 written; 8 read for the write-allocate), so one LUMI-C socket at {} GB/s can update about {} ÷ 24 ≈ {} billion cells a second, whatever its 64 cores do (half as many again with streaming stores, which skip the write-allocate read). Confirm by timing the same kernel on a plate that fits the caches: if that one scales on, the memory was the ceiling.
 - **Communication.** Grows with the ranks (*Domain decomposition and halo exchange*: the surface grows as the volume a rank shrinks), so e rises steadily. Confirm by timing the exchange separately from the update.
 - **Load imbalance.** The step ends when the slowest piece does. Confirm by timing each thread or rank and comparing the maximum with the mean.
 - **The clock.** A processor runs one busy core faster than all of them (turbo), so the one-core baseline ran at a higher clock than the full node, and every efficiency is lower than the code deserves. Confirm with `perf stat`, which counts cycles and divides by the time; or report the frequency each run held.
 - **SMT.** Two hardware threads share one core's units. `OMP_PLACES=cores` uses one a core; count cores, not threads, on the p axis, and if you use the second thread, plot it as its own point.
-- **NUMA and first touch.** A grid filled by one thread lives beside one socket (*Data parallelism with Rayon and OpenMP*). The curve then bends at the socket boundary, not at the channels' limit. Confirm by initialising in parallel with the same division and seeing the bend move.
+- **NUMA and first touch.** A grid filled by one thread lives in one NUMA domain (*Data parallelism with Rayon and OpenMP*): a socket, or, on LUMI-C, whose sockets are split into four NUMA zones each, a quarter of one. The curve then bends at that domain's boundary, not at the channels' limit. Confirm by initialising in parallel with the same division and seeing the bend move.
 - **Noise.** Other jobs on the node, or the network shared with them. It does not have a shape, it has a spread: confirm with the repetitions, and with exclusive nodes (`--exclusive` in Slurm).
 "#,
         LUMI_SOCKET_GBS,
