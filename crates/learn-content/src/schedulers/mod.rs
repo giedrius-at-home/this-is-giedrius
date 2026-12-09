@@ -45,7 +45,7 @@ pub fn course() -> CourseDef {
         ],
         build: (
             "A cluster on your own laptops, and a backfill simulator",
-            "Slurm installed across real machines, with accounting and GPU scheduling; and your own simulator that reproduces its backfill decisions.",
+            "Your own scheduler simulator with priority, fair share and backfill, graded by tests; and, in the lab on your own laptops, Slurm across real machines with accounting and GPU scheduling to compare its decisions with.",
         ),
         lessons,
         project: build::READY.then_some(build::project as fn() -> learn_types::Build),
