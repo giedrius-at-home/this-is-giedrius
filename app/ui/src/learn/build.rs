@@ -285,7 +285,7 @@ pub fn BuildPage(id: String) -> impl IntoView {
                     </ol>
                     {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
                 </Card>
-                {(!build.milestones.is_empty()).then(|| view! {
+                {(total > 0).then(|| view! {
                     <Field label="The tutor is asked about" id="tutor-milestone" class="max-w-md">
                         <Select value=asked_about options=milestone_names.clone() id="tutor-milestone" />
                     </Field>

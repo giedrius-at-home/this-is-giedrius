@@ -104,7 +104,7 @@ pub fn shortened(text: &str, max: usize) -> String {
 }
 
 /// `text` without any line that points at the reference solutions.
-fn without_reference(text: &str) -> String {
+pub fn without_reference(text: &str) -> String {
     text.lines()
         .filter(|line| !line.contains(".reference"))
         .collect::<Vec<_>>()
@@ -370,7 +370,18 @@ pub fn prompt(
         where_text(place, seen, answer),
         progress_text(place, seen)
     );
-    let earlier: Vec<&Exchange> = log.iter().rev().take(EXCHANGES).rev().collect();
+    // A hint's first rungs are not shown what was said by a tutor that
+    // knew the answer: an explanation, a check or a later hint.
+    let earlier: Vec<&Exchange> = log
+        .iter()
+        .filter(|e| {
+            answer
+                || e.reply.model.is_empty()
+                || (e.reply.mode == Mode::Hint
+                    && e.reply.rung.is_none_or(|r| !ladder::knows_answer(r)))
+        })
+        .collect();
+    let earlier = &earlier[earlier.len().saturating_sub(EXCHANGES)..];
     if !earlier.is_empty() {
         text.push_str("\nSaid at this spot before, oldest first:\n");
         for exchange in earlier {

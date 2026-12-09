@@ -486,8 +486,9 @@ rules, with no model, and one thing with a model:
   is marked so on every answer. Hints climb a ladder kept in code, one
   rung a request (a question back, where it is taught, a narrower hint,
   the name of the function or idea) and never reach code: an answer with
-  more than three lines of code is withheld where only hints are given
-  (Hint mode, and every mode on a build). A build's reference solution
+  a block of code, or more than two lines that read as code, is withheld
+  where only hints are given (Hint mode, and every mode on a build), and
+  a withheld hint takes no rung. A build's reference solution
   is never part of what the model is told. A check of something that is
   run starts with the owner's prediction, an explanation is asked back
   in the owner's words, and a mistake brings the lessons' own questions

@@ -170,7 +170,7 @@ mod tests {
     fn stand_in(
         answers: &[Value],
     ) -> (
-        impl FnOnce() -> Result<MistralTutor, String>,
+        impl FnOnce() -> Result<MistralTutor, String> + use<>,
         std::thread::JoinHandle<Vec<this_is_giedrius_mistral::fake::Seen>>,
     ) {
         let (url, server) = this_is_giedrius_mistral::fake::serve(

@@ -244,6 +244,14 @@ fn a_hint_with_code_is_asked_again_and_then_withheld() {
     assert!(reply.withheld);
     assert_eq!(reply.text, filter::WITHHELD);
     assert!(!reply.text.contains("fn access"));
+    // A withheld hint takes no rung.
+    assert!(reply.rung.is_none() && reply.more_hints && reply.requeued.is_empty());
+    assert!(
+        s.tutor_panel(&spot, &NotHere)
+            .expect("panel")
+            .rung
+            .is_none()
+    );
     // What is kept is what was shown.
     let panel = s.tutor_panel(&spot, &NotHere).expect("panel");
     assert!(!panel.log[0].reply.text.contains("fn access"));
@@ -263,6 +271,7 @@ fn a_hint_with_code_is_asked_again_and_then_withheld() {
             .text
             .starts_with("Which bits of the address choose the set?")
     );
+    assert_eq!(reply.rung, Some(Rung::Question));
     // On a build nothing was run, and the answer says so.
     assert!(reply.text.ends_with(filter::RAN_NOTHING));
     // In a lesson, an explanation may show a few lines of code.
@@ -708,5 +717,129 @@ fn saying_it_back_needs_no_prediction() {
         )
         .expect("asked for a prediction");
     assert_eq!(next.wants, Wants::Prediction);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const CODE: &str = "```rust\nfn access(&mut self, addr: u32) -> bool {\n    self.sets[(addr >> 6) as usize & 63].touch(addr >> 12)\n}\n```";
+
+#[test]
+fn the_first_rungs_are_not_shown_what_a_tutor_that_knew_said() {
+    let (s, dir) = service();
+    let spot = question_spot();
+    s.ask_tutor(
+        &ask(&spot, Mode::Explain, "Why eight?", ""),
+        TODAY,
+        &Scripted::says("Each bit doubles the count, so it is eight."),
+        &NotHere,
+    )
+    .expect("explained");
+    let model = Scripted::says("What does one more bit do to the count?");
+    s.ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &NotHere)
+        .expect("a hint");
+    assert!(!model.prompt(0).contains("so it is eight"));
+    // The first hint itself is shown to the second.
+    let model = Scripted::says("Look at the step before.");
+    s.ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &NotHere)
+        .expect("a hint");
+    assert!(
+        model
+            .prompt(0)
+            .contains("What does one more bit do to the count?")
+    );
+    assert!(!model.prompt(0).contains("so it is eight"));
+    // A check is: it has to be right.
+    let model = Scripted::new(&[json!({ "say": "Yes.", "verdict": "right" })]);
+    s.ask_tutor(
+        &ask(&spot, Mode::Check, "Eight.", ""),
+        TODAY,
+        &model,
+        &NotHere,
+    )
+    .expect("checked");
+    assert!(model.prompt(0).contains("so it is eight"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_fault_is_only_claimed_with_a_failed_run_behind_it() {
+    let (s, dir) = service();
+    // The test passed, and the tutor still calls the code wrong.
+    let model = Scripted::new(&[
+        json!({ "tool": "run_tests", "what": "m7_cache" }),
+        json!({ "say": "Your eviction is wrong for a full set." }),
+    ]);
+    let reply = s
+        .ask_tutor(
+            &ask(&build_spot(), Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &Laptop { passes: true },
+        )
+        .expect("a reply");
+    assert!(!reply.ran_nothing);
+    assert!(reply.text.ends_with(filter::NO_FAULT_SHOWN));
+    // The reference solutions are not run or read, on the laptop either.
+    let model = Scripted::new(&[
+        json!({ "tool": "compile", "what": "../.reference/riscv/src/lib.rs" }),
+        json!({ "say": "Which set does the address fall in?" }),
+    ]);
+    let reply = s
+        .ask_tutor(
+            &ask(&build_spot(), Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &Laptop { passes: true },
+        )
+        .expect("a reply");
+    assert!(!reply.tools[0].ran && reply.ran_nothing);
+    assert!(model.prompt(1).contains("not the tutor's to use"));
+    assert!(!model.prompt(1).contains("../.reference"));
+    assert!(reply.text.ends_with(filter::RAN_NOTHING));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn code_on_the_last_turn_is_withheld_and_a_verdict_stands() {
+    let (s, dir) = service();
+    let spot = question_spot();
+    // Tools until the last turn, then code: withheld, not an error.
+    let mut script =
+        vec![json!({ "tool": "lookup_lesson", "lesson": "bits.binary" }); MAX_TURNS - 1];
+    script.push(json!({ "say": CODE }));
+    let model = Scripted::new(&script);
+    let reply = s
+        .ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &NotHere)
+        .expect("a reply");
+    assert_eq!(model.calls(), MAX_TURNS);
+    assert!(reply.withheld && reply.rung.is_none());
+    // A check whose words are withheld still counts as the mistake it found.
+    let answer = json!({ "say": CODE, "verdict": "wrong" });
+    let model = Scripted::new(&[answer.clone(), answer]);
+    let reply = s
+        .ask_tutor(
+            &ask(&build_spot(), Mode::Check, "It missed half.", "No misses."),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("a reply");
+    assert!(reply.withheld && reply.text == filter::WITHHELD);
+    assert_eq!(reply.verdict, Verdict::Wrong);
+    // In a lesson an explanation may hold a little code, not a page of it.
+    let long = format!("```rust\n{}```", "let a = b + 1;\n".repeat(20));
+    let model = Scripted::new(&[
+        json!({ "say": long }),
+        json!({ "say": "In words: add one." }),
+    ]);
+    let reply = s
+        .ask_tutor(
+            &ask(&spot, Mode::Explain, "show me", ""),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("a reply");
+    assert_eq!(model.calls(), 2);
+    assert_eq!(reply.text, "In words: add one.");
     let _ = std::fs::remove_dir_all(dir);
 }

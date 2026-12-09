@@ -72,6 +72,8 @@ const MAX_TURNS: usize = 4;
 const LOG_KEPT: i64 = 30;
 /// Questions one mistake brings back for review, at most.
 const MAX_REQUEUED: usize = 4;
+/// Characters of a tool's output the model is given.
+const MAX_TOOL_PROMPT: usize = 2_000;
 /// Characters of a tool's output kept in a reply.
 const MAX_TOOL_OUTPUT: usize = 600;
 
@@ -411,6 +413,15 @@ impl Service {
         Ok(rung.and_then(Rung::from_number))
     }
 
+    /// Whether the last rung was reached at `spot` before.
+    fn topped_in(conn: &Connection, spot: &Spot) -> Res<bool> {
+        db(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM tutor_notes WHERE spot = ?1 AND kind = ?2)",
+            params![spot.key(), NoteKind::Ladder.name()],
+            |r| r.get(0),
+        ))
+    }
+
     fn log_in(conn: &Connection, spot: &Spot) -> Res<Vec<Exchange>> {
         let mut stmt =
             db(conn.prepare("SELECT at, asked, reply FROM tutor_log WHERE spot = ?1 ORDER BY id"))?;
@@ -478,6 +489,8 @@ impl Service {
         today: &str,
     ) -> Res<()> {
         let key = spot.key();
+        // All of it or none of it: a rung is not taken without its exchange.
+        let conn = db(conn.unchecked_transaction())?;
         if let Some(rung) = reply.rung {
             db(conn.execute(
                 "INSERT INTO tutor_ladder (spot, rung, at) VALUES (?1, ?2, ?3)
@@ -485,13 +498,25 @@ impl Service {
                 params![key, rung.number(), today],
             ))?;
         }
-        if let Some(kind) = note {
-            db(conn.execute(
-                "INSERT INTO tutor_notes (at, spot, kind) VALUES (?1, ?2, ?3)",
-                params![today, key, kind.name()],
-            ))?;
+        match note {
+            // The last rung is a mistake once at a spot, whoever asks twice.
+            Some(NoteKind::Ladder) => {
+                db(conn.execute(
+                    "INSERT INTO tutor_notes (at, spot, kind) SELECT ?1, ?2, ?3
+                     WHERE NOT EXISTS
+                     (SELECT 1 FROM tutor_notes WHERE spot = ?2 AND kind = ?3)",
+                    params![today, key, NoteKind::Ladder.name()],
+                ))?;
+            }
+            Some(kind) => {
+                db(conn.execute(
+                    "INSERT INTO tutor_notes (at, spot, kind) VALUES (?1, ?2, ?3)",
+                    params![today, key, kind.name()],
+                ))?;
+            }
+            None => {}
         }
-        Self::requeue(conn, &reply.requeued, today)?;
+        Self::requeue(&conn, &reply.requeued, today)?;
         let json = serde_json::to_string(reply).map_err(|e| e.to_string())?;
         db(conn.execute(
             "INSERT INTO tutor_log (spot, at, asked, reply) VALUES (?1, ?2, ?3, ?4)",
@@ -502,7 +527,7 @@ impl Service {
              (SELECT id FROM tutor_log WHERE spot = ?1 ORDER BY id DESC LIMIT ?2)",
             params![key, LOG_KEPT],
         ))?;
-        Ok(())
+        db(conn.commit())
     }
 
     /// Ask the tutor. The model writes the words; everything else about
@@ -536,13 +561,14 @@ impl Service {
         };
         // What the rules look at, read before the model is asked: the
         // data is not held while it answers.
-        let (seen, options, last_rung, log) = {
+        let (seen, options, last_rung, log, topped) = {
             let conn = self.conn();
             (
                 Self::seen(&conn, today)?,
                 Self::options_in(&conn)?,
                 Self::rung_in(&conn, &ask.spot)?,
                 Self::log_in(&conn, &ask.spot)?,
+                Self::topped_in(&conn, &ask.spot)?,
             )
         };
 
@@ -601,25 +627,38 @@ impl Service {
 
         let mut runs: Vec<ToolRun> = Vec::new();
         let mut words = None;
-        let mut again = false;
+        // An answer sent back for holding code, kept in case no other comes.
+        let mut held = None;
         for _ in 0..MAX_TURNS {
             match parse(&model.ask(&system, &prompt)?)? {
                 Said::Tool { tool, lesson, what } => {
                     let run = if tool == Tool::LookupLesson {
                         tools::lookup_lesson(&lesson, &what, answers)
+                    } else if what.contains(".reference") {
+                        // The reference solutions are nobody's to run or read here.
+                        ToolRun {
+                            tool,
+                            asked: String::new(),
+                            ran: false,
+                            passed: false,
+                            output: "The reference solutions are not the tutor's to use."
+                                .to_owned(),
+                        }
                     } else {
                         let mut run = tools.run(tool, &ask.spot, &what);
                         run.tool = tool;
+                        run.output = context::without_reference(&run.output);
                         run
                     };
+                    let output = context::shortened(&run.output, MAX_TOOL_PROMPT);
                     prompt.push_str(&format!(
                         "\nResult of {} ({}): {}\n",
                         run.tool.name(),
                         run.asked,
                         if run.tool.runs_code() && !run.ran {
-                            format!("{} Nothing was run.", run.output)
+                            format!("{output} Nothing was run.")
                         } else {
-                            run.output.clone()
+                            output
                         }
                     ));
                     runs.push(run);
@@ -629,10 +668,14 @@ impl Service {
                     sources,
                     verdict,
                 } => {
-                    // Too much code for a hint: asked once more, in words.
-                    if hints_only && !filter::passes(&say) && !again {
-                        again = true;
-                        prompt.push_str("\nYour last answer held code. That is not allowed here. Answer again in words only: no code block, no line of code.\n");
+                    // Too much code for this place: asked once more, in words.
+                    if !filter::passes(&say, hints_only) && held.is_none() {
+                        held = Some((say, sources, verdict));
+                        prompt.push_str(if hints_only {
+                            "\nYour last answer held code. That is not allowed here. Answer again in words only: no code block, no line of code.\n"
+                        } else {
+                            "\nYour last answer held too much code. Answer again in words, with a few lines of code at most.\n"
+                        });
                         continue;
                     }
                     words = Some((say, sources, verdict));
@@ -640,30 +683,47 @@ impl Service {
                 }
             }
         }
-        let Some((say, named, verdict)) = words else {
+        // Sent back on the last turn: what it said then is judged, and withheld.
+        let Some((say, named, verdict)) = words.or(held) else {
             return Err(
                 "The tutor kept asking for tools and gave no answer. Ask again.".to_owned(),
             );
         };
 
-        let withheld = hints_only && !filter::passes(&say);
+        let withheld = !filter::passes(&say, hints_only);
         let ran_nothing = !runs.iter().any(|r| r.tool.runs_code() && r.ran);
+        let failed = runs
+            .iter()
+            .any(|r| r.tool.runs_code() && r.ran && !r.passed);
+        // The verdict on the owner's words stands even when the tutor's
+        // own words are withheld.
+        let verdict = match ask.mode {
+            Mode::Check => verdict,
+            _ => Verdict::None,
+        };
         let mut said = if withheld {
             filter::WITHHELD.to_owned()
         } else {
             say
         };
-        // No tool ran the owner's code: a judgement of it says so.
-        if ran_nothing
-            && !withheld
-            && (on_build || filter::claims_fault(&said) || filter::holds_code(text))
-        {
-            said.push_str("\n\n");
-            said.push_str(filter::RAN_NOTHING);
+        // A judgement of the owner's code that no run stands behind says so.
+        let about_code = on_build || filter::holds_code(text);
+        if !withheld {
+            let judged = about_code || (verdict.is_mistake() && place.is_run());
+            if ran_nothing && (judged || filter::claims_fault(&said, about_code)) {
+                said.push_str("\n\n");
+                said.push_str(filter::RAN_NOTHING);
+            } else if !ran_nothing && !failed && filter::claims_fault(&said, about_code) {
+                // What ran passed: it does not show the fault spoken of.
+                said.push_str("\n\n");
+                said.push_str(filter::NO_FAULT_SHOWN);
+            }
         }
-        let verdict = match ask.mode {
-            Mode::Check if !withheld => verdict,
-            _ => Verdict::None,
+        // A withheld hint takes no rung: the next one is asked at the same.
+        let (rung_taken, more_hints) = if withheld && rung.is_some() {
+            (None, true)
+        } else {
+            (rung, more_hints)
         };
 
         // Where the lessons teach it: the pointer rung's are chosen here;
@@ -685,10 +745,9 @@ impl Service {
 
         // A mistake made with the tutor: an explanation judged wrong, or
         // a hint asked up to the last rung for the first time.
-        let top = rung.is_some_and(|r| !more_hints && last_rung != Some(r));
         let note = if verdict.is_mistake() {
             Some(NoteKind::Check)
-        } else if top && rung == Some(Rung::Name) {
+        } else if rung_taken == Some(Rung::Name) && !topped {
             Some(NoteKind::Ladder)
         } else {
             None
@@ -709,7 +768,7 @@ impl Service {
         let reply = Reply {
             mode: ask.mode,
             text: said,
-            rung,
+            rung: rung_taken,
             more_hints,
             sources,
             tools: runs,
