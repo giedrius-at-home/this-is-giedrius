@@ -158,7 +158,7 @@ The guide lists two restrictions for sessions in a streaming query: "Update mode
     .figure(
         fig("win-assign"),
         &format!(
-            "One card's {} touches between 08:00 and 09:00 UTC, at {}. Choose the kind of window and its size, slide or gap. Windows are drawn only where they hold a touch, as Spark creates them, aligned to the epoch; sliding windows are spread over rows so that they can be told apart, and the number over a touch is how many windows count it. A session merges into the one before when it starts at or before that one's end.",
+            "One card's {} touches between 08:00 and 09:00 UTC, at {}. Choose the kind of window and its size, slide or gap. Windows are drawn only where they hold a touch, as Spark creates them, aligned to the epoch (for a slide that does not divide a day the figure aligns to midnight UTC, which matches the epoch only on some days); sliding windows are spread over rows so that they can be told apart, and the number over a touch is how many windows count it. A session merges into the one before when it starts at or before that one's end.",
             ASSIGN_MIN.len(),
             ASSIGN_MIN.iter().map(|m| hm(m * 60)).collect::<Vec<_>>().join(", ")
         ),
@@ -211,7 +211,7 @@ Try 10 minutes every 4: the numbers over the touches are 2 or 3, depending on wh
         "sessions",
         &format!(
             "Before the late touch: {}. The gaps between touches are 4, 8, 3 and 12 minutes, and only those over 5 minutes split.
-\nThe touch at {} opens [{}, {}). It starts before the first session's end, {}, so it merges into it, and the merged session now ends at {}, after the second session starts at {}: they merge too. The late touch bridged them: {}. A result already written for either of the two old sessions is now wrong. Spark does not offer update mode for sessions at all; a sink holding two rows would have to be told that they are now one.",
+\nThe touch at {} opens [{}, {}). It starts before the first session's end, {}, so it merges into it, and the merged session now ends at {}, after the second session starts at {}: they merge too. The late touch bridged them: {}. Nothing has been written for either old session yet, since append mode writes a session only when the watermark closes it; had they been closed and written, the late touch could no longer merge into them. Spark does not offer update mode for sessions at all; a sink holding two rows would have to be told that they are now one.",
             before.iter().map(session_name).collect::<Vec<_>>().join(", "),
             hm(SESS_LATE),
             hm(SESS_LATE),
@@ -307,7 +307,7 @@ What each asks of the sink: append needs a sink that adds rows; update needs one
         0,
         "Update mode writes a window's count in the first batch that has it and again in each batch that changes it, which is what the team asked for; and since the same window comes again, the sink must replace a row by its key. `foreachBatch` takes update mode, and a `MERGE` on station and window into a Delta table, Delta's statement, does the replacing.
 
-The file sink takes append only, so the second is refused. Complete mode is not supported by the file sink either, and it would keep every window for ever and rewrite all of them in every batch. Lowering the watermark gives early results by losing every check-in more than a minute late, and a count written in append mode is never corrected: the team would get early numbers that are final and wrong.",
+The file sink takes append only, so the second is refused. Complete mode is not supported by the file sink either, and it would keep every window for ever and rewrite all of them in every batch. Lowering the watermark gives early results by losing every check-in that arrives after the largest event time is a minute past its window's end, and a count written in append mode is never corrected: the team would get early numbers that are final and wrong.",
     )
     .figure(
         fig("win-late"),
@@ -339,7 +339,7 @@ The file sink takes append only, so the second is refused. Complete mode is not 
     .hint("Pick update, set the tunnel's batch so that its watermark is past 08:03:30 but the window 08:00 to 08:05 is still open, then press Next batch until it has arrived.")
     .text(
         r#"
-**What happens to a check-in after its window has closed** differs by engine. Spark drops it, and counts it in the operator's `numRowsDroppedByWatermark`: the last lesson's rule. Flink 2.3 drops it by default too ("By default, the allowed lateness is set to `0`"), and offers two more answers.
+**What happens to a check-in after its window has closed** differs by engine. Spark drops it, and the operator's `numRowsDroppedByWatermark` grows (by rows after partial aggregation, not by check-ins): the last lesson's rule. Flink 2.3 drops it by default too ("By default, the allowed lateness is set to `0`"), and offers two more answers.
 
 **Allowed lateness** keeps a window after the watermark has passed its end: "Elements that arrive after the watermark has passed the end of the window but before it passes the end of the window plus the allowed lateness, are still added to the window." With the default `EventTimeTrigger` each of them fires the window again, a **late firing**, and the documentation is plain about what that means downstream: "The elements emitted by a late firing should be treated as updated results of a previous computation". It is Flink's update mode, window by window. Its state cost is the one priced above: "Flink keeps the state of windows until their allowed lateness expires."
 
@@ -441,7 +441,7 @@ And there is one watermark, not two. `StreamingSymmetricHashJoinHelper` takes th
         fig("win-join"),
         &format!("matched=1&rows_max={least}"),
         &format!(
-            "A bound of 52 minutes and an allowance of 8 minutes on the larger side, {} rows. Three things must hold: the bound must reach from 08:00 to 08:52, so at least 52 minutes; the check-out, 7 minutes late, must not be at or before the watermark, 08:59 less the allowance, so the allowance must be at least 8; and the check-in must still be kept, 08:00 at or after the watermark less the bound, which 52 and 8 give with a minute to spare.
+            "A bound of 52 minutes and an allowance of 8 minutes on the larger side, {} rows. Three things must hold: the bound must reach from 08:00 to 08:52, so at least 52 minutes; in this model, the check-out, 7 minutes late, must not be at or before the watermark, 08:59 less the allowance, so the allowance must be at least 8; and the check-in must still be kept, 08:00 at or after the watermark less the bound, which 52 and 8 give with a minute to spare.
 \nThe other allowance can be anything up to 8 minutes for free: only the larger one sets the watermark. Raise the smaller above it and the state grows on both sides, for nothing. Every minute of allowance costs two minutes of rows here, one on each side; every minute of bound costs one, on the check-in side only.",
             grouped(u128::from(least as u64))
         ),
@@ -482,7 +482,7 @@ deduped_by_id = (checkins
 
 The second keys on the identifier alone and removes copies whose event times differ by less than the watermark delay: "Users are encouraged to set the delay threshold of watermark longer than max timestamp differences among duplicated events."
 
-*Arbitrary state* is for what windows cannot say, such as "this card checked in two hours ago and has not checked out": an absence, found by a timer. Since Spark 4.0 the guide points to `transformWithState`, "the next generation replacement for the old mapGroupsWithState/flatMapGroupsWithState API in Scala and the applyInPandasWithState API in Python". It keeps value, list and map state per key, registers timers that call `handleExpiredTimer`, and can expire state with a time-to-live; in Python it is `transformWithStateInPandas`, or `transformWithState` on rows. Every rule of this lesson applies to it, by hand: what it keeps, it must also remove.
+*Arbitrary state* is for what windows cannot say, such as "this card checked in two hours ago and has not checked out": an absence, found by a timer. Since Spark 4.0 the guide points to `transformWithState`, "the next generation replacement for the old mapGroupsWithState/flatMapGroupsWithState API in Scala and the applyInPandasWithState API in Python". It keeps value, list and map state per key, registers timers that call `handleExpiredTimer`, and can expire state with a time-to-live (in processing-time mode only); in Python it is `transformWithStateInPandas`, or `transformWithState` on rows. Every rule of this lesson applies to it, by hand: what it keeps, it must also remove.
 
 None of the PySpark or Java in this lesson was run here: there is no Spark or Flink on this machine, and the code follows the guides' own examples.
 "#,
