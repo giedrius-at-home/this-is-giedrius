@@ -123,10 +123,12 @@ up to 12, more ranks than rows included. The stretch, `dims` and
 
 **4. Messages.** `cargo test --test m4_messages`
 
-`Comm`, `to_bytes`, `encode_frame`, `read_frame` and `TcpTransport`:
-sends and receives that match by source and tag, the queue of unexpected
-messages, a send on the blocking transport that waits for its receiver,
-and frames over TCP on 127.0.0.1.
+`Comm`, `to_bytes`, `from_bytes`, `encode_frame`, `read_frame` and
+`TcpTransport`: sends and receives that match by source and tag, the
+queue of unexpected messages, a send on the blocking transport that
+waits for its receiver, and frames over TCP on 127.0.0.1, where two
+ranks that both send 16 MiB first, more than the kernel's socket
+buffers hold, must both finish.
 
 **5. Halo exchange.** `cargo test --test m5_halo`
 
@@ -137,10 +139,10 @@ transport where every send blocks.
 
 **6. Collectives.** `cargo test --test m6_collectives`
 
-`broadcast`, `reduce`, `allreduce` and `solve_ranks`: the binomial tree,
-its messages and its rounds counted, a reduction whose operands keep
-their order, and the ranks stopping together where the serial solver
-stops.
+`rounds`, `broadcast`, `reduce`, `allreduce` and `solve_ranks`: the
+binomial tree, its messages and its rounds counted, a reduction whose
+operands keep their order, and the ranks stopping together where the
+serial solver stops.
 
 **7. The study.** `cargo test --test m7_study`
 
@@ -195,10 +197,12 @@ additions, fails on the first step.
 
 **No timing, except to catch a hang.** No test looks at a clock's value
 or asks for a speed-up, and every test passes on a machine of one core.
-The tests that could hang run your code on a thread of their own,
-against the given transport in its blocking mode, where a send waits
-until the other rank has taken the message. They wait 30 seconds, far
-more than the code needs, and then fail saying that the exchange hangs.
+The tests that could hang run your code on a thread of their own: every
+test that receives or reads a stream, and every world over TCP, its
+making included. The exchange runs against the given transport in its
+blocking mode, where a send waits until the other rank has taken the
+message. They wait 30 seconds, far more than the code needs, and then
+fail saying what hangs.
 A thread that hangs is left behind, and the test program still ends.
 One test does the opposite: it watches two ranks that both send first
 for 2 seconds and expects them still to be waiting.
@@ -263,7 +267,10 @@ say more are named.
 `src/main.rs` comes with the starter and needs no changes: it stands on
 your library, and each command works once the milestones it uses pass.
 Every mode's plate is checked against the serial solver's, to the bit,
-before it is timed. Build it with `--release` for every measurement:
+before it is timed. The tests of milestone 2 check that the threaded
+solver is right, not that it is fast: a `step_threads` that calls the
+serial step passes them. Whether the threads pay is what the
+measurements are for. Build it with `--release` for every measurement:
 
 ```bash
 cargo build --release
@@ -310,7 +317,10 @@ The times are seconds, from the start of the run to the plate gathered
 on rank 0 (for `tcp`, measured on rank 0, after a broadcast that starts
 every rank); the speed-up and the efficiency are taken from the minimum
 against the serial minimum; the Karp-Flatt field is empty for weak
-scaling and for one worker. The table is the one the lesson *Strong and
+scaling and for one worker. A Karp-Flatt value above 1 means the run on
+p workers was slower than the serial one on one core (a speed-up below
+1); it is not a serial fraction then, only a sign that the overhead
+swamps the work. The table is the one the lesson *Strong and
 weak scaling, measured honestly* asks for; plot it as that lesson says,
 speed-up on log axes with the ideal drawn, the efficiency under it.
 

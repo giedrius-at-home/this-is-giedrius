@@ -47,31 +47,40 @@ fn buffered_run(plate: &Grid, ranks: usize, steps: usize) -> Grid {
 
 #[test]
 fn a_rank_starts_with_its_rows_and_fresh_halos() {
-    let plate = random_plate(20, 12, 5);
-    let ranks: Vec<Rank<_>> = world(4, Mode::Buffered)
-        .into_iter()
-        .map(|t| Rank::new(Comm::new(t), &plate))
-        .collect();
-    // Rows 5, 5, 4 and 4: rank 1 owns plate rows 6 to 10.
-    let one = &ranks[1];
-    assert_eq!(one.strip().rows, 6..11);
-    assert_eq!(one.local().len(), 7 * 12);
-    assert_eq!(one.owned(), &plate.cells()[6 * 12..11 * 12]);
-    assert_eq!(&one.local()[12..6 * 12], one.owned());
+    // One thread makes all four ranks, one after another: a `Rank::new`
+    // that waits for a message fails here after the time limit.
+    let made = within(LIMIT, || {
+        let plate = random_plate(20, 12, 5);
+        let ranks: Vec<Rank<_>> = world(4, Mode::Buffered)
+            .into_iter()
+            .map(|t| Rank::new(Comm::new(t), &plate))
+            .collect();
+        // Rows 5, 5, 4 and 4: rank 1 owns plate rows 6 to 10.
+        let one = &ranks[1];
+        assert_eq!(one.strip().rows, 6..11);
+        assert_eq!(one.local().len(), 7 * 12);
+        assert_eq!(one.owned(), &plate.cells()[6 * 12..11 * 12]);
+        assert_eq!(&one.local()[12..6 * 12], one.owned());
+        assert!(
+            one.local()[..12]
+                .iter()
+                .chain(&one.local()[6 * 12..])
+                .all(|&x| x == 0.0),
+            "the halos another rank fills start at 0.0"
+        );
+        // On an edge, the halo is the plate's edge row.
+        assert_eq!(&ranks[0].local()[..12], plate.row(0), "rank 0's halo above");
+        assert!(ranks[0].local()[6 * 12..].iter().all(|&x| x == 0.0));
+        assert_eq!(
+            &ranks[3].local()[5 * 12..],
+            plate.row(19),
+            "rank 3's halo below"
+        );
+    });
     assert!(
-        one.local()[..12]
-            .iter()
-            .chain(&one.local()[6 * 12..])
-            .all(|&x| x == 0.0),
-        "the halos another rank fills start at 0.0"
-    );
-    // On an edge, the halo is the plate's edge row.
-    assert_eq!(&ranks[0].local()[..12], plate.row(0), "rank 0's halo above");
-    assert!(ranks[0].local()[6 * 12..].iter().all(|&x| x == 0.0));
-    assert_eq!(
-        &ranks[3].local()[5 * 12..],
-        plate.row(19),
-        "rank 3's halo below"
+        made.is_some(),
+        "making four ranks on one thread did not finish: `Rank::new` only sets up the rank's \
+         array and sends and receives nothing"
     );
 }
 

@@ -88,7 +88,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 
 **The tests say right, not fast**
 
-No test asks for a speed-up, and every test passes on one core. What they hold you to is the answer: every solver against the serial one with `f64::to_bits`, which is possible because a step adds its four neighbours in one fixed order, and a sum over the plate groups its additions by one fixed rule. Messages are checked by what arrives and in which order. The only clock in the tests is the one that catches a hang: the exchange runs against the given transport in a mode where every send waits until the other rank takes the message, so an exchange in which every rank sends first never ends, and the test says so after 30 seconds. The collectives run over a transport that counts the messages and carries each one's round in it, so a tree's rounds are counted the same on every run.
+No test asks for a speed-up, and every test passes on one core. What they hold you to is the answer: every solver against the serial one with `f64::to_bits`, which is possible because a step adds its four neighbours in one fixed order, and a sum over the plate groups its additions by one fixed rule. Messages are checked by what arrives and in which order. The only clock in the tests is the one that catches a hang. Every test that receives, reads a stream or makes a world over TCP runs your code on a thread of its own, and fails after 30 seconds rather than hang the run. The exchange runs against the given transport in a mode where every send waits until the other rank takes the message, so an exchange in which every rank sends first never ends, and the test says so. The collectives run over a transport that counts the messages and carries each one's round in it, so a tree's rounds are counted the same on every run.
 
 **Where it is simpler than MPI**
 
@@ -150,7 +150,7 @@ Afterwards a decomposition is arithmetic you can do in your head. This is *Domai
             "A message layer",
             "Write `Comm`, `to_bytes`, `from_bytes`, `encode_frame`, `read_frame` and `TcpTransport`. A rank sends bytes with a tag to a rank and receives the earliest message that matches a source and a tag, either of which may be a wildcard; what arrives while it waits for another goes into a queue of **unexpected** messages, which every receive reads first. Over TCP each message is a **length-prefixed frame**: a length, the source, the tag and the data. Each rank connects to the ranks below it, accepts those above, and reads every stream on a thread of its own.
 
-The tests take the lesson's four messages and receive them out of order, send a hundred from each of two ranks and check that no message overtakes another from its sender, cut a frame at every byte, and ask that a message of 1 000 `f64` values be a frame of 8 012 bytes. On the blocking transport two ranks that both send first must hang, and over TCP two ranks that both send a mebibyte first must finish.
+The tests take the lesson's four messages and receive them out of order, send a hundred from each of two ranks and check that no message overtakes another from its sender, cut a frame at every byte, and ask that a message of 1 000 `f64` values be a frame of 8 012 bytes. On the blocking transport two ranks that both send first must hang, and over TCP two ranks that both send 16 MiB first, more than the kernel's socket buffers hold, must finish.
 
 Afterwards you can say which message a receive takes and when a send returns. This is *Message passing: ranks, sends, receives*.",
         ),
@@ -166,7 +166,7 @@ Afterwards you have a distributed solver with the structure of an MPI code. This
         milestone(
             "m6_collectives",
             "Collectives",
-            "Write `broadcast`, `reduce`, `allreduce` and `solve_ranks`. A broadcast runs down a **binomial tree**: in round k every rank that holds the data sends it to the rank 2^(k−1) above it, so P ranks hold it after ⌈log₂ P⌉ rounds and P − 1 messages. A reduction climbs the same tree, each rank's own partial on the left. The ranks combine their residuals into the largest with an all-reduce, and all stop at the same step.
+            "Write `rounds`, `broadcast`, `reduce`, `allreduce` and `solve_ranks`. A broadcast runs down a **binomial tree**: in round k every rank that holds the data sends it to the rank 2^(k−1) above it, so P ranks hold it after ⌈log₂ P⌉ rounds and P − 1 messages. A reduction climbs the same tree, each rank's own partial on the left. The ranks combine their residuals into the largest with an all-reduce, and all stop at the same step.
 
 The tests count every message and its round, carried in the message itself: 3 rounds and 7 messages to broadcast to 8 ranks, the root's sends to ranks 1, 2 and 4 in rounds 1, 2 and 3. The lesson's eight values 0.1 to 0.8 must reduce to 3.6 by the tree, where added one after another they give 3.5999999999999996. Then the ranks must stop where the serial solver stops, with the same plate to the bit.
 
@@ -555,6 +555,11 @@ mod tests {
         assert_eq!(12 + 1000 * 8, 8_012);
         assert!(body(3).contains("a frame of 8 012 bytes"));
         assert!(test("m4_messages").contains("assert_eq!(frame.len(), 8_012);"));
+        // Two ranks that both send 16 MiB first over TCP: more than the
+        // socket buffers hold, so only reader threads let both finish.
+        assert_eq!(16 << 20, 16 * 1024 * 1024);
+        assert!(body(3).contains("both send 16 MiB first"));
+        assert!(test("m4_messages").contains("const SIZE: usize = 16 << 20;"));
 
         // Threads and ranks the tests use.
         assert!(body(1).contains("on 1, 2, 3 and 7 threads"));

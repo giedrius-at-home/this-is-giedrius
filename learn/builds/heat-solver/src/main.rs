@@ -229,7 +229,7 @@ fn measure(
             .unwrap_or_else(|e| fail(&format!("ranks on {p}: {e}"))),
         _ => usage(&format!("no mode {mode:?}")),
     };
-    if solve() != *serial {
+    if !same_bits(&solve(), serial) {
         fail(&format!(
             "{mode} on {p} gives another plate than the serial solver"
         ));
@@ -237,6 +237,18 @@ fn measure(
     time_reps(reps, || {
         black_box(solve());
     })
+}
+
+/// Whether two plates have the same shape and every cell the same bits.
+/// Not `==`, which takes 0.0 and −0.0 as equal and a NaN as unequal to
+/// itself.
+fn same_bits(have: &Grid, want: &Grid) -> bool {
+    (have.rows(), have.cols()) == (want.rows(), want.cols())
+        && have
+            .cells()
+            .iter()
+            .zip(want.cells())
+            .all(|(h, w)| h.to_bits() == w.to_bits())
 }
 
 fn fail(why: &str) -> ! {
@@ -381,7 +393,7 @@ fn rank_process(options: &Options) {
         comm = solver.into_comm();
         if let Some(grid) = gathered {
             if rep == 0 {
-                if grid != run(&plate, steps) {
+                if !same_bits(&grid, &run(&plate, steps)) {
                     fail("over TCP the plate differs from the serial solver's");
                 }
                 println!("check ok");

@@ -27,9 +27,14 @@
 //! takes from the inbox. So a sender is never kept waiting by a rank
 //! that has not called a receive yet: the reader threads are the repair
 //! of the lesson *Deadlock and how to design it out*, where two peers
-//! that both write first hang once the kernel's buffers are full. A
-//! frame whose source is not the rank at the other end of its stream is
-//! an error.
+//! that both write first hang once the kernel's buffers are full.
+//!
+//! **A forged frame.** A frame whose source is not the rank at the other
+//! end of its stream is an error. The reader thread puts
+//! `Err(Error::Frame)` into the inbox in that frame's place and reads that
+//! stream no further; `next` answers the frames that came before it as
+//! usual, and then that error, `Err(Error::Frame)`, which
+//! [`Comm::recv`](crate::Comm::recv) hands on to its caller.
 //!
 //! **Closing.** Dropping a rank's end shuts down every one of its
 //! streams, both ways, so that the reader threads at both ends see the

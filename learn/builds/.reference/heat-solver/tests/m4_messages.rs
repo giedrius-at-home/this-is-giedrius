@@ -14,6 +14,12 @@
 //! one call after another, so the order in which messages arrive is the
 //! order the test sends them in, and every test here gives the same
 //! result on every run.
+//!
+//! Every test that reads a stream, receives, or makes a world over TCP
+//! runs on a thread of its own under the time limit (`within`), the
+//! making of the world included: a receive that waits for a message
+//! nobody will send, or a `world` that waits in `accept`, fails its test
+//! after the limit instead of hanging the run.
 
 mod common;
 
@@ -37,6 +43,32 @@ fn message(source: usize, tag: u32, data: &[u8]) -> Message {
         tag,
         data: data.to_vec(),
     }
+}
+
+/// Runs `test` under the time limit, and fails saying what hung when it
+/// does not finish.
+fn limited(what: &str, test: impl FnOnce() + Send + 'static) {
+    assert!(
+        within(LIMIT, test).is_some(),
+        "{what} did not finish in {} s: a receive waits for a message that is already \
+         here or never comes",
+        LIMIT.as_secs()
+    );
+}
+
+/// Makes a world of `size` ranks over TCP and runs `work` on a thread for
+/// each, all under the time limit: a `world` that waits for ever (one that
+/// joins rank 0, 1, 2, … one after another on one thread waits in rank
+/// 0's `accept`) fails the test as a hang in the exchange does.
+fn over_tcp<R: Send + 'static>(
+    size: usize,
+    work: impl Fn(Comm<TcpTransport>) -> R + Send + Sync + 'static,
+) -> Option<Vec<R>> {
+    within(LIMIT, move || {
+        let world = TcpTransport::world(size).unwrap();
+        on_ranks(world, LIMIT, move |t| work(Comm::new(t)))
+    })
+    .flatten()
 }
 
 // Bytes.
@@ -104,160 +136,180 @@ impl Read for Trickle {
 
 #[test]
 fn frames_are_read_back_one_after_another() {
-    let sent = [
-        message(0, 1, b"first"),
-        message(5, 0, b""),
-        message(2, 99, &[7; 300]),
-    ];
-    let bytes: Vec<u8> = sent.iter().flat_map(encode_frame).collect();
-    for name in ["a slice", "a trickle"] {
-        let mut stream: Box<dyn Read> = if name == "a slice" {
-            Box::new(&bytes[..])
-        } else {
-            Box::new(Trickle(bytes.clone(), 0))
-        };
-        for want in &sent {
-            let have = read_frame(&mut stream).unwrap();
-            assert_eq!(have.as_ref(), Some(want), "from {name}");
+    limited("reading three frames", || {
+        let sent = [
+            message(0, 1, b"first"),
+            message(5, 0, b""),
+            message(2, 99, &[7; 300]),
+        ];
+        let bytes: Vec<u8> = sent.iter().flat_map(encode_frame).collect();
+        for name in ["a slice", "a trickle"] {
+            let mut stream: Box<dyn Read> = if name == "a slice" {
+                Box::new(&bytes[..])
+            } else {
+                Box::new(Trickle(bytes.clone(), 0))
+            };
+            for want in &sent {
+                let have = read_frame(&mut stream).unwrap();
+                assert_eq!(have.as_ref(), Some(want), "from {name}");
+            }
+            assert!(
+                read_frame(&mut stream).unwrap().is_none(),
+                "{name}: the end of the stream after a whole frame is no frame, not an error"
+            );
         }
-        assert!(
-            read_frame(&mut stream).unwrap().is_none(),
-            "{name}: the end of the stream after a whole frame is no frame, not an error"
-        );
-    }
+    });
 }
 
 #[test]
 fn a_stream_that_ends_inside_a_frame_is_an_error() {
-    let frame = encode_frame(&message(1, 2, b"halo"));
-    for cut in 1..frame.len() {
-        let mut stream = Trickle(frame[..cut].to_vec(), 0);
-        assert!(
-            matches!(read_frame(&mut stream), Err(Error::Frame(_))),
-            "a frame cut after {cut} of {} bytes",
-            frame.len()
-        );
-    }
+    limited("reading a cut frame", || {
+        let frame = encode_frame(&message(1, 2, b"halo"));
+        for cut in 1..frame.len() {
+            let mut stream = Trickle(frame[..cut].to_vec(), 0);
+            assert!(
+                matches!(read_frame(&mut stream), Err(Error::Frame(_))),
+                "a frame cut after {cut} of {} bytes",
+                frame.len()
+            );
+        }
+    });
 }
 
 #[test]
 fn a_length_shorter_than_source_and_tag_is_an_error() {
-    let mut bytes = 7_u32.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[0; 7]);
-    assert!(matches!(read_frame(&mut &bytes[..]), Err(Error::Frame(_))));
+    limited("reading a frame of length 7", || {
+        let mut bytes = 7_u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&[0; 7]);
+        assert!(matches!(read_frame(&mut &bytes[..]), Err(Error::Frame(_))));
+    });
 }
 
 // Comm over channels.
 
 #[test]
 fn a_message_goes_from_one_rank_to_another() {
-    let mut c = comms(3, Mode::Buffered);
-    assert_eq!((c[2].rank(), c[2].size()), (2, 3));
-    c[2].send(0, 4, b"hello").unwrap();
-    let m = c[0].recv(Some(2), Some(4)).unwrap();
-    assert_eq!(m, message(2, 4, b"hello"));
-    assert_eq!(c[0].pending(), 0);
+    limited("one message", || {
+        let mut c = comms(3, Mode::Buffered);
+        assert_eq!((c[2].rank(), c[2].size()), (2, 3));
+        c[2].send(0, 4, b"hello").unwrap();
+        let m = c[0].recv(Some(2), Some(4)).unwrap();
+        assert_eq!(m, message(2, 4, b"hello"));
+        assert_eq!(c[0].pending(), 0);
+    });
 }
 
 #[test]
 fn a_receive_takes_the_earliest_message_that_fits() {
-    // The lesson's four messages at rank 0, in the order A, B, C, D.
-    let mut c = comms(3, Mode::Buffered);
-    c[1].send(0, 7, b"A").unwrap();
-    c[2].send(0, 5, b"B").unwrap();
-    c[1].send(0, 5, b"C").unwrap();
-    c[2].send(0, 7, b"D").unwrap();
-    // Source 1, tag 5 takes C: A came first but has tag 7.
-    assert_eq!(c[0].recv(Some(1), Some(5)).unwrap().data, b"C");
-    assert_eq!(c[0].pending(), 2, "A and B wait in the queue");
-    assert_eq!(c[0].recv(None, Some(5)).unwrap().data, b"B");
-    assert_eq!(c[0].recv(Some(1), None).unwrap().data, b"A");
-    assert_eq!(c[0].recv(None, None).unwrap().data, b"D");
-    assert_eq!(c[0].pending(), 0);
+    limited("taking the lesson's four messages", || {
+        // The lesson's four messages at rank 0, in the order A, B, C, D.
+        let mut c = comms(3, Mode::Buffered);
+        c[1].send(0, 7, b"A").unwrap();
+        c[2].send(0, 5, b"B").unwrap();
+        c[1].send(0, 5, b"C").unwrap();
+        c[2].send(0, 7, b"D").unwrap();
+        // Source 1, tag 5 takes C: A came first but has tag 7.
+        assert_eq!(c[0].recv(Some(1), Some(5)).unwrap().data, b"C");
+        assert_eq!(c[0].pending(), 2, "A and B wait in the queue");
+        assert_eq!(c[0].recv(None, Some(5)).unwrap().data, b"B");
+        assert_eq!(c[0].recv(Some(1), None).unwrap().data, b"A");
+        assert_eq!(c[0].recv(None, None).unwrap().data, b"D");
+        assert_eq!(c[0].pending(), 0);
+    });
 }
 
 #[test]
 fn a_wildcard_takes_the_queue_before_the_transport() {
-    let mut c = comms(3, Mode::Buffered);
-    c[1].send(0, 1, b"first").unwrap();
-    c[1].send(0, 2, b"second").unwrap();
-    c[2].send(0, 3, b"third").unwrap();
-    // Waiting for the third puts the first two in the queue.
-    assert_eq!(c[0].recv(Some(2), None).unwrap().data, b"third");
-    c[2].send(0, 4, b"fourth").unwrap();
-    let order: Vec<Vec<u8>> = (0..3)
-        .map(|_| c[0].recv(None, None).unwrap().data)
-        .collect();
-    assert_eq!(order, [&b"first"[..], b"second", b"fourth"]);
+    limited("four receives with wildcards", || {
+        let mut c = comms(3, Mode::Buffered);
+        c[1].send(0, 1, b"first").unwrap();
+        c[1].send(0, 2, b"second").unwrap();
+        c[2].send(0, 3, b"third").unwrap();
+        // Waiting for the third puts the first two in the queue.
+        assert_eq!(c[0].recv(Some(2), None).unwrap().data, b"third");
+        c[2].send(0, 4, b"fourth").unwrap();
+        let order: Vec<Vec<u8>> = (0..3)
+            .map(|_| c[0].recv(None, None).unwrap().data)
+            .collect();
+        assert_eq!(order, [&b"first"[..], b"second", b"fourth"]);
+    });
 }
 
 #[test]
 fn one_senders_messages_never_overtake_each_other() {
-    let mut c = comms(3, Mode::Buffered);
-    for k in 0..100_u32 {
-        let tag = k % 3;
-        c[1].send(0, tag, &k.to_le_bytes()).unwrap();
-        c[2].send(0, tag, &(1_000 + k).to_le_bytes()).unwrap();
-    }
-    let number = |m: Message| u32::from_le_bytes(m.data.try_into().unwrap());
-    // Take rank 2's tag 1 first, then everything else by tag, then by
-    // source: within each sender and tag, in the order sent.
-    let mut last = None;
-    for _ in 0..33 {
-        let k = number(c[0].recv(Some(2), Some(1)).unwrap());
-        assert!(last.is_none_or(|l| l < k), "{k} after {last:?}");
-        last = Some(k);
-    }
-    // Left: tag 0, 34 from each; tag 2, 33 from each; tag 1, rank 1's 33.
-    for (tag, count) in [(0, 68), (2, 66), (1, 33)] {
-        let mut last = [None, None, None];
-        for _ in 0..count {
-            let m = c[0].recv(None, Some(tag)).unwrap();
-            let source = m.source;
-            let k = number(m);
-            assert_eq!(k % 1_000 % 3, tag);
-            assert!(
-                last[source].is_none_or(|l| l < k),
-                "from rank {source}, tag {tag}: {k} overtook {:?}",
-                last[source]
-            );
-            last[source] = Some(k);
+    limited("two hundred messages", || {
+        let mut c = comms(3, Mode::Buffered);
+        for k in 0..100_u32 {
+            let tag = k % 3;
+            c[1].send(0, tag, &k.to_le_bytes()).unwrap();
+            c[2].send(0, tag, &(1_000 + k).to_le_bytes()).unwrap();
         }
-    }
-    assert_eq!(c[0].pending(), 0, "every message was taken once");
+        let number = |m: Message| u32::from_le_bytes(m.data.try_into().unwrap());
+        // Take rank 2's tag 1 first, then everything else by tag, then by
+        // source: within each sender and tag, in the order sent.
+        let mut last = None;
+        for _ in 0..33 {
+            let k = number(c[0].recv(Some(2), Some(1)).unwrap());
+            assert!(last.is_none_or(|l| l < k), "{k} after {last:?}");
+            last = Some(k);
+        }
+        // Left: tag 0, 34 from each; tag 2, 33 from each; tag 1, rank 1's 33.
+        for (tag, count) in [(0, 68), (2, 66), (1, 33)] {
+            let mut last = [None, None, None];
+            for _ in 0..count {
+                let m = c[0].recv(None, Some(tag)).unwrap();
+                let source = m.source;
+                let k = number(m);
+                assert_eq!(k % 1_000 % 3, tag);
+                assert!(
+                    last[source].is_none_or(|l| l < k),
+                    "from rank {source}, tag {tag}: {k} overtook {:?}",
+                    last[source]
+                );
+                last[source] = Some(k);
+            }
+        }
+        assert_eq!(c[0].pending(), 0, "every message was taken once");
+    });
 }
 
 #[test]
 fn a_rank_can_send_to_itself() {
-    let mut c = comms(2, Mode::Blocking);
-    // Even on the blocking transport: it never reaches the transport.
-    c[1].send(1, 9, b"note").unwrap();
-    assert_eq!(c[1].pending(), 1);
-    assert_eq!(c[1].recv(Some(1), Some(9)).unwrap(), message(1, 9, b"note"));
+    limited("a send to itself", || {
+        let mut c = comms(2, Mode::Blocking);
+        // Even on the blocking transport: it never reaches the transport.
+        c[1].send(1, 9, b"note").unwrap();
+        assert_eq!(c[1].pending(), 1);
+        assert_eq!(c[1].recv(Some(1), Some(9)).unwrap(), message(1, 9, b"note"));
+    });
 }
 
 #[test]
 fn a_rank_that_does_not_exist_is_an_error() {
-    let mut c = comms(2, Mode::Buffered);
-    assert!(matches!(
-        c[0].send(2, 0, b""),
-        Err(Error::NoRank { rank: 2, size: 2 })
-    ));
-    assert!(matches!(
-        c[0].recv(Some(5), None),
-        Err(Error::NoRank { rank: 5, size: 2 })
-    ));
+    limited("a send and a receive to no rank", || {
+        let mut c = comms(2, Mode::Buffered);
+        assert!(matches!(
+            c[0].send(2, 0, b""),
+            Err(Error::NoRank { rank: 2, size: 2 })
+        ));
+        assert!(matches!(
+            c[0].recv(Some(5), None),
+            Err(Error::NoRank { rank: 5, size: 2 })
+        ));
+    });
 }
 
 #[test]
 fn a_receive_when_everyone_else_has_gone_is_an_error() {
-    let mut c = comms(3, Mode::Buffered);
-    c[1].send(0, 1, b"last words").unwrap();
-    let mut zero = c.remove(0);
-    drop(c);
-    // What was sent before is still there.
-    assert_eq!(zero.recv(None, None).unwrap().data, b"last words");
-    assert!(matches!(zero.recv(None, None), Err(Error::Closed)));
+    limited("a receive after the others left", || {
+        let mut c = comms(3, Mode::Buffered);
+        c[1].send(0, 1, b"last words").unwrap();
+        let mut zero = c.remove(0);
+        drop(c);
+        // What was sent before is still there.
+        assert_eq!(zero.recv(None, None).unwrap().data, b"last words");
+        assert!(matches!(zero.recv(None, None), Err(Error::Closed)));
+    });
 }
 
 // The blocking transport.
@@ -332,9 +384,7 @@ fn a_receive_for_another_message_still_takes_a_waiting_send() {
 
 #[test]
 fn a_world_over_tcp_passes_a_token_round_a_ring() {
-    let world = TcpTransport::world(4).unwrap();
-    let laps = on_ranks(world, LIMIT, |t| {
-        let mut c = Comm::new(t);
+    let laps = over_tcp(4, |mut c| {
         let (rank, size) = (c.rank(), c.size());
         let (next, prev) = ((rank + 1) % size, (rank + size - 1) % size);
         let mut seen = Vec::new();
@@ -362,26 +412,32 @@ fn a_world_over_tcp_passes_a_token_round_a_ring() {
 }
 
 #[test]
-fn over_tcp_two_ranks_that_both_send_a_megabyte_first_finish() {
-    // On a blocking socket this is the hang of the lesson on deadlock;
-    // the reader threads take every frame off the socket as it comes.
-    let megabyte = vec![0x5a; 1 << 20];
-    let done = on_ranks(TcpTransport::world(2).unwrap(), LIMIT, move |t| {
-        let mut c = Comm::new(t);
+fn over_tcp_two_ranks_that_both_send_16_mib_first_finish() {
+    // On a blocking socket this is the hang of the lesson on deadlock:
+    // 16 MiB is more than the kernel's buffers for a connection on
+    // 127.0.0.1 hold while nobody reads (1 MiB fits in them on Linux, and
+    // two peers that both write it first both finish; from 4 MiB both
+    // wait), so each rank's write waits until the other side reads. The
+    // reader threads take every frame off the socket as it comes, and
+    // both sends finish.
+    const SIZE: usize = 16 << 20;
+    let done = over_tcp(2, |mut c| {
         let other = 1 - c.rank();
-        c.send(other, 3, &megabyte).unwrap();
+        c.send(other, 3, &vec![0x5a; SIZE]).unwrap();
         c.recv(Some(other), Some(3)).unwrap().data.len()
     });
     assert_eq!(
-        done.expect("both sent 1 MiB first and the exchange hung"),
-        [1 << 20, 1 << 20]
+        done.expect(
+            "both ranks sent 16 MiB first and the exchange hung: a rank writes only while \
+             the other reads, so a thread must read every stream all the time"
+        ),
+        [SIZE, SIZE]
     );
 }
 
 #[test]
 fn over_tcp_one_senders_messages_keep_their_order() {
-    let done = on_ranks(TcpTransport::world(3).unwrap(), LIMIT, |t| {
-        let mut c = Comm::new(t);
+    let done = over_tcp(3, |mut c| {
         if c.rank() == 0 {
             // Tag 1 first, from rank 2: rank 1's frames wait in the queue.
             let mut got = Vec::new();
@@ -419,19 +475,21 @@ fn joining_by_hand_and_a_frame_from_the_wrong_rank() {
     // The test plays rank 1 with a bare socket: it connects to rank 0,
     // says it is rank 1, sends one good frame and then one that claims
     // to come from rank 0.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let nowhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
-    let addrs = [addr, nowhere];
-    let joining = thread::spawn(move || TcpTransport::join(0, listener, &addrs));
-    let mut one = TcpStream::connect(addr).unwrap();
-    one.write_all(&1_u32.to_le_bytes()).unwrap();
-    one.write_all(&encode_frame(&message(1, 6, b"good")))
-        .unwrap();
-    one.write_all(&encode_frame(&message(0, 6, b"forged")))
-        .unwrap();
-    let zero = joining.join().unwrap().unwrap();
-    let got = within(LIMIT, move || {
+    // The join is under the time limit too: rank 0 accepts rank 1 and
+    // connects to no one.
+    let got = within(LIMIT, || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let nowhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let addrs = [addr, nowhere];
+        let joining = thread::spawn(move || TcpTransport::join(0, listener, &addrs));
+        let mut one = TcpStream::connect(addr).unwrap();
+        one.write_all(&1_u32.to_le_bytes()).unwrap();
+        one.write_all(&encode_frame(&message(1, 6, b"good")))
+            .unwrap();
+        one.write_all(&encode_frame(&message(0, 6, b"forged")))
+            .unwrap();
+        let zero = joining.join().unwrap().unwrap();
         let mut c = Comm::new(zero);
         let good = c.recv(Some(1), Some(6)).map(|m| m.data);
         let forged = c.recv(None, None).map(|m| m.data);
@@ -440,7 +498,7 @@ fn joining_by_hand_and_a_frame_from_the_wrong_rank() {
             forged.err().map(|e| matches!(e, Error::Frame(_))),
         )
     });
-    let (good, forged) = got.expect("rank 0 waited for ever");
+    let (good, forged) = got.expect("rank 0 waited for ever, in its join or a receive");
     assert_eq!(good.as_deref(), Some(&b"good"[..]));
     assert_eq!(
         forged,
@@ -451,10 +509,10 @@ fn joining_by_hand_and_a_frame_from_the_wrong_rank() {
 
 #[test]
 fn over_tcp_a_receive_when_everyone_else_has_gone_is_an_error() {
-    let mut world = TcpTransport::world(3).unwrap();
-    let zero = world.remove(0);
-    drop(world);
-    let got = within(LIMIT, move || {
+    let got = within(LIMIT, || {
+        let mut world = TcpTransport::world(3).unwrap();
+        let zero = world.remove(0);
+        drop(world);
         let mut c = Comm::new(zero);
         matches!(c.recv(None, None), Err(Error::Closed))
     });
