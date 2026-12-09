@@ -179,27 +179,7 @@ pub fn stages() -> Vec<StageDef> {
             title: "Infrastructure",
             about: "The cluster itself: who gets which machine, how machines talk, where data lives, and keeping it all running.",
             courses: vec![
-                planned(
-                    "schedulers",
-                    "Schedulers: Slurm and Kubernetes",
-                    "How a cluster decides who runs where, first as a user and then as the one who runs it.",
-                    45,
-                    (
-                        "A cluster on your own laptops, and a backfill simulator",
-                        "Slurm installed across real machines, with accounting and GPU scheduling; and your own simulator that reproduces its backfill decisions.",
-                    ),
-                    &[
-                        "A job, a queue, a partition",
-                        "Priority, fair share and backfill",
-                        "Resources: cores, memory, GPUs, cgroups",
-                        "Slurm from the inside: daemons and their state",
-                        "Kubernetes: pods, the scheduler, the control loop",
-                        "GPUs in Kubernetes",
-                        "Batch on Kubernetes: Kueue and Volcano",
-                        "Software stacks: modules, Spack, EasyBuild",
-                        "Containers on a cluster: Apptainer",
-                    ],
-                ),
+                crate::schedulers::course(),
                 crate::networks::course(),
                 planned(
                     "storage",
