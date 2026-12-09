@@ -111,9 +111,10 @@ significant digit and its inputs are written down; **budgets**: the
 (gate to topic, topic to batch, batch to commit, commit to visible),
 and the 200 ms over the stages of a request; why percentiles do not
 add: the 99th percentile of a sum is not the sum of the 99th
-percentiles (it is at most that when the stages move together, and
-usually less; show it by convolving two stated distributions in a
-figure), and that a request that fans out to k parts waits for the
+percentiles (it equals that sum when the stages move together; for
+independent stages it is usually less, and it can be MORE when each
+stage stalls rarely: show both by convolving stated distributions in
+a figure), and that a request that fans out to k parts waits for the
 slowest (the chance that at least one of k is slower than its own
 99th percentile is 1 − 0.99ᵏ: "The Tail at Scale", with its own
 example checked against the paper); **the design**: one diagram of
