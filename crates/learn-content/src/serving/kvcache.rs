@@ -467,11 +467,11 @@ So a help-desk conversation of {} tokens holds {}, and a sequence at the full 8 
         r#"
 **Handing out the memory.** The simple way gives every sequence a contiguous slab for the longest it may become, since nobody knows in advance how long an answer will be. The vLLM paper (Kwon and others, "Efficient Memory Management for Large Language Model Serving with PagedAttention", SOSP 2023, arXiv 2309.06180v1) names "Three types of memory wastes – reserved, internal fragmentation, and external fragmentation": slots kept for tokens not generated yet, slots for tokens that will never be generated, and gaps between slabs. Profiling existing systems, it found "only 20.4% - 38.2% of the KV cache memory is used to store the actual token states".
 
-**PagedAttention** cuts the cache into **blocks** of a fixed number of tokens, anywhere in one pool. Each sequence has a **block table** from its blocks in order to the physical blocks, and gets a new block only when its last one is full; the attention kernel follows the table. It is the page table of *Virtual memory and the page cache*, and the paper says so: "one can think of blocks as pages, tokens as bytes, and requests as processes." A sequence wastes at most the unfilled part of its last block. The paper found "the block size 16 is large enough to efficiently utilize the GPU"; vLLM v0.34.0 sets `DEFAULT_BLOCK_SIZE` to {VLLM_BLOCK} tokens in `vllm/config/cache.py`, which `--block-size` overrides.
+**PagedAttention** cuts the cache into **blocks** of a fixed number of tokens, anywhere in one pool. Each sequence has a **block table** from its blocks in order to the physical blocks, and gets a new block only when its last one is full; the attention kernel follows the table. It is the page table of *Virtual memory and the page cache*, and the paper says so: "one can think of blocks as pages, tokens as bytes, and requests as processes." A sequence wastes at most the unfilled part of its last block. The paper found "the block size 16 is large enough to efficiently utilize the GPU"; vLLM v0.34.0 sets `DEFAULT_BLOCK_SIZE` to {VLLM_BLOCK} tokens in `vllm/config/cache.py`, which `--block-size` overrides, and which an attention backend that cannot use that size replaces with one it supports (on an Nvidia laptop GPU it stays as it is).
 
-Blocks can be **shared**. Several samples from one prompt need the prompt's keys and values once: their tables point at the same blocks, and each physical block has a reference count. In the paper, "vLLM implements a copy-on-write mechanism at the block granularity": a sequence about to write into a block whose count is above 1 copies it first, as the kernel does for a page after `fork`.
+Blocks can be **shared**. Several samples from one prompt need the prompt's keys and values once: their tables point at the same blocks, and each physical block has a reference count. In the paper, "vLLM implements a copy-on-write mechanism at the block granularity": a sequence about to write into a block whose count is above 1 copies it first, as the kernel does for a page after `fork`. That is the paper's design. vLLM v0.34.0 runs the n samples of a request as n separate requests: they share the prompt's full blocks through prefix caching (below), and each computes the partly filled last block itself, so no copy is made.
 
-When the pool runs out, a sequence is **preempted**. The paper offers two ways back, swapping its blocks to CPU memory or recomputing them, with "an all-or-nothing eviction policy". v0.34.0 recomputes: its optimisation page says the default mode in V1 is `RECOMPUTE`, and shows the warning that a sequence "is preempted by PreemptionMode.RECOMPUTE mode because there is not enough KV cache space". Under the default first-come-first-served policy the scheduler takes `self.running[-1]`, the request admitted last, frees its blocks, sets its computed tokens to 0 and puts it back at the front of the waiting queue. The counter `vllm:num_preemptions` counts them.
+When the pool runs out, a sequence is **preempted**. The paper offers two ways back, swapping its blocks to CPU memory or recomputing them, with "an all-or-nothing eviction policy". v0.34.0 recomputes: its optimisation page says the default mode in V1 is `RECOMPUTE`; the warning that page shows comes from the older engine, and v0.34.0 instead counts preemptions in `vllm:num_preemptions` and in the "Preemptions:" field of its periodic statistics line. Under the default first-come-first-served policy the scheduler takes `self.running[-1]`, the request admitted last, frees its blocks, sets its computed tokens to 0 and puts it back at the front of the waiting queue. The counter `vllm:num_preemptions` counts them.
 "#
     ))
     .about(
@@ -555,7 +555,7 @@ So a hit needs the same token ids from the very first token to the end of a bloc
         "sys=600&q=100&stamp=0&over75=1",
         &format!(
             "Take the date and time out of the system prompt, then make the blocks 16 tokens. With the date at the start every request differs from its first token, and nothing is found. Without it, blocks of 64 find 9 blocks, 576 of the 600 tokens: {} tokens prefilled instead of {}, {} saved. Blocks of 16 find 37 blocks, 592 tokens: {} prefilled, {} saved.
-\nThe first request always pays in full. Put the date at the end of the system prompt, or in the question, and the rest of the prompt stays shared. Smaller blocks find more of a prefix, but every block is an entry to hash, look up and keep in the table, which is why the default is larger.",
+\nThe first request always pays in full. Put the date at the end of the system prompt, or in the question, and the rest of the prompt stays shared. Smaller blocks find more of a prefix, but every block is an entry to hash, look up and keep in the table, which is why the default is larger (the reason vLLM's pull request 63231 gave for raising it from 16 to 64).",
             grouped(u128::from(pre64)),
             grouped(u128::from(pre_without)),
             pct(1.0 - pre64 as f64 / pre_without as f64),
@@ -581,7 +581,7 @@ source .venv/bin/activate
 vllm serve HuggingFaceTB/SmolLM2-360M-Instruct
 ```
 
-Find the lines "GPU KV cache size: … tokens" and "Maximum concurrency for 8192 tokens per request". Multiply the tokens by 40 960 bytes: that is the memory vLLM found for the cache; compare it with the figure's guess of 2.3 GiB, and check that the concurrency is the tokens ÷ 8 192. Then load it with one shared prefix of 600 tokens, from a second terminal:
+Find the line "GPU KV cache size: … tokens, Maximum concurrency for 8,192 tokens per request: …x". Multiply the tokens by 40 960 bytes: that is the memory vLLM found for the cache; compare it with the figure's guess of 2.3 GiB, and check that the concurrency is the tokens ÷ 8 192. Then load it with one shared prefix of 600 tokens, from a second terminal:
 
 ```bash
 source .venv/bin/activate
@@ -592,7 +592,7 @@ vllm bench serve --model HuggingFaceTB/SmolLM2-360M-Instruct \
 curl -s localhost:8000/metrics | grep -E '^vllm:(prefix_cache_(queries|hits)|num_preemptions|kv_cache_usage_perc)'
 ```
 
-Predict the share of hits from the block of 64 first, then compare. Restart the server with `--no-enable-prefix-caching` and run the same load: which percentiles move, TTFT or ITL? Last, starve it: restart with `--kv-cache-memory-bytes 300M --max-model-len 2048`, run the load with `--random-prefix-len 0 --random-input-len 1000 --random-output-len 1000 --request-rate inf --num-prompts 100`, and watch `vllm:num_preemptions` and the log's warnings.
+Predict the share of hits from the block of 64 first, then compare. Restart the server with `--no-enable-prefix-caching` and run the same load: which percentiles move, TTFT or ITL? Last, starve it: restart with `--kv-cache-memory-bytes 300M --max-model-len 2048`, run the load with `--random-prefix-len 0 --random-input-len 1000 --random-output-len 1000 --request-rate inf --num-prompts 100`, and watch `vllm:num_preemptions` and the "Preemptions:" count in the server's statistics lines.
 "#,
     )
     .multi(
