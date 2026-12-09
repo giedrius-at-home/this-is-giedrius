@@ -74,12 +74,12 @@ Everything here that names a machine, a centre or a status was read on the opera
 
 - **Piast-Q**, PCSS, Poznań: trapped ions, by AQT (Innsbruck), 20 physical qubits. Inaugurated 23 June 2025.
 - **VLQ**, IT4Innovations, Ostrava: superconducting, by IQM (Finland), 24 physical qubits in a star around a central resonator, coupled with the supercomputer Karolina. Inaugurated 23 September 2025.
-- **Jade** at Jülich and **Ruby** at CEA's TGCC near Paris: neutral atoms, by Pasqal (France), each 'more than 100 qubits', from the JU-funded project HPCQS. Inaugurated 13 November 2025.
+- **Jade** at Jülich and **Ruby** at CEA's TGCC near Paris: neutral atoms, by Pasqal (France), each 'capable of controlling more than 100 qubits' by the press release (100 on Pasqal's documentation and the JU's overview page), from the JU-funded project HPCQS. Inaugurated 13 November 2025.
 - **Euro-Q-Exa**, LRZ, Munich: superconducting, by IQM, 54 physical qubits, an upgrade to 150 planned for the end of 2026 (a quote on the same page says early 2027). Inaugurated 12 February 2026.
 - **Lucy**, TGCC, Bruyères-le-Châtel: photonic, Quandela's MOSAIQ-12, up to 12 physical qubits. Inaugurated 14 April 2026.
 - **EuroQCS-Spain**, BSC, Barcelona: an analogue machine for quantum annealing, by Qilimanjaro, 10 physical qubits. Inaugurated 28 May 2026, then in final calibration.
 - **SOL**, CINECA, Bologna: neutral atoms, by Pasqal, at least 140 qubits in analogue mode, coupled with Leonardo. Inaugurated 11 June 2026, calibrating, with users expected by autumn.
-- **Netherlands**: a machine of semiconductor **spin qubits**, at least 16 physical qubits, to be hosted by SURF at Amsterdam Science Park and integrated with Snellius. The JU's tender closed on 24 October 2025; its page names no supplier. Procured, not installed.
+- **Netherlands**: a machine of semiconductor **spin qubits**, at least 16 physical qubits, to be hosted by SURF at Amsterdam Science Park and integrated with Snellius. The JU's tender closed on 24 October 2025; its page names no supplier. Tender closed, no award published, not installed.
 - **Luxembourg**: MeluXina-Q, at least 10 spin qubits, to be hosted by LuxProvide beside MeluXina. Tender launched 23 July 2026, closing 1 September 2026.
 
 On 25 June 2026 the JU opened a pilot call for access, free of charge, with monthly cut-offs; the first, on 1 August 2026, offered Euro-Q-Exa, Lucy, Piast-Q and VLQ. Beside these, Jülich's own JUNIQ lists one system as open for applications: JUPSI, a D-Wave Advantage2 annealer.
@@ -106,7 +106,7 @@ Jade and Ruby are both Pasqal's, but at two sites, Jülich and TGCC; SOL at CINE
         r"
 **The kinds of qubit**, each with numbers from a named page:
 
-- **Superconducting circuits** (IQM, the Tuna chips of QuTech): a qubit is a small circuit on a chip, cooled in a **dilution refrigerator**. Bluefors, a maker of them, guarantees a base temperature below 10 mK for its XLD1000sl and more than 30 µW of cooling at 20 mK. IQM's page on IQM Radiance gives typical median fidelities of 99.9% for a one-qubit gate and 99.3% for its two-qubit CZ gate, with typical durations of 40 ns and 60 ns. Each qubit talks only to its neighbours on the chip: a square lattice on Radiance, a star on VLQ.
+- **Superconducting circuits** (IQM, the Tuna chips of QuTech): a qubit is a small circuit on a chip, cooled in a **dilution refrigerator**. Bluefors, a maker of them, gives a base temperature below 10 mK (10 mK guaranteed) for its XLD1000sl and more than 30 µW of cooling at 20 mK. IQM's page on IQM Radiance gives typical median fidelities of 99.9% for a one-qubit gate and 99.3% for its two-qubit CZ gate, with typical durations of 40 ns and 60 ns. Each qubit talks only to its neighbours on the chip: a square lattice on Radiance, a star on VLQ.
 - **Trapped ions** (AQT): charged atoms held in a vacuum by electric fields and driven by lasers. AQT's IBEX Q1 has 12 fully connected qubits, any pair can share a gate, at 99.97% for one qubit and 98.7% for two, and runs more than 20 000 circuits an hour, depending on depth: slow beside a chip, at room temperature, in two standard 19-inch racks. Its page gives no coherence time and no gate duration.
 - **Neutral atoms** (Pasqal): atoms held in a pattern by focused laser beams, **optical tweezers**. Pasqal's documentation lists its machines in analogue mode, up to 100 atoms on Orion Beta and 200 on Orion Gamma, at most 500 shots a job and sequences of at most 6 000 ns. Its page for HPC centres says they need no dilution refrigerator.
 - **Spins in silicon**, the Delft speciality: one electron's spin in a quantum dot, on a chip much like a transistor's. The JU's Dutch tender asks for at least 16 qubits, an average two-qubit fidelity of 99.0% and a relaxation time of at least 100 µs. Quantum Inspire's own spin processor, Spin-2+, is listed as taken offline.
@@ -231,7 +231,7 @@ The machine itself, by the vendors' pages:
         "systems",
         "One patch of distance 7 is 2 × 7² − 1 = 97 physical qubits, so 10 logical qubits take 970, and 970 ÷ 150 = 6.5, rounded up to 7 systems. They cover 7 × 1.30 × 5.26 = 47.9 m², nearly twice the 25 m² room, and draw 7 × 26 = 182 kW, about as much as 3.2 racks of four DGX B200.
 
-6 forgets that a system is not split between logical qubits in this model; 1 counts the logical qubits as physical ones. And distance 7 is small: the last lesson's model gives a logical error per cycle of 10⁻⁵ there at a physical error of 0.1%, and Radiance's typical CZ error is 0.7%, which is near this model's threshold of 1%.",
+6 rounds down: six systems hold only 900 qubits, 70 short; 1 counts the logical qubits as physical ones. And distance 7 is small: the last lesson's model gives a logical error per cycle of 10⁻⁵ there at a physical error of 0.1%, and Radiance's typical CZ error is 0.7%, which is near this model's threshold of 1%.",
     )
     .with(fig("qhw-hall").set("logical", 10).set("d", 7))
     .hint("Physical qubits: logical × (2d² − 1). Then divide by 150 and round up.")
@@ -264,7 +264,7 @@ The cures are on the waiting side, not the quantum one: the guide advises submit
         "minutes",
         "Each iteration: 20 000 × 400 µs = 8 s on the QPU, then 3 s waiting and 2 s classical, 13 s. Times 200: 2 600 s, 43.3 minutes. The QPU seconds billed are 200 × 8 = 1 600, 62% of the wall time.
 
-26.7 minutes counts only the QPU's 1 600 s, the number on the bill and not on the clock. And 20 000 shots buy a precision of about 1/√20 000 ≈ 0.007 on each estimated probability: halving the shots halves the QPU's part but widens that error by √2, which an optimiser may pay back in extra iterations.",
+26.7 minutes counts only the QPU's 1 600 s, the number on the bill and not on the clock. And 20 000 shots pin each estimated probability to within about ±1/√20 000 ≈ ±0.007 (two standard errors at p = ½, the worst case): halving the shots halves the QPU's part but widens that error by √2, which an optimiser may pay back in extra iterations.",
     )
     .hint("Add the three parts of one iteration, multiply by 200, divide by 60.")
     .text(
@@ -273,6 +273,7 @@ The cures are on the waiting side, not the quantum one: the guide advises submit
 
 ```bash
 #!/bin/bash
+
 #SBATCH --job-name=quantumjob   # Job name
 #SBATCH --account=project_<id>  # Project for billing (slurm_job_account)
 #SBATCH --partition=small    # Partition (queue) name
@@ -298,6 +299,7 @@ IT4Innovations documents VLQ as reached through a Python API from anywhere, a co
 
 ```bash
 pip install qiskit-quantuminspire
+pipx install quantuminspire   # the QI tool, which provides qi
 qi login
 ```
 
@@ -350,7 +352,7 @@ The rule a scheduler can follow: put work that does not need the QPU into the ca
         "%",
         "345 of 365 days are left after maintenance, 94.5%, and 50 of every 60 minutes after calibration, 83.3%: 0.945 × 0.833 = 0.788, or 78.8%.
 
-Subtracting both losses from the whole, 100% − 16.67% − 5.48% = 77.85%, counts calibration also on the maintenance days when nothing runs anyway; multiplying is right in this model, where calibration happens only on the days the machine is up. Against the specification's target of more than 90% after the first year this schedule would fail, which is why calibration time is written into a contract.",
+Subtracting both losses from the whole, 100% − 16.67% − 5.48% = 77.85%, counts calibration also on the maintenance days when nothing runs anyway; multiplying is right in this model, where calibration happens only on the days the machine is up. The specification's target of more than 90% a month after the first year is a different measure: it counts calibration cycles inside availability and scheduled maintenance apart, so this schedule could meet it while users get only 78.8% of the year. Read which hours a contract counts before you compare.",
     )
     .hint("Multiply the fraction of days left by the fraction of each hour left.")
     .text(
