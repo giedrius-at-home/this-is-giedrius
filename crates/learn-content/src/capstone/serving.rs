@@ -342,7 +342,7 @@ mean time in the system = C(c, a) ÷ (cμ − λ) + 1 ÷ μ
 
 Drukte's peak on two servers sharing a queue: a = 1, ρ = 0.5, C = 1 ÷ 3, a mean of {} ms and a 99th percentile of {} ms. On two separate servers at 25 a second each: {} ms and {} ms. One queue in front of all workers is the cheapest capacity there is, and a load balancer that sends each request to the least busy replica comes closer to it than one that picks at random. (The figure's percentiles for c above 1 use the distribution of the wait for first come, first served: none with chance 1 − C, otherwise exponential at rate cμ − λ.)
 
-Real work is not exponential. Say a forecast with its answer in a cache takes 2 ms and one that misses takes 60. For one server and any distribution of work (M/G/1), the **Pollaczek–Khinchine formula** gives the mean wait in the queue; with the squared coefficient of variation C² = variance ÷ mean² of the work, it reads
+Real work is not exponential. Say a forecast with its answer in a cache takes 2 ms and one that misses takes 60: with 31% misses the mean is 20 ms, and the work varies about 1.8 times as much as the exponential's (C², below, about 1.8). For one server and any distribution of work (M/G/1), the **Pollaczek–Khinchine formula** gives the mean wait in the queue; with the squared coefficient of variation C² = variance ÷ mean² of the work, it reads
 
 ```
 Wq = ρ ÷ (1 − ρ) × (1 + C²) ÷ 2 × S
@@ -380,7 +380,7 @@ At ρ = 0.6 and S = 20 ms, constant work (C² = 0) waits {} ms, exponential work
         fig("csrv-capacity"),
         "peak=50&cap=50&spare=1&oneok=1&fewest=1",
         &format!(
-            "Four replicas, from any target from 34% to 49%: three needed (at 40%, ⌈50 ÷ (0.4 × 50)⌉ = ⌈2.5⌉ = 3), plus one. In normal running each takes 12.5 a second, 25% busy, with a 99th percentile of {} ms; with one gone each takes 16.7, 33% busy, {} ms. From 50% up, two are needed and three planned, and with one gone the other two take 25 a second each: {} ms. Below 34%, five, and the fifth buys nothing the objective asks.
+            "Four replicas, from any target from 34% to 49%: three needed (at 40%, ⌈50 ÷ (0.4 × 50)⌉ = ⌈2.5⌉ = 3), plus one. In normal running each takes 12.5 a second, 25% busy, with a 99th percentile of {} ms; with one gone each takes 16.7, 33% busy, {} ms. From 50% to 99%, two are needed and three planned, and with one gone the other two take 25 a second each: {} ms. Below 34%, five, and the fifth buys nothing the objective asks.
 
 The shared queue of the step before does it with three: two servers sharing one queue meet 150 ms at 50 a second ({} ms). Sending each request to the least busy replica is worth a machine.",
             tidy(mm1_p99_ms(MU, PEAK / 4.0), 0),
@@ -433,7 +433,7 @@ A refusal costs microseconds and tells the client at once; a late answer costs t
         &format!(
             "A deadline of {} ms does it: no request waits longer, the longest work is 30 ms, so nothing passes 150 ms. {} are answered in time ({}), {} refused, and the queue is empty {} s after the burst. At {} ms, {} are late. A bound does it too, from {} to {} places: at {}, the queue refuses so often in normal running that only {} are in time.
 
-With neither, {} of {} requests are answered late, only {} in time, and the queue needs {} s to drain. And notice the refusals hardly move: about 3 100 in every setting that works, the burst's excess of 50 a second for a minute. Overload has a fixed price; the choice is only whether the rest are answered in time.",
+With neither, {} of {} requests are answered late, only {} in time, and the queue needs {} s to drain. And notice the refusals hardly move: between 3 100 and 3 400 in every setting that works, the burst's excess of 50 a second for a minute. Overload has a fixed price; the choice is only whether the rest are answered in time.",
             O_GOOD_DEADLINE,
             grouped(u128::from(o_dl.intime)),
             percent(o_dl.intime_share()),
@@ -485,7 +485,7 @@ N = ( [ A √(m(1 − m)(1/s + 1/(1 − s)))  +  B √(p₁(1 − p₁)/s + p₀
 
 Half and half, s = 0.5, needs {} requests, {} on each side: {} minutes at 50 a second. A smaller share takes longer, because the new side is the one that runs short. And look once: a test checked every minute and stopped at the first crossing of 1.645 raises false alarms well above 5%. Fix N first, then look.
 
-**A rollback** is one pointer: publish `000126.json` naming version 123 again, with the same create-if-absent step as any publication. The server takes the highest pointer, as always, and serves the old model within a minute. Nothing is overwritten, so the registry keeps the record of what was served when.
+**A rollback** is one pointer: publish `000126.json` naming version 124 again, after a version 125 that failed its canary, with the same create-if-absent step as any publication. The server takes the highest pointer, as always, and serves the old model within a minute. Nothing is overwritten, so the registry keeps the record of what was served when.
 "#,
             grouped(c_half.needed().unwrap_or(0.0).ceil() as u128),
             grouped((c_half.needed().unwrap_or(0.0) / 2.0).ceil() as u128),
@@ -571,7 +571,7 @@ The instant is the same, which is the tempting answer's point; the key is not, b
     .text(
         &format!(
             r#"
-**Measuring it.** The design's plan: open-loop 50 requests a second for 10 minutes, after a minute of warm-up. **Open loop** means requests are sent on a schedule, whether or not earlier ones were answered: 33 000 requests, and the test takes 11 minutes whatever the server does. A **closed-loop** tester sends a connection's next request only when its last is answered, so when the server stalls, the tester stalls with it, and the requests real clients would have sent meanwhile, the ones that would have waited, are never measured. Gil Tene calls this **coordinated omission**. The README of his load generator wrk2: "Since each connection will only begin to send a request after receiving a response, high latency responses result in the load generator coordinating with the server to avoid measurement during high latency periods." wrk2 instead measures "from the time the transmission should have occurred according to the constant throughput configured for the run." The percentiles it reports are what the lesson "Latency, throughput and the percentiles that matter" of "Inference serving" is named for.
+**Measuring it.** The design's plan: open-loop 50 requests a second for 10 minutes, after a minute of warm-up. **Open loop** means requests are sent on a schedule, whether or not earlier ones were answered: 33 000 requests, and the test takes 11 minutes whatever the server does. A **closed-loop** tester sends a connection's next request only when its last is answered, so when the server stalls, the tester stalls with it, and the requests real clients would have sent meanwhile, the ones that would have waited, are never measured. Gil Tene calls this **coordinated omission**. The README of wrk2, his constant-throughput version of Will Glozer's wrk: "Since each connection will only begin to send a request after receiving a response, high latency responses result in the load generator coordinating with the server to avoid measurement during high latency periods." wrk2 instead measures "from the time the transmission should have occurred according to the constant throughput configured for the run." The percentiles it reports are what the lesson "Latency, throughput and the percentiles that matter" of "Inference serving" is named for.
 
 A computed example. A server answers every request in exactly 10 ms, except that it stalls for 5 s, 50 s into a 100 s test. A closed-loop tester with one connection sends {} requests: all but one take 10 ms, one takes {} s, and its 99th percentile is {} ms. The server looks excellent. An open-loop tester sends one request every 20 ms, {} in all, whatever happens.
 "#,
