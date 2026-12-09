@@ -128,7 +128,7 @@ Flink 2.3's connector overview says it in one line: for exactly-once results "th
         fig("eo-pipe"),
         "sink=append&resend=0&dups_min=1",
         &format!(
-            "Any crash does it. After record 6, the checkpoint taken after record 4 is the last complete one: the counts go back to it, the source rewinds to offset 4, and e5 and e6 are processed and written again. The reader has {} rows for 8 check-ins. After record 4 is the worst place: the checkpoint that would have followed never happened, the job goes back to offset 0, and {} rows are repeated, the whole interval.
+            "Any crash does it. After record 6, the checkpoint taken after record 4 is the last complete one: the counts go back to it, the source rewinds to offset 4, and e5 and e6 are processed and written again. The reader has {} rows for 8 check-ins. After record 4 or record 8 is the worst place: the checkpoint that would have followed never happened, the job goes back a whole interval, and {} rows are repeated.
 \nLook at what is *right*. Whatever the crash, the totals end at Amsterdam 4 and Utrecht 4: the state is restored to the same moment as the position, so the state counts every check-in once. And the repeated rows are the same as the first ones, e5 Amsterdam 2 twice, because the replay runs the same records through the same state. Only the sink is wrong, because it cannot tell a repeat from a new row.",
             six.visible,
             dup.dups
@@ -173,7 +173,7 @@ The table's log keeps the latest version for each application id (the protocol's
     )
     .text(
         r#"
-**Spark's file sink is idempotent through a log.** `writeStream.format("parquet")` with a path is the one built-in sink the Spark 4.3.0 guide marks "Yes (exactly-once)"; the Kafka and `foreach` sinks are at least once, and `foreachBatch` "Depends on the implementation". How it does it is in `FileStreamSink.scala` (v4.3.0): each batch writes its files, and "after all of the files in a batch have been successfully written, the list of file paths is appended to the log atomically", a file per batch in `<path>/_spark_metadata/`. A rerun of a batch already in that log is skipped ("Skipping already committed batch"). A batch that failed half-way leaves files behind: "some duplicate data may be present in the target directory, but only one copy of each file will be present in the log." Spark reading the folder reads the log and sees each row once. DuckDB's `read_parquet('<path>/*.parquet')`, or anything else that lists the folder, sees the strays too. The promise holds for readers that keep the sink's contract.
+**Spark's file sink is idempotent through a log.** `writeStream.format("parquet")` with a path is the one built-in sink the Spark 4.3.0 guide marks "Yes (exactly-once)"; the Kafka and `foreach` sinks are at least once, and `foreachBatch` "Depends on the implementation". How it does it is in `FileStreamSink.scala` (v4.3.0): each batch writes its files, and "after all of the files in a batch have been successfully written, the list of file paths is appended to the log atomically", a log entry per batch in `<path>/_spark_metadata/`. A rerun of a batch already in that log is skipped ("Skipping already committed batch"). A batch that failed half-way leaves files behind: "some duplicate data may be present in the target directory, but only one copy of each file will be present in the log." Spark reading the folder reads the log and sees each row once. DuckDB's `read_parquet('<path>/*.parquet')`, or anything else that lists the folder, sees the strays too. The promise holds for readers that keep the sink's contract.
 
 All of this rests on the replay computing the **same output**. In Spark the batch's tasks process and write together, and everything before `commits/<id>` may run again, in whole or in part. A column filled with `current_timestamp()` or `uuid()` gives the rerun different rows, and an upsert keyed on such a column keeps both.
 "#,
@@ -237,12 +237,12 @@ That puts two things that must happen together on different machines: the checkp
 
 A crash between the two is the coordinator's crash after step 4: the job restores the completed checkpoint and commits its committables again. Some may have been committed before the crash, so the javadoc demands: "A commit must be idempotent". The FileSink shows the three stages in its files: *in-progress* while written, *pending* when closed and "waiting to be committed", and *finished* "on successful checkpoints"; without checkpoints they "forever stay in the in-progress or the pending state". The Kafka sink with `DeliveryGuarantee.EXACTLY_ONCE` writes "all messages in a Kafka transaction that will be committed to Kafka on a checkpoint", and needs `setTransactionalIdPrefix`, unique for each application on the cluster.
 
-Here a participant cannot wait for ever. A prepared Kafka transaction stays open on the broker while the job is down, and the broker aborts any transaction open longer than its `transaction.timeout.ms`, 1 minute by default in Kafka 4.4's producer and at most the broker's `transaction.max.timeout.ms`, 15 minutes. The connector's documentation says to set it above "the maximum checkpoint duration plus the maximum restart duration", or data is lost "when Kafka expires an uncommitted transaction": the participant gave up waiting, and the completed checkpoint points past output that no longer exists.
+Here a participant cannot wait for ever. A prepared Kafka transaction stays open on the broker while the job is down, and the broker aborts any transaction open longer than its `transaction.timeout.ms`. Kafka 4.4's producer defaults to 1 minute, Flink's Kafka sink sets 1 hour, and the broker refuses anything above its `transaction.max.timeout.ms`, 15 minutes by default, so one of the two must be changed before an exactly-once sink will start. The connector's documentation says to make it much larger than the "maximum checkpoint duration + maximum restart duration", or "data loss may happen when Kafka expires an uncommitted transaction": the participant gave up waiting, and the completed checkpoint points past output that no longer exists.
 "#,
     )
     .text(
         r#"
-**Kafka's transactions.** A producer with a `transactional.id` writes to several partitions "atomically": all of a transaction or none of it. The design section's use for it is a job that reads, processes and writes, all in Kafka: "we can write the offset to Kafka in the same transaction as the output topics receiving the processed data." If the transaction is aborted, "the consumer's stored position will revert to its old value". The output and the input position are one write, so neither can get ahead of the other. In the Java client:
+**Kafka's transactions.** A producer with a `transactional.id` writes to several partitions "atomically": all of a transaction or none of it. The design section's use for it is a job that reads, processes and writes, all in Kafka: "we can write the offset to Kafka in the same transaction as the output topics receiving the processed data." If the transaction is aborted, "the consumer's stored position will revert to its old value" (the running consumer must seek back itself). The output and the input position are one write, so neither can get ahead of the other. In the Java client:
 
 ```java
 producer.initTransactions();
@@ -259,12 +259,12 @@ while (true) {
 
 with `count` and `nextOffsets` your own, and on the consumer `isolation.level=read_committed` and `enable.auto.commit=false`, as the design section lists.
 
-The `transactional.id` is what survives a restart. `initTransactions()` "ensures any transactions initiated by previous instances of the producer with the same transactional.id are completed. If the previous instance had failed with a transaction in progress, it will be aborted", and gets "the internal producer id and epoch, used in all future transactional messages". Each new instance with that id gets a higher **epoch**. An old instance that was only paused, a long garbage collection or a network partition, and wakes up still believing it owns the work is called a **zombie**; it sends with the old epoch, and is refused: `ProducerFencedException`, "another producer with the same transactional.id is active". This is **fencing**. The id must therefore stay with the piece of work, the same id for the same input partitions on every restart; the idempotent producer of `rep-retry` covers one producer's retries only.
+The `transactional.id` is what survives a restart. `initTransactions()` "ensures any transactions initiated by previous instances of the producer with the same transactional.id are completed. If the previous instance had failed with a transaction in progress, it will be aborted", and gets "the internal producer id and epoch, used in all future transactional messages". Each new instance with that id gets a higher **epoch**. An old instance that was only paused, a long garbage collection or a network partition, and wakes up still believing it owns the work is called a **zombie**; it sends with the old epoch, and is refused: `ProducerFencedException`, "another producer with the same transactional.id is active". This is **fencing**. The id must therefore survive the restart, so that a restarted instance fences its predecessor. Passing `consumer.groupMetadata()` to `sendOffsetsToTransaction`, as above, adds a second fence: the group refuses offsets from a member it has rebalanced away. The idempotent producer of `rep-retry` covers one producer's retries only.
 "#,
     )
     .choice(
         "zombie",
-        "Instance A of a transactional job, `transactional.id` `counts-7`, stops for 90 s in a garbage-collection pause with a transaction open. The platform declares it dead and starts instance B with the same `transactional.id`, which calls `initTransactions()` and carries on. Then A wakes up and calls `commitTransaction()`. What does a `read_committed` reader of the output see?",
+        "Instance A of a transactional job, `transactional.id` `counts-7`, stops for 40 s in a garbage-collection pause with a transaction open. The platform declares it dead and starts instance B with the same `transactional.id`, which calls `initTransactions()` and carries on. Then A wakes up and calls `commitTransaction()`. What does a `read_committed` reader of the output see?",
         &[
             "A's records never: B's start aborted A's open transaction, and A's commit is refused because it carries an older epoch",
             "A's records and B's, so the records A had written are there twice",
@@ -273,7 +273,7 @@ The `transactional.id` is what survives a restart. `initTransactions()` "ensures
         ],
         0,
         "`initTransactions()` for B completed A's open transaction by aborting it, and B was given a higher epoch for `counts-7`. A's commit carries the old epoch, and the broker refuses it with `ProducerFencedException`; A's client can only close. Its records sit in the log with an abort marker after them, invisible to `read_committed`. B processes the same input again, from the offsets last committed in a transaction, so the output appears once.
-\nA timeout never commits anything: `transaction.timeout.ms` ends in an abort. And there is no waiting in line between the two: the newer epoch wins. Without a stable id this protection is gone; two instances with *different* ids would both commit.",
+\nA timeout never commits anything: `transaction.timeout.ms` ends in an abort. And there is no waiting in line between the two: the newer epoch wins. Without a stable id this fence is gone; what still stops the old instance is the group's, through the `groupMetadata` it sent with its offsets.",
     )
     .hint("What does initTransactions() do to a transaction a previous instance with the same id left open?")
     .text(
@@ -340,7 +340,7 @@ That pushes the interval down, and every commit pushes back. A commit is a round
         ),
         &format!(
             "Every {} s: the worst delay is {} + {} = {} s, just within, and the overhead is {}% of the job's time. At {} s the worst delay is {} s, too late; any shorter interval also meets the target, at more commits and more overhead.
-\nThe target fixes T + d, so the time a checkpoint takes eats into the interval you may choose: shorten the checkpoint and the interval can grow by as much. Raise the target to a minute and the overhead becomes negligible; lower it under the time a checkpoint takes and no interval meets it.",
+\nThe target fixes T + d, so the time a checkpoint takes eats into the interval you may choose: shorten the checkpoint and the interval can grow by as much. Raise the target to a minute and the overhead becomes negligible; lower it under twice the time a checkpoint takes and no interval meets it, since even back-to-back checkpoints leave a record waiting for the next one to start and then to complete.",
             tidy(goal_t, 2),
             tidy(goal_t, 2),
             tidy(GOAL_TAKES, 1),
