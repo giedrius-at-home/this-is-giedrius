@@ -139,7 +139,7 @@ IP delivers packets one at a time, and promises nothing: a packet can be dropped
 
 **Sequence numbers count bytes, not segments.** RFC 9293 (section 3.4): "every octet of data sent over a TCP connection has a sequence number", and "the acknowledgment mechanism employed is cumulative so that an acknowledgment of sequence number X indicates that all octets up to but not including X have been received." With segments of 1 000 bytes and the first byte numbered 0, a receiver that holds bytes 0 to 4 999 and 6 000 to 11 999 can only say `ACK 5000`: the next byte it lacks. It says it again for every segment that arrives after the hole. Those repeats are **duplicate ACKs**, and they are the sender's first clue to a loss.
 
-**The handshake, in bytes.** *Addresses, routes and sockets* showed SYN, SYN-ACK, ACK. Each SYN carries the side's **initial sequence number**, a 32-bit number picked fresh for each connection (section 3.4.1) and hard for a stranger to guess, and the SYN itself uses up one sequence number. Four options are agreed in the SYNs and nowhere else: the **MSS** each side can receive; the **window scale** (RFC 7323 section 2); **SACK-permitted** (RFC 2018); and **timestamps** (RFC 7323 section 3), 10 bytes on every later segment, which is why a 1 500-byte MTU carries 1 448 bytes of payload, not 1 460. An option one side leaves out is off for the whole connection.
+**The handshake, in bytes.** *Addresses, routes and sockets* showed SYN, SYN-ACK, ACK. Each SYN carries the side's **initial sequence number**, a 32-bit number picked fresh for each connection (section 3.4.1) and hard for a stranger to guess, and the SYN itself uses up one sequence number. Four options are agreed in the SYNs and nowhere else: the **MSS** each side can receive; the **window scale** (RFC 7323 section 2); **SACK-permitted** (RFC 2018); and **timestamps** (RFC 7323 section 3), 10 bytes, 12 with padding, on every later segment, which is why a 1 500-byte MTU carries 1 448 bytes of payload, not 1 460. A window scale, SACK or timestamp option one side leaves out is off for the whole connection; a missing MSS means the default, 536 bytes over IPv4.
 "#,
         )
         .text(
@@ -178,7 +178,7 @@ $ cat /proc/sys/net/ipv4/tcp_window_scaling /proc/sys/net/ipv4/tcp_sack /proc/sy
         )
         .figure(
             fig("tcp-bdp"),
-            "The pipe is one round trip of the path; the filled part is the window the receive buffer allows. Pick a path, slide the receive buffer and switch window scaling. Below: the 16-bit field and the shift the receiver must announce in its SYN, the throughput one connection reaches (the window over the RTT, at most the link), and how long one training step's 4.875 GB of ring all-reduce takes at that rate. The model counts the whole buffer as window; the paths' rates and RTTs are the lesson's choices.",
+            "The pipe is one round trip of the path; the filled part is the window the receive buffer allows. Pick a path, slide the receive buffer and switch window scaling. Below: the 16-bit field and the shift the receiver must announce in its SYN, the throughput one connection reaches (the window over the RTT, at most the link), and how long one training step's 4.875 GB of ring all-reduce takes at that rate. Linux advertises less than its buffer, since part of it pays for each packet's bookkeeping (a buffer of 131 072 bytes opens with a window of 65 535); the model counts the whole buffer as window. The paths' rates and RTTs are the lesson's choices.",
         )
         .goal(
             "bdp",
@@ -186,8 +186,8 @@ $ cat /proc/sys/net/ipv4/tcp_window_scaling /proc/sys/net/ipv4/tcp_sack /proc/sy
             fig("tcp-bdp").set("path", 1).set("kb", 64),
             "path=1&smallest=1",
             &format!(
-                "{} kB. The product is 200 × 10⁹ / 8 bytes a second × 10 × 10⁻⁶ s = {} bytes, and the next size down, 200 kB, leaves the link idle a fifth of each round trip. The field cannot say 250 000, so the receiver announces a shift of {}: 65 535 × 2² = 262 140 is the first window that reaches it.
-\nTurn scaling off and no buffer helps: the window stops at 65 535 bytes, {} Gb/s on this link. Compare your laptops: 62 500 bytes fit in the field unscaled. And the long path needs {} MB, more than Linux's largest buffer here (32 MiB, 33 554 432 bytes): one connection over it cannot fill 10 Gb/s with this machine's settings, which is why bulk transfers over long paths use several connections or a raised `tcp_rmem`.",
+                "{} kB. The product is 200 × 10⁹ / 8 bytes a second × 10 × 10⁻⁶ s = {} bytes, and the next size down, 200 kB, leaves the link idle a fifth of each round trip. The field cannot say 250 000, so a receiver needs a shift of at least {}: 65 535 × 2² = 262 140 is the first window that reaches it.
+\nTurn scaling off and no buffer helps: the window stops at 65 535 bytes, {} Gb/s on this link. Compare your laptops: 62 500 bytes fit in the field unscaled. And the long path needs {} MB, more than Linux's largest buffer here (32 MiB, 33 554 432 bytes): one connection over it cannot fill 10 Gb/s with this machine's settings, and the sender's own buffer runs out sooner: `tcp_wmem`'s largest is 4 MiB here (`4096 16384 4194304`), and every unacknowledged byte waits in it. That is why bulk transfers over long paths use several connections or a raised `tcp_rmem`.",
                 tidy(cluster / 1e3, 0),
                 grouped(cluster as u128),
                 shift_for(cluster),
@@ -261,9 +261,9 @@ sent 5378670592 bytes, received 5378670592
 ```
 
 - `wscale:10,10`: both sides offered shift 10, as worked out above. `bytes_acked:1` before any data is the SYN's one sequence number; at the end it is the 5 378 670 592 bytes sent plus that 1.
-- `mss:65483` is 65 535 − 20 (IP) − 20 (TCP) − 12 (timestamps, padded): `pmtu:65535`, the most a 16-bit IPv4 length can say, though loopback's MTU is 65 536.
+- `mss:65483` is 65 535 − 20 (IP) − 20 (TCP) − 12 (timestamps, padded): `pmtu:65535`, the most a 16-bit IPv4 length can say, though loopback's MTU is 65 536. Before data flows, `mss:32741`: Linux caps a segment at half the largest window the peer has offered, 65 483 / 2 (`tcp_bound_to_half_wnd`).
 - `snd_wnd`, the window the receiver offers, grew from 65 483 to 12 680 192 bytes: Linux enlarges a receive buffer as a connection proves it needs one (`tcp_moderate_rcvbuf`, 1 here), up to `tcp_rmem`'s 32 MiB. Still `rwnd_limited` says the sender spent 85.4% of its busy time waiting for that window, not for the network: on loopback the receiver is the bottleneck.
-- `retrans:0/1 bytes_retrans:53 dsack_dups:1`: one piece of 53 bytes was sent twice, and the receiver reported, with a duplicate SACK, that it already had it. Loopback loses nothing; a sender on a busy two-core machine decided too early that something was lost. A second run printed no retransmission at all. Machine-wide, `/proc/net/snmp` counted `RetransSegs` 465 before this run and 466 after.
+- `retrans:0/1 bytes_retrans:53 dsack_dups:1`: Loopback loses nothing, yet one piece of 53 bytes, the tail of a 64 KiB write (65 536 − 65 483), was sent twice, most likely as a tail loss probe (below) when no ACK came for a couple of milliseconds, and the receiver reported, with a duplicate SACK, that it already had it. A second run printed no retransmission at all. Machine-wide, `/proc/net/snmp` counted `RetransSegs` 465 before this run and 466 after.
 
 The rest of the line, `rto`, `cwnd` and `ssthresh`, is what the rest of this lesson explains.
 "#,
@@ -280,7 +280,7 @@ The rest of the line, `rto`, `cwnd` and `ssthresh`, is what the rest of this les
 
 And **Karn's rule** (section 3): no sample from a segment that was resent, because its ACK might answer either copy. With timestamps the copies can be told apart, so that case may be sampled.
 
-Linux departs from the 1 s floor. `TCP_RTO_MIN` is `HZ / 5`, 200 ms, and it is a floor on the variance term, not on the total: `__tcp_set_rto` returns SRTT plus `rttvar_us`, which `tcp_rtt_estimator` keeps at no less than the minimum (`include/net/tcp.h` and `net/ipv4/tcp_input.c` at v7.0). The figure uses the simplified rule RTO = SRTT + max(4 × RTTVAR, 200 ms). So loopback, with an SRTT of 0.046 ms, printed `rto:200`, and `/proc/net/snmp` says the same in its header line: `RtoMin 200`, `RtoMax 120000`.
+Linux departs from the 1 s floor. `TCP_RTO_MIN` is `HZ / 5`, 200 ms, and it is a floor on the variance term, not on the total: `__tcp_set_rto` returns SRTT plus `rttvar_us`, which `tcp_rtt_estimator` keeps at no less than the minimum (`include/net/tcp.h` and `net/ipv4/tcp_input.c` at v7.0). The figure uses the simplified rule RTO = SRTT + max(4 × RTTVAR, 200 ms). So loopback, with an SRTT of 0.046 ms, printed `rto:200`, and `/proc/net/snmp` says the same: `RtoMin 200`, `RtoMax 120000`.
 "#,
         )
         .about(
@@ -312,13 +312,13 @@ Linux departs from the 1 s floor. `TCP_RTO_MIN` is `HZ / 5`, 200 ms, and it is a
             "Under Linux's rule, after eight round trips of 20 ms, make the timer fire spuriously with one late ACK.",
             fig("tcp-rto").set("floor", "linux"),
             "floor=linux&spurious=1",
-            "Any sample longer than 220 ms does it. Eight steady samples leave SRTT at 20 ms and RTTVAR near 1 ms, so the RTO is 20 + max(5, 200) = 220 ms. An ACK delayed to 250 ms, by a receiver stalled in a garbage collection or a queue somewhere, arrives after the timer: the segment is sent again though it was never lost, the RTO doubles to 440 ms, and the late sample is refused, so the estimator learns nothing from the very event that fooled it.
+            "Any sample longer than 220 ms does it. Eight steady samples leave SRTT at 20 ms and RTTVAR near 1 ms, so the RTO is 20 + max(5, 200) = 220 ms. An ACK delayed to 250 ms, by a receiver stalled in a garbage collection or a queue somewhere, arrives after the timer: the segment is sent again though it was never lost, the RTO doubles to 440 ms, and, without timestamps, Karn's rule refuses the late sample, so the estimator learns nothing from the very event that fooled it (with timestamps, as Linux has them on, the ACK can still be timed).
 \nUnder RFC 6298 the same trace needs a delay of over 1 s: the floor that wastes time after a real loss is what protects against this. Linux keeps its lower floor and repairs the damage afterwards: F-RTO (RFC 5682, `net.ipv4.tcp_frto`, on by default) and duplicate SACKs, like the one in the loopback run, let it see that a retransmission was not needed and undo the cut to its window.",
         )
         .hint("Under Linux's rule the RTO is SRTT plus at least 200 ms. What sample is longer than that?")
         .text(
             r#"
-**Faster than the timer: duplicate ACKs.** A receiver answers every segment that arrives out of order with an immediate duplicate ACK (RFC 5681 section 3.2). Three of them, "without any intervening ACKs", tell the sender that later segments are arriving while one is not, and it resends that one at once: **fast retransmit**. Then **fast recovery**, in RFC 5681's six steps:
+**Faster than the timer: duplicate ACKs.** A receiver answers every segment that arrives out of order with an immediate duplicate ACK (RFC 5681 section 3.2). Three of them, "without any intervening ACKs which move SND.UNA", tell the sender that later segments are arriving while one is not, and it resends that one at once: **fast retransmit**. Then **fast recovery**, in RFC 5681's six steps:
 
 1. on the first and second duplicate, send a new segment if the window allows (limited transmit, RFC 3042);
 2. on the third, set ssthresh = max(FlightSize/2, 2 × SMSS) (equation 4);
@@ -351,7 +351,7 @@ Linux at v7.0 counts duplicates against `tcp_reordering` (3 here) but detects lo
             fig("tcp-loss"),
             "timeout=1&fastrtx=0",
             "Lose one of the last three segments of the transfer, 22, 23 or 24. Behind it come at most two segments and so at most two duplicate ACKs, one short of the three, and the sender has nothing new to send that would bring more: it waits out the RTO, 1 s here against a round trip of 100 ms, then resends with cwnd 1. Losing the last *ACK* does it too, and then the resent segment is one the receiver already had.
-\nThat is the **tail loss**: the last segments of a response, a commit or an RPC are the ones with nothing behind them, and short request-response traffic is mostly tail. Linux's tail loss probe exists for it: about two round trips after the last segment it resends that segment, so that its ACK, or a SACK, can start fast recovery without the full timer.",
+\nThat is the **tail loss**: the last segments of a response, a commit or an RPC are the ones with nothing behind them, and short request-response traffic is mostly tail. Linux's tail loss probe exists for it (on connections with SACK): when no ACK has come for about two round trips, or two round trips plus 200 ms when only one segment is still out (time for a delayed ACK), it resends the last segment, so that its ACK, or a SACK, can start fast recovery without the full timer.",
         )
         .hint("What arrives at the receiver after the hole if the hole is the very last segment?")
         .text(
@@ -363,9 +363,9 @@ Linux at v7.0 counts duplicates against `tcp_reordering` (3 here) but detects lo
 - **Congestion avoidance**, above ssthresh: about one SMSS more per round trip, cwnd += SMSS × SMSS / cwnd per ACK (equation 3).
 - **On a loss**: ssthresh = max(FlightSize/2, 2 × SMSS) (equation 4); after fast retransmit cwnd falls to ssthresh, after a timeout to 1 segment, the **loss window**, and slow start begins again.
 
-The **initial window** caps the first flight. RFC 5681 allows 3 segments for an SMSS of 1 460 bytes; RFC 6928 raises the bound to min(10 × MSS, max(2 × MSS, 14 600)), 10 segments, and Linux uses 10 (`TCP_INIT_CWND`): the `cwnd:10` of the loopback run's first line.
+The **initial window** caps the first flight. RFC 5681 allows 3 segments for an SMSS of 1 460 bytes; RFC 6928 raises the bound to min(10 × MSS, max(2 × MSS, 14 600)), 10 segments of 1 460 bytes, and Linux starts every connection at 10 segments whatever the MSS (`TCP_INIT_CWND`): the `cwnd:10` of the loopback run's first line, though at loopback's MSS of 65 483 RFC 6928's formula would allow only 2.
 
-Add one a round trip, halve on a loss: **AIMD**. Two flows that share a link and see the same losses grow by the same amount and are cut by the same fraction, so each cut halves the difference between their windows, and they drift to equal shares. The window becomes a **sawtooth**, and its average gives a model of throughput against loss, by Mathis, Semke, Mahdavi and Ott (1997): rate ≈ (MSS/RTT) × √(3/2)/√*p*, with √(3/2) ≈ 1.22. For an MSS of 1 448 bytes, an RTT of 30 ms and one loss in 10 000 packets, that is {} Mb/s, on a path of any speed. A loss rate you would never notice in a dashboard caps one Reno connection far below a 10 Gb/s link.
+Add one a round trip, halve on a loss: **AIMD**. Two flows with the same RTT that share a link and see the same losses grow by the same amount and are cut by the same fraction, so each cut halves the difference between their windows, and they drift to equal shares. (With different RTTs they do not: Reno's rate goes as 1/RTT.) The window becomes a **sawtooth**, and its average gives a model of throughput against loss, by Mathis, Semke, Mahdavi and Ott (1997): rate ≈ (MSS/RTT) × √(3/2)/√*p*, with √(3/2) ≈ 1.22 (the paper's constant for a receiver that ACKs every packet; with delayed ACKs it is √(3/4) ≈ 0.87). For an MSS of 1 448 bytes, an RTT of 30 ms and one loss in 10 000 packets, that is {} Mb/s, on a path of any speed. A loss rate you would never notice in a dashboard caps one Reno connection far below a 10 Gb/s link.
 "#,
                 tidy(mathis / 1e6, 1),
             ),
@@ -395,12 +395,12 @@ W_cubic(t) = C × (t − K)³ + W_max        K = ∛((W_max − cwnd_epoch) / C)
 
 W_max is the window just before the last reduction, cwnd_epoch the window just after it, C = 0.4 and β_cubic = 0.7 (sections 5.1 and 4.6): on a congestion event ssthresh = flight_size × 0.7, not × 0.5. The curve climbs fast after the cut, flattens as it nears W_max (the **concave** region), and then probes beyond it ever faster (the **convex** region). On each ACK it aims at W_cubic(t + RTT), between cwnd and 1.5 × cwnd. Because *t* is in seconds, not round trips, a flow with a long RTT grows as fast as one with a short RTT.
 
-CUBIC also keeps W_est, an estimate of what Reno would have (section 4.3), growing by α_cubic = 3 × (1 − β)/(1 + β) ≈ 0.53 segments a round trip, then 1; if W_cubic is below it, CUBIC uses W_est. That **Reno-friendly region** is where short RTTs and small windows keep it. Linux writes the constants in fixed point: `beta = 717` over 1 024 and `bic_scale = 41`, C = 410/1 024 (`tcp_cubic.c` at v7.0), with fast convergence and hybrid slow start on. Hybrid slow start ends slow start when ACKs come back later or more spread out, and sets ssthresh = cwnd as it does: the `ssthresh:29` of the loopback run, with no loss at all.
+CUBIC also keeps W_est, an estimate of what Reno would have (section 4.3), growing by α_cubic = 3 × (1 − β)/(1 + β) ≈ 0.53 segments a round trip, then 1; if W_cubic is below it, CUBIC uses W_est. That **Reno-friendly region** is where short RTTs and small windows keep it. Linux writes the constants in fixed point: `beta = 717` over 1 024 and `bic_scale = 41`, C = 410/1 024 (`tcp_cubic.c` at v7.0), with fast convergence and hybrid slow start on. Hybrid slow start ends slow start when a round's train of closely spaced ACKs lasts longer than half the smallest RTT (the window has about filled the path), or when the RTT climbs a few milliseconds above its minimum, and sets ssthresh = cwnd as it does: the `ssthresh:29` of the loopback run, with no loss at all.
 "#,
         )
         .about(
             "cubick",
-            "A CUBIC flow's window was 100 segments when it saw a loss. How many seconds after the cut does W_cubic return to 100?",
+            "A CUBIC flow's window was 100 segments when it saw a loss (its first, or with fast convergence off). How many seconds after the cut does W_cubic return to 100?",
             k,
             0.02,
             "s",
@@ -431,9 +431,9 @@ CUBIC also keeps W_est, an estimate of what Reno would have (section 4.3), growi
             r#"
 **Signals before a loss.** Loss is a late signal: by the time a queue drops, it is full, and every packet through it waited. **ECN** (RFC 3168 section 5) gives routers another way: two bits of the IP header, `10` or `01` from a sender that can take a mark, `11` set by a congested router instead of dropping. The receiver echoes the mark with the **ECE** flag in its ACKs until the sender answers with **CWR** (section 6.1). Classic ECN reacts to a mark exactly as to a loss: halve.
 
-**DCTCP** (RFC 8257 section 3) is the datacentre's answer to deep queues. The switch marks every packet that finds its queue longer than a threshold *K*. The sender measures the fraction *M* of its bytes marked in each window, keeps a running average α = α × (1 − *g*) + *g* × *M*, starting from 1, and cuts by half of it: cwnd = cwnd × (1 − α/2). A few marks cost a few per cent; a window that was all marked is halved. RFC 8257 leaves *g* to the implementation; section 4 notes that "a fixed estimation gain of 1/16 is used in some implementations", and the figure uses it. Linux ships it as the module `tcp_dctcp` (on disk here, not loaded: it would take root).
+**DCTCP** (RFC 8257 section 3) is the datacentre's answer to deep queues. The switch marks every packet that finds its queue longer than a threshold *K*. The sender measures the fraction *M* of its bytes marked in each window, keeps a running average α = α × (1 − *g*) + *g* × *M*, starting from 1, and cuts by half of it: cwnd = cwnd × (1 − α/2). A few marks cost a few per cent; a flow marked window after window is halved. RFC 8257 leaves *g* to the implementation; section 4 notes that "a fixed estimation gain of 1/16 is used in some implementations", and the figure uses it. Linux ships it as the module `tcp_dctcp` (on disk here, not loaded: it would take root).
 
-**BBR** is the other way, without the sawtooth. Linux's `tcp_bbr.c` at v7.0 opens with its model: "bottleneck_bandwidth = windowed_max(delivered / elapsed, 10 round trips)" and "min_rtt = windowed_min(rtt, 10 seconds)", and it paces at about the bandwidth and keeps about bandwidth × min_rtt in flight, so that "the core algorithm does not react directly to packet losses or delays". Its module is `tcp_bbr`, also on disk here and not loaded.
+**BBR** is the other way, without the sawtooth. Linux's `tcp_bbr.c` at v7.0 opens with its model: "bottleneck_bandwidth = windowed_max(delivered / elapsed, 10 round trips)" and "min_rtt = windowed_min(rtt, 10 seconds)", and it paces at about the bandwidth and caps what is in flight at a small multiple of bandwidth × min_rtt (twice, in steady state), so that, in its words, "The core algorithm does not react directly to packet losses or delays". Its module is `tcp_bbr`, also on disk here and not loaded.
 "#,
         )
         .figure(
@@ -454,7 +454,7 @@ CUBIC also keeps W_est, an estimate of what Reno would have (section 4.3), growi
         .text(
             &format!(
                 r#"
-**Why a training cluster keeps its gradients off TCP.** One step of the running example all-reduces 4.875 GB from every node, {} s of wire time at 200 Gb/s. TCP charges for it three times. Every byte goes through the kernel, copied and checksummed, with an interrupt or a poll for each batch of packets: the next lesson counts that. A collective runs as fast as its slowest flow, and TCP's loss recovery is slow: one timeout at Linux's floor, 200 ms, costs as much as the whole step's transfer. And a loss-driven sender must fill a queue to find the link's limit, which adds delay to every other flow on the port. So the gradients go over RDMA, which bypasses the kernel (lesson 4), on fabrics built not to drop (lesson 5).
+**Why a training cluster keeps its gradients off TCP.** One step of the running example all-reduces 4.875 GB from every node, {} s of wire time at 200 Gb/s. TCP charges for it three times. Every byte goes through the kernel, copied, and checksummed unless the NIC does it, with an interrupt or a poll for each batch of packets: the next lesson counts that. A collective runs as fast as its slowest flow, and TCP's loss recovery is slow: one timeout at Linux's floor, 200 ms, costs as much as the whole step's transfer. And a loss-driven sender must fill a queue to find the link's limit, which adds delay to every other flow on the port. So the gradients go over RDMA, which bypasses the kernel (lesson 4), on fabrics built not to drop (lesson 5).
 
 TCP stays for everything else: the Kafka cluster that carries the job's metrics, the S3 or HTTPS gateway the checkpoints go to, the scheduler's and Kubernetes' control traffic, your ssh session. These are the flows where the RTT is long, the paths are shared, and a library you did not write must still get its bytes through.
 "#,
