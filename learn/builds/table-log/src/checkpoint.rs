@@ -1,0 +1,120 @@
+//! Milestone 5: checkpoints.
+//!
+//! A stream that commits every minute makes 1 440 commits a day, and
+//! replaying them all for every read would cost more each day. So every
+//! so many commits the writer that made a version writes a
+//! **checkpoint**: the replayed state of that version in one object, as
+//! the lesson *The transaction log* described Delta's.
+//!
+//! # When
+//!
+//! After a successful commit of version *v*, the writer writes the
+//! checkpoint of *v* when *v* is not 0 and *v* is a multiple of the
+//! table's checkpoint interval ([`crate::Snapshot::checkpoint_interval`],
+//! from `delta.checkpointInterval`, 10 by default), as Delta does. A
+//! checkpoint that fails to be written does not fail the commit, which
+//! has already happened: the commit still answers its version.
+//!
+//! # What
+//!
+//! `_delta_log/00000000000000000010.checkpoint.json` holds, one a line:
+//! first a line of this table's own, `{"checkpoint":{"version":10,
+//! "timestamp":1796760600000}}` (the version and the timestamp of its
+//! `commitInfo`, which a checkpoint does not keep), then the snapshot's
+//! actions in the order [`crate::Snapshot::actions`] gives, written as a
+//! commit's lines are. Delta's checkpoints are Parquet, with a column for
+//! each kind of action, and drop the tombstones older than the
+//! retention; this one is JSON lines, and keeps every tombstone.
+//!
+//! Then the writer replaces `_delta_log/_last_checkpoint` with
+//! `{"version":10,"size":N}`, the newest checkpoint's version and the
+//! number of actions in it (the first line is not counted), so that a
+//! reader need not list the whole log to find it. Both are written with
+//! [`crate::Store::put`]: writing a checkpoint again writes the same bytes.
+//!
+//! # Loading a version with them
+//!
+//! To load version *t*, or the newest version when none is named, a
+//! reader:
+//!
+//! 1. gets `_last_checkpoint`. When it is missing or cannot be read,
+//!    the reader goes on as if it were missing;
+//! 2. lists `_delta_log/`: when the pointer names a version *c* at or
+//!    below *t* (any *c*, for the newest), only the names after
+//!    `_delta_log/` and *c* in twenty digits (`start_after`
+//!    `"_delta_log/00000000000000000010"`), so that the listing starts at
+//!    the checkpoint and its commit; otherwise the whole log;
+//! 3. takes the **newest checkpoint in the listing** at or below *t*
+//!    (the pointer may be behind a newer one: two writers can write it in
+//!    either order) and gets it, then gets each commit after it up to
+//!    *t* and replays them on it;
+//! 4. with no checkpoint at or below *t* in a listing that started after
+//!    the pointer (the pointer names a checkpoint that is not there),
+//!    lists the whole log again and goes on from there; with none in the
+//!    whole log, it replays from version 0.
+//!
+//! So a reader fetches at most the pointer, one checkpoint and the
+//! commits after it, and lists once, unless the pointer is wrong. The
+//! newest version is the newest commit in the listing; a *t* beyond it is
+//! [`crate::Error::VersionNotFound`], and a commit missing between the
+//! checkpoint and *t* is [`crate::Error::MissingCommit`].
+
+use crate::action::{
+    Action, LAST_CHECKPOINT, LogFile, checkpoint_path, encode_commit, parse_commit, parse_log_path,
+};
+use crate::error::Error;
+use crate::json::{self, Value};
+use crate::snapshot::Snapshot;
+use crate::table::Table;
+
+/// What `_last_checkpoint` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastCheckpoint {
+    pub version: u64,
+    /// The number of actions in the checkpoint.
+    pub size: u64,
+}
+
+impl LastCheckpoint {
+    /// The pointer's bytes: `{"version":10,"size":7}` and no newline.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        todo!()
+    }
+
+    /// The pointer that `bytes` hold: an object with a `version` and a
+    /// `size`, whole numbers of 0 or more; other members are ignored.
+    pub fn parse(bytes: &[u8]) -> Option<LastCheckpoint> {
+        todo!()
+    }
+}
+
+/// The bytes of the checkpoint of `snapshot`.
+pub fn encode_checkpoint(snapshot: &Snapshot) -> Vec<u8> {
+    todo!()
+}
+
+/// The snapshot the checkpoint at `path`, whose bytes are `bytes`, holds.
+///
+/// # Errors
+///
+/// [`Error::Malformed`] with `path` and the line, when a line is not an
+/// action (as [`crate::action::parse_commit`] reads them), when the first
+/// line is not the checkpoint's own line with the version `path` names,
+/// or (line 0) when there is no `protocol` or `metaData`, or a
+/// `commitInfo` where none belongs; [`Error::Unsupported`] for a protocol
+/// this crate cannot read.
+pub fn parse_checkpoint(path: &str, bytes: &[u8]) -> Result<Snapshot, Error> {
+    todo!()
+}
+
+impl Table {
+    /// Writes the checkpoint of `version`, and points `_last_checkpoint`
+    /// at it.
+    ///
+    /// # Errors
+    ///
+    /// When the version cannot be loaded, or the store fails.
+    pub fn checkpoint(&self, version: u64) -> Result<(), Error> {
+        todo!()
+    }
+}
