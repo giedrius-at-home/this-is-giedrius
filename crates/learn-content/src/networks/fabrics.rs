@@ -13,7 +13,10 @@
 //! `include/uapi/linux/dcbnl.h`, `drivers/infiniband/core/verbs.c` and
 //! `sysfs.c`, `drivers/net/ethernet/mellanox/mlx5/core/en/port_buffer.c`
 //! and `.h`, `drivers/infiniband/hw/mlx5/cong.c`. rdma-core 61.0's
-//! `libibverbs/examples/devinfo.c`. OpenSM 3.3.24's `opensm(8)`. IEEE Std
+//! `libibverbs/examples/devinfo.c`. OpenSM 3.3.24's `opensm(8)`,
+//! `osm_subnet.c` and `osm_base.h`. Crupnicoff (Mellanox), "InfiniBand
+//! Credit-Based Link-Layer Flow-Control", IEEE 802.1 DCB tutorial, March
+//! 2014. IEEE Std
 //! 802.1Qbb-2011 (clause 36.1.3 and Annex O). The DCQCN paper (Zhu and
 //! others, SIGCOMM 2015) and Guo and others (SIGCOMM 2016). IANA's service
 //! name and port registry. The IBTA's roadmap page. NVIDIA's ConnectX-7
@@ -22,7 +25,9 @@
 //! notes. Blumrich, Jiang and Dennison, "Exploiting Idle Resources in a
 //! High-Radix Switch for Supplemental Storage" (NVIDIA, SC18). The
 //! InfiniBand specification itself is given to IBTA members and was not
-//! read. Nothing that touches RDMA was run: this server has no RDMA device.
+//! read. Nothing that touches RDMA was run on this server, which has no
+//! RDMA device; the `ibv_devinfo` fields quoted were printed by soft RoCE
+//! on two laptops of the course's lab (rdma-core 61.0, Linux 7.0).
 //! Every rate, threshold and size of a figure not named here is the
 //! model's choice.
 
@@ -117,6 +122,10 @@ fn alpha_up(alpha: f64) -> f64 {
 fn fabrics() -> Lesson {
     let window = in_flight(200.0, 10.0);
     let headroom_7m = xoff(7, 200, 9000);
+    let headroom_only_reach = (0..=MAX_LEN)
+        .rev()
+        .find(|&len| xoff(len, 400, 9000) <= BUFFER)
+        .unwrap_or(0);
     let drop30 = pfc_run(30, false);
     let on40 = pfc_run(40, true);
     let off40 = pfc_run(40, false);
@@ -140,7 +149,7 @@ fn fabrics() -> Lesson {
 
 An office network drops by design: a switch with a full queue throws the next packet away, and TCP recovers. A training cluster needs a network that does not, and there are two ways to build one:
 
-- **InfiniBand**: a whole network made for RDMA, with its own link layer, switches and management, in which a switch never drops a packet for want of buffer space.
+- **InfiniBand**: a whole network made for RDMA, with its own link layer, switches and management, in which a sender waits for buffer space instead of a switch dropping the packet.
 - **RoCE**, RDMA over Converged Ethernet: the same transport carried by Ethernet, with Ethernet made lossless by pausing senders, and kept fast by slowing them down before it has to.
 
 This lesson takes both apart: InfiniBand's addresses and lanes, the bytes of a RoCEv2 packet, PAUSE frames and what they break, the buffer a lossless port must keep free, and DCQCN, the congestion control that keeps PAUSE rare.
@@ -153,9 +162,9 @@ This lesson takes both apart: InfiniBand's addresses and lanes, the bytes of a R
 **InfiniBand** has its own cables, link layer, switches and addresses, with the transport of the last lesson on top.
 
 - **Addresses.** Every port has a 16-bit **local identifier**, LID, in its subnet. `include/rdma/ib_verbs.h` (Linux 7.0) starts the multicast LIDs at `0xC000` and keeps `0xFFFF` as the "permissive" one. Nobody writes LIDs into a configuration file.
-- **The subnet manager** gives them out. OpenSM is the open-source one; its manual (OpenSM 3.3.24) says it "provides an implementation of an InfiniBand Subnet Manager and Administration. Such a software entity is required to run for in order to initialize the InfiniBand hardware (at least one per each InfiniBand subnet)." It sweeps the fabric, assigns the LIDs and computes each switch's **linear forwarding table**, LFT, from destination LID to output port. Its default engine, Min Hop, "is divided into two stages: computation of min-hop tables on every switch and LFT output port assignment"; others (`updn`, `ftree`, `lash`, `dfsssp`) route fat trees, meshes and tori without deadlock. With `--lmc`, "The number of LIDs assigned to each port is 2^LMC", so one port can be reached by several paths. On a node, `ibv_devinfo` prints the result: `sm_lid`, `port_lid`, `port_lmc` and `link_layer` (rdma-core 61.0, `devinfo.c`; not run here, there is no device).
-- **Credits.** On every link the receiving port tells the sender how much buffer it has free, and the sender sends only against that: **credit-based flow control**, the credits of *Backpressure* in *Streaming and logs*, applied to every cable. So a switch never receives a packet it has no room for. A full buffer stops the sender behind it, and that one its own sender: pressure travels upstream hop by hop, and nothing is dropped. (The specification is given to IBTA members and was not read here. NVIDIA's switch designers, Blumrich, Jiang and Dennison at SC18, write that "sufficient buffering is required to implement lossless, credit-based flow control", and that the buffering a port needs "is directly proportional to the length of the connected link".)
-- **Virtual lanes.** A link carries several **virtual lanes**, VLs, each with its own buffers and credits, so a lane that has run out waits while the others go on. A packet carries a **service level**, SL, 0 to 15, and the subnet manager writes each port's table from SL to VL (OpenSM's `qos_sl2vl`, "SL2VL Mapping table (IBA 7.6.6)", "a list of VLs corresponding to SLs 0-15"). VL15 carries the subnet manager's own packets ("VL15 SMP MADs" in OpenSM's manual). Engines like LASH and DFSSSP spread routes over lanes to break the cycles its manual calls "credit-loop-deadlocks".
+- **The subnet manager** gives them out. OpenSM is the open-source one; its manual (upstream OpenSM 3.3.24, quoted here; Ubuntu 26.04 packages 3.3.23) says it "provides an implementation of an InfiniBand Subnet Manager and Administration. Such a software entity is required to run for in order to initialize the InfiniBand hardware (at least one per each InfiniBand subnet)." It sweeps the fabric, assigns the LIDs and computes each switch's **linear forwarding table**, LFT, from destination LID to output port. Its default engine, Min Hop, "is divided into two stages: computation of min-hop tables on every switch and LFT output port assignment"; others (`updn`, `ftree`, `lash`, `dfsssp`) route fat trees, meshes and tori without deadlock. With `--lmc`, "The number of LIDs assigned to each port is 2^LMC", so one port can be reached by several paths. On a node, `ibv_devinfo` prints the result: `sm_lid`, `port_lid`, `port_lmc` and `link_layer` (rdma-core 61.0, `devinfo.c`; not run here, there is no device).
+- **Credits.** On every link the receiving port tells the sender how much buffer it has free, and the sender sends only against that: **credit-based flow control**, the credits of *Backpressure* in *Streaming and logs*, applied to every cable. So a switch never receives a packet it has no room for. A full buffer stops the sender behind it, and that one its own sender: pressure travels upstream hop by hop, and nothing is dropped for want of room. Not never, though: a packet stuck at the head of a queue longer than a lifetime the subnet manager sets (about 1 s by OpenSM's default) is discarded, so a lane blocked for long does lose packets and RC's timeout comes back. OpenSM's configuration file describes `head_of_queue_lifetime` as "The code of maximal time a packet can wait at the head of transmission queue. The actual time is 4.096usec * 2^<head_of_queue_lifetime>"; its default, `0x12` in `osm_base.h` (3.3.24), is 4.096 µs × 2^18 = 1.07 s, and `0x10`, 0.27 s, on switch ports that face a node. After `vl_stall_count` such drops in a row (7 by default) the port enters "the VLStalled state". (The specification is given to IBTA members and was not read here. Mellanox's tutorial for the IEEE 802.1 group, Crupnicoff, March 2014, citing "InfiniBand Specification Vol.1 Section 7.9", has the receiver track blocks "(per VL)", counts credits in "Flow Control Blocks" of "64B", and says "Credit Based Flow Control is per VL" and "InfiniBand Mandates Separate Receive Buffering Resources per VL". Blumrich, Jiang and Dennison of NVIDIA, at SC18, simulate not an InfiniBand switch but a generic tiled high-radix switch with link-level retransmission, and write that "the amount of buffering required by each port to implement link-level retransmission and credit-based flow control is directly proportional to the length of the connected link".)
+- **Virtual lanes.** A link carries several **virtual lanes**, VLs, each with its own buffers and credits (Crupnicoff's slides above), so a lane that has run out waits while the others go on. A packet carries a **service level**, SL, 0 to 15, and the subnet manager writes each port's table from SL to VL (OpenSM's `qos_sl2vl`, "SL2VL Mapping table (IBA 7.6.6)", "a list of VLs corresponding to SLs 0-15"). VL15 carries the subnet manager's own packets ("VL15 SMP MADs" in OpenSM's manual). Engines like LASH and DFSSSP spread routes over lanes to break the cycles its manual calls "credit-loop-deadlocks".
 "#,
         )
         .choice(
@@ -168,18 +177,18 @@ This lesson takes both apart: InfiniBand's addresses and lanes, the bytes of a R
                 "The VL 0 packet is moved to VL 15, which is kept free for emergencies",
             ],
             0,
-            "Credits are counted per lane. The sender knows the switch has no room on VL 0, so it does not send that packet: it waits, in the sender's own buffer, until the switch frees space and returns credits. VL 1 has its own buffer and credits at the switch, so its packet goes at once. Nothing is dropped, so RC's go-back-N and timeout never come into it.
+            "Credits are counted per lane (\"Credit Based Flow Control is per VL\", in Crupnicoff's tutorial). The sender knows the switch has no room on VL 0, so it does not send that packet: it waits, in the sender's own buffer, until the switch frees space and returns credits. VL 1 has its own buffer and credits at the switch, so its packet goes at once. Nothing is dropped while credits return, so RC's go-back-N and timeout do not come into it; only a packet left at the head of its queue past the subnet manager's lifetime, about 1 s by OpenSM's default, is discarded.
 \nThe PAUSE is Ethernet's answer, the subject of the next sections, and even PFC stops one priority, not a whole link. VL 15 is the subnet manager's, not a spare lane for data. The cost of credits is the one in the first option: a full lane stops its sender, and that sender's own buffer then fills, which is how congestion spreads upstream in a lossless network of any kind.",
         )
         .text(
             r#"
-**Speeds.** An InfiniBand port is a number of **lanes**, each a serial link, at a rate set by its generation. The IBTA's roadmap names generations by the speed of a four-lane port, "Link speeds specified in Gb/s at 4X (4 lanes)", per direction: EDR 100G, HDR 200G, NDR 400G, XDR 800G, with GDR 1600G and LDR 3200G planned. The kernel keeps the rate of one lane (`ib_speed_attrs` in `drivers/infiniband/core/verbs.c`, Linux 7.0, in tenths of Gb/s): EDR 25, HDR 50, NDR 100, XDR 200 Gb/s, and multiplies by the width, 1X, 2X, 4X, 8X or 12X. So a port's rate is lanes × lane rate, and on a four-lane HDR port the file `/sys/class/infiniband/<device>/ports/1/rate` reads, by `rate_show`'s format `"%d%s Gb/sec (%dX%s)"`:
+**Speeds.** An InfiniBand port is a number of **lanes**, each a serial link, at a rate set by its generation. The IBTA's roadmap, which its site shows only as an image, names generations by the speed of a four-lane port, per direction: EDR 100G, HDR 200G, NDR 400G, XDR 800G, with GDR 1600G and LDR 3200G planned. The kernel keeps the rate of one lane (`ib_speed_attrs` in `drivers/infiniband/core/verbs.c`, Linux 7.0, in tenths of Gb/s): EDR 25, HDR 50, NDR 100, XDR 200 Gb/s, and multiplies by the width, 1X, 2X, 4X, 8X or 12X. So a port's rate is lanes × lane rate, and on a four-lane HDR port the file `/sys/class/infiniband/<device>/ports/1/rate` reads, by `rate_show`'s format `"%d%s Gb/sec (%dX%s)"`:
 
 ```
 200 Gb/sec (4X HDR)
 ```
 
-Two-lane ports are common too. NVIDIA's ConnectX-7 user manual lists "NDR200 ( 2 lanes x 100Gb/s per lane )" and "HDR100 (2 lane x 50Gb/s per lane)". The running example's 200 Gb/s link is a 4X HDR port or an NDR200 one: the same speed, from half the lanes at twice the lane rate.
+Two-lane ports are common too. NVIDIA's ConnectX-7 user manual lists an "NDR200 (2 lanes x 100Gb/s per lane) port" and "HDR100 (2 lane x 50Gb/s per lane)". The running example's 200 Gb/s link is a 4X HDR port or an NDR200 one: the same speed, from half the lanes at twice the lane rate.
 "#,
         )
         .about(
@@ -190,7 +199,7 @@ Two-lane ports are common too. NVIDIA's ConnectX-7 user manual lists "NDR200 ( 2
             "s",
             &format!(
                 "{} s. A 4X NDR port is 4 lanes × 100 Gb/s = 400 Gb/s, and 4.875 GB × 8 = 39 Gb, so 39 / 400 = {} s.
-\nOn the 200 Gb/s link of the running example, 4X HDR or NDR200, it is {} s, and on an HDR100 port, 2 × 50 = 100 Gb/s, it is {} s. The tempting 0.024 s takes the 4.875 as gigabits: the step is in bytes, eight bits each.",
+\nOn the 200 Gb/s link of the running example, 4X HDR or NDR200, it is {} s, and on an HDR100 port, 2 × 50 = 100 Gb/s, it is {} s. The tempting 0.012 s takes the 4.875 as gigabits: the step is in bytes, eight bits each.",
                 tidy(step_wire_s(4.0 * lane_gbps("NDR")), 4),
                 tidy(step_wire_s(4.0 * lane_gbps("NDR")), 4),
                 tidy(step_wire_s(4.0 * lane_gbps("HDR")), 3),
@@ -211,7 +220,7 @@ The headers of a RoCEv2 RDMA WRITE, sizes from `rxe_hdr.h` and `rxe_opcode.c` (L
 Ethernet 14 | IPv4 20 | UDP 8 | BTH 12 | RETH 16 | payload | ICRC 4 | FCS 4
 ```
 
-The **BTH** (`struct rxe_bth`: opcode, flags, partition key, destination QP, PSN) is on every packet. The **RETH** (`struct rxe_reth`: virtual address, rkey, length) is only on the first packet of a WRITE, `RDMA_WRITE_FIRST` or `RDMA_WRITE_ONLY`; the middle and last packets carry the BTH alone. The **ICRC**, 4 bytes (`RXE_ICRC_SIZE`), is a CRC of headers and payload with the fields a router may change masked out: `rxe_icrc.c` sets the IPv4 TTL, checksum and TOS byte to all ones before it computes it. A message longer than the **path MTU**, one of InfiniBand's sizes from 256 to 4096 bytes, is cut into packets of that size. Soft RoCE takes the largest that fits in the Ethernet MTU less 80 bytes of headers (`eth_mtu_int_to_enum`, `RXE_MAX_HDR_LENGTH`): 1024 on a laptop's MTU of 1 500, 4096 with jumbo frames of 9 000.
+The **BTH** (`struct rxe_bth`: opcode, flags, partition key, destination QP, PSN) is on every packet. The **RETH** (`struct rxe_reth`: virtual address, rkey, length) is only on the first packet of a WRITE, `RDMA_WRITE_FIRST` or `RDMA_WRITE_ONLY`; the middle and last packets carry the BTH alone. The **ICRC**, 4 bytes (`RXE_ICRC_SIZE`), is a CRC of headers and payload with the fields a router may change masked out: `rxe_icrc.c` sets the IPv4 TTL, checksum and TOS byte to all ones before it computes it. A message longer than the **path MTU**, one of InfiniBand's sizes from 256 to 4096 bytes, is cut into packets of that size. For its port, soft RoCE takes the largest that fits in the Ethernet MTU less 80 bytes of headers (`eth_mtu_int_to_enum`, `RXE_MAX_HDR_LENGTH`), and `ibv_devinfo` shows it as `active_mtu`: 1024 on a laptop's MTU of 1 500, 4096 with jumbo frames of 9 000. Two laptops in this course's lab, rdma-core 61.0 on Linux 7.0 with an MTU of 1 500, printed `active_mtu: 1024 (3)`, `transport: InfiniBand (0)` and `link_layer: Ethernet`, and listed their GIDs as "RoCE v2". A queue pair's own path MTU is set by the application or by `rdma_cm` when it connects; rxe starts a new QP at 256 (`rxe_qp.c`).
 "#,
         )
         .figure(
@@ -224,13 +233,15 @@ The **BTH** (`struct rxe_bth`: opcode, flags, partition key, destination QP, PSN
             fig("fab-bytes"),
             "mtu=4096&smallest=1",
             &format!(
-                "{} KiB, at a path MTU of 4096. A middle packet costs 82 bytes of line time for 4 096 of data: 82 / 4 178 = {}%, under 2% but only just, and the first packet's RETH adds 16. At 44 KiB, 11 packets cost 11 × 82 + 16 = 918 bytes against 45 056: {}%. At 43 KiB it still takes 11 packets, for less data: {}%. At 45 KiB a twelfth packet carries 1 KiB and costs 82 bytes more: {}%. The share saws at every packet boundary, and below {} KiB only messages that fill their last packet get under 2%.
+                "{} KiB, at a path MTU of 4096. A middle packet costs 82 bytes of line time for 4 096 of data: 82 / 4 178 = {}%, under 2% but only just, and the first packet's RETH adds 16. At 44 KiB, 11 packets cost 11 × 82 + 16 = 918 bytes against 45 056: {}%. At 43 KiB it still takes 11 packets, for less data: {}%. At 45 KiB a twelfth packet carries 1 KiB and costs 82 bytes more: {}%. The share saws at every packet boundary: from {} to {} KiB only messages that fill their last packet get under 2%, beyond that a nearly full last packet will do, and from {} KiB every size does.
 \nAt 2048 no size gets there: a middle packet alone is 82 / 2 130 = {}%, and at 1024 it is {}%. So the path MTU is the lever, and a path MTU of 4096 needs an Ethernet MTU of at least 4 096 + 80 bytes in soft RoCE: jumbo frames, as clusters run. Soft RoCE on a laptop's MTU of 1 500 gets 1024.",
                 smallest,
                 tidy(100.0 * 82.0 / 4178.0, 2),
                 tidy(100.0 * share(smallest * 1024, 4096), 3),
                 tidy(100.0 * share((smallest - 1) * 1024, 4096), 2),
                 tidy(100.0 * share((smallest + 1) * 1024, 4096), 2),
+                smallest,
+                first_partial_under(4096).unwrap_or(1) - 1,
                 always_under_from(4096).unwrap_or(0),
                 tidy(100.0 * 82.0 / 2130.0, 2),
                 tidy(100.0 * 82.0 / 1106.0, 2),
@@ -243,14 +254,15 @@ The **BTH** (`struct rxe_bth`: opcode, flags, partition key, destination QP, PSN
             f64::from(FRAME_HDR + RETH),
             "bytes",
             "78: Ethernet 14 + IPv4 20 + UDP 8 + BTH 12 + RETH 16 + ICRC 4 + FCS 4. The middle and last packets have no RETH: 62. On the wire add the preamble and start delimiter, 8, and the gap, 12: 98 and 82 bytes of line time.
-\nThe ICRC is easy to forget: it is InfiniBand's own CRC, inside the frame, beside Ethernet's FCS, because the FCS is made again at every hop and the ICRC is checked end to end. And 62 is the tempting answer for a first packet, missing the RETH that tells the target where the bytes go.",
+\nThe ICRC is easy to forget: it is InfiniBand's own CRC, inside the frame, beside Ethernet's FCS, because the FCS is made again at every hop and the ICRC is checked end to end. And 62 is the tempting answer for a first packet, missing the RETH that tells the target where the bytes go.
+\nWith PFC by the VLAN tag's priority, the next section, every frame carries a 4-byte VLAN tag: 82 and 66 bytes, 102 and 86 of line time.",
         )
         .hint("Lesson 1's three headers, the BTH and RETH, and two CRCs of 4 bytes.")
         .text(
             r#"
-**Why RoCE needs lossless Ethernet**, and how it gets it. An Ethernet switch with a full queue drops; RC recovers from a drop slowly, as above. So RoCE networks make Ethernet lossless for the RDMA traffic with **priority flow control**, PFC, IEEE 802.1Qbb (the 2011 amendment, read for this lesson). A frame has a priority, 0 to 7: the 3-bit field of its VLAN tag (*Frames, packets, segments*) or, in many RoCE networks, its DSCP, which Guo and others introduced at Microsoft "to scale RDMA from layer-2 VLAN to layer-3 IP".
+**Why RoCE needs lossless Ethernet**, and how it gets it. An Ethernet switch with a full queue drops; RC recovers from a drop slowly, as above. So RoCE networks make Ethernet lossless for the RDMA traffic with **priority flow control**, PFC, IEEE 802.1Qbb (the 2011 amendment, read for this lesson). A frame has a priority, 0 to 7: the 3-bit field of its VLAN tag (*Frames, packets, segments*), 4 bytes more on every frame, or, in many RoCE networks, its DSCP, which Guo and others introduced at Microsoft "to scale RDMA from layer-2 VLAN to layer-3 IP".
 
-When a switch's buffer for one priority on one input port passes a threshold, it sends a PFC frame to the port upstream. The frame has a `priority_enable_vector`, "a 2-octet field" with bit e[n] for priority n, and a `time_vector`, "a list of eight 2-octet fields, named time[0] to time[7]", each "measured in units of pause_quanta, equal to the time required to transmit 512 bits of a frame at the data rate of the MAC", from 0 to 65 535. The upstream port stops sending that priority, and only that one, for that long; the switch sends a new frame before the time runs out to keep it stopped, and a time of 0 lets it go at once ("A time value of zero in the time_vector parameter has the same effect as the timer having counted down to zero"). The seven other priorities go on, which is how TCP and RDMA share one link: RDMA in a lossless priority, TCP in lossy ones.
+When a switch's buffer for one priority on one input port passes a threshold, it sends a PFC frame to the port upstream. The frame has a `priority_enable_vector`, "a 2-octet field" with bit e[n] for priority n, and a `time_vector`, "a list of eight 2-octet fields, named time[0] to time[7]", each "measured in units of pause_quanta, equal to the time required to transmit 512 bits of a frame at the data rate of the MAC", from 0 to 65 535. The upstream port stops sending that priority, and only that one, for that long; in practice, the switch sends a new frame before the time runs out to keep it stopped (the standard sets no rule for that), and a time of 0 lets it go at once ("A time value of zero in the time_vector parameter has the same effect as the timer having counted down to zero"). The seven other priorities go on, which is how TCP and RDMA share one link: RDMA in a lossless priority, TCP in lossy ones.
 
 A quantum is 512 bits of time, so its length depends on the speed: 2.56 ns at 200 Gb/s. And the sender must stop quickly: a queue "shall go into paused state in no more than 614.4 ns" after the frame arrives, "120 pause quanta (i.e., 61 440 bit times) at the speed of 100 Gb/s" (clause 36.1.3.3).
 "#,
@@ -300,13 +312,14 @@ A quantum is 512 bits of time, so its length depends on the speed: 2.56 ns at 20
             "µs",
             &format!(
                 "{} µs. A quantum is the time of 512 bits: 512 / 200 Gb/s = {} ns, and 65 535 × {} ns = {} µs.
-\nAt 100 Gb/s the same frame is {} µs; at 10 Gb/s, {} ms. In practice a switch keeps a port paused by sending new frames before the time runs out, and releases it with a time of 0, so the time field is a ceiling, not the length of a pause. The tempting 65.5 µs takes a quantum as one bit time.",
+\nAt 100 Gb/s the same frame is {} µs; at 10 Gb/s, {} ms. In practice a switch keeps a port paused by sending new frames before the time runs out, and releases it with a time of 0, so the time field is a ceiling, not the length of a pause. The tempting {} µs takes a quantum as one bit time, not 512.",
                 tidy(longest_pause_us(200.0), 2),
                 tidy(quantum_ns(200.0), 2),
                 tidy(quantum_ns(200.0), 2),
                 tidy(longest_pause_us(200.0), 2),
                 tidy(longest_pause_us(100.0), 1),
                 tidy(longest_pause_us(10.0) / 1000.0, 2),
+                tidy(longest_pause_us(200.0) / 512.0, 2),
             ),
         )
         .hint("One quantum is 512 bit times; at 200 Gb/s a bit takes 1/200 ns.")
@@ -314,27 +327,33 @@ A quantum is 512 bits of time, so its length depends on the speed: 2.56 ns at 20
             r#"
 **Headroom.** A PAUSE does not act at once. When the switch decides to send it, a frame of its own may be leaving and must finish; the PAUSE crosses the cable; the sender takes its response time and finishes the frame it has begun; and what is already on the cable still arrives. Annex O of 802.1Qbb adds it up for one link, "DV = 2*(Max Frame) + (PFC Frame) + 2*(Cable Delay) + 2*ID + HDs2", with the interface delays ID and a higher-layer delay HD, and works one example at 10 Gb/s over 100 m of copper: "126 024 bit times, roughly equivalent to 15.5 KBytes". A port must keep that much buffer free above the point where it sends the PAUSE, for each lossless priority: its **headroom**.
 
-A real driver states its own model. `mlx5`, Linux's driver for NVIDIA's ConnectX NICs, sizes the headroom of the NIC's receive buffer in `port_buffer.c` (Linux 7.0): "xoff = ((301+2.16 * len [m]) * speed [Gbps] + 2.72 MTU [B])", for a cable of 7 m unless told otherwise (`MLX5E_DEFAULT_CABLE_LEN`), and refuses a lossless buffer smaller than that plus an MTU. For 200 Gb/s and an MTU of 9 000, in its integer arithmetic: (301 + 15) × 200 + 24 480 = {} bytes. If a switch kept the same for each port, 64 ports with one lossless priority would set {} bytes aside, buffer that ordinary traffic cannot use; long cables and fast links multiply it.
+A real driver states its own model. `mlx5`, Linux's driver for NVIDIA's ConnectX NICs, sizes the headroom of the NIC's receive buffer in `port_buffer.c` (Linux 7.0): "xoff = ((301+2.16 * len [m]) * speed [Gbps] + 2.72 MTU [B])", for a cable of 7 m unless told otherwise (`MLX5E_DEFAULT_CABLE_LEN`). Its `update_xoff_threshold` then refuses a lossless buffer when `size < (xoff + max_mtu + port_buff_cell_sz)`: the headroom, plus the largest MTU, at least 9 216 bytes (`max_mtu = max(netdev->max_mtu, 9216)`), plus one cell of the NIC's buffer. For 200 Gb/s and an MTU of 9 000, in its integer arithmetic: (301 + 15) × 200 + 24 480 = {} bytes of headroom, {} with the margin and a cell of 128 bytes. If a switch kept the same for each port, 64 ports with one lossless priority would set {} bytes aside, buffer that ordinary traffic cannot use; long cables and fast links multiply it.
 "#,
             grouped(headroom_7m.into()),
+            grouped(needed(7, 200, 9000).into()),
             grouped((64 * headroom_7m).into()),
         ))
         .figure(
             fig("fab-headroom"),
-            "The headroom one lossless priority needs on one port, by mlx5's formula in `calculate_xoff` (Linux 7.0), in its integer arithmetic: (301 + 2.16 × cable length in metres) × speed in Gb/s + 2.72 × MTU, in bytes. The port's buffer for this priority is 256 KiB, the model's choice. Slide the cable length, or press the buttons for one metre; pick the speed and the MTU.",
+            "The headroom one lossless priority needs on one port, by mlx5's formula in `calculate_xoff` (Linux 7.0), in its integer arithmetic: (301 + 2.16 × cable length in metres) × speed in Gb/s + 2.72 × MTU, in bytes. It fits as the driver's `update_xoff_threshold` checks: when the buffer holds the headroom plus the largest MTU, 9 216 bytes (the driver's floor, which both MTUs here are under), plus one cell of the buffer. The port's buffer for this priority, 256 KiB, and the cell, 128 bytes, are the model's choices; the cell's size depends on the device. Slide the cable length, or press the buttons for one metre; pick the speed and the MTU.",
         )
         .goal(
             "reach",
-            "At 400 Gb/s with an MTU of 9 000, find the longest cable, in whole metres, whose headroom fits in the 256 KiB.",
+            "At 400 Gb/s with an MTU of 9 000, find the longest cable, in whole metres, for which the driver accepts the 256 KiB buffer.",
             fig("fab-headroom"),
             "speed=400&mtu=9000&longest=1",
             &format!(
-                "{} m. At 136 m the driver computes 216 × 136 / 100 = 293 (it drops the fraction), and (301 + 293) × 400 + 24 480 = {} bytes, inside 262 144. At 137 m it is {}: too much.
-\nAt 200 Gb/s the same buffer reaches {} m; at 800 Gb/s no cable fits at all, since the fixed part alone, 301 × 800 = 240 800 bytes, plus the frames passes 256 KiB. Doubling the speed doubles every byte in flight, so a switch generation that doubles its port speed must double its headroom or shorten its cables. This is the same arithmetic as InfiniBand's credits, where a port's buffer grows with the length of its link.",
+                "{} m. At 124 m the driver computes 216 × 124 / 100 = 267 (it drops the fraction), and (301 + 267) × 400 + 24 480 = {} bytes of headroom; with 9 216 + 128 more that is {}, inside 262 144. At 125 m it is {}: too much. Headroom alone would reach {} m; the driver's margin for one more frame costs {} m of cable.
+\nAt 200 Gb/s the same buffer reaches {} m. At 800 Gb/s with an MTU of 9 000 no cable fits at all: the fixed part alone, 301 × 800 = 240 800 bytes, plus the frames and the margin, {} bytes at 0 m, passes 256 KiB; with an MTU of 1 500, {} m does. Doubling the speed doubles every byte in flight, so a switch generation that doubles its port speed must double its headroom or shorten its cables. This is the same arithmetic as InfiniBand's credits, where a port's buffer grows with the length of its link.",
                 longest_cable(400, 9000, BUFFER).unwrap_or(0),
-                grouped(xoff(136, 400, 9000).into()),
-                grouped(xoff(137, 400, 9000).into()),
+                grouped(xoff(124, 400, 9000).into()),
+                grouped(needed(124, 400, 9000).into()),
+                grouped(needed(125, 400, 9000).into()),
+                headroom_only_reach,
+                headroom_only_reach - longest_cable(400, 9000, BUFFER).unwrap_or(0),
                 longest_cable(200, 9000, BUFFER).unwrap_or(0),
+                grouped(needed(0, 800, 9000).into()),
+                longest_cable(800, 1500, BUFFER).unwrap_or(0),
             ),
         )
         .hint("Pick 400 Gb/s and 9 000, then slide until the headroom passes the buffer, and step back one metre.")
@@ -342,11 +361,11 @@ A real driver states its own model. `mlx5`, Linux's driver for NVIDIA's ConnectX
             r#"
 **What PFC breaks.** The figure showed the first problem: a PAUSE stops a whole priority on a link, so a flow that shares the link with a congested one stops too. At scale it spreads: a paused switch fills and pauses its own upstream ports, and they theirs, so one slow receiver can stall a tree of links. Guo and others, who ran RoCEv2 across Microsoft's datacentres ("RDMA over Commodity Ethernet at Scale", SIGCOMM 2016), report three such failures:
 
-- **Pause storms.** "The malfunctioning NIC of server 0 continually sends pause frames to its ToR switch; The ToR switch in turn pauses all the rest ports including all the upstream ports to the Leaf switches". Their answer was two watchdogs: the NIC stops sending pause frames once its receive pipeline "has been stopped for a period of time (default to 100ms)", and the switch then turns off "the lossless mode for the port".
-- **The slow-receiver symptom.** NICs paused their switch "up to thousands of PFC pause frames per second" because of misses in the NIC's table of memory translations; 2 MB pages instead of 4 KB made those rare. It is the registration of the last lesson, seen from the network.
+- **Pause storms.** "The malfunctioning NIC of server 0 continually sends pause frames to its ToR switch; The ToR switch in turn pauses all the rest ports including all the upstream ports to the Leaf switches". Their answer was two watchdogs: the NIC stops sending pause frames once its receive pipeline "has been stopped for a period of time (default to 100ms)", and the switch, independently, turns off "the lossless mode for the port" when it keeps receiving pause frames from a port it cannot drain ("These two watchdogs are complementary to each other").
+- **The slow-receiver symptom.** NICs paused their switch "up to thousands of PFC pause frames per second" because of misses in the NIC's table of memory translations; 2 MB pages instead of 4 KB made those misses "less frequent", and on the switches they enabled dynamic buffer sharing among ports. It is the registration of the last lesson, seen from the network.
 - **Deadlock.** When buffers that wait on each other form a cycle, each is paused by the next and none ever drains. Up-down routing in a Clos network has no such cycle, yet they hit one: "the unexpected interaction between PFC and Ethernet packet flooding broke the up-down routing". Their rule: "broadcast and multicast packets should not be put into lossless classes". InfiniBand has the same hazard with credits, which is why OpenSM's routing engines avoid credit loops.
 
-The other half of sharing a link is **ETS**, enhanced transmission selection (IEEE 802.1Qaz), which gives each traffic class a share of the bandwidth. Linux keeps both in its DCB interface, `include/uapi/linux/dcbnl.h`: `struct ieee_ets`, with `prio_tc`, which maps the eight priorities to classes, and `tc_tx_bw`, "tc tx bandwidth indexed by traffic class"; and `struct ieee_pfc`, with `pfc_en`, a "bitmap indicating pfc enabled traffic classes", `delay`, "the allowance made for a round-trip propagation delay of the link in bits", and `requests` and `indications`, the counts of PFC frames sent and received.
+The other half of sharing a link is **ETS**, enhanced transmission selection (IEEE 802.1Qaz), which gives each traffic class a share of the bandwidth. Linux keeps both in its DCB interface, `include/uapi/linux/dcbnl.h`: `struct ieee_ets`, with `prio_tc`, which maps the eight priorities to classes, and `tc_tx_bw`, "tc tx bandwidth indexed by traffic class"; and `struct ieee_pfc`, with `pfc_en`, a "bitmap indicating pfc enabled traffic classes" (despite the comment, drivers such as mlx5 read bit n as priority n: `lossy_count += !(pfc_en & (1 << prio))` in `port_buffer.c`), `delay`, "the allowance made for a round-trip propagation delay of the link in bits", and `requests` and `indications`, the counts of PFC frames sent and received.
 "#,
         )
         .text(&format!(
@@ -513,6 +532,12 @@ fn under(size: u32, mtu: u32) -> bool {
 /// The smallest WRITE, in KiB, under 2% at `mtu`.
 fn smallest_under(mtu: u32) -> Option<u32> {
     (1..=MAX_KIB).find(|&k| under(k * 1024, mtu))
+}
+
+/// The smallest WRITE, in KiB, under 2% at `mtu` with its last packet
+/// not full.
+fn first_partial_under(mtu: u32) -> Option<u32> {
+    (1..=MAX_KIB).find(|&k| under(k * 1024, mtu) && (k * 1024) % mtu != 0)
 }
 
 /// The size, in KiB, from which every WRITE is under 2% at `mtu`.
@@ -1105,11 +1130,25 @@ fn xoff(len: u32, gbps: u32, mtu: u32) -> u32 {
     (301 + 216 * len / 100) * gbps.max(40) + 272 * mtu / 100
 }
 
-/// The longest cable, in whole metres, whose headroom fits `buffer`.
+/// `MINIMUM_MAX_MTU` of `port_buffer.c`: the driver adds
+/// max(netdev max_mtu, 9 216); the model takes the floor.
+const MAX_MTU: u32 = 9216;
+/// One cell of the NIC's buffer, `port_buff_cell_sz`: the model's choice,
+/// since it depends on the device.
+const CELL: u32 = 128;
+
+/// What `update_xoff_threshold` asks of a lossless buffer: the headroom,
+/// the largest MTU and one cell.
+fn needed(len: u32, gbps: u32, mtu: u32) -> u32 {
+    xoff(len, gbps, mtu) + MAX_MTU + CELL
+}
+
+/// The longest cable, in whole metres, for which the driver accepts
+/// `buffer`: it refuses when `size < xoff + max_mtu + cell`.
 fn longest_cable(gbps: u32, mtu: u32, buffer: u32) -> Option<u32> {
     (0..=MAX_LEN)
         .rev()
-        .find(|&len| xoff(len, gbps, mtu) <= buffer)
+        .find(|&len| needed(len, gbps, mtu) <= buffer)
 }
 
 /// The headroom a lossless priority needs on one port.
@@ -1132,7 +1171,7 @@ impl Headroom {
     }
 
     fn need(&self) -> u32 {
-        xoff(self.len, SPEEDS[self.speed], HR_MTUS[self.mtu])
+        needed(self.len, SPEEDS[self.speed], HR_MTUS[self.mtu])
     }
 
     fn fits(&self) -> bool {
@@ -1173,6 +1212,7 @@ impl Figure for Headroom {
                 "lf-c2",
             ),
             ("frames: 2.72 MTUs", frames_part(mtu), "lf-c4"),
+            ("margin: 9 216 MTU + 128 cell", MAX_MTU + CELL, "lf-c3"),
         ];
         let need = self.need();
         let scale = f64::from(need.max(BUFFER)) * 1.08;
@@ -1199,7 +1239,7 @@ impl Figure for Headroom {
             );
         }
         for (i, (name, bytes, class)) in parts.iter().enumerate() {
-            let yy = 140.0 + 22.0 * f64::from(u8::try_from(i).unwrap_or(0));
+            let yy = 132.0 + 18.0 * f64::from(u8::try_from(i).unwrap_or(0));
             svg.rect((8.0, yy - 11.0, 14.0, 14.0), 2.0, class);
             svg.text((30.0, yy), "lf-small", name);
             svg.text(
@@ -1208,8 +1248,8 @@ impl Figure for Headroom {
                 &format!("{} B", grouped((*bytes).into())),
             );
         }
-        svg.line((8.0, 204.0), (392.0, 204.0), "lf-rule");
-        svg.text((30.0, 222.0), "lf-small lf-bold", "headroom");
+        svg.line((8.0, 206.0), (392.0, 206.0), "lf-rule");
+        svg.text((30.0, 222.0), "lf-small lf-bold", "the driver asks");
         svg.text(
             (392.0, 222.0),
             "lf-end lf-small lf-mono lf-bold",
@@ -1281,10 +1321,11 @@ impl Figure for Headroom {
 
     fn readout(&self) -> String {
         format!(
-            "A {} m cable at {} Gb/s with an MTU of {} needs {} bytes of headroom for one lossless priority, which {} the port's 256 KiB.",
+            "A {} m cable at {} Gb/s with an MTU of {} needs {} bytes of headroom for one lossless priority, {} with the driver's margin of 9 216 and a 128-byte cell, which {} the port's 256 KiB.",
             self.len,
             SPEEDS[self.speed],
             grouped(HR_MTUS[self.mtu].into()),
+            grouped(xoff(self.len, SPEEDS[self.speed], HR_MTUS[self.mtu]).into()),
             grouped(self.need().into()),
             if self.fits() {
                 "fits in"
@@ -1304,7 +1345,7 @@ impl Figure for Headroom {
                 want,
                 self.fits()
                     && (self.len == MAX_LEN
-                        || xoff(self.len + 1, SPEEDS[self.speed], HR_MTUS[self.mtu]) > BUFFER),
+                        || needed(self.len + 1, SPEEDS[self.speed], HR_MTUS[self.mtu]) > BUFFER),
             ),
             _ => false,
         })
@@ -1705,6 +1746,10 @@ mod tests {
         assert!((step_wire_s(400.0) - 0.0975).abs() < 1e-12);
         assert_eq!(tidy(step_wire_s(200.0), 3), "0.195");
         assert_eq!(tidy(step_wire_s(100.0), 2), "0.39");
+        // The tempting answer, 4.875 taken as gigabits, is outside the
+        // tolerance of `ndr`.
+        assert_eq!(tidy(4.875 / 400.0, 3), "0.012");
+        assert!((4.875 / 400.0 - step_wire_s(400.0)).abs() > 0.0005);
         // Headers.
         assert_eq!(FRAME_HDR + RETH, 78);
         assert_eq!(FRAME_HDR, 62);
@@ -1721,6 +1766,9 @@ mod tests {
         assert_eq!(tidy(longest_pause_us(200.0), 2), "167.77");
         assert_eq!(tidy(longest_pause_us(100.0), 1), "335.5");
         assert_eq!(tidy(longest_pause_us(10.0) / 1000.0, 2), "3.36");
+        // A quantum taken as one bit time: 65 535 bits at 200 Gb/s.
+        assert_eq!(tidy(longest_pause_us(200.0) / 512.0, 2), "0.33");
+        assert!((65_535.0 / 200e9 * 1e6 - longest_pause_us(200.0) / 512.0).abs() < 1e-12);
         assert_eq!(
             grouped(167_770),
             grouped((longest_pause_us(200.0) * 1000.0).round() as u128)
@@ -1730,16 +1778,38 @@ mod tests {
         // Headroom, mlx5's formula.
         assert_eq!(xoff(7, 200, 9000), 87_680);
         assert_eq!(64 * xoff(7, 200, 9000), 5_611_520);
+        assert_eq!(needed(7, 200, 9000), 97_024);
+        // The driver refuses when size < xoff + max_mtu + cell.
+        assert_eq!(216 * 124 / 100, 267);
+        assert_eq!(xoff(124, 400, 9000), 251_680);
+        assert_eq!(needed(124, 400, 9000), 261_024);
+        assert_eq!(needed(125, 400, 9000), 262_224);
+        assert!(needed(124, 400, 9000) <= BUFFER && needed(125, 400, 9000) > BUFFER);
+        assert_eq!(longest_cable(400, 9000, BUFFER), Some(124));
+        assert_eq!(longest_cable(200, 9000, BUFFER), Some(389));
+        assert_eq!(longest_cable(800, 9000, BUFFER), None);
+        assert_eq!(needed(0, 800, 9000), 274_624);
+        assert_eq!(longest_cable(800, 1500, BUFFER), Some(4));
+        // Headroom alone, the rule of the first version, reached 136 m.
         assert_eq!(xoff(136, 400, 9000), 262_080);
         assert_eq!(xoff(137, 400, 9000), 262_880);
-        assert_eq!(longest_cable(400, 9000, BUFFER), Some(136));
-        assert_eq!(longest_cable(200, 9000, BUFFER), Some(411));
-        assert_eq!(longest_cable(800, 9000, BUFFER), None);
         assert_eq!(fixed_part(800), 240_800);
         assert_eq!(
-            fixed_part(400) + cable_part(136, 400) + frames_part(9000),
-            xoff(136, 400, 9000)
+            fixed_part(400) + cable_part(124, 400) + frames_part(9000),
+            xoff(124, 400, 9000)
         );
+        // The text's 136 − 124 = 12 m comes from `fabrics()` itself.
+        let reach = fabrics()
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                Step::Question(q) if q.prompt.contains("driver accepts") => Some(q.explain.clone()),
+                _ => None,
+            })
+            .expect("the reach goal");
+        assert!(reach.starts_with("124 m."), "{reach}");
+        assert!(reach.contains("reach 136 m") && reach.contains("costs 12 m"));
+        assert!(reach.contains("reaches 389 m") && reach.contains("1 500, 4 m does"));
         // DCQCN.
         assert!((cut(40.0, 0.25) - 35.0).abs() < 1e-12);
         assert!((cut(40.0, 1.0) - 20.0).abs() < 1e-12);
@@ -1806,6 +1876,35 @@ mod tests {
         assert_eq!(tidy(100.0 * share(45 * 1024, 4096), 2), "2.12");
         assert_eq!(always_under_from(4096), Some(194));
         assert!(under(48 * 1024, 4096) && !under(193 * 1024, 4096));
+        // The explanation's three clauses. From 44 to 94 KiB only sizes
+        // that fill their last packet get under 2%.
+        assert_eq!(first_partial_under(4096), Some(95));
+        for k in 44..=94 {
+            assert_eq!(under(k * 1024, 4096), k % 4 == 0, "{k} KiB");
+        }
+        // Beyond that a nearly full last packet will do: 95 KiB is 24
+        // packets, the last of 3 KiB, 24 × 82 + 16 = 1 984 bytes.
+        assert_eq!(packet_count(95 * 1024, 4096), 24);
+        assert_eq!(overhead(95 * 1024, 4096), 1984);
+        assert_eq!(tidy(100.0 * share(95 * 1024, 4096), 3), "1.999");
+        for k in [99, 103, 143, 146, 147] {
+            assert!(under(k * 1024, 4096) && k % 4 != 0, "{k} KiB");
+        }
+        assert!(!under(97 * 1024, 4096) && !under(145 * 1024, 4096));
+        // And from 194 KiB every size does.
+        assert!((194..=MAX_KIB).all(|k| under(k * 1024, 4096)));
+        let wmtu = fabrics()
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                Step::Question(q) if q.prompt.contains("smallest message") => {
+                    Some(q.explain.clone())
+                }
+                _ => None,
+            })
+            .expect("the wmtu goal");
+        assert!(wmtu.contains("from 44 to 94 KiB only messages that fill their last packet"));
+        assert!(wmtu.contains("from 194 KiB every size does"));
         let mut f = Packets::new(&fig("fab-bytes"));
         let goal = "mtu=4096&smallest=1";
         assert!(!f.reached(goal));
@@ -1880,19 +1979,23 @@ mod tests {
     }
 
     #[test]
-    fn headroom_reaches_136_metres_at_400() {
+    fn headroom_reaches_124_metres_at_400() {
         let mut f = Headroom::new(&fig("fab-headroom"));
         let goal = "speed=400&mtu=9000&longest=1";
         assert!(!f.reached(goal));
         assert!(f.reached("len=7&speed=200&mtu=9000&fits=1"));
-        assert!(f.draw().contains("87 680") || f.draw().contains("87\u{202f}680"));
+        let draw = f.draw();
+        assert!(draw.contains("97 024") || draw.contains("97\u{202f}024"));
+        assert!(draw.contains("margin"));
+        assert!(f.readout().contains("87"));
         f.act(&choose("speed", 2));
-        f.act(&set("len", 140.0));
+        // Headroom alone fits at 136 m; the driver's check does not.
+        f.act(&set("len", 136.0));
         assert!(f.reached("fits=0"));
-        f.act(&set("len", 137.0));
+        f.act(&set("len", 125.0));
         assert!(f.reached("fits=0"));
         f.act(&hit("less"));
-        assert!(f.reached(goal));
+        assert!(f.reached("len=124") && f.reached(goal));
         assert!(f.draw().contains("Fits"));
         f.act(&hit("less"));
         assert!(f.reached("fits=1") && !f.reached(goal));
@@ -1900,8 +2003,14 @@ mod tests {
         f.act(&set("len", 0.0));
         assert!(f.reached("fits=0"));
         assert!(f.draw().contains("Does not fit"));
+        // At 800 Gb/s an MTU of 1 500 lets a short cable fit.
         f.act(&choose("mtu", 0));
-        assert!(f.reached("mtu=1500"));
+        assert!(f.reached("mtu=1500&fits=1"));
+        f.act(&set("len", 4.0));
+        assert!(f.reached("fits=1&longest=1"));
+        f.act(&hit("more"));
+        assert!(f.reached("fits=0"));
+        f.act(&set("len", 0.0));
         f.act(&hit("less"));
         assert!(f.reached("len=0"));
     }
