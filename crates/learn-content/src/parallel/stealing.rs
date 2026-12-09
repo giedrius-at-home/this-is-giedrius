@@ -210,7 +210,7 @@ In the figure, worker 0 starts with the sum of 64 items, and the other three hav
         &format!(
             "16. At tick 0 worker 0 splits 0–63 and worker 1 steals the half it pushed, 32–63. At tick 1 both split again, and workers 2 and 3 steal 16–31 and 48–63, the tops of their deques. Four leaves of 16, four workers.
 
-With leaves of 32 there are only 2 leaves, and at most {} of the 4 workers ever has work: a program cannot run on more workers than it has pieces at once. With leaves of 8 all four are busy too, after {} in the whole run against {} at 16, and the sum ends at tick {} against {}: smaller leaves give the thieves more to take, which is the question of the base case that comes back at the end of this lesson.",
+With leaves of 32 there are only 2 leaves, and at most {} of the 4 workers ever has work: a program cannot run on more workers than it has pieces at once. With leaves of 8 all four are busy too, after {} in the whole run against {} at 16, and the sum ends at tick {} against {}: the extra splits cost more than they buy here, which is the question of the base case that comes back at the end of this lesson.",
             four32.most_busy,
             counted(four8.steals, "steal", "steals"),
             four16.steals,
@@ -329,16 +329,18 @@ if stolen {
 }
 ```
 
-`stolen` is `context.migrated()`: whether the closure is running on another thread than the one that made it. A piece that was stolen is evidence of idle threads, so it is cut finely again; a piece nobody stole is cut only as often as the first budget allows. The source's comment calls this **thief-splitting**.
+`stolen` is `context.migrated()`: true when the closure runs on another thread than the one that made it, which includes a job injected into the pool from a thread outside it. A piece that was stolen is evidence of idle threads, so it is cut finely again; a piece nobody stole is cut only as often as the first budget allows. The source's comment calls this **thief-splitting**.
 "#,
     )
     .number(
         "pieces",
-        "`(0..1_000_000).into_par_iter().for_each(...)` runs on a pool of 8 threads, and by luck no piece is ever stolen. Into how many pieces does Rayon 1.12.0 split the range?",
+        "Inside `pool.install(|| (0..1_000_000).into_par_iter().for_each(...))`, so already on a worker of a pool of 8 threads, and with no piece ever stolen by luck, into how many pieces does Rayon 1.12.0 split the range?",
         rayon_pieces as f64,
         "pieces",
         &format!(
             "The budget starts at 8. The first split halves it to 4 in each half, the next to 2, then 1, then 0, and a piece with a budget of 0 is not split. That is 4 levels of halving, 2⁴ = {rayon_pieces} pieces of 62 500 items: twice the threads, so there is something left to steal. With `.with_min_len(100_000)` the length rule stops it one level earlier, at {rayon_pieces_min} pieces of 125 000.
+
+Called from `main`, outside the pool, the count is another: the first two halves count as migrated, because the call was injected into the pool, so each starts again from a budget of 8 and the range ends in 32 pieces of 31 250 (read from the source of rayon-core 1.13.0; not run).
 
 Every steal resets the stolen piece's budget to at least 8, so a real run makes more pieces where threads were idle, and the count changes from run to run. That is why the last lesson's `reduce` called its identity a number of times that depends on the run."
         ),
@@ -370,7 +372,7 @@ Take a balanced binary recursion of depth 10: 1 024 leaves of 20 µs each, and 1
         1.0,
         "µs",
         &format!(
-            "{} ÷ 8 + {} = {} + {} = {} µs. The lower bound is T₁/8 = {} µs, so the bound promises at least {}% of the ideal speed-up of 8. The figure's greedy schedule of this graph on 8 workers takes {} µs.
+            "{} ÷ 8 + {} = {} + {} = {} µs. The lower bound is T₁/8 = {} µs, so the bound promises {}% of the ideal speed-up of 8. The figure's greedy schedule of this graph on 8 workers takes {} µs.
 
 With a parallelism of {}, 8 workers are far below the point where the span matters: the 40 µs of critical path is 1.4% of the time. It is the other way round with leaves of 2 000 µs and only 4 of them: the parallelism would be about 4, and 8 workers could not do better than 4.",
             grouped(u128::from(w_big)),
@@ -379,7 +381,7 @@ With a parallelism of {}, 8 workers are far below the point where the span matte
             s_big,
             tidy(bound8, 2),
             tidy(w_big as f64 / 8.0, 2),
-            tidy(100.0 * (w_big as f64 / 8.0) / bound8, 0),
+            tidy(100.0 * (w_big as f64 / 8.0) / bound8, 1),
             sim8,
             tidy(w_big as f64 / s_big as f64, 0),
         ),
@@ -433,7 +435,7 @@ The program sums 2²⁰ items with four cutoffs and counts the threads with atom
 {THREAD_RUN}
 ```
 
-Every split is a thread: 2²⁰ ÷ 4096 = 256 leaves need 255 of them, and they cost about 70 µs each here (about, on two shared cores), where the whole sum takes under a millisecond. The program was not run with smaller cutoffs, on purpose: a cutoff of 1 asks for 1 048 575 threads, and this server allows {} threads in all (`/proc/sys/kernel/threads-max`) and {} processes and threads for one user (`ulimit -u`). The spawn fails and `thread::scope` panics.
+Every split is a thread: 2²⁰ ÷ 4096 = 256 leaves need 255 of them, and they cost about 70 µs each here (about, on two shared cores), where the whole sum takes under a millisecond. The program was not run with smaller cutoffs, on purpose: a cutoff of 1 spawns 1 048 575 threads over the run, and this server allows {} threads alive at once in all (`/proc/sys/kernel/threads-max`) and {} processes and threads for one user (`ulimit -u`). If more are alive at once than that, `Scope::spawn` panics, as its documentation says it does when the system cannot create a thread.
 
 The same recursion as **OpenMP tasks**, which the 5.2 specification defines in 12.5 (`task`) and 15.5 (`taskwait`):
 
@@ -459,7 +461,7 @@ called once from `#pragma omp parallel` and `#pragma omp single`. With counters 
 {TASK_RUN}
 ```
 
-A million tasks in about a quarter of a second: about 0.25 µs a task against about 70 µs a thread, which is why a pool runs tasks on a few threads instead of a thread for each. The specification leaves the order of tasks to the implementation (12.9, "which one is chosen is unspecified"), and GCC 15.2's libgomp does **not** steal: its `task.c` keeps one queue of ready tasks for the team behind one mutex, the design of the start of this lesson. It also has a cutoff of its own: when more than 64 × the team's threads tasks are queued, `GOMP_task` runs a new task at once, in place, instead of queuing it. LLVM's OpenMP library is another implementation and schedules differently; look in its source before you count on either.
+A million tasks in about a quarter of a second: about 0.25 µs a task against about 70 µs a thread, which is why a pool runs tasks on a few threads instead of a thread for each. The specification leaves the order of tasks to the implementation (12.9, "which one is chosen is unspecified"), and GCC 15.2's libgomp does **not** steal: its `task.c` keeps one queue of ready tasks for the team behind one mutex, the design of the start of this lesson. It also has a cutoff of its own: when more than 64 × the team's threads tasks exist that have not finished, `GOMP_task` runs a new task at once, in place, instead of queuing it. LLVM's OpenMP library (`libomp`; `kmp_tasking.cpp` at LLVM 21.1.0) does steal: each thread has a deque of tasks, takes its own from the tail and takes from another thread's head. So look in the source of the library you run before you count on either.
 "#,
             grouped(u128::from(THREADS_MAX)),
             grouped(u128::from(USER_PROCS)),
@@ -529,11 +531,11 @@ The first answer looks only at the two closures and forgets what the waiting thr
         r#"
 **The same idea elsewhere**, one line each, from each project's own documentation or source:
 
-- **Cilk** (MIT): the language whose runtime "employs the Work-Stealing Algorithm described in this paper", says Blumofe and Leiserson's conclusion. The idea is older (their paper traces it to Burton and Sleep and to Halstead's Multilisp); Cilk made it provably good.
+- **Cilk** (MIT): the language whose runtime "employs the Work-Stealing Algorithm described in this paper", says Blumofe and Leiserson's conclusion. The idea is older (their paper traces it to Burton and Sleep and to Halstead's Multilisp); Blumofe and Leiserson made it provably good, and Cilk's runtime put it to work.
 - **Tokio** (1.54.1): the multi-threaded runtime under async Rust (*Async: futures and executors*) gives each worker a local queue of at most 256 tasks and a global queue, and when both are empty takes half the tasks of another worker's local queue.
 - **Go** (1.25.0): in `runtime/proc.go`, a P (a processor) with an empty run queue calls `runqsteal`, which steals "half of elements from local runnable queue of p2", and checks the global queue once every 61 scheduling rounds.
 - **Java's ForkJoinPool** (Java SE 25): "employing *work-stealing*: all threads in the pool attempt to find and execute tasks submitted to the pool and/or created by other active tasks".
-- **oneTBB** (its documentation names 2023.3.0): each thread pushes to and takes from the bottom of its deque, depth first, and when it runs out it steals "the oldest task spawned by another thread" from the top of a randomly chosen deque.
+- **oneTBB** (its Developer Guide, the page "How Task Scheduler Works"): each thread pushes to and takes from the bottom of its deque, depth first, and when it runs out it steals "the oldest task spawned by another thread" from the top of a randomly chosen deque.
 - **OpenMP tasks**: `#pragma omp task` and `taskwait` say what may run in parallel; whether the library steals is its own choice, and libgomp's is a shared queue.
 "#,
     )

@@ -318,7 +318,7 @@ let hours = trips
             "It does not compile: the identity of `+` must be 0.",
         ],
         2,
-        "1 is not an identity of `+`, and Rayon calls the identity closure for every piece the range was split into, so each piece starts its total at 1. The result is 5050 plus the number of pieces, in the source of 1.12.0 (the documentation promises no count). Even on one thread the range is split once, giving 5052, and stealing adds pieces, so the answer changes with the machine and possibly from run to run.
+        "1 is not an identity of `+`, and Rayon calls the identity closure for every piece the range was split into, so each piece starts its total at 1. The result is 5050 plus the number of pieces, in the source of 1.12.0 (the documentation promises no count). Even on one thread the range is split at least once, giving 5052 or more, and stealing adds pieces, so the answer changes with the machine and possibly from run to run.
 
 The compiler cannot see this: `|| 1` has the right type, and the type system does not know which value is neutral for your operator. The same mistake in `fold`, starting each accumulator at 1, has the same effect, because `fold` also makes one accumulator a piece.",
     )
