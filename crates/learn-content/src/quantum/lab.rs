@@ -7,12 +7,13 @@
 //! on a 2-core ARM server with 12 GB, shared with other work, on 9 December
 //! 2026. Part two runs Qiskit 2.6.3 and Qiskit Aer 0.18.4 on the learner's
 //! own machine and, if he has an account, one job on Quantum Inspire with
-//! qiskit-quantuminspire 0.18.6. Nothing of part two was run: nothing may be
-//! installed on that server. It was written from the PyPI pages of the three
+//! qiskit-quantuminspire 0.18.6. Nothing may be installed on that server, so
+//! the two scripts of part two were run on laptopthree (the Quantum Inspire
+//! job was not run at all). It was written from the PyPI pages of the three
 //! packages, Qiskit's guide to bit ordering and its API page of
 //! `Statevector`, Aer's tutorial and API page of `AerSimulator`, and
 //! Quantum Inspire's pages on installing, logging in and submitting, all
-//! read on 9 December 2026, and it shows no output. The tests below compute
+//! read on 9 December 2026. The tests below compute
 //! every number the questions rely on, and replay the program's sampler.
 
 use learn_types::{FigureSpec, Lesson};
