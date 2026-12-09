@@ -391,7 +391,7 @@ So the driver is the node's and the CUDA runtime (`libcudart`, cuDNN, PyTorch's 
 
 ```
 $ srun -w laptopone --gres=gpu:1 apptainer exec --nv /tmp/sif-lesson/trips.sif nvidia-smi -L
-GPU 0: NVIDIA GeForce RTX 3050 Ti Laptop GPU (UUID: GPU-de8cfdef-18ed-52c8-ffca-84097be1fef0)
+GPU 0: NVIDIA GeForce RTX 3050 Ti Laptop GPU (UUID: GPU-(removed))
 ```
 
 Inside such a step: `uid=2000(learn)`, `CUDA_VISIBLE_DEVICES=0`, and `/proc/self/cgroup` read `0::/system.slice/laptopone_slurmstepd.scope/job_10/step_0/user/task_0`: the container is inside the job's cgroup, because it is a descendant of `slurmstepd` and no daemon started it elsewhere; and since Apptainer made no cgroup namespace, it even sees the host's full path to that cgroup. Without `--gres`, the same command printed `No devices found.`: `ConstrainDevices` fenced the GPU: the cgroup refuses the device files that `--nv` makes visible. `srun -n2` started two containers, with two different mount and user namespaces.
