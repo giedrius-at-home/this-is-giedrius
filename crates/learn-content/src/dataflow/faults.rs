@@ -2397,7 +2397,7 @@ mod tests {
             "about 150.1 s",
             "22 minutes instead of 20",
             "copy at 46.3 s",
-            "ends at 57.9 s, with 56.9 s",
+            "ends at 57.9 s with its last ordinary task, with 56.9 s",
             "defaults end it at 64.3 s",
             "the stage ends at 60.3 s",
             "4 copies launched, 61.6 s thrown away",
