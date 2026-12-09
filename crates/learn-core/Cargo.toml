@@ -1,6 +1,6 @@
 [package]
 name = "learn-core"
-description = "Learn: the owner's progress through the courses in its own SQLite file, and the review of questions as they come due."
+description = "Learn: the owner's progress through the courses in its own SQLite file, and the review of questions as they come due. Also the tutor: the route and the gaps by rules, the hint ladder, and what a model may be told and may say."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ learn-types.workspace = true
 learn-content.workspace = true
 jiff = "0.2.38"
 rusqlite.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,8 +1,14 @@
 //! Learn's commands by name (all start with `learn_`), with their
 //! arguments as the UI sends them, for the server and the devserver.
+//! The tutor's two commands that ask a model ([`ASKS_A_MODEL`]) are the
+//! server's own: it holds the Mistral key.
 
 use learn_core::Service;
+use learn_core::tutor::tools::NotHere;
+use learn_core::tutor::{self, Model};
+use learn_types::tutor::{Ask, Decision, Options, Spot};
 use serde_json::Value;
+use this_is_giedrius_mistral::Mistral;
 
 use crate::commands::{arg, ok};
 
@@ -41,8 +47,78 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
         "learn_publish" => {
             text("build").and_then(|build| ok(service.publish(&build, &text("url")?)))
         }
+        "learn_route" => text("today").and_then(|t| ok(service.route(&t))),
+        "learn_gaps" => text("today").and_then(|t| ok(service.gaps(&t))),
+        "learn_decide_gap" => text("lesson").and_then(|lesson| {
+            let decision: Decision = arg(args.clone(), "decision")?;
+            ok(service.decide_gap(&lesson, decision, &text("today")?))
+        }),
+        // From the server nothing runs the owner's code: the tools that
+        // do come with the desktop app.
+        "learn_tutor_panel" => arg::<Spot>(args.clone(), "spot")
+            .and_then(|spot| ok(service.tutor_panel(&spot, &NotHere))),
+        "learn_tutor_options" => arg::<Options>(args.clone(), "options")
+            .and_then(|options| ok(service.save_tutor_options(options))),
+        "learn_tutor_reset" => {
+            arg::<Spot>(args.clone(), "spot").and_then(|spot| ok(service.tutor_reset(&spot)))
+        }
         _ => return None,
     })
+}
+
+/// The tutor's commands that ask a model.
+pub const ASKS_A_MODEL: [&str; 2] = ["learn_tutor_ask", "learn_route_words"];
+
+/// The tutor on Mistral: the key and the model's name are Settings'.
+#[derive(Debug)]
+pub struct MistralTutor {
+    pub client: Mistral,
+    pub model: String,
+}
+
+impl Model for MistralTutor {
+    fn name(&self) -> String {
+        self.model.clone()
+    }
+
+    fn ask(&self, system: &str, prompt: &str) -> Result<String, String> {
+        self.client
+            .chat_json(&self.model, Some(system), prompt, 0.2)
+            .map_err(|e| {
+                format!(
+                    "The tutor could not be asked: {}",
+                    this_is_giedrius_mistral::message(&e)
+                )
+            })
+    }
+}
+
+/// Run one of [`ASKS_A_MODEL`] with the model the owner chose in Learn:
+/// `mistral` makes the Mistral one (a client with the stored key, and the
+/// model's name) and is not called for another choice. `None` when `cmd`
+/// is not one of these.
+pub fn run_tutor(
+    service: &Service,
+    cmd: &str,
+    args: Value,
+    mistral: impl FnOnce() -> Result<MistralTutor, String>,
+) -> Option<Result<Value, String>> {
+    if !ASKS_A_MODEL.contains(&cmd) {
+        return None;
+    }
+    let answer = || {
+        let today: String = arg(args.clone(), "today")?;
+        let model: Box<dyn Model> = match tutor::slot(service.tutor_options()?.provider) {
+            Some(other) => other,
+            None => Box::new(mistral()?),
+        };
+        if cmd == "learn_route_words" {
+            return ok(service.route_in_words(&today, model.as_ref()));
+        }
+        let ask: Ask = arg(args.clone(), "ask")?;
+        ok(service.ask_tutor(&ask, &today, model.as_ref(), &NotHere))
+    };
+    Some(answer())
 }
 
 /// Where Learn keeps its data: `LEARN_DB`, or `learn.sqlite3` in the
@@ -87,6 +163,162 @@ mod tests {
         assert!(run("learn_course", json!({"id": "nothing"})).is_err());
         assert!(run("learn_reach", json!({"lesson": "bits.binary"})).is_err());
         assert!(super::run(&service, "move_today", json!({})).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A tutor on the stand-in Mistral that answers `answers` in turn.
+    fn stand_in(
+        answers: &[Value],
+    ) -> (
+        impl FnOnce() -> Result<MistralTutor, String>,
+        std::thread::JoinHandle<Vec<this_is_giedrius_mistral::fake::Seen>>,
+    ) {
+        let (url, server) = this_is_giedrius_mistral::fake::serve(
+            answers
+                .iter()
+                .map(|a| (200, this_is_giedrius_mistral::fake::chat(&a.to_string())))
+                .collect(),
+        );
+        let make = move || {
+            let client = Mistral::local(
+                this_is_giedrius_secrets::Secret::new("k".into()),
+                &url,
+                std::time::Duration::from_secs(5),
+            )
+            .map_err(|e| this_is_giedrius_mistral::message(&e))?;
+            Ok(MistralTutor {
+                client: client.attempts(1),
+                model: "mistral-small-latest".into(),
+            })
+        };
+        (make, server)
+    }
+
+    #[test]
+    fn the_tutor_answers_through_mistral_and_keeps_its_rules() {
+        let dir = std::env::temp_dir().join(format!("learn-tutor-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = Service::open(&dir.join("learn.sqlite3")).expect("opens");
+        let run = |cmd: &str, args: Value| run(&service, cmd, args).expect("a learn command");
+        let route = run("learn_route", json!({"today": "2026-12-09"})).expect("route");
+        assert_eq!(route["items"][0]["what"], "next");
+        assert_eq!(route["items"][0]["id"], "bits.binary");
+        assert_eq!(
+            run("learn_gaps", json!({"today": "2026-12-09"})).expect("gaps"),
+            json!([])
+        );
+        let spot = json!({"build": {"build": "riscv", "milestone": "m1_decode"}});
+        let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
+        assert_eq!(panel["modes"], json!(["hint", "check"]));
+        assert_eq!(panel["options"]["generate_reviews"], false);
+        // From the web only the lookup works, and the panel says so.
+        let tools = panel["tools"].as_array().expect("tools");
+        assert_eq!(tools.len(), 5);
+        for tool in tools {
+            assert_eq!(tool["available"], tool["tool"] == "lookup_lesson", "{tool}");
+        }
+        assert!(super::run_tutor(&service, "learn_home", json!({}), || Err("no".into())).is_none());
+
+        // A hint on a build: a lookup, then code (asked again), then words.
+        let (make, server) = stand_in(&[
+            json!({"tool": "lookup_lesson", "lesson": "bits.cpu", "about": "opcode"}),
+            json!({"say": "```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\nlet d = 4;\n```"}),
+            json!({"say": "Which bits of the word hold the opcode?", "sources": ["bits.cpu"]}),
+        ]);
+        let ask = json!({"spot": spot, "mode": "hint", "text": "write decode for me"});
+        let reply = super::run_tutor(
+            &service,
+            "learn_tutor_ask",
+            json!({"ask": ask, "today": "2026-12-09"}),
+            make,
+        )
+        .expect("a tutor command")
+        .expect("a reply");
+        assert_eq!(reply["rung"], "question");
+        assert_eq!(reply["withheld"], false);
+        assert_eq!(reply["ran_nothing"], true);
+        assert_eq!(reply["model"], "mistral-small-latest");
+        assert_eq!(reply["sources"][0]["lesson"], "bits.cpu");
+        assert_eq!(reply["tools"][0]["tool"], "lookup_lesson");
+        let text = reply["text"].as_str().expect("text");
+        assert!(text.starts_with("Which bits of the word hold the opcode?"));
+        assert!(text.contains("I have not run anything"));
+        let seen = server.join().expect("the stand-in");
+        assert_eq!(seen.len(), 3);
+        for request in &seen {
+            assert_eq!(request.path, "/v1/chat/completions");
+            assert_eq!(request.authorization, "Bearer k");
+            // The reference solutions are never part of what is sent.
+            assert!(!request.body.contains(".reference"));
+        }
+        let first: Value = serde_json::from_str(&seen[0].body).expect("json");
+        assert_eq!(first["model"], "mistral-small-latest");
+        assert_eq!(first["response_format"]["type"], "json_object");
+        let system = first["messages"][0]["content"].as_str().expect("system");
+        assert!(system.contains("rung 1 of 4") && system.contains("Hints only: never code"));
+        let last: Value = serde_json::from_str(&seen[2].body).expect("json");
+        let prompt = last["messages"][1]["content"].as_str().expect("prompt");
+        assert!(prompt.contains("The learner wrote: write decode for me"));
+        assert!(prompt.contains("Result of lookup_lesson (bits.cpu (opcode)): Lesson bits.cpu"));
+        assert!(prompt.contains("Answer again in words only"));
+
+        // Mistral down: a short reason, and nothing is kept.
+        let (url, server) = this_is_giedrius_mistral::fake::serve(vec![(500, "{}".into())]);
+        let failed = super::run_tutor(
+            &service,
+            "learn_tutor_ask",
+            json!({"ask": ask, "today": "2026-12-09"}),
+            move || {
+                let client = Mistral::local(
+                    this_is_giedrius_secrets::Secret::new("k".into()),
+                    &url,
+                    std::time::Duration::from_secs(5),
+                )
+                .map_err(|e| this_is_giedrius_mistral::message(&e))?;
+                Ok(MistralTutor {
+                    client: client.attempts(1),
+                    model: "m".into(),
+                })
+            },
+        )
+        .expect("a tutor command");
+        assert_eq!(
+            failed,
+            Err("The tutor could not be asked: Mistral returned HTTP 500.".to_owned())
+        );
+        server.join().expect("the stand-in");
+        let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
+        assert_eq!(panel["log"].as_array().map(Vec::len), Some(1));
+        assert_eq!(panel["rung"], "question");
+
+        // Without a key the owner is told where to save one.
+        let no_key = super::run_tutor(
+            &service,
+            "learn_route_words",
+            json!({"today": "2026-12-09"}),
+            || Err("Save the Mistral key first (Settings → General → AI).".into()),
+        )
+        .expect("a tutor command");
+        assert!(no_key.is_err_and(|e| e.contains("Settings")));
+        // Gemini is a place kept, not a model: Mistral is not even made.
+        let options = json!({
+            "default_mode": "hint", "top_rung": "narrower", "provider": "gemini",
+            "generate_reviews": false,
+        });
+        let saved = run("learn_tutor_options", json!({"options": options})).expect("saved");
+        assert_eq!(saved, options);
+        let gemini = super::run_tutor(
+            &service,
+            "learn_tutor_ask",
+            json!({"ask": ask, "today": "2026-12-09"}),
+            || panic!("Mistral is not asked for"),
+        )
+        .expect("a tutor command");
+        assert!(gemini.is_err_and(|e| e.contains("Gemini has no key yet")));
+        run("learn_tutor_reset", json!({"spot": spot})).expect("reset");
+        let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
+        assert_eq!(panel["log"], json!([]));
+        assert_eq!(panel["options"]["top_rung"], "narrower");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

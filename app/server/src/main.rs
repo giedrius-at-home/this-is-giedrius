@@ -817,6 +817,20 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             .learn
             .as_ref()
             .ok_or("Learn's data could not be opened on the server.")?;
+        // The tutor on Mistral, with the key and the model from Settings.
+        let tutor = || {
+            let client = app
+                .assistant
+                .mistral(TEXT_TIMEOUT)
+                .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
+            Ok(learn_commands::MistralTutor {
+                client: client.attempts(2),
+                model: chat_model(app),
+            })
+        };
+        if let Some(done) = learn_commands::run_tutor(learn, cmd, args.clone(), tutor) {
+            return done;
+        }
         return learn_commands::run(learn, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }

@@ -514,6 +514,9 @@ pub fn Slider(
 
 pub const CONTROL: &str = "h-10 w-full rounded-sm border border-border bg-card-strong px-3 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-invalid:border-negative disabled:cursor-not-allowed disabled:opacity-50";
 
+/// [`CONTROL`] for a few lines of text.
+pub const TEXT_AREA: &str = "min-h-24 w-full rounded-sm border border-border bg-card-strong px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+
 /// Keep an input's text equal to `value` without rewriting it on every
 /// keystroke. Writing `value` to a number input while the owner types
 /// "630." makes WebKit sanitise the text and throw the caret to the start,

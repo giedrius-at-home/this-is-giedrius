@@ -5,6 +5,7 @@ use learn_types::{CourseCard, Home, Stage};
 use leptos::prelude::*;
 use serde_json::json;
 
+use super::tutor::{GapsCard, RouteCard};
 use super::{Place, Unavailable, state};
 use crate::api::load;
 use crate::dates::day_label;
@@ -218,6 +219,8 @@ pub fn Map() -> impl IntoView {
                         view! { <p class=MUTED>"Nothing yet. The first lesson takes about twelve minutes."</p> }.into_any()
                     }}
                 </Card>
+                <RouteCard />
+                <GapsCard />
                 {stages}
                 <p class=MUTED>
                     {format!("The whole road is about {} hours: lessons, labs and builds.", home.hours)}

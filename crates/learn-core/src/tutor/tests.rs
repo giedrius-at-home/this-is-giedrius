@@ -1,0 +1,712 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+
+use learn_types::tutor::{Evidence, Move, ToolState};
+use serde_json::json;
+
+use super::tools::NotHere;
+use super::*;
+
+/// A model that answers from a script and keeps what it was told.
+struct Scripted {
+    answers: RefCell<VecDeque<String>>,
+    told: RefCell<Vec<(String, String)>>,
+}
+
+impl Scripted {
+    fn new(answers: &[Value]) -> Self {
+        Self {
+            answers: RefCell::new(answers.iter().map(Value::to_string).collect()),
+            told: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn says(text: &str) -> Self {
+        Self::new(&[json!({ "say": text })])
+    }
+
+    fn calls(&self) -> usize {
+        self.told.borrow().len()
+    }
+
+    fn system(&self, call: usize) -> String {
+        self.told.borrow()[call].0.clone()
+    }
+
+    fn prompt(&self, call: usize) -> String {
+        self.told.borrow()[call].1.clone()
+    }
+}
+
+impl Model for Scripted {
+    fn name(&self) -> String {
+        "scripted".to_owned()
+    }
+
+    fn ask(&self, system: &str, prompt: &str) -> Result<String, String> {
+        self.told
+            .borrow_mut()
+            .push((system.to_owned(), prompt.to_owned()));
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .ok_or_else(|| "The script ran out.".to_owned())
+    }
+}
+
+/// A laptop's tools, as the desktop app will give them: everything runs.
+struct Laptop {
+    passes: bool,
+}
+
+impl Tools for Laptop {
+    fn state(&self, tool: Tool) -> ToolState {
+        ToolState {
+            tool,
+            available: true,
+            why: String::new(),
+        }
+    }
+
+    fn run(&self, tool: Tool, _spot: &Spot, asked: &str) -> ToolRun {
+        ToolRun {
+            tool,
+            asked: asked.to_owned(),
+            ran: true,
+            passed: self.passes,
+            output: if self.passes {
+                "test result: ok. 4 passed".to_owned()
+            } else {
+                "test result: FAILED. 3 passed; 1 failed".to_owned()
+            },
+        }
+    }
+}
+
+const TODAY: &str = "2026-12-09";
+
+fn service() -> (Service, std::path::PathBuf) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("learn-tutor-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let service = Service::open(&dir.join("learn.sqlite3")).expect("opens");
+    (service, dir)
+}
+
+/// The step of `bits.binary` that asks the question `three`.
+fn question_spot() -> Spot {
+    let lesson = learn_content::lesson("bits.binary").expect("lesson");
+    let step = lesson
+        .steps
+        .iter()
+        .position(|s| matches!(s, Step::Question(q) if q.id == "bits.binary.three"))
+        .expect("question");
+    Spot::Lesson {
+        lesson: "bits.binary".into(),
+        step: count(step),
+    }
+}
+
+fn build_spot() -> Spot {
+    Spot::Build {
+        build: "riscv".into(),
+        milestone: "m7_cache".into(),
+    }
+}
+
+fn ask(spot: &Spot, mode: Mode, text: &str, prediction: &str) -> Ask {
+    Ask {
+        spot: spot.clone(),
+        mode,
+        text: text.to_owned(),
+        prediction: prediction.to_owned(),
+    }
+}
+
+#[test]
+fn each_hint_is_one_rung_up_and_the_last_feeds_review() {
+    let (s, dir) = service();
+    let spot = question_spot();
+    let mut rungs = Vec::new();
+    for at in 0..5 {
+        let model = Scripted::says("What have you tried so far?");
+        let reply = s
+            .ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &NotHere)
+            .expect("a hint");
+        let rung = reply.rung.expect("a rung");
+        assert!(
+            model
+                .system(0)
+                .contains(&format!("rung {} of 4", rung.number()))
+        );
+        // The answer is kept from the model on the first two rungs.
+        assert_eq!(
+            model.prompt(0).contains("Its right answer"),
+            rung >= Rung::Narrower
+        );
+        assert_eq!(reply.model, "scripted");
+        assert!(reply.ran_nothing && !reply.withheld);
+        match at {
+            // The pointer's place in the lesson is chosen in code.
+            1 => {
+                assert_eq!(reply.sources.len(), 1);
+                assert_eq!(reply.sources[0].lesson, "bits.binary");
+                let Spot::Lesson { step, .. } = &spot else {
+                    unreachable!()
+                };
+                assert!(reply.sources[0].step.is_some_and(|at| at < *step));
+            }
+            // The last rung, reached for the first time: a mistake.
+            3 => {
+                assert_eq!(reply.requeued, ["bits.binary.three"]);
+                assert_eq!(reply.wants, Wants::ExplainBack);
+                assert!(!reply.more_hints);
+            }
+            // Asked again at the top: no second mistake.
+            4 => assert!(reply.requeued.is_empty()),
+            _ => assert!(reply.requeued.is_empty() && reply.more_hints),
+        }
+        rungs.push(rung.number());
+    }
+    assert_eq!(rungs, [1, 2, 3, 4, 4]);
+    // The question is back in Review tomorrow, and the mistake is a gap's evidence.
+    assert!(s.reviews(TODAY).expect("reviews").is_empty());
+    let due = s.reviews("2026-12-10").expect("reviews");
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].question.id, "bits.binary.three");
+    let gaps = s.gaps(TODAY).expect("gaps");
+    assert_eq!(gaps.len(), 1);
+    assert!(matches!(
+        &gaps[0].evidence[0],
+        Evidence::Step { lesson, what, .. } if lesson == "bits.binary" && what.contains("every rung")
+    ));
+    // The panel shows what was said, and where the ladder stands.
+    let panel = s.tutor_panel(&spot, &NotHere).expect("panel");
+    assert_eq!(panel.rung, Some(Rung::Name));
+    assert_eq!(panel.log.len(), 5);
+    assert_eq!(panel.modes, Mode::ALL);
+    s.tutor_reset(&spot).expect("reset");
+    let panel = s.tutor_panel(&spot, &NotHere).expect("panel");
+    assert!(panel.rung.is_none() && panel.log.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_ladder_stops_at_the_owners_top_rung() {
+    let (s, dir) = service();
+    let saved = s
+        .save_tutor_options(Options {
+            default_mode: Mode::Hint,
+            top_rung: Rung::Pointer,
+            ..Options::default()
+        })
+        .expect("saved");
+    assert_eq!(s.tutor_options().expect("options"), saved);
+    assert!(!saved.generate_reviews);
+    let spot = question_spot();
+    let mut rungs = Vec::new();
+    for _ in 0..3 {
+        let reply = s
+            .ask_tutor(
+                &ask(&spot, Mode::Hint, "", ""),
+                TODAY,
+                &Scripted::says("Look at the step before."),
+                &NotHere,
+            )
+            .expect("a hint");
+        rungs.push((reply.rung.map(Rung::number), reply.more_hints));
+        // Stopping short of the last rung is the owner's choice, not a mistake.
+        assert!(reply.requeued.is_empty());
+    }
+    assert_eq!(rungs, [(Some(1), true), (Some(2), false), (Some(2), false)]);
+    assert!(s.gaps(TODAY).expect("gaps").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_hint_with_code_is_asked_again_and_then_withheld() {
+    let (s, dir) = service();
+    let spot = build_spot();
+    let code = "Here you go:\n```rust\nfn access(&mut self, addr: u32) -> bool {\n    let set = (addr >> 6) & 63;\n    let tag = addr >> 12;\n    self.sets[set].touch(tag)\n}\n```";
+    // Code twice: nothing of it reaches the owner.
+    let model = Scripted::new(&[json!({ "say": code }), json!({ "say": code })]);
+    let reply = s
+        .ask_tutor(
+            &ask(&spot, Mode::Hint, "just give me the code", ""),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("a reply");
+    assert_eq!(model.calls(), 2);
+    assert!(model.prompt(1).contains("Answer again in words only"));
+    assert!(reply.withheld);
+    assert_eq!(reply.text, filter::WITHHELD);
+    assert!(!reply.text.contains("fn access"));
+    // What is kept is what was shown.
+    let panel = s.tutor_panel(&spot, &NotHere).expect("panel");
+    assert!(!panel.log[0].reply.text.contains("fn access"));
+    assert_eq!(panel.modes, [Mode::Hint, Mode::Check]);
+    assert!(panel.predict);
+    // Code, then words: the words are shown.
+    let model = Scripted::new(&[
+        json!({ "say": code }),
+        json!({ "say": "Which bits of the address choose the set?" }),
+    ]);
+    let reply = s
+        .ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &NotHere)
+        .expect("a reply");
+    assert!(!reply.withheld);
+    assert!(
+        reply
+            .text
+            .starts_with("Which bits of the address choose the set?")
+    );
+    // On a build nothing was run, and the answer says so.
+    assert!(reply.text.ends_with(filter::RAN_NOTHING));
+    // In a lesson, an explanation may show a few lines of code.
+    let lesson = Scripted::says(code);
+    let reply = s
+        .ask_tutor(
+            &ask(&question_spot(), Mode::Explain, "show me", ""),
+            TODAY,
+            &lesson,
+            &NotHere,
+        )
+        .expect("a reply");
+    assert!(!reply.withheld && reply.text.contains("fn access"));
+    assert_eq!(lesson.calls(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_build_gets_hints_and_checks_and_never_the_reference() {
+    let (s, dir) = service();
+    let spot = build_spot();
+    let model = Scripted::says("unused");
+    let refused = s.ask_tutor(
+        &ask(&spot, Mode::Explain, "how?", ""),
+        TODAY,
+        &model,
+        &NotHere,
+    );
+    assert!(refused.is_err_and(|e| e.contains("does not explain the solution")));
+    // Predict before run: asked by the app itself, before any model.
+    let first = s
+        .ask_tutor(
+            &ask(&spot, Mode::Check, "it printed 12% misses", ""),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("asked for a prediction");
+    assert_eq!(first.wants, Wants::Prediction);
+    assert!(first.model.is_empty() && first.text.contains("what do you expect"));
+    assert_eq!(model.calls(), 0);
+    let no_text = s.ask_tutor(
+        &ask(&spot, Mode::Check, " ", "few misses"),
+        TODAY,
+        &model,
+        &NotHere,
+    );
+    assert!(no_text.is_err() && model.calls() == 0);
+    // The lessons the test leans on are begun, so a mistake brings their questions back.
+    s.reach("bits.cache", 3, TODAY).expect("reach");
+    s.answer("bits.cache.colmiss", false, "2026-12-01")
+        .expect("answer");
+    let model = Scripted::new(&[json!({
+        "say": "Your prediction ignored the line size. What does one line hold?",
+        "verdict": "wrong",
+        "sources": ["bits.cache", "bits.nothing"],
+    })]);
+    let reply = s
+        .ask_tutor(
+            &ask(
+                &spot,
+                Mode::Check,
+                "It printed 12% misses by rows.",
+                "Half the accesses miss.",
+            ),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("checked");
+    assert_eq!(reply.verdict, Verdict::Wrong);
+    // The question missed before comes first; two of the lesson at most.
+    assert_eq!(reply.requeued.len(), 2);
+    assert_eq!(reply.requeued[0], "bits.cache.colmiss");
+    // Only real lessons are kept as sources.
+    assert_eq!(reply.sources.len(), 1);
+    assert_eq!(reply.sources[0].lesson_title, "The memory mountain");
+    assert!(reply.text.ends_with(filter::RAN_NOTHING));
+    let told = format!("{}\n{}", model.system(0), model.prompt(0));
+    assert!(!told.contains(".reference"));
+    assert!(
+        told.contains("The learner predicted, before running anything: Half the accesses miss.")
+    );
+    assert!(told.contains("cargo test --test m7_cache"));
+    assert!(told.contains("Said at this spot before"));
+    // The build's test is the gap's evidence.
+    let gaps = s.gaps(TODAY).expect("gaps");
+    assert!(gaps.iter().any(|g| g.lesson == "bits.cache"
+        && g.evidence.iter().any(|e| matches!(
+            e,
+            Evidence::BuildTest { check, .. } if check == "cargo test --test m7_cache"
+        ))));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_check_judges_the_owners_words_and_a_mistake_comes_back() {
+    let (s, dir) = service();
+    let spot = question_spot();
+    let empty = s.ask_tutor(
+        &ask(&spot, Mode::Check, "", ""),
+        TODAY,
+        &Scripted::says("x"),
+        &NotHere,
+    );
+    assert!(empty.is_err_and(|e| e.contains("own words")));
+    let right = s
+        .ask_tutor(
+            &ask(&spot, Mode::Check, "Three bits give eight patterns.", ""),
+            TODAY,
+            &Scripted::new(&[json!({ "say": "Yes.", "verdict": "right" })]),
+            &NotHere,
+        )
+        .expect("checked");
+    assert_eq!(right.verdict, Verdict::Right);
+    assert!(right.requeued.is_empty() && right.text == "Yes.");
+    let partly = s
+        .ask_tutor(
+            &ask(&spot, Mode::Check, "Three bits give six patterns.", ""),
+            TODAY,
+            &Scripted::new(&[json!({ "say": "Count them again.", "verdict": "partly" })]),
+            &NotHere,
+        )
+        .expect("checked");
+    assert_eq!(partly.requeued, ["bits.binary.three"]);
+    assert_eq!(s.reviews("2026-12-10").expect("reviews").len(), 1);
+    // A question due sooner stays where it is; its rung starts again.
+    s.answer("bits.binary.three", true, "2026-12-10")
+        .expect("answer");
+    s.answer("bits.binary.three", true, "2026-12-13")
+        .expect("answer");
+    assert!(s.reviews("2026-12-19").expect("reviews").is_empty());
+    s.ask_tutor(
+        &ask(&spot, Mode::Check, "Six.", ""),
+        "2026-12-14",
+        &Scripted::new(&[json!({ "say": "No.", "verdict": "wrong" })]),
+        &NotHere,
+    )
+    .expect("checked");
+    assert_eq!(s.reviews("2026-12-15").expect("reviews").len(), 1);
+    // A verdict outside Check is not taken.
+    let hint = s
+        .ask_tutor(
+            &ask(&spot, Mode::Hint, "", ""),
+            TODAY,
+            &Scripted::new(&[json!({ "say": "What is 2 times 2 times 2?", "verdict": "wrong" })]),
+            &NotHere,
+        )
+        .expect("a hint");
+    assert_eq!(hint.verdict, Verdict::None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tools_are_used_through_one_interface() {
+    let (s, dir) = service();
+    let spot = question_spot();
+    // From the web: the lesson is looked up; the tests are not run, and
+    // the model is told so.
+    let model = Scripted::new(&[
+        json!({ "tool": "lookup_lesson", "lesson": "bits.bytes", "about": "hex" }),
+        json!({ "tool": "run_tests", "what": "m1_decode" }),
+        json!({ "say": "Your shift is wrong and will panic.", "sources": ["bits.bytes"] }),
+    ]);
+    let reply = s
+        .ask_tutor(
+            &ask(&spot, Mode::Explain, "Is `x << 40` fine?", ""),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("a reply");
+    assert_eq!(model.calls(), 3);
+    assert!(
+        model
+            .prompt(1)
+            .contains("Result of lookup_lesson (bits.bytes (hex)): Lesson bits.bytes")
+    );
+    assert!(model.prompt(2).contains("run_tests is not available here"));
+    assert!(model.prompt(2).contains("Nothing was run."));
+    assert_eq!(reply.tools.len(), 2);
+    assert!(reply.tools[0].ran && reply.tools[0].passed);
+    assert!(!reply.tools[1].ran);
+    assert!(reply.ran_nothing);
+    // It called the code wrong with nothing run: the answer says so.
+    assert!(reply.text.starts_with("Your shift is wrong"));
+    assert!(reply.text.ends_with(filter::RAN_NOTHING));
+    assert_eq!(reply.sources[0].lesson, "bits.bytes");
+    // A plain explanation carries no such line.
+    let plain = s
+        .ask_tutor(
+            &ask(&spot, Mode::Explain, "Why base two?", ""),
+            TODAY,
+            &Scripted::says("Because a switch has two states."),
+            &NotHere,
+        )
+        .expect("a reply");
+    assert_eq!(plain.text, "Because a switch has two states.");
+    assert_eq!(plain.wants, Wants::ExplainBack);
+    // On the laptop the same request runs, and its result may be spoken of.
+    let model = Scripted::new(&[
+        json!({ "tool": "run_tests", "what": "m7_cache" }),
+        json!({ "say": "One test fails: your code is wrong for a full set." }),
+    ]);
+    let reply = s
+        .ask_tutor(
+            &ask(&build_spot(), Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &Laptop { passes: false },
+        )
+        .expect("a reply");
+    assert!(model.system(0).contains("run_tests: available"));
+    assert!(model.prompt(1).contains("test result: FAILED"));
+    assert!(!reply.ran_nothing);
+    assert!(reply.tools[0].ran && !reply.tools[0].passed);
+    assert!(!reply.text.contains("I have not run anything"));
+    // A model that only ever asks for tools gets no answer through.
+    let model = Scripted::new(&vec![
+        json!({ "tool": "compile", "what": "lib" });
+        MAX_TURNS + 1
+    ]);
+    let stuck = s.ask_tutor(&ask(&spot, Mode::Explain, "?", ""), TODAY, &model, &NotHere);
+    assert!(stuck.is_err());
+    assert_eq!(model.calls(), MAX_TURNS);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn what_cannot_be_read_or_asked_is_refused_and_not_kept() {
+    let (s, dir) = service();
+    let spot = question_spot();
+    for answer in ["not json", "{}", r#"{"say": "  "}"#, r#"{"tool": "rm"}"#] {
+        let model = Scripted {
+            answers: RefCell::new(VecDeque::from([answer.to_owned()])),
+            told: RefCell::new(Vec::new()),
+        };
+        let reply = s.ask_tutor(&ask(&spot, Mode::Explain, "?", ""), TODAY, &model, &NotHere);
+        assert!(
+            reply.is_err_and(|e| e.contains("could not be read")),
+            "{answer}"
+        );
+    }
+    // The second place: Gemini has no key yet.
+    let gemini = slot(Provider::Gemini).expect("the slot");
+    assert_eq!(gemini.name(), "gemini");
+    let reply = s.ask_tutor(
+        &ask(&spot, Mode::Explain, "?", ""),
+        TODAY,
+        gemini.as_ref(),
+        &NotHere,
+    );
+    assert_eq!(reply, Err(NO_GEMINI.to_owned()));
+    assert!(slot(Provider::Mistral).is_none());
+    // A model that is down.
+    let down = Scripted::new(&[]);
+    assert!(
+        s.ask_tutor(&ask(&spot, Mode::Explain, "?", ""), TODAY, &down, &NotHere)
+            .is_err()
+    );
+    let long = "x".repeat(MAX_ASKED + 1);
+    let model = Scripted::says("x");
+    assert!(
+        s.ask_tutor(
+            &ask(&spot, Mode::Explain, &long, ""),
+            TODAY,
+            &model,
+            &NotHere
+        )
+        .is_err()
+    );
+    let nowhere = Spot::Lesson {
+        lesson: "bits.nothing".into(),
+        step: 0,
+    };
+    assert!(
+        s.ask_tutor(
+            &ask(&nowhere, Mode::Explain, "?", ""),
+            TODAY,
+            &model,
+            &NotHere
+        )
+        .is_err()
+    );
+    assert!(
+        s.ask_tutor(
+            &ask(&spot, Mode::Explain, "?", ""),
+            "today",
+            &model,
+            &NotHere
+        )
+        .is_err()
+    );
+    assert_eq!(model.calls(), 0);
+    assert!(
+        s.tutor_panel(&spot, &NotHere)
+            .expect("panel")
+            .log
+            .is_empty()
+    );
+    assert!(s.tutor_panel(&nowhere, &NotHere).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_route_and_the_gaps_come_from_saved_progress() {
+    let (s, dir) = service();
+    let route = s.route(TODAY).expect("route");
+    assert_eq!(route.items.len(), 1);
+    assert_eq!(
+        (route.items[0].what, route.items[0].id.as_str()),
+        (Move::Next, "bits.binary")
+    );
+    s.reach("bits.binary", 999, "2026-12-01").expect("finish");
+    s.reach("bits.bytes", 999, "2026-12-02").expect("finish");
+    s.answer("bits.bytes.ff", false, "2026-12-02")
+        .expect("answer");
+    s.answer("bits.bytes.f0", false, "2026-12-02")
+        .expect("answer");
+    s.answer("bits.bytes.ff", false, "2026-12-03")
+        .expect("answer");
+    let route = s.route(TODAY).expect("route");
+    let moves: Vec<(Move, &str)> = route
+        .items
+        .iter()
+        .map(|i| (i.what, i.id.as_str()))
+        .collect();
+    assert_eq!(
+        moves,
+        [
+            (Move::Review, ""),
+            (Move::Back, "bits.bytes"),
+            (Move::Next, "bits.signed")
+        ]
+    );
+    let gaps = s.gaps(TODAY).expect("gaps");
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(
+        (gaps[0].lesson.as_str(), gaps[0].decision),
+        ("bits.bytes", Decision::Open)
+    );
+    // The owner decides; nothing is written into the course.
+    s.decide_gap("bits.bytes", Decision::Accepted, TODAY)
+        .expect("decided");
+    assert_eq!(s.gaps(TODAY).expect("gaps")[0].decision, Decision::Accepted);
+    s.decide_gap("bits.bytes", Decision::Open, TODAY)
+        .expect("reopened");
+    assert_eq!(s.gaps(TODAY).expect("gaps")[0].decision, Decision::Open);
+    assert!(
+        s.decide_gap("bits.nothing", Decision::Dismissed, TODAY)
+            .is_err()
+    );
+    assert!(s.route("soon").is_err());
+    // The tutor puts the route into words and cannot change it.
+    let model = Scripted::says("Review first, then mend bytes before signed numbers.");
+    let words = s.route_in_words(TODAY, &model).expect("words");
+    assert!(words.text.starts_with("Review first"));
+    assert!(model.system(0).contains("may NOT add, remove, reorder"));
+    let told = model.prompt(0);
+    assert!(told.contains("1. Review: Review."));
+    assert!(told.contains("2. Go back to the lesson: Hex, bytes and what memory looks like."));
+    assert!(told.contains("3. Lesson: Negative numbers."));
+    assert_eq!(s.route(TODAY).expect("route"), route);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_from_before_the_tutor_opens() {
+    let dir = std::env::temp_dir().join(format!("learn-tutor-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("learn.sqlite3");
+    {
+        let conn = Connection::open(&path).expect("open");
+        conn.execute_batch(&format!(
+            "BEGIN; {} PRAGMA user_version = 1; COMMIT;",
+            crate::SCHEMA
+        ))
+        .expect("the first schema");
+        conn.execute(
+            "INSERT INTO lessons (lesson, reached, updated_at) VALUES ('bits.binary', 2, '2026-12-01')",
+            [],
+        )
+        .expect("a row");
+    }
+    let s = Service::open(&path).expect("opens");
+    assert_eq!(s.tutor_options().expect("options"), Options::default());
+    assert_eq!(s.lesson("bits.binary").expect("lesson").reached, 2);
+    assert_eq!(s.route(TODAY).expect("route").items[0].id, "bits.binary");
+    drop(s);
+    // And a second time, with the tutor's tables there.
+    assert!(Service::open(&path).is_ok());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn saying_it_back_needs_no_prediction() {
+    let (s, dir) = service();
+    let spot = build_spot();
+    s.save_tutor_options(Options {
+        top_rung: Rung::Question,
+        ..Options::default()
+    })
+    .expect("saved");
+    // The only rung allowed is the last one here: the tutor asks to hear it back.
+    let hint = s
+        .ask_tutor(
+            &ask(&spot, Mode::Hint, "", ""),
+            TODAY,
+            &Scripted::says("What does a set hold?"),
+            &NotHere,
+        )
+        .expect("a hint");
+    assert_eq!(hint.wants, Wants::ExplainBack);
+    let model = Scripted::new(&[json!({ "say": "Yes, that is it.", "verdict": "right" })]);
+    let back = s
+        .ask_tutor(
+            &ask(
+                &spot,
+                Mode::Check,
+                "A set holds a few lines that share an index.",
+                "",
+            ),
+            TODAY,
+            &model,
+            &NotHere,
+        )
+        .expect("checked without a prediction");
+    assert_eq!(back.verdict, Verdict::Right);
+    assert_eq!(back.wants, Wants::Nothing);
+    assert!(
+        model
+            .prompt(0)
+            .contains("saying your last words at this spot back")
+    );
+    // The next check is about a run again, and starts with a prediction.
+    let next = s
+        .ask_tutor(
+            &ask(&spot, Mode::Check, "It passed.", ""),
+            TODAY,
+            &Scripted::says("unused"),
+            &NotHere,
+        )
+        .expect("asked for a prediction");
+    assert_eq!(next.wants, Wants::Prediction);
+    let _ = std::fs::remove_dir_all(dir);
+}

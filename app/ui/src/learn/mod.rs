@@ -1,7 +1,8 @@
 //! Learn: the owner's courses towards ML and data infrastructure. The
 //! fourth app of "This is Giedrius": a map of the curriculum, each
 //! course's lessons (text, figures to play with, questions), its build,
-//! and the review of questions as they come due.
+//! the review of questions as they come due, and the tutor (the day's
+//! route and the gaps on the map, a panel in a lesson and a build).
 //!
 //! The words come from the server (`learn_…` commands); the figures are
 //! `learn-content`'s, run here in the browser.
@@ -14,6 +15,7 @@ mod lesson;
 mod question;
 mod review;
 mod rich;
+mod tutor;
 
 use leptos::ev;
 use leptos::prelude::*;

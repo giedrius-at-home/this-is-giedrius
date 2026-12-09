@@ -9,6 +9,7 @@ pub mod dataflow;
 pub mod formats;
 pub mod kit;
 pub mod lakehouse;
+pub mod links;
 pub mod linux;
 pub mod map;
 pub mod performance;
