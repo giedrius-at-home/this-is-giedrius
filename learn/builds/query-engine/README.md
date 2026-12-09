@@ -4,8 +4,7 @@ The build of the course *Query execution*: a small vectorised query
 engine.
 
 - **Columns in Arrow's layout**: typed vectors with a validity bitmap,
-  strings as offsets into one buffer, batches of at most 1 024 rows, and
-  a loader from CSV.
+  strings as offsets into one buffer, and batches of at most 1 024 rows.
 - **The engine you will beat**: a row-at-a-time engine in the Volcano
   model, scan, filter and project over an expression tree, so that you
   can measure what it costs.
@@ -14,8 +13,8 @@ engine.
 - **Hash aggregation** on an open-addressing table of your own, and a
   **hash join** in four kinds, inner, left outer, semi and anti, built on
   either side.
-- **Sorting** on several keys with NULLs first or last, and a heap for
-  `ORDER BY ... LIMIT`.
+- **The order of values** with NULLs first or last, under a sort that is
+  written for you, and, if you want it, a heap for `ORDER BY ... LIMIT`.
 - **A rule-based optimiser**: filter pushdown that knows an outer join's
   null-supplying side, the build side chosen by estimates, and projection
   pruning down to the scan.
@@ -31,6 +30,9 @@ This folder is the starter. `src/` holds the whole public interface with
 its documentation, and every body you write is a `todo!`. The tests in
 `tests/` are the specification. There are no dependencies: the standard
 library is enough, and the crate forbids `unsafe`.
+
+Expect 35 to 40 hours. Milestones 3, 4 and 7 are the steepest, and 6 is
+optional.
 
 ## Start
 
@@ -77,6 +79,24 @@ conversions into `Value`, the builders of expressions and plans
 errors' messages, and the printing of a plan, which the optimiser's tests
 compare.
 
+Three larger parts are written for you too, because they are plumbing
+beside what the build is about. Read them: each says in its
+documentation what it does, and each stands on functions you write, so
+they work once yours do.
+
+- **`Plan::schema`** in `src/plan.rs`: the checking of every node of a
+  plan, its names and types, which is what a SQL binder does. It looks
+  names up with your `Schema::index` and types expressions with your
+  `Expr::bind`.
+- **`Table::read_csv`** in `src/table.rs`: the CSV reader. It hands its
+  rows to your `Table::from_rows`, a batch at a time.
+- **`sort`** in `src/sort.rs`: a stable sort of whole rows on several
+  keys, which the plans of milestones 4 and 7 run. It compares values
+  with your `compare_values`.
+
+The tests of these parts run inside the milestones of the functions they
+stand on, so every test still fails at a `todo!` in the starter.
+
 ## The rules
 
 - **Write it yourself.** No copying from DuckDB, DataFusion, Polars or
@@ -87,7 +107,8 @@ compare.
 - **The tests are the specification.** Do not change them. When a test
   and your reading of the documentation disagree, read the
   documentation again, then the test's comment.
-- **In order.** Each milestone stands on the ones before it.
+- **In order.** Each milestone stands on the ones before it, except the
+  optional milestone 6, which no later one needs.
 - **Do not open `.reference`.** The course's repository has a reference
   solution beside this folder. It exists to prove that the tests can
   pass. Reading it before you finish takes away the reason to do this.
@@ -104,8 +125,8 @@ paragraphs for the write-up.
   time is seconds since 1970 in an `Int64`), no decimals, and no literal
   NULL (write `IS NULL`).
 - **Booleans take a byte.** Arrow packs them into bits, as it does the
-  validity bitmap, and pads its buffers to 64 bytes; this engine does
-  neither.
+  validity bitmap, and recommends padding every buffer to a multiple of
+  64 bytes; this engine does neither.
 - **In memory.** Every table is held in memory, and a sort, a hash table
   or a join's build side that does not fit is not spilled to disk: the
   lessons on joins, aggregation and sorting say what a real engine does.
@@ -130,8 +151,9 @@ all the earlier ones still do.
 **1. Columns and batches.** `cargo test --test m1_columns`
 
 `Bitmap`, `Column`, `Batch`, `Table`: the bytes of a column in Arrow's
-layout, tables cut into batches, and `Table::read_csv` with every way a
-file can be wrong.
+layout, and tables cut into batches. The CSV reader that is written for
+you is tested here too, with every way a file can be wrong, because it
+stands on your `Table::from_rows`.
 
 **2. One row at a time.** `cargo test --test m2_volcano`
 
@@ -141,23 +163,29 @@ file can be wrong.
 **3. A batch at a time.** `cargo test --test m3_vectors`
 
 `BoundExpr::eval`, `selection`, `filter_batch`, `project_batch`,
-`Plan::schema`, `physical` and `execute` for scans, filters, projections
-and limits.
+`physical` and `execute` for scans, filters, projections and limits.
 
 **4. Hash aggregation.** `cargo test --test m4_aggregate`
 
 `GroupTable` and `Aggregator`: `GROUP BY` with count, sum, min, max and
-avg on a hash table of your own.
+avg on a hash table of your own. `min` and `max` compare as a sort does,
+so write `compare_values` in `src/sort.rs` too: about twenty lines. The
+sort that is written for you stands on it, and this milestone's last
+tests run whole sorts, and a `LIMIT` on a sort, against the model.
 
 **5. Hash joins.** `cargo test --test m5_join`
 
 `hash_join`: inner, left outer, semi and anti, built on either side,
 with NULL keys that never match.
 
-**6. Sort and top-N.** `cargo test --test m6_sort`
+**6. Top-N, optional.** `cargo test --test m6_top_n`
 
-`compare_values`, `sort` and `top_n`: `ORDER BY` on several keys, stable,
-and the first `n` rows of it from a heap of `n`.
+`top_n`: the first `n` rows of the sort from a binary heap of `n` rows
+that you write yourself, ties broken by the order the rows came in. No
+later milestone needs it. Skip it, and `physical` runs a `LIMIT` on a
+sort as the whole sort and then the limit: the same rows, for the time
+and memory of sorting all of them, where a top-N keeps `n`. Its tests
+fail until you write it; the build is finished without them.
 
 **7. The optimiser.** `cargo test --test m7_optimiser`
 
@@ -195,8 +223,8 @@ full in the documentation of its module.
   NULLs in one group.
 - **Orders.** A scan, a filter, a projection and a limit keep their
   input's order; an aggregate gives its groups in the order their first
-  rows came; a sort is stable, and a top-N keeps the earlier of two equal
-  rows. A join's order is yours, and so is that of an aggregate on
+  rows came; the sort is stable, and a top-N keeps the earlier of two
+  equal rows. A join's order is yours, and so is that of an aggregate on
   several threads.
 - **Hash tables** are open addressing with linear probing, 16 slots to
   start, doubled before a group would fill more than half.
@@ -291,8 +319,10 @@ a row (1 035 M rows/s); Volcano 81.3 ns (12.3 M rows/s); batches of 1
 10.1 ns (99.0 M rows/s). A factor of 8 between Volcano and batches of
 1 024, where the lesson measured 15.8 against 2.2, about 7: both of the
 reference's engines do more than the lesson's, the Volcano a `Vec` for
-every row and the vectorised a new column for every comparison and a
-copy of every batch it scans. A batch of one row is the worst of both,
+every row and the vectorised a copy of every column for each time an
+expression names it, a full column for each literal, a new column for
+each comparison, and a gathered copy of the rows that pass, where the
+lesson's filter only wrote positions. A batch of one row is the worst of both,
 all of the vectorised engine's work for every row and nothing to spread
 it over.
 
@@ -321,10 +351,14 @@ qe bench-threads --dir ~/qe-data
 ```
 
 On the course's server: 15.3 ns a row on 1 thread (65.6 M rows/s) and
-7.9 ns on 2 (127.0 M rows/s), 1.94 times as fast.
+7.9 ns on 2 (127.0 M rows/s), 1.94 times as fast. One run is only about 30 ms, so on a
+busy machine the figure jumps about (a second check here, with other
+work running, gave between 0.97 and 1.43): run it several times on an
+idle machine and take the best.
 
 **The real thing.** The same two queries in DuckDB on the same file, on
-one thread and on all (`pip install duckdb` first; the script needs
+one thread and on all (`python3 -m venv .venv && .venv/bin/pip install duckdb` first, and run
+the script with `.venv/bin/python`; the script needs
 nothing else). Predict how far your vectorised engine is from DuckDB's,
 and find where the difference goes: in the filter, in the hash table, in
 the copies your batches make.
@@ -348,7 +382,10 @@ trips day by day, so in the file's order December is the last rows of
 the table, and an engine that keeps the smallest and largest value of
 each block of rows can skip the blocks outside it without reading them.
 Yours reads every row in either order; find out how much of the gap
-that is before you look for it in your loops.
+that is before you look for it in your loops. Shuffled, DuckDB is
+slower than when it reads every row with a filter that keeps them all:
+there the time goes to the 8 % of rows that pass, scattered through
+every block, not to reading.
 
 Delete `~/qe-data` when you are done: the two files take about 90 MB.
 
@@ -377,8 +414,8 @@ None of this is tested. Each is a good paragraph in the write-up.
 
 ## Publishing
 
-Push the repository when the eight milestones pass, and write its README
-for a stranger. Replace this file: it is the course's, and the write-up
+Push the repository when the seven required milestones pass (and the
+optional sixth, if you wrote it), and write its README for a stranger. Replace this file: it is the course's, and the write-up
 should be yours. What a reader wants to find:
 
 - what it is, in two sentences, and how to run a query;

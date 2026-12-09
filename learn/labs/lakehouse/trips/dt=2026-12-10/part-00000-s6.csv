@@ -1,0 +1,4 @@
+trip_id,card_id,station,fare_cents,tip_cents
+17,c17,Utrecht Centraal,250,20
+18,c22,Gouda,310,0
+19,c41,Delft,700,50

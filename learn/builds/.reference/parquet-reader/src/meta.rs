@@ -68,8 +68,8 @@
 //!
 //! - a required field is missing: `version`, `schema`, `num_rows`,
 //!   `row_groups`; an element's `name`; a non-root element's
-//!   `repetition_type`; a leaf's `type`; a row group's `columns` and
-//!   `num_rows`; a `ColumnMetaData`'s fields 1 to 7 and 9; a
+//!   `repetition_type`; a leaf's `type`; a row group's `columns`,
+//!   `total_byte_size` and `num_rows`; a `ColumnMetaData`'s fields 1 to 7 and 9; a
 //!   `KeyValue`'s `key`;
 //! - a value is out of its range: an unknown `type` or `repetition_type`,
 //!   a negative count, size or offset, a `FIXED_LEN_BYTE_ARRAY` without a
@@ -131,13 +131,15 @@ pub enum TimeUnit {
 /// `SchemaElement`, whose union field ids are given here, or failing that
 /// its older `converted_type`.
 ///
-/// A `converted_type` stands for these: 0 `UTF8` is `String`; 1 and 2
-/// `Map`; 3 `List`; 4 `Enum`; 5 `Decimal`, its scale and precision the
+/// A `converted_type` stands for these: 0 `UTF8` is `String`; 1 `MAP` is
+/// `Map`, and so is 2 `MAP_KEY_VALUE`, which older writers put on the map
+/// itself by mistake; 3 `List`; 4 `Enum`; 5 `Decimal`, its scale and precision the
 /// element's fields 7 and 8; 6 `Date`; 7 and 8 a `Time` in milliseconds
 /// and in microseconds, and 9 and 10 a `Timestamp` in milliseconds and in
 /// microseconds, all four with `utc` true; 11 to 14 an unsigned `Integer`
 /// of 8, 16, 32 and 64 bits, and 15 to 18 a signed one; 19 `Json`; 20
-/// `Bson`. Any other number stands for nothing.
+/// `Bson`. 21, `INTERVAL`, has no logical type and stands for nothing
+/// here, as does any other number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicalType {
     /// 1, `STRING`: a `BYTE_ARRAY` of UTF-8.

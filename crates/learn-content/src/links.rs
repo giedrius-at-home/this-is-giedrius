@@ -588,7 +588,7 @@ const TESTS: &[Test] = &[
     ("engine", "m3_vectors", &["query.execution"]),
     ("engine", "m4_aggregate", &["query.aggregation"]),
     ("engine", "m5_join", &["query.joins"]),
-    ("engine", "m6_sort", &["query.sorting"]),
+    ("engine", "m6_top_n", &["query.sorting"]),
     ("engine", "m7_optimiser", &["query.optimiser"]),
     ("engine", "m8_parallel", &["query.parallel"]),
     ("mapreduce", "m1_wire", &["dataflow.shuffle"]),
