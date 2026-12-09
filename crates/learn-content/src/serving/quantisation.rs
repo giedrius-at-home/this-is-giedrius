@@ -439,7 +439,7 @@ The saving is smaller than it looks. A block stores its scale too: a 16-bit scal
         r#"
 **When and what to quantise.** **Post-training quantisation** (PTQ) takes a trained model and rounds it, looking at most at some sample inputs. **Quantisation-aware training** (QAT) rounds during training: in the scheme of Jacob and others the forward pass "simulates quantized inference", while the backward pass and the stored weights stay in floating point, so the network learns weights that survive the rounding. QAT costs a training run; every method below is PTQ.
 
-**Weights only** stores the weights as integers and turns them back into 16-bit floats to multiply with 16-bit activations; it needs nothing about the inputs. **Weights and activations** (W8A8, the program's dot product) also rounds the activations, so the multiplication itself runs on integers. Activations change with every input, so their ranges are measured beforehand on **calibration data**, a small set of typical inputs (GPTQ, below, uses 128 segments of text), and they are the harder half: LLM.int8() (Dettmers and others, NeurIPS 2022) found "emergent features" in the hidden states, dimensions with magnitudes of 6 and more, in all layers of models from 6.7B parameters on, about 0.1% of the feature dimensions. It multiplies those dimensions in 16 bits and "more than 99.9% of values" in 8 bits, and reports inference "without any performance degradation" up to 175B parameters.
+**Weights only** stores the weights as integers and turns them back into 16-bit floats to multiply with 16-bit activations. Rounding each weight to the nearest code needs nothing about the inputs; the better weight-only methods below, GPTQ and AWQ, still run sample inputs through the model to decide how to round. **Weights and activations** (W8A8, the program's dot product) also rounds the activations, so the multiplication itself runs on integers. Activations change with every input, so their ranges are measured beforehand on **calibration data**, a small set of typical inputs, and they are the harder half: LLM.int8() (Dettmers and others, NeurIPS 2022) found "emergent features" in the hidden states, dimensions with magnitudes of 6 and more, in all layers of models from 6.7B parameters on, about 0.1% of the feature dimensions. It multiplies those dimensions in 16 bits and "more than 99.9% of values" in 8 bits, and reports inference "without any performance degradation" up to 175B parameters.
 
 **8 bits against 4.** At 8 bits, LLM.int8() keeps the quality with its 16-bit outlier dimensions; at 4 bits the method decides more. GPTQ's Table 3 (OPT models, perplexity on WikiText2, lower is better, one scale per row): OPT-175B has 8.34 in 16 bits, 8.37 with GPTQ at 4 bits and 10.54 rounded to nearest (RTN); at 3 bits, 8.68 with GPTQ and 7.3 × 10³ rounded. Small models lose more: OPT-1.3B goes from 14.63 to 15.47 with GPTQ at 4 bits, and to 48.17 rounded. With a scale for every 128 weights the gap narrows: AWQ's Table 4 gives Llama-2-7B 5.47 in FP16 and, at 4 bits, 5.73 rounded, 5.69 with GPTQ and 5.60 with AWQ. These are one metric on one text; they say nothing about your task.
 
@@ -472,7 +472,7 @@ AWQ's point is the opposite of the second statement: \"To identify salient weigh
 
 - `Q8_0`: 32 weights as 8-bit codes with one 16-bit scale, 34 bytes for 32 weights: **{} bits a weight**. `Q4_0`: 32 weights as 4-bit codes with one scale, 18 bytes: {} bits.
 - `Q4_K`, a **k-quant**: a super-block of 256 weights in 8 blocks of 32, each block with a scale and a minimum stored in 6 bits (x = a × q + b, an asymmetric map), and two 16-bit numbers for the super-block that scale those scales and minimums. 144 bytes for 256 weights: "Effectively 4.5 bits per weight", as the comment says. `Q6_K`: 16 blocks of 16, 6-bit codes, 8-bit scales and one 16-bit scale, 210 bytes: {} bits.
-- A name such as `Q4_K_M` is a **mix**, not a type. In `src/llama-quant.cpp`, `Q4_K_M` makes `Q4_K` the default and raises some tensors to `Q6_K`: the attention's value projection and the MLP's down projection in the first eighth of the layers, the last eighth, and every third layer between.
+- A name such as `Q4_K_M` is a **mix**, not a type. In `src/llama-quant.cpp`, `Q4_K_M` makes `Q4_K` the default and raises some tensors to `Q6_K`: the output matrix (and so, in a model with tied embeddings such as SmolLM2, the embedding matrix too), and the attention's value projection and the MLP's down projection in the first eighth of the layers, the last eighth, and every third layer between.
 
 So the honest measure is **bits a weight**: the file's size in bits over its parameters. The README of the quantize tool lists them for Llama 3.1 8B: 16.0005 for F16, 8.5008 for Q8_0, 6.5633 for Q6_K, 4.8944 for Q4_K_M and 4.6672 for Q4_K_S.
 "#,
@@ -493,7 +493,7 @@ So the honest measure is **bits a weight**: the file's size in bits over its par
         &format!(
             "{} × 10⁹ bytes × 8 = {} × 10⁹ bits, over {} parameters: **{} bits a weight**.
 
-More than Q4_K's {}: the tensors that Q4_K_M keeps in Q6_K, and the file's metadata and vocabulary, are in it too. The listing rounds to 10 MB, so do not trust the third digit. Dividing by \"1.7 billion\" gives {}; dividing GiB by GB mixes units that differ by 7%.",
+More than Q4_K's {}: the tensors that Q4_K_M keeps in Q6_K (for SmolLM2 including its 49 152 × 2 048 embedding matrix, 6% of the weights), and the file's metadata and vocabulary, are in it too. The listing rounds to 10 MB, so do not trust the third digit. Dividing by \"1.7 billion\" gives {}; dividing GiB by GB mixes units that differ by 7%.",
             tidy(FILE_GB, 2),
             tidy(FILE_GB * 8.0, 2),
             crate::kit::grouped(u128::from(mid_m.params())),
@@ -539,7 +539,7 @@ Try Mistral-7B: in Q4_K its weights alone are {}, more than the {} usable before
     .hint("The cache does not change with the format. Subtract it from what is usable and see which weights fit in the rest.")
     .text(&format!(
         r#"
-**What quantising buys: bandwidth.** In decode each step makes one token for each sequence, and to make it the processor reads every weight from memory once (all but the input embeddings, of which a token needs one row; for Mistral-7B those are 1.85% of the weights, which the bound below counts anyway). *Memory bandwidth and why more cores stop helping* priced such reads: with B the bandwidth and W the bytes of the weights, for one sequence
+**What quantising buys: bandwidth.** In decode each step makes one token for each sequence, and to make it the processor reads every weight from memory once (all but the input embeddings, of which a token needs one row; for Mistral-7B those are 1.85% of the weights, which the bound below counts anyway, so for Mistral it is about 2% too strict). *Memory bandwidth and why more cores stop helping* priced such reads: with B the bandwidth and W the bytes of the weights, for one sequence
 
 ```
 time a token ≥ W ÷ B        tokens a second ≤ B ÷ W
