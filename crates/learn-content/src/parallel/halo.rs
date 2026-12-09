@@ -148,7 +148,7 @@ The total is the plate's cut length times two, so the question is which cut is s
     .hint("Count the cuts: each is 12 cells long and is crossed both ways.")
     .text(
         r#"
-**MPI does the bookkeeping.** The MPI 4.1 standard of *Message passing: ranks, sends, receives* (its section numbers below) has calls that build the grid of ranks and name each rank's neighbours:
+**MPI does the bookkeeping.** The MPI 4.1 standard of *Message passing: ranks, sends, receives* (its section numbers below, again those of the HTML version, one chapter higher than the PDF's) has calls that build the grid of ranks and name each rank's neighbours:
 
 ```c
 int MPI_Dims_create(int nnodes, int ndims, int dims[]);

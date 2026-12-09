@@ -105,7 +105,7 @@ Such programs are written as **single program, multiple data** (SPMD): every ran
     )
     .text(
         r#"
-**MPI**, the Message Passing Interface, is how nearly every such program is written. It is a **standard**, not a library: the MPI Forum writes it, and this lesson reads version 4.1 of 2 November 2023 (the section numbers below are its own). Libraries implement it; the two main free ones are **Open MPI** and **MPICH**. Six calls make a program, with these C bindings (12.2.1, 12.2.2, 8.4.1, 4.2.1 and 4.2.4):
+**MPI**, the Message Passing Interface, is how nearly every such program is written. It is a **standard**, not a library: the MPI Forum writes it, and this lesson reads version 4.1 of 2 November 2023 (the section numbers below are those of the HTML version on mpi-forum.org, which counts the acknowledgements as chapter 1, so every chapter is one higher there than in the PDF). Libraries implement it; the two main free ones are **Open MPI** and **MPICH**. Six calls make a program, with these C bindings (12.2.1, 12.2.2, 8.4.1, 4.2.1 and 4.2.4):
 
 ```c
 int MPI_Init(int *argc, char ***argv);
