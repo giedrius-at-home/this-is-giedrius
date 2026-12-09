@@ -12,7 +12,7 @@
 //! "Version 26.11") and, for the exit codes and the submission errors,
 //! from the source at tag `slurm-26-11-0-1`. LUMI's partitions, nodes
 //! and billing are from docs.lumi-supercomputer.eu as read on
-//! 9 December 2026; Snellius's SBU from SURF's call for proposals 2025.
+//! 9 December 2026; Snellius's SBU from NWO's call for computing time 2025 (published by SURF).
 //! Nothing of Slurm runs on the machine this was written on: every
 //! command is marked as not run.
 
@@ -63,7 +63,7 @@ Slurm's own overview names the pieces, and the rest of the course uses its words
 - A **job step** is one of the "sets of (possibly parallel) tasks within a job", started inside the allocation with `srun`. A job may run many steps, one after another or side by side.
 - A **task** is one process of a step. An MPI program of 64 ranks is one step of 64 tasks; a training run with one process per GPU is one step of as many tasks as GPUs.
 
-On LUMI the partitions are of two kinds, in its documentation's words: some "are available for allocation by node", where "your jobs use all resources available on the node and won't share the node with other jobs" (`standard` for CPUs, `standard-g` for GPUs); others "are available for allocation by resources", where a job asks for "only part of the resources (cores, gpus, and memory)" and may share a node (`small`, `small-g`, `debug`, `dev-g`). A LUMI-C node has 128 cores and, on 1 888 of its 2 048 nodes, 256 GiB; a LUMI-G node has 64 cores, 512 GiB and four MI250X modules, which LUMI counts as 8 GPUs, one for each of a module's two dies (GCDs): "one MI250x module is considered as two GPUs".
+On LUMI the partitions are of two kinds, in its documentation's words: some "are available for allocation by node", where "your jobs use all resources available on the node and won't share the node with other jobs" (`standard` for CPUs, `standard-g` for GPUs); others "are available for allocation by resources", where a job asks for "only part of the resources (cores, gpus, and memory)" and may share a node (`small`, `small-g`, `debug`, `dev-g`). A LUMI-C node has 128 cores and, on 1 888 of its 2 048 nodes, 256 GiB (the other 160 have 512 GiB or 1 TiB, and sit in `small`); a LUMI-G node has 64 cores (56 usable by jobs), 512 GiB (480 GB usable) and four MI250X modules, which LUMI counts as 8 GPUs, one for each of a module's two dies (GCDs): "one MI250x module is considered as two GPUs".
 "##,
         )
         .choice(
@@ -90,8 +90,8 @@ You ask for an allocation with a **batch script**: a shell script whose first li
 #SBATCH --partition=small-g
 #SBATCH --nodes=1
 #SBATCH --ntasks=4
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=256G
+#SBATCH --cpus-per-task=7
+#SBATCH --mem=240G
 #SBATCH --gres=gpu:4
 #SBATCH --time=12:00:00
 #SBATCH --output=finetune-%j.out
@@ -119,14 +119,14 @@ The figure is a batch script you put together by pressing **−** and **+** on i
         )
         .figure(
             fig("job-script"),
-            "A batch script and what it asks of four nodes. The model's partitions have the shape of LUMI's nodes: `small`, nodes of 128 cores and 256 GiB with no GPUs; `small-g`, nodes of 64 cores, 512 GiB and 8 GPUs; both with a `MaxTime` of 3 days, as on LUMI. (Real nodes keep some memory for the system; the model gives all of it.) Tasks are spread evenly over the nodes, so a node holds tasks ÷ nodes, rounded up. Press **−** or **+** on a line; pick how memory is asked for under the drawing.",
+            "A batch script and what it asks of four nodes. The model's partitions have the shape of LUMI's nodes: `small`, nodes of 128 cores and 256 GiB with no GPUs; `small-g`, nodes of 56 cores, 480 GiB and 8 GPUs, what LUMI leaves to jobs of its 64 cores and 512 GiB; both with a `MaxTime` of 3 days, as on LUMI. (LUMI's real `small` also holds its 160 nodes of 512 GiB and 1 TiB; the model leaves them out, so on LUMI only a request over 1 TiB a node is refused.) Tasks are spread evenly over the nodes, so a node holds tasks ÷ nodes, rounded up. Press **−** or **+** on a line; pick how memory is asked for under the drawing.",
         )
         .goal(
             "finetune",
             "Make a script for the weekly fine-tune: on one node, with 4 GPUs, that Slurm accepts and could start.",
             fig("job-script"),
             "part=small-g&nodes=1&gpus=4&fits=1",
-            "Partition `small-g`, `--nodes=1`, `--gres=gpu:4`, and cores, memory and time within what one node holds: 64 cores, 512 GiB and 3 days. The script above, 4 tasks of 8 cores with `--mem=256G` for 12 hours, takes half of every part of the node: 32 of 64 cores, 256 of 512 GiB and 4 of 8 GPUs. The other half is free for another job, because `small-g` allocates by resources.
+            "Partition `small-g`, `--nodes=1`, `--gres=gpu:4`, and cores, memory and time within what one node holds: 56 cores, 480 GiB and 3 days. The script above, 4 tasks of 7 cores with `--mem=240G` for 12 hours, takes 28 of the 56 cores LUMI leaves usable, 240 of 480 GB and 4 of 8 GPUs (LUMI's billing page: \"Although the billing slices are 8 cores and 64 GB, request at most 7 CPU cores and 60 GB of memory for each GCD.\"). The other half is free for another job, because `small-g` allocates by resources; ask for 8 cores and 64 GB a GCD and you would leave GCDs that no one can use.
 \nOn `small` the same request is refused: its nodes have no GPUs at all. Note that `--gres` counts **per node**: with `--nodes=2` and `--gres=gpu:4` you would get 8 GPUs, 4 on each. `--gpus=4` would be 4 for the whole job, spread as Slurm likes.",
         )
         .hint("Pick the partition whose nodes have GPUs first, then keep every bar on the first node within its box.")
@@ -135,8 +135,8 @@ The figure is a batch script you put together by pressing **−** and **+** on i
             "Now make Slurm refuse a script because it asks for more memory than any node of its partition has.",
             fig("job-script"),
             "memfail=1",
-            "Ask for more than 256 GiB a node on `small` (or more than 512 GiB on `small-g`), with `--mem` or with `--mem-per-cpu` times the CPUs a node gets. The submission fails at once: `sbatch` reports `Batch job submission failed: Requested node configuration is not available`, the text of `ESLURM_REQUESTED_NODE_CONFIG_UNAVAILABLE` in the 26.11 source, and the job never enters the queue.
-\nCompare a time limit over the partition's `MaxTime`: that job *is* accepted and sits PENDING with the reason `PartitionTimeLimit`, \"possibly indefinitely\" in the `sbatch` page's words, because 26.11's default `EnforcePartLimits=NO` checks partition limits when scheduling, not at submission. A wrong request does not always fail loudly: read `squeue`'s reason.",
+            "Ask for more than 256 GiB a node on `small` (or more than 480 GiB on `small-g`), with `--mem` or with `--mem-per-cpu` times the CPUs a node gets. The submission fails at once: `sbatch` reports `Batch job submission failed: Requested node configuration is not available`, the text of `ESLURM_REQUESTED_NODE_CONFIG_UNAVAILABLE` in the 26.11 source, and the job never runs (`sacct` may list it as FAILED).
+\nCompare a time limit over the partition's `MaxTime`: that job *is* accepted and sits PENDING with the reason `PartitionTimeLimit`, \"possibly indefinitely\" in the `sbatch` page's words, because 26.11's default `EnforcePartLimits=NO` checks partition limits when scheduling, not at submission; many sites set `EnforcePartLimits=ALL`, which refuses such a job at submission. A wrong request does not always fail loudly: read `squeue`'s reason.",
         )
         .hint("Raise the memory line until it is past the node's memory, or switch to `--mem-per-cpu` and raise the cores.")
         .number(
@@ -169,13 +169,13 @@ sacct -j 4242 -o JobID,JobName,State,ExitCode,Elapsed,MaxRSS
         )
         .text(
             r##"
-`squeue` shows a job's state with two letters; the 26.11 page defines them:
+`squeue` shows a job's state with a short code (PD, R, CG, …); the 26.11 page defines them:
 
 - **PENDING** (PD), "awaiting resource allocation", and **RUNNING** (R), "currently has an allocation".
 - **COMPLETING** (CG): "Some processes on some nodes may still be active." The job is ending; its nodes are being cleaned.
 - Then one of the final states: **COMPLETED**, "all processes on all nodes with an exit code of zero"; **FAILED**, "non-zero exit code or other failure condition"; **CANCELLED** by a user or an administrator; **TIMEOUT**; **OUT_OF_MEMORY**; **NODE_FAIL**, "failure of one or more allocated nodes".
 
-After the end, `squeue` forgets the job and `sacct` remembers it, with an `ExitCode` written `status:signal`. The status is the batch script's exit code; the signal is the one that killed it, if one did. The 26.11 source gives the job's own line for the cases the next figure uses: a script that exits 1 is `FAILED` with `1:0`; a timed-out job is `TIMEOUT` with `0:0`, since the time limit, not the script, ended it; out of memory is `OUT_OF_MEMORY` with `0:125`, a value Slurm chose for it (its source: "0x80 is the signal flag and 253 − 128 = 125"); a failed node is `NODE_FAIL` with `1:0`. And a batch job whose node fails is **requeued** by default (`JobRequeue=1`): `sacct` records the failed run, and the job goes back to PENDING to start again from the beginning, unless you submitted it with `--no-requeue`.
+A few minutes after the end (`MinJobAge`, 300 s by default) `squeue` forgets the job; `sacct` remembers it, with an `ExitCode` written `status:signal`. The status is the batch script's exit code; the signal is the one that killed it, if one did. The 26.11 source gives the job's own line for the cases the next figure uses: a script that exits 1 is `FAILED` with `1:0`; a timed-out job is `TIMEOUT` with `0:0`, since the time limit, not the script, ended it; out of memory is `OUT_OF_MEMORY` with `0:125`, a value Slurm chose for it (its source: "0x80 is the signal flag and 253 - 128 = 125"); a failed node is `NODE_FAIL` with `1:0`. And a batch job whose node fails is **requeued** by default (`JobRequeue=1`): `sacct -D` (`--duplicates`) shows the failed run, which plain `sacct` hides behind the newest one, and the job goes back to PENDING, after a short delay, to start again from the beginning, unless you submitted it with `--no-requeue`.
 "##,
         )
         .figure(
@@ -198,11 +198,11 @@ A job that is PENDING says why in `squeue`'s last column. The reasons you will m
 - **Priority**: "One or more higher priority jobs exist for this partition or advanced reservation." Wait, or read the next lesson.
 - **Resources**: "The job is waiting for resources to become available."
 - **Dependency**: "a dependency on another job that has not been satisfied". **DependencyNeverSatisfied**: one "that will never be satisfied", because the job it waits for failed. It will not start; cancel it.
-- **ReqNodeNotAvail**: "Some node specifically required by the job is not currently available", down or drained.
+- **ReqNodeNotAvail**: "Some node specifically required by the job is not currently available": in use, reserved (often for maintenance), down or drained.
 - **PartitionTimeLimit**: "The job's time limit exceeds its partition's current time limit." It will never start as it is. Lower the limit (`scontrol update JobId=4242 TimeLimit=2-00:00:00`; the `scontrol` page: "Only a privileged user can increase a running or suspended job's TimeLimit") or cancel and resubmit.
-- **AssocGrp…Limit** and **AssocMax…Limit**: a limit of your association (your account and user), such as a budget of CPU minutes, is reached. Ask whoever owns the budget.
+- **AssocGrp…Limit**: your association (your account and user) has used up a group limit, such as a budget of CPU minutes; ask whoever owns the budget. **AssocMax…Limit**: this one job asks for more than your association allows a single job; shrink the request.
 
-`sinfo` shows the nodes' side. Its states, from the 26.11 page: **IDLE**, "not allocated to any jobs"; **MIXED**, "some of its CPUs ALLOCATED while others are IDLE", a by-resources node with room left; **ALLOCATED**; **DRAINING** and **DRAINED**, taken out of use "per system administrator request" (draining still runs its jobs, takes no new ones); **DOWN**, "unavailable for use". In its output they are shortened (`idle`, `mix`, `alloc`, `drain`, `down`), and a `*` after a partition's name "identifies the default partition".
+`sinfo` shows the nodes' side. Its states, from the 26.11 page: **IDLE**, "not allocated to any jobs"; **MIXED**, "some of its CPUs ALLOCATED while others are IDLE", a by-resources node with room left; **ALLOCATED**; **DRAINING** and **DRAINED**, taken out of use "per system administrator request" (draining still runs its jobs, takes no new ones); **DOWN**, "unavailable for use". In its output they are shortened (`idle`, `mix`, `alloc`, `drng`, `drain`, `down`), and a `*` after a partition's name "identifies the default partition".
 "##,
         )
         .multi(
@@ -213,11 +213,11 @@ A job that is PENDING says why in `squeue`'s last column. The reasons you will m
                 "`Resources`: what it asks for is not free yet",
                 "`PartitionTimeLimit`: it will start once the partition is less busy",
                 "`DependencyNeverSatisfied`: the job it depends on ended in a way that can never satisfy it, so it will not start",
-                "`ReqNodeNotAvail`: a node it needs is down or drained",
+                "`ReqNodeNotAvail`: a node it needs is reserved, down or drained",
                 "`AssocGrp…Limit`: the cluster is overloaded, and resubmitting helps",
             ],
             &[0, 1, 3, 4],
-            "Four are right. `PartitionTimeLimit` is the dangerous one: the job asks for more time than the partition allows, and it waits until the limit or the request changes, not until the cluster is quiet. With 26.11's default `EnforcePartLimits=NO`, `sbatch` accepted it without a word.
+            "Four are right. `PartitionTimeLimit` is the dangerous one: the job asks for more time than the partition allows, and it waits until the limit or the request changes, not until the cluster is quiet. With 26.11's default `EnforcePartLimits=NO`, `sbatch` accepted it without a word; many sites set `EnforcePartLimits=ALL`, which refuses such a job at submission.
 \n`AssocGrp…Limit` is not about the cluster's load at all: your association has used up a group limit, such as its CPU minutes. A new submission meets the same limit. And `DependencyNeverSatisfied` typically follows an `afterok` dependency whose job failed: nothing will ever release it.",
         )
         .hint("For each reason ask: will waiting alone ever start this job?")
@@ -234,21 +234,21 @@ PartitionName=long Nodes=dev[9-17] MaxTime=120 AllowGroups=admin
 
 The settings behind its behaviour, each from that page:
 
-- `MaxTime`: "Maximum run time limit for jobs", in minutes or `days-hours:minutes:seconds`; default `UNLIMITED`. `DefaultTime`: the limit "for jobs that don't specify a value".
+- `MaxTime`: "Maximum run time limit for jobs", in minutes or `days-hours:minutes:seconds`. `DefaultTime`: the limit "for jobs that don't specify a value"; if unset, a job without `--time` gets the partition's `MaxTime`.
 - `Default=YES`: "jobs submitted without a partition specification will utilize this partition".
 - `PriorityTier`: jobs in a partition with a higher value "will be evaluated by the scheduler before pending jobs in a partition with a lower PriorityTier value". Two partitions may hold the same nodes, as `batch` and `long` do here, with different limits and different rank.
-- `Exclusive=NODE` "allocates whole nodes", new in 26.11: it "replaces the deprecated options OverSubscribe=EXCLUSIVE, ExclusiveUser, and ExclusiveTopo". In such a partition jobs "receive all CPUs and generic resources on allocated nodes, but only as much memory as requested". LUMI's `standard` and `standard-g` are of this kind.
+- `Exclusive=NODE` "allocates whole nodes" (the partition option `Exclusive`, added in 26.05, "replaces the deprecated options OverSubscribe=EXCLUSIVE, ExclusiveUser, and ExclusiveTopo"; `NODE` takes the place of `OverSubscribe=EXCLUSIVE`). In such a partition jobs "receive all CPUs and generic resources on allocated nodes, but only as much memory as requested". LUMI's `standard` and `standard-g` work this way.
 "##,
         )
         .text(
             r##"
 What a job costs follows from the same partitions. A site bills an allocation against a budget, in its own units:
 
-- **Snellius**: SURF's call for proposals 2025 defines the unit: "Het gebruik van één core van een thin node voor de duur van één uur kost 1 SBU", one core of a thin node for one hour is 1 SBU (System Billing Unit). Its rates for other node types are on SURF's pages, which need a login, so this lesson works with LUMI's, which are public. The same Dutch call also hands out the Netherlands' share of LUMI.
+- **Snellius**: NWO's call for computing time 2025 (published by SURF) defines the unit: "Het gebruik van één core van een thin node voor de duur van één uur kost 1 SBU", one core of a thin node for one hour is 1 SBU (System Billing Unit). Its rates for other node types are on SURF's pages, which need a login, so this lesson works with LUMI's, which are public. The same Dutch call also hands out the Netherlands' share of LUMI.
 - **LUMI**, from its billing page: `standard` "is operated in exclusive mode" and "128 CPU-core-hours are billed for every allocated node and per hour", whatever the job uses. Its example: 16 nodes for 12 hours is 16 × 128 × 12 = 24 576 CPU-core-hours. On `small` and `debug`, "if you use 2GB or less of memory per core, you are charged per allocated cores", and above that "per 2GB slice of memory": core-hours = max(cores, ⌈memory ÷ 2 GB⌉) × hours.
 - On LUMI-G, "A GPU-hour corresponds to the allocation of a full MI250x module (2 GCDs)". `standard-g` bills 4 GPU-hours a node an hour. `small-g` bills "at a 0.5 rate per GCD allocated", and "per slice of 8 cores or 64 GB of memory": GPU-hours = max(⌈cores ÷ 8⌉, ⌈memory ÷ 64 GB⌉, GCDs) × hours × 0.5.
 
-So the weekly fine-tune, 4 GCDs, 32 cores and 256 GB for 10 hours on `small-g`, is max(4, 4, 4) × 10 × 0.5 = 20 GPU-hours; on `standard-g` it would take a whole node, 4 × 10 = 40.
+So the weekly fine-tune, 4 GCDs, 28 cores and 240 GB for 10 hours on `small-g`, is max(⌈28 ÷ 8⌉, ⌈240 ÷ 64⌉, 4) = max(4, 4, 4), and 4 × 10 × 0.5 = 20 GPU-hours; on `standard-g` it would take a whole node, 4 × 10 = 40.
 "##,
         )
         .figure(
@@ -293,7 +293,7 @@ DAY=$(date -d "2025-12-31 + ${SLURM_ARRAY_TASK_ID} days" +%F)
 srun python build_features.py --day "$DAY"
 ```
 
-`SLURM_ARRAY_TASK_ID` is the task's index, 1 to 365; the `date` line (GNU date, run here) turns 1 into `2026-01-01` and 365 into `2026-12-31`. `%A` and `%a` in the output name are the array's job id and the index. `%16` is the **throttle**: "A maximum number of simultaneously running tasks from the job array may be specified using a "%" separator". `squeue` shows the waiting tasks as one line, `4300_[17-365]`, and `scancel 4300` cancels them all.
+`SLURM_ARRAY_TASK_ID` is the task's index, 1 to 365; the `date` line (GNU date, run here) turns 1 into `2026-01-01` and 365 into `2026-12-31`. `%A` and `%a` in the output name are the array's job id and the index. `%16` is the **throttle**: "A maximum number of simultaneously running tasks from the job array may be specified using a "%" separator". `squeue` shows the waiting tasks as one line, `4300_[17-365]`, with the reason `JobArrayTaskLimit` while the throttle holds them, and `scancel 4300` cancels them all.
 
 Why an array and not a loop of 365 `sbatch` calls? The job array page: "Slurm creates a single job record when a job array is submitted", and makes a record for a task only when it starts. One request to the controller instead of 365, one record in its memory instead of 365, and one line in everyone's `squeue`. Tasks still count against `MaxJobCount` (10 000 by default; "Each task of a job array counts as one job"), and an index must stay below `MaxArraySize`, 1001 by default. The throttle is a courtesy to the other users and to the shared file system your 365 tasks all read from at once. To fine-tune only after the features are built, chain it: `sbatch --dependency=afterok:4300 finetune.sh`, which "can begin execution after the specified jobs have successfully executed", every task of the array.
 
@@ -410,8 +410,8 @@ const SHAPES: [Shape; 2] = [
     Shape {
         name: "small-g",
         prefix: "g",
-        cores: 64,
-        mem: 512,
+        cores: 56,
+        mem: 480,
         gpus: 8,
         max_time: 3 * 1440,
     },
@@ -420,8 +420,10 @@ const SHAPES: [Shape; 2] = [
 /// The nodes of each partition in the figure.
 const NODES: u32 = 4;
 const TASK_STEPS: [u32; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+/// CPUs a task: with 7, LUMI's most a GCD, and 56, a LUMI-G node's usable cores.
+const CPU_STEPS: [u32; 10] = [1, 2, 4, 7, 8, 16, 32, 56, 64, 128];
 /// Memory, GiB: a node's with `--mem`, a CPU's with `--mem-per-cpu`.
-const MEM_STEPS: [u32; 12] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 600, 1024];
+const MEM_STEPS: [u32; 14] = [1, 2, 4, 8, 16, 32, 64, 128, 240, 256, 480, 512, 600, 1024];
 /// Time limits, minutes.
 const TIME_STEPS: [u32; 9] = [30, 60, 240, 600, 720, 1440, 2880, 4320, 5760];
 
@@ -486,7 +488,7 @@ impl Script {
     }
 
     fn cpus_per_task(&self) -> u32 {
-        TASK_STEPS[self.cpus]
+        CPU_STEPS[self.cpus]
     }
 
     /// Tasks on the fullest node: spread evenly, rounded up.
@@ -551,7 +553,7 @@ impl Script {
                 bump(&mut self.tasks, TASK_STEPS.len());
                 self.tasks = self.tasks.max(self.least_tasks());
             }
-            "cpus" => bump(&mut self.cpus, TASK_STEPS.len()),
+            "cpus" => bump(&mut self.cpus, CPU_STEPS.len()),
             "mem" => bump(&mut self.mem, MEM_STEPS.len()),
             "gpus" => {
                 self.gpus = if up {
@@ -2049,19 +2051,27 @@ mod tests {
         assert!(f.reached("gpufail=1&refused=1"));
         assert!(told(f.as_ref()).contains("the nodes of small have no GPUs"));
         assert!(picture(f.as_ref()).contains("Requested node configuration is not available"));
-        // The script of the lesson: small-g, 4 tasks of 8 cores, 256G, 12 h.
+        // The script of the lesson: small-g, 4 tasks of 7 cores, 240G, 12 h.
         bump(f.as_mut(), "part", true, 1);
         bump(f.as_mut(), "ntasks", true, 2);
         bump(f.as_mut(), "cpus", true, 1);
         bump(f.as_mut(), "mem", true, 4);
         bump(f.as_mut(), "time", true, 4);
         assert!(f.reached(&wanted), "{}", told(f.as_ref()));
-        assert!(f.reached("cores=32&mem=256"));
+        assert!(f.reached("cores=28&mem=240"));
         let drawn = picture(f.as_ref());
+        assert!(drawn.contains("#SBATCH --cpus-per-task=7"));
+        assert!(drawn.contains("#SBATCH --mem=240G"));
         assert!(drawn.contains("#SBATCH --gres=gpu:4"));
         assert!(drawn.contains("#SBATCH --time=12:00:00"));
         assert!(drawn.contains("4/8 GPUs"));
-        assert!(drawn.contains("32/64 cores"));
+        assert!(drawn.contains("28/56 cores"));
+        assert!(drawn.contains("240/480 GiB"));
+        // Half a node: a second such job fits beside it at 7 cores and
+        // 60 a GCD, and not at 8 cores and 64.
+        let g = SHAPES[1];
+        assert!(2 * 28 <= g.cores && 2 * 240 <= g.mem);
+        assert!(2 * 32 > g.cores && 2 * 256 > g.mem);
         // Too much time: accepted, and pending for good.
         bump(f.as_mut(), "time", true, 4);
         assert!(f.reached("timefail=1&refused=0&fits=0"));
@@ -2069,7 +2079,7 @@ mod tests {
         // Two nodes with --gres=gpu:4 is 4 on each, and no longer one node.
         bump(f.as_mut(), "time", false, 4);
         bump(f.as_mut(), "nodes", true, 1);
-        assert!(f.reached("gpus=4&nodes=2&fits=1&cores=16") && !f.reached(&wanted));
+        assert!(f.reached("gpus=4&nodes=2&fits=1&cores=14") && !f.reached(&wanted));
     }
 
     #[test]
@@ -2077,23 +2087,23 @@ mod tests {
         let lesson = jobs();
         let (mut f, wanted) = goal(&lesson, "toomuch");
         assert!(!f.reached(&wanted));
-        bump(f.as_mut(), "mem", true, 4);
+        bump(f.as_mut(), "mem", true, 5);
         assert!(f.reached("mem=256&fits=1"));
         bump(f.as_mut(), "mem", true, 1);
         assert!(f.reached(&wanted));
-        assert!(told(f.as_ref()).contains("no node of small has 512 GiB; each has 256"));
+        assert!(told(f.as_ref()).contains("no node of small has 480 GiB; each has 256"));
         // Per CPU: it grows with the cores.
         let mut g = Script::new(&fig("job-script"));
         g.act(&choose("memas", 1));
         bump(&mut g, "mem", false, 4);
         bump(&mut g, "mem", true, 3);
         assert!(g.reached("mem=32&cores=4"));
-        bump(&mut g, "cpus", true, 4);
-        assert!(g.reached("cores=64&mem=512&memfail=1"));
+        bump(&mut g, "cpus", true, 5);
+        assert!(g.reached("cores=56&mem=448&memfail=1"));
         // Too many cores a node is the CPU message.
         let mut h = Script::new(&fig("job-script"));
         bump(&mut h, "ntasks", true, 1);
-        bump(&mut h, "cpus", true, 5);
+        bump(&mut h, "cpus", true, 7);
         assert!(h.reached("cpufail=1&cores=256"));
     }
 
@@ -2103,7 +2113,8 @@ mod tests {
         let mut f = Script::new(&fig("job-script").set("percpu", 1));
         // 4 tasks of 8 CPUs at 2G a CPU.
         bump(&mut f, "ntasks", true, 2);
-        bump(&mut f, "cpus", true, 1);
+        bump(&mut f, "cpus", true, 2);
+        assert_eq!(f.line("cpus"), "#SBATCH --cpus-per-task=8");
         bump(&mut f, "mem", false, 3);
         assert_eq!(f.line("mem"), "#SBATCH --mem-per-cpu=2G");
         assert_eq!(f.cores_per_node(), 32);
@@ -2219,7 +2230,7 @@ mod tests {
         assert!((Bill::of(Rule::SmallG, r(1, 1, 2, 1440)).billed - 24.0).abs() < 1e-9);
         assert!((Bill::of(Rule::SmallG, r(1, 128, 1, 1440)).billed - 24.0).abs() < 1e-9);
         // The fine-tune of the text.
-        let fine = r(32, 256, 4, 600);
+        let fine = r(28, 240, 4, 600);
         assert!((Bill::of(Rule::SmallG, fine).billed - 20.0).abs() < 1e-9);
         assert!((Bill::of(Rule::StandardG, fine).billed - 40.0).abs() < 1e-9);
         // The nightly build: memory sets the bill.
