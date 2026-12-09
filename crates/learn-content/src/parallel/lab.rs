@@ -335,7 +335,7 @@ On the server, all of it in that order:
 {COUNTER_RUN}
 ```
 
-At `-O0` one run in three happened to be right, and the others lost up to half; at `-O2` the race is still there and nothing shows it.
+At `-O0` one run in three happened to be right, and the others lost a large share of the updates, sometimes more than half; at `-O2` the race is still there and nothing shows it.
 
 Now build it with ThreadSanitizer, `-g` for file names and line numbers:
 
@@ -361,7 +361,7 @@ echo $?
 66
 ```
 
-Name its parts. The **headline** says what was found: a data race. The first block is the **current access**, the one TSan was checking when it saw the conflict: a read of 4 bytes by thread T1, in `main._omp_fn.0`, which is the body of the `parallel` region that GCC moved into a function of its own, at line 21 of `counter.c`, the `count++`. The second is the **previous access** it conflicts with: a write of the same address by the main thread (an OpenMP team uses the main thread as its thread 0), at line 20, the loop around it: at `-O1` the compiler moved code, and a line can be one off. Then the **location** (`count` is a local of `main`, so it is on the main thread's stack), the **thread** T1 and where it was created, inside libgomp, and the **summary**. The count came out right this time, and the race was reported anyway: TSan does not need the bad interleaving (*Races, and why they are hard to see*). The exit status is 66, so a test run under TSan fails. Then the two correct versions:
+Name its parts. The **headline** says what was found: a data race. The first block is the **current access**, the one TSan was checking when it saw the conflict: a read of 4 bytes by thread T1, in `main._omp_fn.0`, which is the body of the `parallel` region that GCC moved into a function of its own, at line 21 of `counter.c`, the `count++`. The second is the **previous access** it conflicts with: a write of the same address by the main thread (an OpenMP team uses the main thread as its thread 0), at line 20, the loop around it: at `-O1` GCC keeps `count` in a register for the whole loop, reading it once before and writing it once after, so the write is placed on the loop's line (and the count under TSan is always 1 000 000 or 2 000 000). Which access TSan calls current and which previous depends on which thread got there second; run it again and the two blocks can swap. Then the **location** (`count` is a local of `main`, so it is on the main thread's stack), the **thread** T1 and where it was created, inside libgomp, and the **summary**. The count came out right this time, and the race was reported anyway: TSan does not need the bad interleaving (*Races, and why they are hard to see*). The exit status is 66, so a test run under TSan fails. Then the two correct versions:
 
 ```bash
 OMP_NUM_THREADS=2 ./counter_tsan atomic
@@ -456,7 +456,7 @@ The two `static` lines are what you predicted, to within a few milliseconds of w
             &[
                 "Peer A writes then reads, peer B reads then writes.",
                 "Both write first, after asking the kernel for larger socket buffers.",
-                "Each peer starts a thread that reads, and then writes.",
+                "Each peer starts a thread that reads, and writes on its own thread meanwhile.",
                 "Both read first, then write.",
             ],
             &[0, 2],
@@ -607,7 +607,11 @@ e is the serial share that would explain this one row under Amdahl's law. One ro
         )
         .hint("First the speed-up S against the serial time, then put 1/S and p = 4 into the formula.")
         .task(
-            r#"**Part two: the stencil with Rayon.** From here on nothing was run (see the start of this lab): the code is from the documentation of rayon 1.12.0 on docs.rs, as *Data parallelism with Rayon and OpenMP* used it. On your laptop, beside the lab's folder:
+            r#"**Part two: the stencil with Rayon.** From here on nothing was run (see the start of this lab): the code is from the documentation of rayon 1.12.0 on docs.rs, as *Data parallelism with Rayon and OpenMP* used it. On your laptop, beside the lab's folder and not inside it (inside, Cargo would take the new crate for a member of the lab's workspace):
+
+```bash
+cd ~
+```
 
 ```bash
 cargo new rayon-plate
@@ -697,7 +701,7 @@ Stop the list at your core count. The last column of every row must be the seria
                 "It starts 8 processes with 2 threads each.",
             ],
             0,
-            "Open MPI 5.0.8's documentation on scheduling: a host given no slot count has \"the number of processor cores on that host\" as its slots, and when more processes are asked for than slots, \"Open MPI will abort without launching any processes\" unless told that oversubscribing is fine. `--oversubscribe` is, in its `mpirun` manual page, an alias for `--map-by :OVERSUBSCRIBE`.
+            "Open MPI 5.0.8's documentation: run on the local machine only, `mpirun` counts \"as many MPI processes as there are processor cores (not hyperthreads)\" on it, and when more processes are asked for than slots, \"Open MPI will abort without launching any processes\" unless told that oversubscribing is fine. `--oversubscribe` is, in its `mpirun` manual page, an alias for `--map-by :OVERSUBSCRIBE`.
 
 It changes more than the count. A rank waiting in an MPI call normally spins, checking for its message, which is fastest when it has a core of its own; oversubscribed, Open MPI runs in what its documentation calls degraded mode, in which processes \"frequently yield the processor to its peers\". The documentation warns that \"it is critical that Open MPI knows that you are oversubscribing the node, or severe performance degradation can result\": a spinning rank would take the core that the rank it waits for needs.",
         )
@@ -724,7 +728,7 @@ On the Mac:
 brew install open-mpi
 ```
 
-Check what you got: this lab was written from the documentation of Open MPI 5.0.8, and a distribution's package may be another release.
+Check what you got: this lab was written from the documentation of Open MPI 5.0.8, and a distribution's package may be another release. Ubuntu 26.04 gives 5.0.10, which these commands fit. Ubuntu 24.04 gives 4.1.6, and there, from memory and not looked up, the shared-memory transport is called `vader` (`ompi_info --param btl vader --level 9`) and `--display map` is spelled `--display-map`.
 
 ```bash
 mpirun --version
@@ -759,7 +763,7 @@ mpirun --oversubscribe -n 16 ./ring_mpi 1000
 The first refuses, as you predicted; the second runs, and its time a hop is the thing to compare: every hop now needs the next rank to get a core."#,
         )
         .task(
-            r#"**Part two: the unsafe exchange and the eager limit.** Read `unsafe_exchange.c`: two ranks each `MPI_Send` n bytes to the other, then `MPI_Recv`, the exchange MPI 4.1 calls unsafe (4.5); with `sendrecv` after the size, one `MPI_Sendrecv` instead. It keeps its own time limit: `alarm(10)` before the exchange, and a handler that writes one line and ends the process, after which `mpirun` ends the other.
+            r#"**Part two: the unsafe exchange and the eager limit.** Read `unsafe_exchange.c`: two ranks each `MPI_Send` n bytes to the other, then `MPI_Recv`, the exchange MPI 4.1 calls unsafe (4.5); with `sendrecv` after the size, one `MPI_Sendrecv` instead. It keeps its own time limit: `alarm(10)` before the exchange, and each rank's handler writes one line and ends its process (expect one or two such lines), after which `mpirun` ends whatever is left.
 
 ```bash
 mpicc -O2 unsafe_exchange.c -o unsafe_exchange
