@@ -156,14 +156,15 @@ In a join the hot key costs more than its rows. A sort-merge join or a hash join
 - `trips` joined to `stations` on `station_id`: each station has one row in `stations`, so the busiest station costs its 82 million trip rows, once each.
 - `trips` joined to `card_events` on `card_id`, where `card_events` holds every top-up, block and replacement of a card: an ordinary card with 42 trips and 10 events makes 420 pairs. But `card_id` 0 holds every anonymous trip on one side, and every event recorded without a card on the other.
 
-The pairs are made even when few of them survive. Written as
+The pairs are made even when few of them survive. Written with a range,
 
 ```python
 trips.join(card_events,
            (trips.card_id == card_events.card_id)
-           & (F.to_date(trips.started_at) == card_events.event_date))
+           & (trips.started_at >= card_events.valid_from)
+           & (trips.started_at < card_events.valid_to))
 ```
-the join's keys are `card_id` alone; the date is a condition that the sort-merge join tests on each pair of the key, after making it. Put the date into the key (an equality on both columns) and the hot key becomes card 0 on one day, a 365th of the problem.
+the join's key is `card_id` alone; the range is a condition that the sort-merge join tests on each pair of the key, after making it. An equality between the two sides is a key already: Spark takes every equality between an expression of one side and an expression of the other as a join key (`ExtractEquiJoinKeys` in its source). So with `F.to_date(trips.started_at) == card_events.event_date` as the second condition both sides are shuffled on (`card_id`, date), and the hot key becomes card 0 on one day, a 365th of the problem.
 "#,
         )
         .number(
@@ -238,6 +239,8 @@ Adaptive execution (the lesson on it comes later) waits until both exchanges hav
 
 A partition of one side is **skewed** when its size is larger than the factor times the median partition of that side *and* larger than the threshold: size > max(threshold, factor × median). The sizes are the shuffle bytes the map tasks wrote, serialised and compressed, not rows; the median is over all the partitions of the side, empty ones included.
 
+The rule gives up silently when the split would force another shuffle later in the plan, unless `spark.sql.adaptive.forceOptimizeSkewedJoin` (default `false`) is set, and it only sees joins whose two sides Spark itself shuffled: your own `repartition("card_id")` before the join switches it off.
+
 A skewed partition is then cut, and here the source says more than the documentation (`OptimizeSkewedJoin` and `ShufflePartitionsUtil`):
 
 1. The **target** is the larger of the advisory size and the mean of the partitions that are not skewed.
@@ -270,7 +273,7 @@ The two conditions guard against different mistakes. The factor keeps the rule f
 
 The next largest, partition 43 with station 1, is 4.4 times the median: a factor of 4 splits it too, and partition 174 with it. A factor of 7.5 or a threshold of 2 GiB misses partition 191.
 
-At the starting settings 35 partitions were split into 294 tasks, and the model's stage was even shorter, 18.7 s. That is not free: each of the 94 extra tasks reads its partition's partner on the other side once more, and a stage in which everything is a bit too large wants more partitions, not a skew rule. The rule is for the outlier.",
+At the starting settings 35 partitions were split into 294 tasks, and the stage in the figure was shorter still, 18.7 s, because the figure charges nothing for the other side. In Spark each of the 94 extra tasks reads its partition's partner on the other side once more. And a threshold of 64 MiB is the advisory size itself, where Spark's documentation says the threshold should be larger: with a median of 251.5 MiB every partition is four times the advisory size, and the cure for that is more shuffle partitions, not a skew rule. The rule is for the outlier.",
         )
         .hint("The partition must pass both lines: the threshold, and the factor times the median. The next largest partition is 4.4 times the median.")
         .multi(
@@ -285,7 +288,7 @@ At the starting settings 35 partitions were split into 294 tasks, and the model'
                 "`trips.groupBy(\"card_id\").agg(F.collect_list(\"fare_cents\"))`, fat on card 0",
             ],
             &[0, 1, 4],
-            "A piece of a split partition is joined with a full copy of the other side's partition, so the other side's rows are seen once by each piece. That is harmless for an inner join. In an outer join it is harmless only if the copied side's unmatched rows are never output. Splitting the `cards` side of `trips LEFT OUTER JOIN cards` would copy the `trips` partition to every piece, and a trip with no match in a piece would come out once for each piece, padded with NULLs. So Spark splits the left side of an inner, left outer, left semi or left anti join, and the right side of an inner or right outer join (`canDuplicateRightSide` and `canDuplicateLeftSide` in the source); a full outer join splits neither. Switch the figure to a right or full outer join and the split is gone.
+            "A piece of a split partition is joined with a full copy of the other side's partition, so the other side's rows are seen once by each piece. That is harmless for an inner join. In an outer join it is harmless only if the copied side's unmatched rows are never output. Splitting the `cards` side of `trips LEFT OUTER JOIN cards` would copy the `trips` partition to every piece, and a trip with no match in a piece would come out once for each piece, padded with NULLs. So Spark splits the left side of an inner, left outer, left semi or left anti join, and the right side of an inner or right outer join (`canSplitLeftSide` and `canSplitRightSide` in `OptimizeSkewedJoin`); a full outer join splits neither. Switch the figure to a right or full outer join and the split is gone.
 
 An aggregation is not a join, and the rule does not touch it: the rows of one group must meet in one task, or the result is wrong. Its skew has other cures, below.",
         )
@@ -367,7 +370,7 @@ Salting card 0 alone adds 15 rows. A salt also costs the hot side nothing in row
             r#"
 **4. Take the offending keys out.** Often the hot key is not data you want joined at all.
 
-- **NULL keys** can never match. In an inner join Spark already filters them, as the `Filter isnotnull` in the plan above shows. In a **left join** it cannot: every trip without a card is kept, all of them hash to one partition, and that task does nothing but carry them through. Split them off and add them back:
+- **NULL keys** can never match. In an inner join Spark already filters them, as the `Filter isnotnull` in the plan above shows. In a **left join** it cannot: every trip without a card is kept, by default all of them hash to one partition, and that task does nothing but carry them through (Spark 4.3.0 can spread them with `spark.sql.shuffle.spreadNullJoinKeys.enabled`, off by default; from its source, the documentation does not list it). Split them off and add them back:
 
 ```python
 known = trips.where(F.col("card_id").isNotNull())
@@ -393,11 +396,11 @@ And the key may simply be wrong. Card −1 is a test card: a filter for it belon
         )
         .text(
             r#"
-**Aggregation is milder**, because of the partial step (*Aggregation and hash tables that fit the cache*, and the `partial_sum` of the plan in the parallel execution lesson). For `trips.groupBy("station_id").agg(F.sum("fare_cents"))` each map task first sums its own rows by station and sends at most one row per station, so 800 map tasks send the busiest station's task 800 rows, not 82 million. Count, sum, min, max and average all work this way. So does a single exact `count(DISTINCT card_id)` by station: Spark plans it in two rounds, the first shuffled on (`station_id`, `card_id`) together, so the hot station's rows spread over all partitions.
+**Aggregation is milder**, because of the partial step (*Aggregation and hash tables that fit the cache*, and the `partial_sum` of the plan in the parallel execution lesson). For `trips.groupBy("station_id").agg(F.sum("fare_cents"))` each map task first sums its own rows by station and sends at most one row per station, so 800 map tasks send the busiest station's task 800 rows, not 82 million. Count, sum, min, max and average all work this way. So does a single exact `count(DISTINCT card_id)` by station: Spark plans it in two rounds, the first shuffled on (`station_id`, `card_id`) together, so the hot station's distinct pairs spread over all partitions, and the second, on `station_id` alone, receives one partial count from each of them.
 
 The skew comes back when a group's partial result is as large as the group:
 
-- `collect_list` and `collect_set`: the final task holds all the station's values in one array. 82 million fares in one row of one task is a memory problem (the next lesson), not just a slow one.
+- `collect_list` and `collect_set`: the final task holds all the station's values (the distinct ones for `collect_set`) in one array. 82 million fares in one row of one task is a memory problem (the next lesson), not just a slow one.
 - A **window** with `Window.partitionBy("station_id")`: the plan has an `Exchange hashpartitioning(station_id, 200)` and a sort, and no partial step at all. Every row of the station goes to one task.
 - `applyInPandas` on `groupBy("station_id")`: each group becomes one pandas DataFrame in one Python worker (the lesson on Python).
 
@@ -1226,7 +1229,7 @@ const ADVISORY: u64 = 64 << 20;
 /// The values `skewedPartitionThresholdInBytes` may take, in MiB.
 const THRESHOLDS: [u64; 8] = [16, 32, 64, 128, 256, 512, 1024, 2048];
 /// The join types, and whether each lets the left side, `trips`, be
-/// split: `ShuffledJoin.canDuplicateRightSide`.
+/// split: `OptimizeSkewedJoin.canSplitLeftSide`.
 const JOINS: [(&str, &str, bool); 4] = [
     ("inner", "Inner", true),
     ("left", "Left outer", true),

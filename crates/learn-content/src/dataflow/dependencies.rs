@@ -116,8 +116,7 @@ AdaptiveSparkPlan isFinalPlan=false
             +- Exchange hashpartitioning(station_id#2, day#7, 200), ENSURE_REQUIREMENTS, [plan_id=66]
                +- HashAggregate(keys=[station_id#2, day#7], functions=[partial_sum(fare_cents#5)])
                   +- Filter (isnotnull(fare_cents#5) AND (fare_cents#5 > 0))
-                     +- ColumnarToRow
-                        +- FileScan parquet spark_catalog.default.trips[...]
+                     +- FileScan parquet spark_catalog.default.trips[...]
 ```
 
 Cut the plan at each `Exchange`. Stage 1 scans, filters and sums each task's own rows by station and day. Stage 2 finishes those sums and takes each station's maximum within its partition. Stage 3 finishes the maxima. `ENSURE_REQUIREMENTS` says why each exchange is there: the operator above it requires its input clustered on its keys, and the planner inserted a shuffle to make it so. 200 is `spark.sql.shuffle.partitions`, its default in Spark 4.3.0.
@@ -164,7 +163,7 @@ Exchange SinglePartition, ENSURE_REQUIREMENTS, [plan_id=97]
 
 - **Hash**, for `groupBy`, `distinct`, a sort-merge join, a window with `partitionBy`, and `repartition(n, "col")`. The partition is `pmod(hash(key), n)`. In Spark's source `hash` is Murmur3, 32 bits, with the seed 42, the same function SQL's `hash()` gives you; with several keys, each is hashed with the hash of the ones before as its seed. `pmod` is a remainder that is never negative. Java's `%` keeps the sign, so −559 580 957 % 4 is −1, and `pmod` turns that into 3.
 - **Range**, for `orderBy` and `repartitionByRange`: boundaries are chosen from a sample of the keys, and partition i gets the keys between boundary i − 1 and boundary i. Partition 0 holds the smallest keys, so the partitions written in order are the data in order.
-- **Round-robin**, for `repartition(n)` with no column: each task deals its rows out in turn, starting from a partition chosen at random for that task. The partitions come out even to within a row per task, whatever the keys.
+- **Round-robin**, for `repartition(n)` with no column: each task first sorts its rows (so that a retried task deals them out the same way) and deals them out in turn, starting from a partition picked by a generator seeded with the task's number. The partitions come out even to within a row per task, whatever the keys.
 - **Single**, when an operator needs all rows in one place. After a global aggregate, `trips.agg(F.sum("fare_cents"))`, that is harmless: each task sends one partial sum. A window with no `partitionBy`, such as `F.lag("fare_cents").over(Window.orderBy("started_at"))`, sends every row of the table to one task, and Spark says so in its log: 'No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.'
 
 You can ask Spark where a key goes. For an `INT` column:
@@ -196,14 +195,14 @@ Whatever the numbers, the property that matters: the partition depends only on t
         .hint("Only the last digits matter: what is the remainder of 1 079 293 707 divided by 200?")
         .figure(
             fig("dep-stages"),
-            "A job built from operations on 480 trips in 6 files: 8 stations, one of which takes a third of the trips, over 7 days. `spark.sql.shuffle.partitions` is 4 here, and adaptive execution is left out. The figure runs each line on the rows: it puts an exchange wherever Spark's planner would, hashes with Spark's hash, and counts the rows each shuffle writes. Press an operation to add it as the next line.",
+            "A job built from operations on 480 trips in 6 files: 8 stations, one of which takes two fifths of the trips, over 7 days. `spark.sql.shuffle.partitions` is 4 here, and adaptive execution is left out. The figure runs each line on the rows: it puts an exchange wherever Spark's planner would (and drops a sort that Spark's optimiser would drop), hashes with Spark's hash, and counts the rows each shuffle writes. Press an operation to add it as the next line.",
         )
         .goal(
             "twostages",
             "The job starts as the busiest day of each station in 3 stages. Get the same result in 2 stages.",
             fig("dep-stages"),
             "result=right&stages=2",
-            "Start again and put `repartition(\"station_id\")` first, then the two `groupBy`s. The rows are hashed on `station_id` once, so every row of a station, and so every row of each of its days, is in one partition. A partitioning on `station_id` clusters any set of keys that includes `station_id`: that is Spark's rule, the partition keys a subset of the grouping keys. Neither `groupBy` needs an exchange of its own: 2 stages. `orderBy(\"station_id\")` first works too, with a sampling job besides: ranges of `station_id` cluster by station as well.
+            "Start again and put `repartition(\"station_id\")` first, then the two `groupBy`s. The rows are hashed on `station_id` once, so every row of a station, and so every row of each of its days, is in one partition. A partitioning on `station_id` clusters any set of keys that includes `station_id`: that is Spark's rule, the partition keys a subset of the grouping keys. Neither `groupBy` needs an exchange of its own: 2 stages. `orderBy(\"station_id\")` first does not work in Spark, although ranges of `station_id` would cluster by station as well: the optimiser removes a sort under an aggregate whose result cannot depend on row order (the rule `EliminateSorts`; a sum of integers and a maximum qualify), so the plan is back to three stages.
 
 Now read the rows shuffled. The 3-stage job wrote 245 rows: 217 partial sums of a station and a day, then 28 partial maxima. The 2-stage job writes all 480 trips, because a `repartition` has nothing to add up before it sends. Fewer stages, twice the rows. Put `where(fare > 0)` before the `repartition` and it writes 429. The number of stages is not the cost of a job; the bytes that cross the shuffles are.",
         )
@@ -230,7 +229,7 @@ Every operator that needs its input arranged states how: a `groupBy` or a window
         )
         .text(
             r#"
-Two ways to change the number of partitions, and the PySpark documentation (4.3.0) of `coalesce` states the difference: it 'results in a narrow dependency, e.g. if you go from 1000 partitions to 100 partitions, there will not be a shuffle, instead each of the 100 new partitions will claim 10 of the current partitions.' Then the warning: 'if you're doing a drastic coalesce, e.g. to numPartitions = 1, this may result in your computation taking place on fewer nodes than you like (e.g. one node in the case of numPartitions = 1). To avoid this, you can call repartition(). This will add a shuffle step, but means the current upstream partitions will be executed in parallel.'
+Two ways to change the number of partitions, and the PySpark documentation (4.3.0) of `coalesce` states the difference: it 'results in a narrow dependency, e.g. if you go from 1000 partitions to 100 partitions, there will not be a shuffle, instead each of the 100 new partitions will claim 10 of the current partitions.' Then the warning: 'if you're doing a drastic coalesce, e.g. to numPartitions = 1, this may result in your computation taking place on fewer nodes than you like (e.g. one node in the case of numPartitions = 1). To avoid this, you can call repartition(). This will add a shuffle step, but means the current upstream partitions will be executed in parallel (per whatever the current partitioning is).'
 
 Both halves follow from the narrow dependency. Being narrow, the coalesce joins the stage it is in, and a stage runs one task for each partition of its *last* step. So this
 
@@ -244,7 +243,7 @@ Both halves follow from the narrow dependency. Being narrow, the coalesce joins 
 
 reads, filters and parses the whole day in one task, on one core, however large the cluster. `repartition(1)` in its place runs the read and the parse in as many tasks as there are input partitions, shuffles the result, and writes it from one task.
 
-Which parents a coalesced partition takes: when they have no preferred machine, as after a shuffle, Spark's `DefaultPartitionCoalescer` gives each new partition an equal *count* of neighbouring parents, partitions 0 to 3 and 4 to 7 for 8 into 2. Counts, not bytes: uneven parents give uneven results.
+Which parents a coalesced partition takes: when none of them reports a preferred machine, Spark's `DefaultPartitionCoalescer` gives each new partition an equal *count* of neighbouring parents, partitions 0 to 3 and 4 to 7 for 8 into 2; when they do, it groups them by machine, still by count. Counts, not bytes: uneven parents give uneven results.
 "#,
         )
         .figure(
@@ -281,7 +280,7 @@ How much it samples, from `RangePartitioner` in the source:
 
 - It aims at `min(points × partitions, 1 000 000)` keys, where `points` is `spark.sql.execution.rangeExchange.sampleSizePerPartition`, an internal setting, 100 by default (Spark 4.3.0).
 - It takes three times that, spread evenly: each input partition keeps a reservoir sample of `ceil(3 × aim ÷ input partitions)` keys.
-- It sorts the sample, weights each key by the rows it stands for, and walks along it, setting a boundary each time another 1/n of the weight has passed.
+- It sorts the sample, weights each key by the rows it stands for, and walks along it, setting a boundary each time another 1/n of the weight has passed. An input partition much larger than the average is sampled again at the target rate, by a further job.
 
 For an `orderBy` of `trips` read as 800 partitions into the default 200: the aim is min(100 × 200, 1 000 000) = 20 000 keys, and each of the 800 tasks of the sampling job keeps 3 × 20 000 ÷ 800 = 75. The sample is small, 60 000 keys at the driver, but each task still reads its whole partition to choose its 75: a reservoir sample sees every row.
 
@@ -323,7 +322,7 @@ The files take local disk on the workers until then, so a long-running notebook 
             1,
             "Adaptive execution ran each shuffle's first half as a job of its own, so that it could see the real sizes before planning the rest. The last job's graph contains every stage from the scan up, but the two map stages had already written their shuffle files, so they were skipped. The work was done once.
 
-A failed stage is listed as failed, not skipped, and is retried. A cache shows in the Storage tab and as a cached scan in the plan, and nothing here called `cache()`. And the optimiser removes nothing after the plan is made: the three stages are the two shuffles of the plan, plus one.",
+A failed stage is listed as failed, not skipped, and is retried. A cache shows in the Storage tab and as a cached scan in the plan, and nothing here called `cache()`. And an operator the optimiser drops never appears as a stage at all, so it is not listed as skipped: the three stages are the two shuffles of the plan, plus one.",
         )
         .text(
             "**What you can do now**
@@ -1044,7 +1043,7 @@ fn job_input() -> Vec<Vec<Row>> {
             (0..FILE_ROWS)
                 .map(|i| {
                     let r = mix((f * FILE_ROWS + i) as u64 ^ 0x0D_A7A5);
-                    // Station 1 is busy: a third of the trips.
+                    // Station 1 is busy: two fifths of the trips.
                     let station = if r.is_multiple_of(3) {
                         1
                     } else {
@@ -1112,6 +1111,8 @@ struct Run {
     shape: Shape,
     /// Jobs of their own that a sort's sampling needs.
     samplings: usize,
+    /// Sorts the optimiser removed: an aggregate above them ignores order.
+    dropped: usize,
 }
 
 impl Run {
@@ -1197,7 +1198,8 @@ fn run(ops: &[Op]) -> Run {
     let mut shape = Shape::Trips;
     let mut done = Vec::new();
     let mut samplings = 0;
-    for &op in ops {
+    let mut dropped = 0;
+    for (at, &op) in ops.iter().enumerate() {
         let mut exchange = None;
         match op {
             Op::Paid => {
@@ -1252,6 +1254,16 @@ fn run(ops: &[Op]) -> Run {
                     Shape::Stations
                 };
             }
+            // Spark's `EliminateSorts`: a sort under an aggregate whose
+            // result cannot depend on row order (a sum of integers, a
+            // maximum) is removed before the plan is made.
+            Op::Sort
+                if ops[at + 1..]
+                    .iter()
+                    .any(|later| matches!(later, Op::Daily | Op::Busiest)) =>
+            {
+                dropped += 1;
+            }
             Op::Sort => {
                 if layout != Layout::Range {
                     let rows = parts.iter().map(Vec::len).sum();
@@ -1288,6 +1300,7 @@ fn run(ops: &[Op]) -> Run {
         result,
         shape,
         samplings,
+        dropped,
     }
 }
 
@@ -1380,6 +1393,14 @@ impl Figure for Stages {
                     "and {} to sample the keys of the sort",
                     counted(run.samplings, "job of its own", "jobs of their own")
                 ),
+            );
+        }
+        if run.dropped > 0 {
+            y += 18.0;
+            svg.text(
+                (30.0, y),
+                "lf-small lf-muted",
+                "the optimiser removed the orderBy: the groupBy above ignores order",
             );
         }
         let sum_y = 254.0;
@@ -2285,14 +2306,18 @@ mod tests {
         assert_eq!((paid.stages(), paid.shuffled()), (2, 429));
         assert!(paid.right());
         let sorted = run(&[Op::Sort, Op::Daily, Op::Busiest]);
-        assert_eq!((sorted.stages(), sorted.samplings), (2, 1));
+        // The optimiser removes a sort under these aggregates.
+        assert_eq!(
+            (sorted.stages(), sorted.samplings, sorted.dropped),
+            (3, 0, 1)
+        );
         assert!(sorted.right());
         // A max of single fares is not the busiest day.
         assert!(!run(&[Op::Busiest]).right());
         // A hash on two keys does not cluster one of them.
         let wrong = run(&[Op::Daily, Op::Busiest, Op::Sort]);
         assert_eq!(wrong.stages(), 4);
-        // The data: 480 trips, a third of them at station 1.
+        // The data: 480 trips, two fifths of them at station 1.
         let input: Vec<Row> = job_input().into_iter().flatten().collect();
         assert_eq!(input.len(), 480);
         let busy = input.iter().filter(|r| r.station == 1).count();
