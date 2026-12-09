@@ -171,7 +171,7 @@ fn collectives() -> Lesson {
         r#"
 *Message passing: ranks, sends, receives* gave you ranks that share nothing, a send that must meet a receive, and the price of one message, t = α + β·n. With those alone you could write any parallel program. But some patterns come back in almost every one: rank 0 has a parameter everyone needs; every rank has a partial sum and somebody needs the total; one array must be cut into pieces, one for each rank, and later put back together.
 
-MPI gives each of these a function of its own, a **collective operation**: a call that every rank of a communicator makes, each with its own part of the arguments, and that does the whole pattern between them. The standard used here is **MPI 5.0** (approved on 5 June 2025, the current version on mpi-forum.org), whose chapter 7 is "Collective Communication". In its words, collective communication "involves a group or groups of MPI processes", and the group is the communicator's: `MPI_COMM_WORLD` for all of them.
+MPI gives each of these a function of its own, a **collective operation**: a call that every rank of a communicator makes, each with its own part of the arguments, and that does the whole pattern between them. The last lesson read MPI 4.1; this one reads **MPI 5.0**, approved on 5 June 2025 and now the current version on mpi-forum.org, and its section numbers are 5.0's: "Collective Communication" is chapter 7 there and chapter 6 in 4.1. In its words, collective communication "involves a group or groups of MPI processes", and the group is the communicator's: `MPI_COMM_WORLD` for all of them.
 
 Two rules follow from "every rank calls it". A rank that skips the call leaves the others waiting for its part. And the calls must come in the same order everywhere: section 7.14 says "Collective operations must be executed in the same order at all members of the communication group."
 "#,
@@ -507,7 +507,7 @@ int main(int argc, char **argv) {
 }
 ```
 
-On your laptop, with Open MPI: on Debian or Ubuntu `sudo apt install openmpi-bin libopenmpi-dev`; on Fedora `sudo dnf install openmpi openmpi-devel`, then `module load mpi/openmpi-x86_64`; on macOS `brew install open-mpi`. Then `mpicc -O2 sum.c -o sum` and `mpirun -n 4 ./sum`. Run it with `-n 4` and `-n 7` and compare the last digits.
+On your laptop, with Open MPI: on Debian or Ubuntu `sudo apt install openmpi-bin libopenmpi-dev`; on Fedora `sudo dnf install openmpi openmpi-devel`, then `module load mpi/openmpi-$(uname -m)`; on macOS `brew install open-mpi`. Then `mpicc -O2 sum.c -o sum` and `mpirun -n 4 ./sum`. Run it with `-n 4` and `-n 7` and compare the last digits.
 
 Every rank computes its counts and displacements itself from n and P, so the arrays never travel. And note what rank 0 does: it holds all n numbers and sends them all. At 1 000 that is nothing; with a 200 GB input it is a rank that needs 200 GB of memory and the time to read and send them while P − 1 ranks wait: the serial fraction of *Amdahl, Gustafson and the algebra of scaling*, put there by the program's shape. Real codes let every rank read its own part of a file, with **MPI-IO** (the standard's chapter on I/O) or a library on top of it.
 "#,
