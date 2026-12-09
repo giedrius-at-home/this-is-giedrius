@@ -1602,9 +1602,12 @@ impl Figure for Stamps {
             ),
         );
         let per_mini = BLOCK / MINIS;
+        // The bars share one scale, as tall as the widest miniblock allows.
+        let widest = block.widths.iter().copied().max().unwrap_or(1).max(1);
+        let per_bit = (72.0 / f64::from(widest)).min(8.0);
         svg.line((LEFT, BASE), (LEFT + BAR * BLOCK as f64, BASE), "lf-rule");
         for (i, relative) in block.relative.iter().enumerate() {
-            let high = 3.0 * f64::from(width_of(*relative));
+            let high = per_bit * f64::from(width_of(*relative));
             if high > 0.0 {
                 svg.rect(
                     (LEFT + BAR * i as f64 + 0.3, BASE - high, BAR - 0.6, high),
@@ -1619,7 +1622,7 @@ impl Figure for Stamps {
             if mini > 0 {
                 svg.line((left, 34.0), (left, BASE + 34.0), "lf-rule");
             }
-            let top = BASE - 3.0 * f64::from(*width);
+            let top = BASE - per_bit * f64::from(*width);
             svg.line(
                 (left + 2.0, top),
                 (left + wide - 2.0, top),
