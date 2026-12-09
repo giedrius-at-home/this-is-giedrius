@@ -103,9 +103,9 @@ The dictionary page is next to nothing: with names of 14 bytes on average it is 
     .text(
         "A dictionary pays when values repeat, and it **stops paying** when most are distinct. Take `trip_id`: a million rows hold a million different ids, so the dictionary is the whole column, and 20 bits of index for every row come on top.
 
-A writer cannot know this before it has seen the data. So it starts every column chunk with a dictionary and watches it grow. parquet-java, the library Apache Spark writes its files with, applies two tests. After the first page of a chunk it compares sizes: if the dictionary and the indices together are no smaller than the same values written PLAIN, it drops the dictionary on the spot and writes none. Otherwise it goes on until the dictionary page passes `parquet.dictionary.page.size`, 1 048 576 bytes by default. Then the writer **falls back**: the pages written so far stay as they are, and the rest of the chunk is written PLAIN. pyarrow has the same limit as `dictionary_pagesize_limit` (1 MB by default in pyarrow 26), and `use_dictionary`, which takes `True` (the default), `False` or the list of columns that are to have a dictionary.
+A writer cannot know this before it has seen the data. So it starts every column chunk with a dictionary and watches it grow. parquet-java, the library Apache Spark writes its files with, applies two tests. After the first page of a chunk it compares sizes: if the dictionary and the indices together are no smaller than the same values written PLAIN, it drops the dictionary on the spot and writes none. Otherwise it goes on until the dictionary page passes `parquet.dictionary.page.size`, 1 048 576 bytes by default. Then the writer **falls back**: the pages written so far stay as they are, and the rest of the chunk is written PLAIN. pyarrow has the same limit as `dictionary_pagesize_limit` (1 MB by default in pyarrow 26), and `use_dictionary`, which takes `True` (the default), `False` or the list of columns that are to have a dictionary. pyarrow makes no first-page test: it keeps the dictionary of every column until the page reaches the limit, and its footer does not say that a chunk fell back, because it lists `PLAIN`, `RLE` and `RLE_DICTIONARY` either way.
 
-How many values is that? The dictionary page is PLAIN, so a card number of 16 digits kept as a string costs 20 bytes: 1 048 576 ÷ 20 = 52 428 of them fit. A column of card numbers never gets that far: its first page already shows that nearly every value is new, and the writer drops the dictionary there. `station` never comes near the limit.
+How many values is that? The dictionary page is PLAIN, so a card number of 16 digits kept as a string costs 20 bytes: 1 048 576 ÷ 20 = 52 428 of them fit. With parquet-java a column of card numbers never gets that far: its first page already shows that nearly every value is new, and the writer drops the dictionary there. With pyarrow it does: some 53 000 card numbers go into a dictionary that saves nothing, and only then does the rest of the chunk go PLAIN. Leave such a column out of `use_dictionary` yourself. `station` never comes near the limit.
 
 The dictionary belongs to one column chunk, so every row group starts a new one. The worst case is a column whose first page compressed well and whose distinct values keep arriving: it falls back half-way through its chunk, carries a megabyte of dictionary and is still mostly PLAIN.",
     )
@@ -250,7 +250,7 @@ block    03 02 C0 3F   minimum −2 (zigzag 3), width 2, then 8 × 2 bits
 
 Eight bytes, where PLAIN takes 32 for eight INT32 values. Notice what the minimum did: the steps were −2 and +1, and what got stored were 0 and 3. The *size* of a step is stored once a block, in the minimum, and costs next to nothing. Its *spread* within a block is what costs.
 
-parquet-java writes blocks of 128 values in 4 miniblocks of 32.",
+parquet-java writes blocks of 128 values in 4 miniblocks of 32. pyarrow does the same for INT32, and writes INT64 in blocks of 256 values, in 4 miniblocks of 64.",
     )
     .figure(
         fig("enc-delta").set("jitter", 15),
@@ -294,7 +294,7 @@ Encoded data is not only smaller, it can be **computed on**. Take `WHERE station
 
 Which encoding for which column of `trips`:
 
-- `trip_id`, `started_at`: delta. The first costs a third of a bit a value, the second what its jitter costs, if the rows are in order.
+- `trip_id`, `started_at`: delta. The first costs a third of a bit a value with parquet-java and a sixth with pyarrow's larger blocks, the second what its jitter costs, if the rows are in order.
 - `station`, `line`, `card_type`: dictionary, at about 9, 6 and 2 bits, and far less where the table is sorted or clustered on them.
 - `fare_cents`: dictionary as well. A fare table has few distinct prices, and a dictionary holds numbers as readily as strings.
 - `distance_km`: nearly all distinct, so PLAIN, or `BYTE_STREAM_SPLIT` in front of a compressor.
@@ -313,6 +313,8 @@ pq.write_table(
     },
 )
 ```
+
+A column may have a dictionary or an entry in `column_encoding`, not both: name it in both and pyarrow raises `ValueError: To use 'column_encoding' set 'use_dictionary' to False`. Columns in neither are written PLAIN.
 
 To see what a file used, read `pq.ParquetFile("trips.parquet").metadata.row_group(0).column(2).encodings`. A dictionary-encoded chunk from pyarrow typically names `PLAIN` (its dictionary page), `RLE` (its levels) and `RLE_DICTIONARY`; one from Spark says `PLAIN_DICTIONARY`."#,
     )
