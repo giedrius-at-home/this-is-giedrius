@@ -193,7 +193,7 @@ median 3657 rows, mean 5000 rows, largest / median 4.4, empty partitions 0
 Salting every key evens the partitions best, and makes 16 copies of the whole of `stations`: 6 000 extra rows here, 300 million if the other side were the 20 million `cards`. Salting the two hot keys cut the largest partition from 152 979 rows to 52 454 for 30 extra rows. Part two runs this same salt in Spark."#,
         )
         .task(
-            r#"**One map task's output, byte by byte.** Read `src/bin/shuffle.rs`. It cuts the first rows of `trips` into M map tasks, and each map task does what *The shuffle: where the network and the disk enter* described: compute each row's partition, sort the rows by partition id, write them to one data file, and write an index of R + 1 offsets, eight bytes each, big-endian. Spark serialises and compresses its rows; this program writes them as the CSV lines they were, so you can read them. One map task, 12 rows, 4 partitions:
+            r#"**One map task's output, byte by byte.** Read `src/bin/shuffle.rs`. It cuts the first rows of `trips` into M map tasks, and each map task does what *The shuffle: where the network and the disk enter* described: compute each row's partition, sort the rows by partition id, write them to one data file, and write an index of R + 1 offsets, eight bytes each, big-endian. (Spark gets the same layout without sorting when there are at most 200 partitions: it writes each partition to a file of its own and joins them.) Spark serialises and compresses its rows; this program writes them as the CSV lines they were, so you can read them. One map task, 12 rows, 4 partitions:
 
 ```bash
 cargo run --release --bin shuffle -- 1 4 12
@@ -245,7 +245,7 @@ xxd -s 95 -l 98 shuffle/shuffle_0_0_0.data
 
 Two trips, 3 and 5, at stations 51 and 20; the `0a` bytes are the line ends. Now find station 1's rows: they are in partition 3, bytes 332 to 576 (`xxd -s 332 -l 244 shuffle/shuffle_0_0_0.data`), with trips 6, 8 and 11. Partition 3 of 4 is no accident: station 1 hashes to partition 43 of 200, and since 4 divides 200, `pmod(h, 4)` is 43 mod 4 = 3. Inside each partition the rows keep the order they came in: the sort is by partition id, not by key.
 
-In Spark these two files sit in a `blockmgr-` directory under `spark.local.dir`, as `shuffle_0_<map>_0.data` and `.index`, with a third small `.checksum` file since Spark 3.2. Part two's shuffles write them on your laptop."#,
+In Spark these two files sit in a `blockmgr-` directory under `spark.local.dir`, as `shuffle_0_<map>_0.data` and `.index`, where `<map>` is the number of the task attempt that wrote them, with a third small `.checksum.ADLER32` file since Spark 3.2. Part two's shuffles write them on your laptop."#,
         )
         .number(
             "empty",
@@ -367,7 +367,7 @@ The schema is given, not inferred, for two reasons. With `inferSchema` Spark wou
             "tasks",
             "(52 013 947 + 4 194 304) ÷ 4 = 14 052 062 bytes, under 128 MiB and over 4 MiB, so that is the split size. 52 013 947 ÷ 14 052 062 = 3.7, so the file makes 3 splits of 14 052 062 bytes and a fourth of the rest, and each split is a partition: 4 tasks, one for each slot. This is the formula of *Partitions, tasks and stages*: a small table is cut finer than 128 MiB so that every core gets some of it.
 
-`stations.csv`, 13 631 bytes, makes one split and one task. On a Databricks cluster with 64 cores the same file would be cut into about 64 pieces: the count follows the cores, not the data.",
+`stations.csv`, 13 631 bytes, makes one split and one task. On a cluster with 64 cores `trips.csv` would have under 1 MB for each core, so the 4 MiB of `openCostInBytes` takes over as the split size: 13 splits, not 64. The count follows the cores only until a split reaches that 4 MiB floor.",
         )
         .hint("Add the 4 MiB to the file's bytes, divide by the cores, and compare with the two limits. Then how many pieces of that size make the file?")
         .task(
@@ -473,10 +473,16 @@ That prediction only holds because both sides are `INT`. Had `station_id` been r
 spark.conf.set("spark.sql.adaptive.enabled", "false")
 spark.conf.set("spark.sql.shuffle.partitions", "200")
 spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")
-fares = trips.join(stations, "station_id").groupBy("province").agg(F.sum("fare_cents"))
+
+def fares_by_province():
+    return trips.join(stations, "station_id").groupBy("province").agg(F.sum("fare_cents"))
+
+fares = fares_by_province()
 fares.explain()
 timed(lambda: fares.collect())
 ```
+
+The frame is built in a function for a reason: a DataFrame plans itself once, at its first `explain()` or action, and keeps that physical plan. Build it again after changing a setting, or the old plan runs.
 
 The plan has a `SortMergeJoin` with an `Exchange hashpartitioning(station_id#…, 200)` under each side; -1 disables the broadcast (SQL performance tuning page). The job has four stages: the scan of `trips` (4 tasks), the scan of `stations` (1), the join with the partial sum (200), the final sum (200). Open the join's stage, sort the Tasks table by Shuffle Read Records, and find task 43 at the top with 152 981 records.
 
@@ -484,10 +490,12 @@ The plan has a `SortMergeJoin` with an `Exchange hashpartitioning(station_id#…
 
 ```python
 spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "10485760")
+fares = fares_by_province()
+fares.explain()
 timed(lambda: fares.collect())
 ```
 
-The join now runs inside the 4 scan tasks of `trips`, each joining its own split against the whole of `stations`. The splits are equal in bytes, so `Max` and `Median` are close. The skew was never created.
+The join now runs inside the 4 scan tasks of `trips`, each joining its own split against the whole of `stations`. Three splits are equal in bytes and the fourth is a little smaller, so `Max` and `Median` are close. The skew was never created.
 
 3. Salted by hand, with the broadcast disabled again: the two busiest stations, 16 salts, exactly as `salt 16 2 200` computed.
 
@@ -511,10 +519,11 @@ timed(lambda: salted.collect())
 spark.conf.set("spark.sql.adaptive.enabled", "true")
 spark.conf.set("spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes", "256KB")
 spark.conf.set("spark.sql.adaptive.advisoryPartitionSizeInBytes", "256KB")
+fares = fares_by_province()
 timed(lambda: fares.collect())
 ```
 
-In the SQL / DataFrame tab, after the run, the join is `SortMergeJoin(skew=true)` and the read above the `trips` exchange is an `AQEShuffleRead` that says `skewed`, with the metrics `number of skewed partitions` and `number of skewed partition splits`. Partition 43 can be cut into at most 4 pieces here: a skewed partition is cut only between blocks, and it has one block from each of the 4 map tasks of `trips`. Each piece also reads the whole of partition 43 of `stations`, 2 rows.
+In the SQL / DataFrame tab, after the run, the join is `SortMergeJoin(skew=true)` and the read above the `trips` exchange is an `AQEShuffleRead` that says `coalesced and skewed` (the small partitions are merged in the same read), with the metrics `number of skewed partitions` and `number of skewed partition splits`. Partition 43 is probably not alone: Amsterdam Centraal's partition 174, and perhaps station 3's partition 51, may also pass 256 KB. Partition 43 can be cut into at most 4 pieces here: a skewed partition is cut only between blocks, and it has one block from each of the 4 map tasks of `trips`. Each piece also reads the whole of partition 43 of `stations`, 2 rows.
 
 Compare the four. On one machine the times are close, because all 200 tasks share 4 threads and the data is small; what the stage pages show is the shape, and the shape is what grows with a cluster."#,
         )
