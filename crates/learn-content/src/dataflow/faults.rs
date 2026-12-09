@@ -57,7 +57,7 @@ It is a bargain. Copying every shuffle file to a second machine would double the
 
 - **A task fails**: an exception in your code, a lost connection, a task killed for its memory. The driver sends it again, usually to another executor. `spark.task.maxFailures`, 4 by default, is the 'number of continuous failures of any particular task before giving up on the job': up to 3 retries for each task, and the count starts again when an attempt succeeds. Failures spread over many tasks never add up to a failed job; one task that fails 4 times in a row ends it.
 - **An executor is lost**: its process dies, or its machine goes. The tasks it was running fail and run elsewhere, and Spark's source does not count these against `maxFailures` when the exit was not your code's fault. Then the shuffle files on its disk are gone, unless an external shuffle service still serves them (*The shuffle*). If the stage that wrote them is still running, the tasks of it that finished there go back in the queue at once. If a later stage already reads them, its tasks meet a `FetchFailedException`: Spark marks those map outputs missing, runs only the missing map tasks again, and then tries the reading stage again. A fetch failure is not counted against the reading task's `spark.task.maxFailures`, because the task was not at fault; what caps these retries is the stage's own limit, `spark.stage.maxConsecutiveAttempts`, 4 by default, after which the job is aborted.
-- **The driver is lost**: the lineage was in its memory, and so was the record of where every shuffle file lives. The application is over. Something outside it may start it again (Spark's standalone mode does, with `spark-submit --supervise`, and so does a job scheduler set to retry), but it starts from the beginning.
+- **The driver is lost**: the lineage was in its memory, and so was the record of where every shuffle file lives. The application is over. Something outside it may start it again (Spark's standalone mode does, in cluster mode, with `spark-submit --supervise`, and so does a job scheduler set to retry), but it starts from the beginning.
 
 The figure runs a job of three stages and lets you lose one executor at the moment you choose.
 "#,
@@ -207,10 +207,11 @@ So the stage takes 240 s, against 60 s with no straggler and 600 s with no specu
         fig("lin-spec"),
         &format!("cause=machine&spec=1&finish_max={SPEC_GOAL_END}&waste_max={SPEC_GOAL_WASTE}"),
         &format!(
-            "Bring the quantile down to 0.8 or less and keep the multiplier between 1 and 3.5. The straggler then gets its copy at {}, the first moment a slot is free (Spark gives free slots to tasks that have not started before it gives them to copies), and the stage ends at {}, with {} of slot time thrown away: the straggler's own run until it was killed. Spark's defaults end it at {}, because the 0.9 quantile holds the check back until 36 tasks have finished.
+            "Bring the quantile down to 0.75 or less and keep the multiplier between 1 and 3.5. The straggler then gets its copy at {}, the first moment a slot is free (Spark gives free slots to tasks that have not started before it gives them to copies), and the stage ends at {} with its last ordinary task, with {} of slot time thrown away: the straggler's own run until its copy finished and it was killed. Spark's defaults end it at {}, because the 0.9 quantile holds the check back until 36 tasks have finished.
 
 The two ends cost more. At a multiplier of 4 the threshold comes later than the free slot, and the stage ends at {}. At 0.5 the threshold falls under the length of ordinary tasks, and those that run past 2 times it get copies of their own that lose: {} launched, {} s thrown away. Now switch the cause to a large partition. The copy has the same 8 times the data and loses to the original, which is why speculation cannot help skew: only splitting the key can (*Skew*).",
-            Spec::secs(fast.0 - s_base(S_STRAGGLER)),
+            // The copy ends when the original is killed, a base run later.
+            Spec::secs(fast.1 - s_base(S_STRAGGLER)),
             Spec::secs(fast.0),
             Spec::secs(fast.1),
             Spec::secs(Spec::at(3.0, 0.9).finish),
@@ -237,7 +238,7 @@ Three things in a Spark job break it:
 - A round-robin `df.repartition(200)` of rows whose order is not fixed. Round robin deals rows to partitions in the order they arrive, and rows that come out of a shuffle arrive in the order their blocks were fetched, which changes from one attempt to the next.
 - Input that changed between the first run and the rerun: a table someone overwrote, a folder where new files landed.
 
-When such a map task runs again, the reduce tasks that had read its old output keep what they read, and the ones that read the new output get a different deal of the same rows. Some rows land in two partitions, and some in none. Nothing fails.
+When such a map task runs again, the reduce tasks that had read its old output keep what they read, and the ones that read the new output get a different deal of the same rows. Some rows land in two partitions, and some in none. Without the guards below, nothing fails.
 "#,
     )
     .figure(
@@ -258,8 +259,8 @@ The sort is what Spark does. `spark.sql.execution.sortBeforeRepartition`, an int
         r#"
 What Spark does about it, from its source at `v4.3.0`:
 
-- A stage whose output depends on the order of its input is marked **indeterminate**; a round-robin repartition with the sort switched off is the case the source names. When an indeterminate map stage runs again, the scheduler rolls back every stage after it and reruns them whole. A result stage that has already written some partitions cannot be rolled back, and the job is aborted with a message that begins 'A shuffle map stage with indeterminate output was failed and retried.'
-- Since Spark 4.1 each map task also reports a checksum of its output that does not depend on row order (`spark.sql.shuffle.orderIndependentChecksum.enabled`, `true`). If a rerun's checksum differs from the first run's, Spark retries every task of the stages that read it. That catches `rand()` and changed input, which no rule written in advance can see.
+- A stage whose output depends on the order of its input is marked **indeterminate**; a round-robin repartition with the sort switched off is the case the source names. When an indeterminate map stage runs again, the scheduler reruns it whole and rolls back every stage after it. A result stage cannot be rolled back once it runs: if it has written some partitions the job is aborted with a message that begins 'A shuffle map stage with indeterminate output was failed and retried.', and if it is running with none written it is aborted as well. (For DataFrame shuffles in 4.3 this is left to the checksum below, which is on by default.)
+- Since Spark 4.1 each map task also reports a checksum of its output that does not depend on row order (`spark.sql.shuffle.orderIndependentChecksum.enabled`, `true`). If a rerun's checksum differs from the first run's, Spark reruns every task of the map stages that read it (`spark.sql.shuffle.orderIndependentChecksum.enableFullRetryOnMismatch`, `true`), and aborts the job if a result stage reading it has already started. That catches `rand()` and changed input, which no rule written in advance can see.
 
 Both turn a wrong answer into reruns or a failed job, which is better, but costs. What you should do is make the rerun give the same rows: nothing random before a shuffle unless it is seeded and its input order is fixed (or take the 'random' value from a hash of the key, `F.xxhash64("trip_id")`, the same on every run), and read a fixed version of a table rather than whatever it holds now (*Snapshots and time travel*, in the lakehouse course).
 "#,
