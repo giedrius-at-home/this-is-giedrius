@@ -11,9 +11,12 @@ before each run and what to look for after it.
 ## Setting up
 
 Part one needs Python 3.11 or newer and nothing else (`brew install python`
-on a Mac; on Ubuntu, `python3 -m venv` also needs the package
-`python3-venv`). Copy the folder out of the repository, so that what you
-change is yours, and work inside it:
+on a Mac; if `python3 --version` still says 3.9, use
+`$(brew --prefix)/bin/python3 -m venv .venv`). On Ubuntu, `python3 -m venv`
+also needs the package `python3-venv`; without it, `python3 -m venv
+--without-pip .venv` makes an environment that is enough for part one, not
+for part two's `pip install`. Copy the folder out of the repository, so
+that what you change is yours, and work inside it:
 
 ```bash
 cp -r learn/labs/lakehouse ~/lakehouse-lab
@@ -58,7 +61,9 @@ File names are short (`part-00000-a07.csv`) where a real writer puts a
 UUID in each. `dt=2026-12-09/part-00000-dead.csv` is the file of a job that
 failed before it committed: on storage, in no commit. The `commitInfo`
 lines are modelled on what Spark writes (the protocol lets a writer put any
-JSON there) and say `"engineInfo":"learn-lab make_table.py"`.
+JSON there), shortened: the stream's `queryId` and the create's
+`isManaged`, `description`, `clusterBy` and `properties` are left out. They
+say `"engineInfo":"learn-lab make_table.py"`.
 
 A real writer of this table would have written a checkpoint at version 10
 by itself (`delta.checkpointInterval` is 10 by default). This log has
@@ -76,8 +81,8 @@ none, so that you write one.
 | `rs.py ...` | Part two: the same kind of history written by delta-rs into `rs-trips/` |
 
 The checkpoint `checkpoint.py` writes is JSON lines, named
-`…checkpoint.json`; a real one is Parquet, `…checkpoint.parquet`, one
-action a row. `replay.py` reads only the lab's JSON checkpoints and, in a
+`…checkpoint.json`; a classic one is Parquet, `…checkpoint.parquet`, one
+action a row (a V2 checkpoint may be JSON, but its name carries a UUID). `replay.py` reads only the lab's JSON checkpoints and, in a
 table written by a real writer, replays the commits instead. For a data
 file that is not CSV it takes the row count from the `add`'s `numRecords`.
 

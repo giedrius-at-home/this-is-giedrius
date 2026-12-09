@@ -82,12 +82,13 @@ def remove(name, when, data_change=True):
                        "partitionValues": {"dt": dt}, "size": size}}
 
 
-def info(when, operation, parameters, read_version, blind, metrics=None):
+def info(when, operation, parameters, read_version, blind, metrics=None,
+         isolation="Serializable"):
     c = {"timestamp": when, "operation": operation,
          "operationParameters": parameters}
     if read_version is not None:
         c["readVersion"] = read_version
-    c["isolationLevel"] = "Serializable"
+    c["isolationLevel"] = isolation
     c["isBlindAppend"] = blind
     if metrics:
         c["operationMetrics"] = metrics
@@ -147,7 +148,7 @@ stream(1, "s2", "2026-12-08", [(8, "c41", "Amersfoort", 420),
 # 3: the nightly correction overwrites 8 December without the duplicate.
 t = ms("2026-12-09T02:00")
 commit(info(t, "WRITE", {"mode": "Overwrite", "partitionBy": "[]",
-                         "predicate": "[\"(dt = '2026-12-08')\"]"}, 2, False,
+                         "predicate": "dt = '2026-12-08'"}, 2, False,
             {"numFiles": "1", "numRemovedFiles": "2", "numOutputRows": "4"}),
        remove("s1", t), remove("s2", t),
        add("c08", "2026-12-08", [(5, "c03", "Gouda", 250),
@@ -184,7 +185,8 @@ t = ms("2026-12-10T01:00")
 o09 = [r for n in ("s3", "s4", "s5") for r in FILES[n][4]]
 commit(info(t, "OPTIMIZE", {"predicate": "[\"(dt = '2026-12-09')\"]", "zOrderBy": "[]",
                             "clusterBy": "[]", "auto": False}, 7, False,
-            {"numRemovedFiles": "3", "numAddedFiles": "1"}),
+            {"numRemovedFiles": "3", "numAddedFiles": "1"},
+            isolation="SnapshotIsolation"),
        remove("s3", t, False), remove("s4", t, False), remove("s5", t, False),
        add("o09", "2026-12-09", o09, t, data_change=False))
 
@@ -207,7 +209,8 @@ m09 = [(r[0], r[1], r[2], 520 if r[0] == 11 else r[3], None) for r in o09]
 m09.append((20, "c03", "Gouda", 180, None))
 commit(info(t, "MERGE", {"predicate": "[\"((t.trip_id = s.trip_id) AND (t.dt = '2026-12-09'))\"]",
                          "matchedPredicates": '[{"actionType":"update"}]',
-                         "notMatchedPredicates": '[{"actionType":"insert"}]'}, 10, False,
+                         "notMatchedPredicates": '[{"actionType":"insert"}]',
+                         "notMatchedBySourcePredicates": "[]"}, 10, False,
             {"numTargetRowsUpdated": "1", "numTargetRowsInserted": "1",
              "numTargetFilesRemoved": "1", "numTargetFilesAdded": "1"}),
        remove("o09", t),

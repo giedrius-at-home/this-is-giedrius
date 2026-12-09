@@ -40,12 +40,14 @@ def main():
         if v >= first:
             needed |= live
 
-    # Every data file on storage, skipping folders whose names start with _ or .
+    # Every data file on storage, skipping folders and files whose names start
+    # with _ or . as Delta does (a Mac's .DS_Store is no data file).
     on_storage = []
     for folder, dirs, files in os.walk(args.table):
         dirs[:] = sorted(d for d in dirs if not d.startswith(("_", ".")))
         rel = os.path.relpath(folder, args.table)
-        on_storage += [os.path.normpath(os.path.join(rel, n)) for n in sorted(files)]
+        on_storage += [os.path.normpath(os.path.join(rel, n)) for n in sorted(files)
+                       if not n.startswith((".", "_"))]
     gone = [f for f in on_storage if f not in needed]
 
     print(f"newest version {versions[-1]}; versions {first} to {versions[-1]} "

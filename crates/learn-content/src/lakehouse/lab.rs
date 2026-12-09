@@ -51,7 +51,7 @@ cp -r learn/labs/lakehouse ~/lakehouse-lab
 cd ~/lakehouse-lab
 ```
 
-Read `README.md`: it lists the table's commits and every script. Make a virtual environment, with Python 3.11 or newer (`brew install python` on a Mac):
+Read `README.md`: it lists the table's commits and every script. Make a virtual environment, with Python 3.11 or newer (`brew install python` on a Mac; if `python3 --version` still says 3.9, use `$(brew --prefix)/bin/python3 -m venv .venv`, since part two's `deltalake` 1.7.0 needs 3.11 or newer):
 
 ```bash
 python3 -m venv .venv
@@ -235,13 +235,13 @@ Do not replay them yet: the next question asks you to, on paper."##,
                 "A `VACUUM`: it deleted the file",
             ],
             0,
-            "Rows changed, so `dataChange` is true and it is not `OPTIMIZE`, which writes `false` and keeps every row; it also never rewrites a file alone in its bin. An append adds and removes nothing. `VACUUM` writes no `remove` at all: it deletes files that tombstones already name. One file out, the same file less two rows in: copy-on-write, the first way of *Updates and deletes*. An `UPDATE` keeps the row count, so not that; a `MERGE` with a delete clause could leave the same shape, and only the `commitInfo` says which of the two it was. The next task reads it.
+            "Rows changed, so `dataChange` is true and it is not `OPTIMIZE`, which writes `false` and keeps every row; it also never rewrites a file alone in its bin. An append adds and removes nothing. `VACUUM` writes no `remove` at all: it deletes files that tombstones already name. One file out, the same file less two rows in: copy-on-write, the first way of *Updates and deletes: rewrite the file or mark the row*. An `UPDATE` keeps the row count, so not that; a `MERGE` with a delete clause could leave the same shape, and only the `commitInfo` says which of the two it was. The next task reads it.
 
 The bytes of the two rows of `c05` are still on storage in `a07`, a tombstone, until a `VACUUM` deletes it.",
         )
         .hint("Which operations change rows, and which of those can make a file smaller?")
         .task(
-            r##"**Replay with the script, and find who removed a file.** Read `replay.py`: `load` reads the log files, `apply` is the protocol's reconciliation in eight lines, and `rows` counts a CSV's lines. Your paper replay first:
+            r##"**Replay with the script, and find who removed a file.** Read `replay.py`: `load` reads the log files, `apply` is the protocol's reconciliation in ten lines, and `rows` counts a CSV's lines. Your paper replay first:
 
 ```bash
 .venv/bin/python replay.py trips --version 3
@@ -327,7 +327,7 @@ Three small files out, one in, every action with `dataChange` false: an `OPTIMIZ
         )
         .choice(
             "travel",
-            "Predict before the next task. How many rows does a reader of version 2, of version 6 and of version 8 count? Use the commit list in `README.md`: the files of version 3 hold 4 rows each; `s3` has 3 rows, `s4` 2 and `s5` 2; the `DELETE` removes the 2 rows of `c05`.",
+            "Predict before the next task. How many rows does a reader of version 2, of version 6 and of version 8 count? Use the commit list in `README.md`: the files of version 3 hold 4 rows each; the stream's `s1` has 3 rows (trip 6 twice) and `s2` 2; `s3` has 3 rows, `s4` 2 and `s5` 2; the `DELETE` removes the 2 rows of `c05`.",
             &[
                 "9, 11 and 13",
                 "9, 13 and 13",
@@ -390,7 +390,7 @@ Version 2 still has trip 6 twice; version 6 no longer has card `c05`, and versio
                 "B waits until A has finished, then creates version 12 itself",
             ],
             0,
-            "Mode `\"x\"` is exclusive creation: Python opens the file with `O_CREAT | O_EXCL`, and the kernel creates it only if no file of that name exists, in one step no other process can get between; otherwise `open` fails with `EEXIST`, which Python raises as `FileExistsError`. On S3 the same is a `PutObject` with `If-None-Match: *`, which fails with `412 Precondition Failed` when the key exists; on Google Cloud Storage a generation precondition of 0, on ADLS Gen2 a create with `If-None-Match: \"*\"` (*The transaction log*).
+            "Mode `\"x\"` is exclusive creation: Python opens the file with `O_CREAT | O_EXCL`, and the kernel creates it only if no file of that name exists, in one step no other process can get between; otherwise `open` fails with `EEXIST`, which Python raises as `FileExistsError`. On S3 the same is a `PutObject` with `If-None-Match: *`, which fails with `412 Precondition Failed` when the key exists; on Google Cloud Storage a generation precondition of 0, on ADLS Gen2 a rename that fails if the target exists (`If-None-Match: \"*\"`) (*The transaction log*).
 
 Nothing waits: there is no lock, only a name that can be created once. B's data file was written before the attempt, as a real writer's is, and no commit names it: until B commits it, it is exactly the failed job's `dead` file.",
         )
@@ -483,6 +483,8 @@ A file whose maximum is under 500 cannot hold a fare of 500 or more. Now the one
 .venv/bin/python replay.py trips --where "tip_cents > 0"
 ```
 
+The lines that matter:
+
 ```
 tip_cents > 0, from the stats in the log:
   keep  dt=2026-12-07/part-00000-d07.csv     no stats for tip_cents
@@ -549,7 +551,7 @@ txn: checkins-stream at 5
 replay.py: the version names dt=2026-12-09/part-00000-o09.csv, which is not on storage
 ```
 
-and the exit status is 1. The log can still rebuild version 10's list of files; the files are gone. That is the lesson's two retentions in one folder: the log decides what *could* be read, the data files what *can*. `--version 11` still reads its 17 rows. And the bytes of card `c05` are finally gone from storage with `a07`. In Delta Spark 4.4.1 the dry run is `VACUUM trips DRY RUN`, and the retention comes from the table property: `VACUUM trips RETAIN 1 HOURS` is ignored with a warning, and only `RETAIN 0 HOURS` reaches the safety check (*Snapshots and time travel*)."#,
+and the exit status is 1. The log can still rebuild version 10's list of files; the files are gone. That is the lesson's two retentions in one folder: the log decides what *could* be read, the data files what *can*. `--version 11` still reads its 17 rows. And the bytes of card `c05` are finally gone from storage with `a07`, though `c05` itself is still in the log, in commit 6's `commitInfo` predicate, as *Updates and deletes: rewrite the file or mark the row* said of the log. In Delta Spark 4.4.1 the dry run is `VACUUM trips DRY RUN`, and the retention comes from the table property: `VACUUM trips RETAIN 1 HOURS` is ignored with a warning, and only `RETAIN 0 HOURS` reaches the safety check (*Snapshots and time travel*)."#,
         )
         .number(
             "fetch",
@@ -560,7 +562,7 @@ and the exit status is 1. The log can still rebuild version 10's list of files; 
         )
         .hint("What does the pointer name, and which commits come after the checkpoint?")
         .task(
-            r#"**A checkpoint.** Read `checkpoint.py`: it replays every commit and writes the result, one action a line, as `00000000000000000013.checkpoint.json`. A real checkpoint holds the same actions as Parquet, one action a row, named `…checkpoint.parquet`; the lab's is JSON so that you can read it, and named so that no Delta reader takes it for a real one.
+            r#"**A checkpoint.** Read `checkpoint.py`: it replays every commit and writes the result, one action a line, as `00000000000000000013.checkpoint.json`. A classic checkpoint holds the same actions as Parquet, one action a row, named `…checkpoint.parquet` (a V2 checkpoint may be JSON, but its name carries a UUID: `…checkpoint.<uuid>.json`); the lab's is JSON so that you can read it, and named so that no Delta reader takes it for a real one.
 
 ```bash
 .venv/bin/python checkpoint.py trips
@@ -654,7 +656,7 @@ ls rs-trips/_delta_log
 cut -c 1-120 rs-trips/_delta_log/00000000000000000004.json
 ```
 
-What to find: the file names (a UUID in each, and `.parquet`); whether the `remove`s of the `DELETE` carry `dataChange` true and the optional fields; the `stats` of each `add`, and whether `dt` is in them; the `protocol` delta-rs chose for a new table; and in `commitInfo`, the operation's name and parameters and how delta-rs names itself. Then compare commit 4 with `trips`' commit 6, as the text step asked."#,
+What to find: the file names (a UUID in each, and `.parquet`); whether the `remove` of the `DELETE` carries `dataChange` true and the optional fields; the `stats` of each `add`, and whether `dt` is in them; the `protocol` delta-rs chose for a new table; and in `commitInfo`, the operation's name and parameters and how delta-rs names itself. Then compare commit 4 with `trips`' commit 6, as the text step asked."#,
         )
         .task(
             r#"**History, an old version, restore, compact and vacuum.** One command a step, and read the log after each:
@@ -671,7 +673,7 @@ What to find: the file names (a UUID in each, and `.parquet`); whether the `remo
 .venv/bin/python rs.py restore 2
 ```
 
-`history()` returns the `commitInfo` of each commit, newest first, with its version: the same thing `DESCRIBE HISTORY` shows. `read 2` uses `load_as_version(2)` and counts the files version 2 names: 11 rows, card `c05` included. `restore(2)` writes a new commit, version 5, that adds the files of version 2 that are not live and removes the live ones that version 2 lacks, as *Snapshots and time travel* described for Delta Spark: version 4's `DELETE` stays in the history, and card `c05` is back in the table. That is the warning of *Updates and deletes*: a restore to before a privacy `DELETE` undoes it. In the commit, the restore's `add`s carry `dataChange` true (so delta-rs's source, `restore.rs`).
+`history()` returns the `commitInfo` of each commit, newest first, with its version: the same thing `DESCRIBE HISTORY` shows. `read 2` uses `load_as_version(2)` and counts the files version 2 names: 11 rows, card `c05` included. `restore(2)` writes a new commit, version 5, that adds the files of version 2 that are not live and removes the live ones that version 2 lacks, as *Snapshots and time travel* described for Delta Spark: version 4's `DELETE` stays in the history, and card `c05` is back in the table. A restore to before a privacy `DELETE` undoes it, as long as the old files are on storage: one more reason why *Updates and deletes: rewrite the file or mark the row* ends a forgetting with `VACUUM`. In the commit, the restore's `add`s carry `dataChange` true (so delta-rs's source, `restore.rs`).
 
 ```bash
 .venv/bin/python rs.py compact
@@ -695,17 +697,29 @@ grep -l '"dataChange":false' rs-trips/_delta_log/*.json
 .venv/bin/python rs.py read 2
 ```
 
-`rs.py` asks for `retention_hours=0` with `enforce_retention_duration=False`: delta-rs refuses a retention under the table's `delta.deletedFileRetentionDuration` (7 days by default) unless you switch the check off, as Delta Spark refuses `RETAIN 0 HOURS`. Unlike Delta Spark 4.4.1, delta-rs uses the `retention_hours` you give it. The tombstones to expect, by replay: version 3's 8 December, version 4's 7 December and the two files of 9 December that `compact` replaced, four files. After the real run, `ls rs-trips/_delta_log` should show two commits more: delta-rs records a vacuum as `VACUUM START` and `VACUUM END` commits (its `vacuum.rs`). And `read 2` should now fail: version 2 names two files that are gone, as version 10 of `trips` did."#,
+`rs.py` asks for `retention_hours=0` with `enforce_retention_duration=False`: delta-rs refuses a retention under the table's `delta.deletedFileRetentionDuration` (7 days by default) unless you switch the check off, as Delta Spark refuses `RETAIN 0 HOURS`. Unlike Delta Spark 4.4.1, delta-rs uses the `retention_hours` you give it. The tombstones to expect, by replay: the 8 December file that version 3 wrote and the 7 December file that version 4 wrote (both removed by the restore), and the two files of 9 December that `compact` replaced, four files. After the real run, `ls rs-trips/_delta_log` should show two commits more: delta-rs records a vacuum as `VACUUM START` and `VACUUM END` commits (its `vacuum.rs`). And `read 2` should now fail: version 2 names two files that are gone, as version 10 of `trips` did."#,
         )
         .task(
-            r#"**Optional: another reader, and your own tables; then clean up.** DuckDB reads Delta tables through its `delta` extension, which DuckDB 2.0's documentation says it installs and loads by itself on first use (it is downloaded then, so this needs the network). In `.venv/bin/python`, after `.venv/bin/pip install duckdb==2.0.1`:
+            r#"**Optional: another reader, and your own tables; then clean up.** (Not run either: written from DuckDB 2.0's documentation of the `delta` extension.) DuckDB reads Delta tables through its `delta` extension, which that documentation says DuckDB installs and loads by itself on first use (it is downloaded then, so this needs the network). Install DuckDB:
+
+```bash
+.venv/bin/pip install duckdb==2.0.1
+```
+
+Start Python:
+
+```bash
+.venv/bin/python
+```
+
+and type, at its prompt:
 
 ```python
 import duckdb
 duckdb.sql("SELECT count(*) FROM delta_scan('rs-trips')").show()
 ```
 
-It should count the 11 rows of the newest version, from the same log. `delta_scan` takes `version => n` for an older version. Point it at `trips` and it fails: the files there are CSV, and a real reader trusts `"provider":"parquet"`.
+It should count the 11 rows of the newest version, from the same log. `delta_scan` takes `version => n` for an older version. Point it at `trips` and it fails: its `_last_checkpoint` names a checkpoint no real reader can find, and its files are CSV, where a real reader trusts `"provider":"parquet"`. Leave Python with `exit()`.
 
 On Databricks, on a table of your own:
 
