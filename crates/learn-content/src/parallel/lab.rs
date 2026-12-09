@@ -8,8 +8,12 @@
 //! with Rust 1.99.1 and GCC 15.2, and every output it quotes came from
 //! there. Part two needs Rayon and Open MPI, neither of which that server
 //! has: it was written from the documentation of Rayon 1.12.0, the MPI 4.1
-//! standard and Open MPI 5.0.8, and shows no output. The tests below
-//! compute every number the questions rely on.
+//! standard and Open MPI 5.0.8, and then run on the learner's laptop
+//! `laptopone` (Ryzen 7 5700U, 8 cores, 16 threads, Ubuntu 26.04.1 with its
+//! Open MPI 5.0.10 package, Rust 1.99.1), the ring across two laptops with
+//! `laptoptwo` (i5-8265U, 4 cores) over an Ethernet cable; every output it
+//! quotes came from there. The tests below compute every number the
+//! questions rely on and check the ones the text quotes.
 
 use learn_types::{FigureSpec, Lesson};
 
@@ -197,6 +201,209 @@ plate 2048 x 2048, 10 sweeps; serial min 46.63 ms
    1     42.07      43.78     1.108       1.108
    2     23.87      24.82     1.954       0.977        0.024";
 
+// Part two, on `laptopone`: Ryzen 7 5700U, 8 cores, 16 threads, Ubuntu
+// 26.04.1, Open MPI 5.0.10, Rust 1.99.1, Rayon 1.12.0, on mains.
+
+/// The Rayon sweep the learner writes as `src/main.rs`.
+const RAYON_MAIN: &str = r#"use rayon::prelude::*;
+use std::time::Instant;
+
+fn plate(n: usize) -> Vec<f64> {
+    let mut g = vec![0.0; n * n];
+    g[..n].fill(100.0);
+    g
+}
+
+fn sweep(old: &[f64], new: &mut [f64], n: usize) {
+    new[n..n * (n - 1)]
+        .par_chunks_mut(n)
+        .enumerate()
+        .for_each(|(k, row)| {
+            let i = k + 1;
+            for j in 1..n - 1 {
+                row[j] = 0.25
+                    * (old[(i - 1) * n + j] + old[(i + 1) * n + j] + old[i * n + j - 1]
+                        + old[i * n + j + 1]);
+            }
+        });
+}
+
+fn main() {
+    let args: Vec<usize> = std::env::args().skip(1).map(|a| a.parse().unwrap()).collect();
+    let (n, sweeps) = (args[0], args[1]);
+    let threads = rayon::current_num_threads();
+    for run in 0..=5 {
+        let (mut a, mut b) = (plate(n), plate(n));
+        let start = Instant::now();
+        for _ in 0..sweeps {
+            sweep(&a, &mut b, n);
+            std::mem::swap(&mut a, &mut b);
+        }
+        let s = start.elapsed().as_secs_f64();
+        let sum: f64 = a.iter().sum();
+        if run > 0 {
+            println!("{n},{sweeps},{threads},{run},{s:.6},{sum}"); // run 0 is the warm-up
+        }
+    }
+}"#;
+
+/// `speedup.py rayon.csv`: laptopone's serial rows and Rayon's runs.
+const RAYON_2048: &str = "plate 2048 x 2048, 10 sweeps; serial min 86.14 ms
+   p    min ms  median ms  speed-up  efficiency  Karp-Flatt e
+   1    124.13     124.78     0.694       0.694
+   2     79.80      80.76     1.079       0.540        0.853
+   4     60.95      61.11     1.413       0.353        0.610
+   8     56.61      57.21     1.522       0.190        0.608";
+const RAYON_48: &str = "plate 48 x 48, 1000 sweeps; serial min 1.13 ms
+   p    min ms  median ms  speed-up  efficiency  Karp-Flatt e
+   1     12.50      12.53     0.090       0.090
+   2     12.98      13.10     0.087       0.043       22.036
+   4     14.56      14.59     0.077       0.019       16.889
+   8     16.43      16.51     0.069       0.009       16.522";
+/// The rows of `scaling` on laptopone that the Rayon rows are set against:
+/// (plate, threads, min ms).
+const LAPTOP_SCALING: [(u32, u32, f64); 4] = [
+    (2048, 8, 57.26),
+    (48, 0, 1.13),
+    (48, 1, 41.58),
+    (48, 8, 171.64),
+];
+
+/// `ompi_info --version`.
+const OMPI_VERSION: &str = "Open MPI v5.0.10
+
+https://www.open-mpi.org/community/help/";
+/// What `mpirun` prints when PRRTE's help files are missing (here with
+/// `--version`; the same frame comes with every message it has to give).
+const HELP_MISSING: &str =
+    "--------------------------------------------------------------------------
+Sorry!  You were supposed to get help about:
+    version
+But I couldn't open the help file:
+    /usr/lib/x86_64-linux-gnu/pmix2/share/pmix/help-schizo-ompi.txt: No such file or directory
+    /usr/lib/x86_64-linux-gnu/prrte3/share/prte/help-schizo-ompi.txt: No such file or directory.
+Sorry!
+--------------------------------------------------------------------------
+Open MPI v5.0.10";
+/// `mpirun -n 4 ./ring_mpi 1000`.
+const MPI_RING: &str = "lap 1: token back at rank 0 from rank 3, value 4
+lap 2: token back at rank 0 from rank 3, value 8
+lap 3: token back at rank 0 from rank 3, value 12
+4000 hops in 817 us: about 0.2 us a hop";
+/// The Rust ring on the same laptop, `ring 4 1000`, its last line.
+const RUST_RING_LAPTOP: &str = "4000 hops in 81415 us: about 20.4 us a hop";
+/// The lines of `lscpu` that count.
+const LSCPU: &str =
+    "Model name:                              AMD Ryzen 7 5700U with Radeon Graphics
+Thread(s) per core:                      2
+Core(s) per socket:                      8
+Socket(s):                               1";
+/// `mpirun -n 16 ./ring_mpi 1000`.
+const MPI_TOO_MANY: &str =
+    "--------------------------------------------------------------------------
+Sorry!  You were supposed to get help about:
+    prte-rmaps-base:alloc-error
+But I couldn't open the help file:
+    /usr/lib/x86_64-linux-gnu/pmix2/share/pmix/help-prte-rmaps-base.txt: No such file or directory
+    /usr/lib/x86_64-linux-gnu/prrte3/share/prte/help-prte-rmaps-base.txt: No such file or directory.
+Sorry!
+--------------------------------------------------------------------------";
+/// The first lines of that message, from the copy Ubuntu puts under
+/// `/usr/share/doc/libprrte-dev`.
+const ALLOC_ERROR_DOC: &str = "There are not enough slots available in the system to satisfy the %d
+slots that were requested by the application:
+
+  %s
+
+Either request fewer procs for your application, or make more slots
+available for use.";
+/// `mpirun --oversubscribe -n 16 ./ring_mpi 1000`, three runs.
+const MPI_OVER: &str = "lap 1: token back at rank 0 from rank 15, value 16
+lap 2: token back at rank 0 from rank 15, value 32
+lap 3: token back at rank 0 from rank 15, value 48
+16000 hops in 16947 us: about 1.1 us a hop
+...
+16000 hops in 22458 us: about 1.4 us a hop
+...
+16000 hops in 14585 us: about 0.9 us a hop";
+/// `mpirun --use-hwthread-cpus -n 16 ./ring_mpi 1000`, its last line in
+/// three runs.
+const MPI_HWT: &str = "16000 hops in 7245 us: about 0.5 us a hop
+16000 hops in 4284 us: about 0.3 us a hop
+16000 hops in 4164 us: about 0.3 us a hop";
+/// `--report-bindings`, the first lines, oversubscribed and on threads.
+const BINDINGS: &str = "[laptopone:4242] Rank 0 is not bound (or bound to all available processors)
+[laptopone:4242] Rank 1 is not bound (or bound to all available processors)
+...
+[laptopone:4250] Rank 0 bound to package[0][hwt:L0]
+[laptopone:4250] Rank 1 bound to package[0][hwt:L1]
+...";
+
+/// `unsafe_exchange` at 1024 bytes, then the doubling.
+const UX_SMALL: &str = "1024 bytes each way, both MPI_Send first: done in 0.024 ms";
+const UX_LOOP: &str = "2048 bytes each way, both MPI_Send first: done in 0.026 ms
+unsafe_exchange: still in the exchange after 10 s: hung
+unsafe_exchange: still in the exchange after 10 s: hung
+--------------------------------------------------------------------------
+Sorry!  You were supposed to get help about:
+    prun:non-zero-exit
+But I couldn't open the help file:
+    /usr/lib/x86_64-linux-gnu/pmix2/share/pmix/help-prun.txt: No such file or directory
+    /usr/lib/x86_64-linux-gnu/prrte3/share/prte/help-prun.txt: No such file or directory.
+Sorry!
+--------------------------------------------------------------------------
+unsafe_exchange: still in the exchange after 10 s: hung
+unsafe_exchange: still in the exchange after 10 s: hung
+...";
+/// The two `ompi_info` greps.
+const OMPI_SM: &str = r#"MCA btl sm: parameter "btl_sm_rndv_eager_limit" (current value: "32768", data source: default, level: 4 tuner/basic, type: size_t, synonyms: btl_vader_rndv_eager_limit)
+            Size (in bytes, including header) of "phase 1" fragment sent for all large messages (must be >= 0 and <= eager_limit)
+MCA btl sm: parameter "btl_sm_eager_limit" (current value: "4096", data source: default, level: 4 tuner/basic, type: size_t, synonyms: btl_vader_eager_limit)"#;
+const OMPI_TCP: &str = r#"MCA btl tcp: parameter "btl_tcp_rndv_eager_limit" (current value: "65536", data source: default, level: 4 tuner/basic, type: size_t)
+            Size (in bytes, including header) of "phase 1" fragment sent for all large messages (must be >= 0 and <= eager_limit)
+MCA btl tcp: parameter "btl_tcp_eager_limit" (current value: "65536", data source: default, level: 4 tuner/basic, type: size_t)
+            Messages smaller than this size (in bytes) will not use the RDMA pipeline protocol.  Instead, they will be split into fragments of max_send_size and sent using send/receive semantics (must be >=0, and is automatically adjusted up to at least (eager_limit+btl_rdma_pipeline_send_length); only relevant when the PUT flag is set)"#;
+/// The sizes about the shared-memory limit: the last that completed, the
+/// first that hung, and the limit `ompi_info` printed.
+const SM_EDGE: (u32, u32, u32) = (4016, 4017, 4096);
+/// The doubling over `tcp,self` on one laptop.
+const UX_TCP: &str = "16384 bytes each way, both MPI_Send first: done in 0.228 ms
+32768 bytes each way, both MPI_Send first: done in 0.274 ms
+unsafe_exchange: still in the exchange after 10 s: hung
+unsafe_exchange: still in the exchange after 10 s: hung
+...";
+/// `MPI_Sendrecv` of 1 MiB.
+const UX_SENDRECV: &str = "1048576 bytes each way, MPI_Sendrecv: done in 0.637 ms";
+
+/// The ring across the two laptops, over the cable, process ids replaced.
+const TWO_MAP: &str = "========================   JOB MAP   ========================
+Data for JOB prterun-laptopone-4242@1 offset 0 Total slots allocated 4
+    Mapping policy: BYSLOT:NOOVERSUBSCRIBE  Ranking policy: SLOT Binding policy: NUMA:IF-SUPPORTED
+    Cpu set: N/A  PPR: N/A  Cpus-per-rank: N/A  Cpu Type: CORE
+
+Data for node: laptopone	Num slots: 2	Max slots: 0	Num procs: 2
+        Process jobid: prterun-laptopone-4242@1 App: 0 Process rank: 0 Bound: package[0][core:L0-7]
+        Process jobid: prterun-laptopone-4242@1 App: 0 Process rank: 1 Bound: package[0][core:L0-7]
+
+Data for node: laptoptwo	Num slots: 2	Max slots: 0	Num procs: 2
+        Process jobid: prterun-laptopone-4242@1 App: 0 Process rank: 2 Bound: package[0][core:L0-3]
+        Process jobid: prterun-laptopone-4242@1 App: 0 Process rank: 3 Bound: package[0][core:L0-3]
+
+=============================================================
+lap 1: token back at rank 0 from rank 3, value 4
+lap 2: token back at rank 0 from rank 3, value 8
+lap 3: token back at rank 0 from rank 3, value 12
+4000 hops in 165454 us: about 41.4 us a hop";
+/// Four more runs of it, the last line of each.
+const TWO_MORE: &str = "4000 hops in 103828 us: about 26.0 us a hop
+4000 hops in 101562 us: about 25.4 us a hop
+4000 hops in 141150 us: about 35.3 us a hop
+4000 hops in 175489 us: about 43.9 us a hop";
+/// The same ring with no `btl_tcp_if_include`: Wi-Fi and the tailnet too.
+const TWO_ANY_NET: &str = "4000 hops in 2045949 us: about 511.5 us a hop";
+/// `ping -c 5 10.42.0.1`, its last line.
+const PING: &str = "rtt min/avg/max/mdev = 0.581/0.788/1.268/0.245 ms";
+
 /// The schedule question: iterations, their cost i + 1 ms, two threads.
 const ITERS: u32 = 12;
 /// The Karp-Flatt question: the serial time and the time on 4 threads, ms.
@@ -232,7 +439,7 @@ fn lab() -> Lesson {
 
 Part one uses the lab's own programs: a small Rust crate with no dependencies and two short C files for OpenMP. You make a shared counter lose updates and repair it three ways, read what ThreadSanitizer says about the C version, sweep the heat equation's plate on threads and check the result to the bit, watch OpenMP divide a loop, pass a token round a ring of ranks that are threads joined by TCP on 127.0.0.1, find the size at which two peers that both write first hang, cut the plate among ranks and break the order of exchange and update, and measure a scaling table. **Every output shown in part one came from running it on the course's 2-core ARM server**, with Rust 1.99.1 and GCC 15.2. Its timings are about, on two shared cores, and its tables stop at 2 threads: other sessions were using the same two cores, so read them as the form of what you will see, not as results. Your counts, checksums and patterns will be the same; your times will not, and no question asks for them.
 
-Part two needs what that server has not got: Rayon, which cannot be fetched there, and MPI, of which it has none. So **part two was written from the documentation of Rayon 1.12.0, the MPI 4.1 standard and Open MPI 5.0.8, and not run**: it shows no output, says what to look for and why, and its two C files say on their first line that they have never been compiled. You run it on your laptops: the Rayon stencil added to your table, Open MPI's `mpirun` with a ring and an exchange that hangs, and, if you like, the ring across two laptops.",
+Part two needs what that server has not got: Rayon, which cannot be fetched there, and MPI, of which it has none. It was written from the documentation of Rayon 1.12.0, the MPI 4.1 standard and Open MPI 5.0.8, and then **run on one of your laptops, `laptopone`**: a Ryzen 7 5700U with 8 cores and 16 threads, Ubuntu 26.04.1 and its package of Open MPI 5.0.10, Rust 1.99.1 and Rayon 1.12.0; the optional ring across two laptops ran between `laptopone` and `laptoptwo` (an i5-8265U with 4 cores), joined by an Ethernet cable. Every output shown in part two came from there, and where the laptops did not do what the documentation led us to expect, the text says what they did instead. Its timings are about, from a laptop on mains, not a benchmark. Only the install commands for Fedora and the Mac, and the notes on Open MPI 4.1, were not run. You run it on your laptops: the Rayon stencil added to your table, Open MPI's `mpirun` with a ring and an exchange that hangs, and, if you like, the ring across two laptops.",
         )
         .task(&format!(
             r#"**Get the lab and build it.** From the root of the repository, copy the lab out, so that what you change is yours:
@@ -606,8 +813,8 @@ e is the serial share that would explain this one row under Amdahl's law. One ro
             ),
         )
         .hint("First the speed-up S against the serial time, then put 1/S and p = 4 into the formula.")
-        .task(
-            r#"**Part two: the stencil with Rayon.** From here on nothing was run (see the start of this lab): the code is from the documentation of rayon 1.12.0 on docs.rs, as *Data parallelism with Rayon and OpenMP* used it. On your laptop, beside the lab's folder and not inside it (inside, Cargo would take the new crate for a member of the lab's workspace):
+        .task(&format!(
+            r#"**Part two: the stencil with Rayon.** From here on everything shown was run on `laptopone` (see the start of this lab), after part one's `scaling` had written its `scaling.csv` there. The code is from the documentation of rayon 1.12.0 on docs.rs, as *Data parallelism with Rayon and OpenMP* used it. On your laptop, beside the lab's folder and not inside it (inside, Cargo would take the new crate for a member of the lab's workspace):
 
 ```bash
 cd ~
@@ -628,47 +835,7 @@ cargo add rayon@1.12.0
 Replace `src/main.rs` with this: the sweep of that lesson with the side passed in, one `par_chunks_mut` row a piece, timed like `scaling` and printed as rows of its CSV.
 
 ```rust
-use rayon::prelude::*;
-use std::time::Instant;
-
-fn plate(n: usize) -> Vec<f64> {
-    let mut g = vec![0.0; n * n];
-    g[..n].fill(100.0);
-    g
-}
-
-fn sweep(old: &[f64], new: &mut [f64], n: usize) {
-    new[n..n * (n - 1)]
-        .par_chunks_mut(n)
-        .enumerate()
-        .for_each(|(k, row)| {
-            let i = k + 1;
-            for j in 1..n - 1 {
-                row[j] = 0.25
-                    * (old[(i - 1) * n + j] + old[(i + 1) * n + j] + old[i * n + j - 1]
-                        + old[i * n + j + 1]);
-            }
-        });
-}
-
-fn main() {
-    let args: Vec<usize> = std::env::args().skip(1).map(|a| a.parse().unwrap()).collect();
-    let (n, sweeps) = (args[0], args[1]);
-    let threads = rayon::current_num_threads();
-    for run in 0..=5 {
-        let (mut a, mut b) = (plate(n), plate(n));
-        let start = Instant::now();
-        for _ in 0..sweeps {
-            sweep(&a, &mut b, n);
-            std::mem::swap(&mut a, &mut b);
-        }
-        let s = start.elapsed().as_secs_f64();
-        let sum: f64 = a.iter().sum();
-        if run > 0 {
-            println!("{n},{sweeps},{threads},{run},{s:.6},{sum}"); // run 0 is the warm-up
-        }
-    }
-}
+{RAYON_MAIN}
 ```
 
 ```bash
@@ -689,8 +856,26 @@ for t in 1 2 4 8; do RAYON_NUM_THREADS=$t ./target/release/rayon-plate 2048 10 >
 python3 ../parallel-lab/speedup.py rayon.csv
 ```
 
-Stop the list at your core count. The last column of every row must be the serial checksum of `stencil 2048 10`, 0 threads in your `scaling.csv`: Rayon divides the rows differently, and each cell is still the same four values added in the same order. Then compare with the threaded rows of `scaling`: the pool's threads wait for the next sweep instead of being started for it. Repeat with `48 1000` (the `grep` pattern then `^(n,|48,1000,0,)`), where that difference is the whole story. What the pool does with the 2 046 rows is *Work stealing*: halves pushed onto a worker's deque, and the oldest taken by idle workers."#,
-        )
+Stop the list at your core count: `laptopone` has 8, so the list above is its list. `cargo add` said `Adding rayon v1.12.0 to dependencies`, and the build fetched `rayon-core` 1.13.0 with it. On `laptopone`, about, on mains:
+
+```
+{RAYON_2048}
+```
+
+The last column of every row of `rayon.csv` must be the serial checksum of `stencil 2048 10`, 0 threads in your `scaling.csv`, and on `laptopone` every row had it, 480849.5279312134, from 1 to 8 threads: Rayon divides the rows differently, and each cell is still the same four values added in the same order. Then compare with the threaded rows of `scaling`. On this plate there is little to see: `scaling` on 8 threads took about {s2048_8} ms on `laptopone` and Rayon about 56.6 ms, and both stop near 1.5 times the serial speed, because each sweep reads and writes 64 MiB and the laptop's memory, not its cores, sets the pace. Rayon's one-thread row was slower than serial there (about 124 ms against 86 ms); a copy of the program with `chunks_mut` in place of `par_chunks_mut` ran in about 84 ms, so it is a cost of the parallel version on one thread and not of the arithmetic, and it is gone by 2 threads.
+
+Repeat with `48 1000` (the `grep` pattern then `^(n,|48,1000,0,)`), where the difference is the pool:
+
+```
+{RAYON_48}
+```
+
+`scaling`'s threads are started and joined on every one of the 1 000 sweeps, and took about {s48_1} ms on 1 thread and {s48_8} ms on 8 on `laptopone`; Rayon's pool waits for the next sweep, and took about 12.5 ms on 1 and 16.4 ms on 8, ten times less at 8 threads. It is still eleven to fifteen times the serial {s48_0} ms: a sweep of this plate is about a microsecond of work, and handing it to the pool and waiting for it back costs more. What the pool does with the rows is *Work stealing*: halves pushed onto a worker's deque, and the oldest taken by idle workers."#,
+            s2048_8 = LAPTOP_SCALING[0].2,
+            s48_0 = LAPTOP_SCALING[1].2,
+            s48_1 = LAPTOP_SCALING[2].2,
+            s48_8 = LAPTOP_SCALING[3].2,
+        ))
         .choice(
             "oversub",
             "Predict before the next task. Your laptop has 8 cores and nothing tells Open MPI 5.0 otherwise. You type `mpirun -n 16 ./ring_mpi 1000`. What happens?",
@@ -703,9 +888,11 @@ Stop the list at your core count. The last column of every row must be the seria
             0,
             "Open MPI 5.0.8's documentation: run on the local machine only, `mpirun` counts \"as many MPI processes as there are processor cores (not hyperthreads)\" on it, and when more processes are asked for than slots, \"Open MPI will abort without launching any processes\" unless told that oversubscribing is fine. `--oversubscribe` is, in its `mpirun` manual page, an alias for `--map-by :OVERSUBSCRIBE`.
 
-It changes more than the count. A rank waiting in an MPI call normally spins, checking for its message, which is fastest when it has a core of its own; oversubscribed, Open MPI runs in what its documentation calls degraded mode, in which processes \"frequently yield the processor to its peers\". The documentation warns that \"it is critical that Open MPI knows that you are oversubscribing the node, or severe performance degradation can result\": a spinning rank would take the core that the rank it waits for needs.",
+It changes more than the count. A rank waiting in an MPI call normally spins, checking for its message, which is fastest when it has a core of its own; oversubscribed, Open MPI runs in what its documentation calls degraded mode, in which processes \"frequently yield the processor to its peers\". The documentation warns that \"it is critical that Open MPI knows that you are oversubscribing the node, or severe performance degradation can result\": a spinning rank would take the core that the rank it waits for needs.
+
+On `laptopone` (8 cores, 16 threads, Open MPI 5.0.10) it went so: `-n 8` ran, `-n 9` and `-n 16` were refused at once with exit status 1 and no process started, and with `--oversubscribe` all 16 ran, at about 1 µs a hop against 0.2 µs for 8 ranks. Ubuntu's package also shows that 5.0.10 does what the documentation says about yielding: `ompi_info` describes `mpi_yield_when_idle` as defaulting to 1 \"when oversubscribing nodes\". Here, though, 16 ranks still had a hardware thread each, and what the next task shows costing the time is another change that oversubscribing brings: the ranks are no longer bound to processors.",
         )
-        .task(
+        .task(&format!(
             r#"**Part two: Open MPI and the ring.** Install Open MPI. On Debian or Ubuntu:
 
 ```bash
@@ -728,13 +915,25 @@ On the Mac:
 brew install open-mpi
 ```
 
-Check what you got: this lab was written from the documentation of Open MPI 5.0.8, and a distribution's package may be another release. Ubuntu 26.04 gives 5.0.10, which these commands fit. Ubuntu 24.04 gives 4.1.6, and there, from memory and not looked up, the shared-memory transport is called `vader` (`ompi_info --param btl vader --level 9`) and `--display map` is spelled `--display-map`.
+Check what you got: this lab was written from the documentation of Open MPI 5.0.8, and a distribution's package may be another release. Ubuntu 26.04 gives 5.0.10, which is what `laptopone` has and what every output below comes from. Ubuntu 24.04 gives 4.1.6, and there, from memory and not looked up, the shared-memory transport is called `vader` (`ompi_info --param btl vader --level 9`) and `--display map` is spelled `--display-map`.
 
 ```bash
-mpirun --version
+ompi_info --version
 ```
 
-Read `ring.c`: the ring of *Message passing: ranks, sends, receives*, timed with `MPI_Wtime`. Its first line says it was written on a machine without MPI and never compiled; if `mpicc` disagrees with it, the compiler is right. In the lab's folder:
+```
+{OMPI_VERSION}
+```
+
+Ask `ompi_info`, not `mpirun --version`. On Ubuntu 26.04 `mpirun --version` prints the version too, but first a framed notice:
+
+```
+{HELP_MISSING}
+```
+
+That is a slip of the packaging, not of your install: `mpirun` is PRRTE's launcher, and Ubuntu ships PRRTE's help texts only as documentation, under `/usr/share/doc/libprrte-dev`, not where `mpirun` looks for them. Every message `mpirun` has to give comes in that frame, with the message's name (here `version`) and without its text; you will meet two more below, and the name is enough to find the text in that folder.
+
+Read `ring.c`: the ring of *Message passing: ranks, sends, receives*, timed with `MPI_Wtime`. It compiles without a warning with Open MPI 5.0.10's `mpicc` (GCC 15.2 underneath), even with `-Wall -Wextra`. In the lab's folder:
 
 ```bash
 mpicc -O2 ring.c -o ring_mpi
@@ -744,26 +943,86 @@ mpicc -O2 ring.c -o ring_mpi
 mpirun -n 4 ./ring_mpi 1000
 ```
 
-Expect three lines `lap 1: token back at rank 0 from rank 3, value 4` and so on, then the hops and the time a hop. Compare that time with `ring 4 1000` of the lab's Rust: the same ring, threads over TCP against processes over Open MPI's shared-memory transport. Now beyond your cores. Count them (on Linux the physical cores are `Core(s) per socket` × `Socket(s)`; on the Mac `sysctl -n hw.physicalcpu`):
+On `laptopone`:
+
+```
+{MPI_RING}
+```
+
+Three laps as you expected, then the hops and the time a hop: about 0.2 µs, in three runs. Compare that time with `ring 4 1000` of the lab's Rust, the same ring with threads over TCP on 127.0.0.1, on the same laptop:
+
+```
+{RUST_RING_LAPTOP}
+```
+
+About a hundred times as long. Open MPI's ranks on one machine pass the token through shared memory, and a rank waiting for it spins, checking memory, so a hop is one cache line moving between cores; the Rust ring's every hop is a system call, a trip through the kernel's TCP code and the wake-up of a sleeping thread. Now beyond your cores. Count them (on Linux the physical cores are `Core(s) per socket` × `Socket(s)`; on the Mac `sysctl -n hw.physicalcpu`):
 
 ```bash
 lscpu
 ```
 
-With 8 cores, ask for 16 (use twice your count):
+On `laptopone`, the lines that count:
+
+```
+{LSCPU}
+```
+
+8 cores, 16 hardware threads. Ask for 16 (use twice your count):
 
 ```bash
 mpirun -n 16 ./ring_mpi 1000
 ```
 
+```
+{MPI_TOO_MANY}
+```
+
+That is the refusal you predicted, in the frame above: no process started and the exit status was 1 (`echo $?`). `alloc-error` is the message's name; its text, in `/usr/share/doc/libprrte-dev/help-prte-rmaps-base.txt.gz` (read it with `zless`), begins:
+
+```
+{ALLOC_ERROR_DOC}
+```
+
+and goes on to say that with no hostfile and no resource manager the slots are the processor cores. On `laptopone` `-n 8` ran and `-n 9` was refused: the limit is the 8 cores, not the 16 threads. Now tell it that oversubscribing is fine:
+
 ```bash
 mpirun --oversubscribe -n 16 ./ring_mpi 1000
 ```
 
-The first refuses, as you predicted; the second runs, and its time a hop is the thing to compare: every hop now needs the next rank to get a core."#,
-        )
-        .task(
-            r#"**Part two: the unsafe exchange and the eager limit.** Read `unsafe_exchange.c`: two ranks each `MPI_Send` n bytes to the other, then `MPI_Recv`, the exchange MPI 4.1 calls unsafe (4.5); with `sendrecv` after the size, one `MPI_Sendrecv` instead. It keeps its own time limit: `alarm(10)` before the exchange, and each rank's handler writes one line and ends its process (expect one or two such lines), after which `mpirun` ends whatever is left.
+On `laptopone`, three runs:
+
+```
+{MPI_OVER}
+```
+
+About 1 µs a hop, against 0.2 µs for 8 ranks, and more uneven from run to run. Here 16 ranks still had a hardware thread each, so this is not yet ranks queueing for a processor. Give the same 16 ranks one slot a hardware thread instead, which is not oversubscribing:
+
+```bash
+mpirun --use-hwthread-cpus -n 16 ./ring_mpi 1000
+```
+
+```
+{MPI_HWT}
+```
+
+About 0.3 µs a hop. What differs is where the ranks may run; `--report-bindings` prints it, first for the oversubscribed run, then for this one:
+
+```bash
+mpirun --oversubscribe --report-bindings -n 16 true
+```
+
+```bash
+mpirun --use-hwthread-cpus --report-bindings -n 16 true
+```
+
+```
+{BINDINGS}
+```
+
+Oversubscribed, Open MPI binds no rank, and the kernel is free to move them between processors, and most likely does, each move costing the rank its warm caches; with a slot a hardware thread, each rank stays on its own. Switching the yield of the question off (`--mca mpi_yield_when_idle 0` with `--oversubscribe`) made no difference that three runs could tell apart. With more ranks than hardware threads, 32 on this laptop, the hop went to about 3 µs: now every hop does need the next rank to get a processor."#
+        ))
+        .task(&format!(
+            r#"**Part two: the unsafe exchange and the eager limit.** Read `unsafe_exchange.c`: two ranks each `MPI_Send` n bytes to the other, then `MPI_Recv`, the exchange MPI 4.1 calls unsafe (4.5); with `sendrecv` after the size, one `MPI_Sendrecv` instead. It keeps its own time limit: `alarm(10)` before the exchange, and each rank's handler writes one line and ends its process, after which `mpirun` reports the exit and ends whatever is left. It compiles without a warning, as `ring.c` did.
 
 ```bash
 mpicc -O2 unsafe_exchange.c -o unsafe_exchange
@@ -773,13 +1032,23 @@ mpicc -O2 unsafe_exchange.c -o unsafe_exchange
 mpirun -n 2 ./unsafe_exchange 1024
 ```
 
-Double the size until it hangs; a hung size takes 10 s to report:
+```
+{UX_SMALL}
+```
+
+Double the size until it hangs; a hung size takes 10 s to report, so this loop takes about a minute:
 
 ```bash
 for s in 2048 4096 8192 16384 32768 65536 131072; do mpirun -n 2 ./unsafe_exchange $s; done
 ```
 
-Now ask Open MPI for its limits. Two ranks on one machine talk through its shared-memory transport, `sm`; between machines through `tcp`. The eager limit is a parameter of level 4, and `ompi_info` shows only level 1 unless asked:
+On `laptopone` (the frame is Ubuntu's missing help text again, here for `prun:non-zero-exit`: a rank ended with a status other than 0, here 3):
+
+```
+{UX_LOOP}
+```
+
+2048 bytes went through; 4096 hung, and so did every size after it, each with both ranks' lines. Now ask Open MPI for its limits. Two ranks on one machine talk through its shared-memory transport, `sm`; between machines through `tcp`. The eager limit is a parameter of level 4, and `ompi_info` shows only level 1 unless asked:
 
 ```bash
 ompi_info --param btl sm --level 9 | grep eager_limit
@@ -789,45 +1058,127 @@ ompi_info --param btl sm --level 9 | grep eager_limit
 ompi_info --param btl tcp --level 9 | grep eager_limit
 ```
 
-Open MPI 5.0.8's source sets `btl_sm_eager_limit` to 4 KiB (32 KiB where the XPMEM single-copy mechanism is present) and `btl_tcp_eager_limit` to 64 KiB, and the parameter's own description says the limit is "in bytes, including header". So the first size that hangs should be the one at the limit, not the one above it. Force the TCP transport on your one machine, with the command line Open MPI 5.0.8's page on TCP gives for that, less `sm` (the page warns that leaving `sm` out makes messages within a machine slower, which here is the point), and run the doubling again:
+On `laptopone`, the leading spaces cut:
+
+```
+{OMPI_SM}
+```
+
+```
+{OMPI_TCP}
+```
+
+`grep` also caught the `rndv_eager_limit`s and a description that mentions the limit; the lines to read are `btl_sm_eager_limit`, 4096, and `btl_tcp_eager_limit`, 65536. Open MPI 5.0.8's source sets the first to 4 KiB, or 32 KiB where the XPMEM single-copy mechanism is present (`ompi_info | grep smsc` lists only `cma` on `laptopone`, so 4 KiB it is), and the second to 64 KiB, and the parameter's description says the limit is "in bytes, including header". So the first size that hangs should be the one at the limit, not the one above it, and on `laptopone` it was: 4096 hung. Halving the gap between 2048 and 4096 found the edge exactly: {sm_ok} bytes went through and {sm_hung} hung, so the header that rides with the first fragment took the other {sm_hdr} bytes of the 4096.
+
+Force the TCP transport on your one machine, with the command line Open MPI 5.0.8's page on TCP gives for that, less `sm` (the page warns that leaving `sm` out makes messages within a machine slower, which here is the point), and run the doubling again:
 
 ```bash
 for s in 16384 32768 65536 131072; do mpirun --mca pml ob1 --mca btl tcp,self -n 2 ./unsafe_exchange $s; done
 ```
 
-The cliff moves to the TCP limit: the same program, another transport, another size at which it hangs. Then the repair, at a size far above both:
+```
+{UX_TCP}
+```
+
+The cliff moved to the TCP limit: 32 768 bytes went through, 65 536 and 131 072 hung (each with the frame, cut here). The same program, another transport, another size at which it hangs. The two ranks were on one machine and still used TCP between them, and not over 127.0.0.1: `btl_tcp_if_exclude` is `127.0.0.1/8,sppp` unless you change it, so `tcp` leaves the loopback out and connects the two ranks over one of the machine's own other addresses. On `laptopone` that was its Ethernet address (`--mca btl_base_verbose 100` prints the connections). A machine with only loopback can still do it with `--mca btl_tcp_if_include lo`, which on `laptopone` gave the same cliff: 1024 bytes through, 65 536 hung. Then the repair, at a size far above both:
 
 ```bash
 mpirun -n 2 ./unsafe_exchange 1048576 sendrecv
 ```
 
-These limits belong to Open MPI's `ob1` layer and its transports. On a machine with InfiniBand, Open MPI 5.0 uses another layer, UCX, with thresholds of its own; in 5.0.8's source UCX is chosen only when one of the transports in its default list is present (InfiniBand's `rc_verbs`, `ud_verbs`, `rc_mlx5`, `dc_mlx5`, `ud_mlx5`, or GPU transports), which a laptop does not have."#,
-        )
-        .task(
-            r#"**Part two, optional: the ring across two laptops.** Before it can work, all of this must be true, from Open MPI 5.0.8's page on launching with ssh: every machine can log in to every other with ssh **without a password or passphrase prompt** (`ssh-keygen`, then `ssh-copy-id` to the other, both ways); Open MPI is installed **in the same place** on both, best the same release from the same packages, with `mpirun` and its libraries found on the `PATH` of a non-interactive shell; and the program is at **the same path** on both, so build `ring_mpi` in `~/parallel-lab` on each and start `mpirun` from that folder. And both are on one network whose firewalls let them open TCP connections to each other, since the ranks connect directly (the TCP page shows them connecting to ports such as 59822 and 44500). If a laptop has more than one network, tell Open MPI which to use with `--mca btl_tcp_if_include` and your network in CIDR notation, such as `192.168.1.0/24`. Check the first from one laptop, with its own name for the other (here `acer5`):
-
-```bash
-ssh acer5 mpirun --version
+```
+{UX_SENDRECV}
 ```
 
-It must print the version without asking for anything. Then a hostfile, one machine a line with its slots, on the laptop you start from (here `thinkpad`):
+One mebibyte each way in well under a millisecond, and over `tcp,self` in about 1.5 ms: `MPI_Sendrecv` lets the library post the receive before it waits on the send, so neither rank waits for the other to start reading.
+
+These limits belong to Open MPI's `ob1` layer and its transports. On a machine with InfiniBand, Open MPI 5.0 uses another layer, UCX, with thresholds of its own; in 5.0.8's source UCX is chosen only when one of the transports in its default list is present (InfiniBand's `rc_verbs`, `ud_verbs`, `rc_mlx5`, `dc_mlx5`, `ud_mlx5`, or GPU transports), which a laptop does not have. On `laptopone`, Ubuntu's package has UCX built in, and `mpirun --mca pml_base_verbose 10 -n 2 ./unsafe_exchange 1024` showed both ranks trying `ucx` and settling on `ob1`."#,
+            sm_ok = SM_EDGE.0,
+            sm_hung = SM_EDGE.1,
+            sm_hdr = SM_EDGE.2 - SM_EDGE.0,
+        ))
+        .task(&format!(
+            r#"**Part two, optional: the ring across two laptops.** This ran between `laptopone` and `laptoptwo`, joined by an Ethernet cable on which `laptopone` is 10.42.0.2 and `laptoptwo` 10.42.0.1. Before it can work, all of this must be true, from Open MPI 5.0.8's page on launching with ssh: the laptop you start from can log in to the other with ssh **without a password or passphrase prompt** (the page asks for every machine to every other; with two machines, from the first to the second was enough); Open MPI is installed **in the same place** on both, best the same release from the same packages, with `mpirun` and its libraries found on the `PATH` of a non-interactive shell; and the program is at **the same path** on both. And both are on one network whose firewalls let them open TCP connections to each other, since the ranks connect directly.
+
+On `laptopone`, a key of its own for this, without a passphrase (`-N ""`), and its public half given to `laptoptwo`:
 
 ```bash
-printf 'thinkpad slots=2\nacer5 slots=2\n' > hosts
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_learn_compute
 ```
 
 ```bash
-mpirun --hostfile hosts --map-by slot --display map -n 4 ./ring_mpi 1000
+ssh-copy-id -i ~/.ssh/id_learn_compute.pub you@10.42.0.1
 ```
 
-`--map-by slot` "assigns procs to each node up to the number of available slots on that node" (the `mpirun` page), and `--display map` prints where each rank went before the run starts: ranks 0 and 1 on the first laptop and 2 and 3 on the second. So each lap crosses the network twice: from rank 1 to rank 2 and from rank 3 back to rank 0. Those two hops go over the `tcp` transport and your Wi-Fi or cable, the other two over shared memory. Measure the network's round trip:
+with your user name on `laptoptwo` for `you`. Then tell ssh, in `~/.ssh/config` on `laptopone`, which user and key go with that address, so that Open MPI can simply say `ssh 10.42.0.1`:
+
+```
+Host 10.42.0.1
+    User you
+    IdentityFile ~/.ssh/id_learn_compute
+    IdentitiesOnly yes
+```
+
+The first `ssh 10.42.0.1` asks you to accept `laptoptwo`'s host key: compare the fingerprint it shows with what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on `laptoptwo` itself, and answer `yes` once. On the course's laptops the key was added by hand, with `from="10.42.0.2"` in front of it in `laptoptwo`'s `~/.ssh/authorized_keys`, so that it is good only from the other end of the cable. Check, from `laptopone`:
 
 ```bash
-ping -c 5 acer5
+ssh 10.42.0.1 ompi_info --version
 ```
 
-A one-way hop over the network costs at least half a ping, so the average hop of the ring should be about (2 × half a ping + 2 × your shared-memory hop) ÷ 4, many times the hop on one laptop. That is α of *Message passing: ranks, sends, receives*, measured: why a cluster pays for InfiniBand, and why a halo exchange is sent in a few large messages, never many small ones. Delete `hosts` when you are done."#,
-        )
+```
+{OMPI_VERSION}
+```
+
+It must print the version without asking for anything. Now the same path. `mpirun` starts the remote ranks in the folder you started it from if that folder exists there, and otherwise in your home folder: on `laptopone` the remote `pwd` printed the home folder of `laptoptwo`'s user. If your user name is the same on both laptops, `~/parallel-lab` is the same path on both: build `ring_mpi` there on each, as in the last task, and run `./ring_mpi` from that folder. On the course's laptops the users differ, and the first attempt, with `./ring_mpi` and the two lab folders under the two homes, hung until `timeout` ended it. What worked is a folder of the same name on both, the binary copied into it on each, and its full path:
+
+```bash
+mkdir -p /tmp/learn-compute
+```
+
+```bash
+cp ring_mpi /tmp/learn-compute/
+```
+
+those two on both laptops, each copy built on its own laptop. Then, on `laptopone`, a hostfile, one machine a line with its slots:
+
+```bash
+printf '10.42.0.2 slots=2\n10.42.0.1 slots=2\n' > hosts
+```
+
+```bash
+mpirun --hostfile hosts --map-by slot --display map --mca btl_tcp_if_include 10.42.0.0/24 -n 4 /tmp/learn-compute/ring_mpi 1000
+```
+
+`--map-by slot` "assigns procs to each node up to the number of available slots on that node" (the `mpirun` page), and `--display map` prints where each rank went before the run starts. `--mca btl_tcp_if_include` names the network the ranks may use, in CIDR notation. Leave it out and `tcp` uses every network the two can reach each other on: on the course's laptops the first run, without it, connected over the Wi-Fi and over the VPN as well as the cable, and took about 0.5 ms a hop:
+
+```
+{TWO_ANY_NET}
+```
+
+With it, process ids replaced:
+
+```
+{TWO_MAP}
+```
+
+and four more runs:
+
+```
+{TWO_MORE}
+```
+
+Ranks 0 and 1 on the first laptop, 2 and 3 on the second, so each lap crosses the cable twice: from rank 1 to rank 2 and from rank 3 back to rank 0. Those two hops go over `tcp`, the other two over shared memory. Measure the network's round trip:
+
+```bash
+ping -c 5 10.42.0.1
+```
+
+```
+{PING}
+```
+
+The ring's average hop was 25 to 44 µs, so a lap of four hops took 100 to 175 µs; the two shared-memory hops are a fraction of a microsecond, so each crossing of the cable took about 50 to 90 µs, hundreds of times a hop on one laptop. We had expected each crossing to cost at least half a ping, about 400 µs here, and it cost a quarter of that or less. `ping -A`, which sends the next ping as soon as the reply is in, brought the average down to about 0.5 ms and the fastest to about 0.16 ms, still more than the ring's crossings. We did not prove why; the likeliest reason is that `ping` sleeps until its reply comes, on laptops whose processors and network cards save power between packets, while the ranks spin in Open MPI's loop, checking the socket without ever sleeping. So a ping between idle laptops over-states what a message costs a program that is waiting for it; the ring's own number is the one to keep. That is α of *Message passing: ranks, sends, receives*, measured: why a cluster pays for InfiniBand, and why a halo exchange is sent in a few large messages, never many small ones. When you are done, delete `hosts`, `/tmp/learn-compute` on both laptops, and the key and the `Host` block if you do not want to keep them."#
+        ))
         .text(
             "**What you can do now**
 
@@ -930,12 +1281,31 @@ mod tests {
                 "{bin} without timeout"
             );
         }
-        // Part two says plainly that it was not run.
+        // The opening says where each part was run, and nothing names the
+        // laptops' old names or their addresses outside the cable.
         let Step::Text { body: opening } = &lab.steps[0] else {
             unreachable!()
         };
-        assert!(opening.contains("not run"));
         assert!(opening.contains("Every output shown in part one came from running it"));
+        assert!(opening.contains("Every output shown in part two came from there"));
+        assert!(opening.contains("Open MPI 5.0.10"));
+        let text = format!("{all}\n{opening}");
+        for name in ["thinkpad", "acer", "/home/"] {
+            assert!(!text.to_lowercase().contains(name), "{name}");
+        }
+        // No address of the tailnet (100.x.y.z), only the cable's 10.42.0.x.
+        for (at, _) in text.match_indices("100.") {
+            let rest = &text[at + 4..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            assert!(
+                digits == 0 || !rest[digits..].starts_with('.'),
+                "an address at {at}"
+            );
+        }
+        assert!(
+            !all.contains("mpirun --version\n"),
+            "use ompi_info --version"
+        );
     }
 
     #[test]
@@ -969,6 +1339,60 @@ mod tests {
         assert_eq!(RACE_LOADSTORE.matches(": 1000000 of 2000000").count(), 4);
         // 7 threads on 10 inner rows: strips of 2, so 5 threads.
         assert_eq!(10usize.div_ceil(10usize.div_ceil(7)), 5);
+        // Part two, laptopone. The shared-memory edge: 4096 less a header.
+        let (ok, hung, limit) = SM_EDGE;
+        assert_eq!((hung - ok, limit - ok), (1, 80));
+        assert!(OMPI_SM.contains("\"btl_sm_eager_limit\" (current value: \"4096\""));
+        assert!(OMPI_TCP.contains("\"btl_tcp_eager_limit\" (current value: \"65536\""));
+        assert!(UX_LOOP.starts_with("2048 bytes") && !UX_LOOP.contains("4096 bytes each"));
+        assert!(UX_TCP.contains("32768 bytes each way") && !UX_TCP.contains("65536 bytes"));
+        // The MPI ring against the Rust ring: about a hundred times.
+        let hop = |line: &str| -> f64 {
+            let (hops, rest) = line.rsplit_once(" hops in ").unwrap();
+            let hops: f64 = hops.rsplit(' ').next().unwrap().parse().unwrap();
+            let us: f64 = rest.split(' ').next().unwrap().parse().unwrap();
+            us / hops
+        };
+        let mpi = hop(MPI_RING.lines().last().unwrap());
+        let rust = hop(RUST_RING_LAPTOP);
+        assert!((80.0..130.0).contains(&(rust / mpi)), "{}", rust / mpi);
+        // Oversubscribed about 1 us, on hardware threads about 0.3 us.
+        for line in MPI_OVER.lines().filter(|l| l.contains("hops in")) {
+            assert!((0.8..1.5).contains(&hop(line)), "{line}");
+        }
+        for line in MPI_HWT.lines() {
+            assert!((0.25..0.5).contains(&hop(line)), "{line}");
+        }
+        // Rayon against scaling on laptopone.
+        let rayon_min = |table: &str, p: &str| -> f64 {
+            let row = table
+                .lines()
+                .find(|l| l.split_whitespace().next() == Some(p))
+                .unwrap();
+            row.split_whitespace().nth(1).unwrap().parse().unwrap()
+        };
+        let (s48_1, s48_8) = (LAPTOP_SCALING[2].2, LAPTOP_SCALING[3].2);
+        assert!((s48_8 / rayon_min(RAYON_48, "8") - 10.0).abs() < 0.6); // "ten times less"
+        for p in ["1", "8"] {
+            let r = rayon_min(RAYON_48, p) / LAPTOP_SCALING[1].2;
+            assert!((11.0..=15.0).contains(&r.round()), "{r}"); // "eleven to fifteen"
+        }
+        assert!(s48_1 > rayon_min(RAYON_48, "1"));
+        assert!((rayon_min(RAYON_2048, "8") - 56.61).abs() < 1e-9);
+        // Across the cable: 25 to 44 us a hop, so a crossing of about 50
+        // to 90 us, against half a ping of about 400 us.
+        let mut hops: Vec<f64> = TWO_MORE.lines().map(hop).collect();
+        hops.push(hop(TWO_MAP.lines().last().unwrap()));
+        let (lo, hi) = hops
+            .iter()
+            .fold((f64::MAX, 0.0_f64), |(a, b), &h| (a.min(h), b.max(h)));
+        assert_eq!((lo.round(), hi.round()), (25.0, 44.0));
+        let crossing = |h: f64| (4.0 * h - 2.0 * mpi) / 2.0;
+        assert!(crossing(lo) > 45.0 && crossing(hi) < 90.0);
+        let half_ping: f64 = PING.split('/').nth(4).unwrap().parse::<f64>().unwrap() * 500.0;
+        assert!((half_ping - 400.0).abs() < 10.0);
+        assert!(crossing(hi) < half_ping / 4.0);
+        assert!(hop(TWO_ANY_NET) > 10.0 * hi);
     }
 
     #[test]
@@ -994,5 +1418,19 @@ mod tests {
         assert!(HALO_RUN.contains("180 cells differ"));
         assert!(SCALING_RUN.contains("thread counts [0, 1, 2]"));
         assert!(!SPEEDUP_RUN.contains("\n   4 "));
+        // Part two.
+        assert!(
+            RAYON_2048.contains("serial min 86.14 ms") && RAYON_48.contains("serial min 1.13 ms")
+        );
+        assert!(MPI_RING.contains("lap 3: token back at rank 0 from rank 3, value 12"));
+        assert!(MPI_OVER.contains("lap 3: token back at rank 0 from rank 15, value 48"));
+        assert!(MPI_TOO_MANY.contains("prte-rmaps-base:alloc-error"));
+        assert!(HELP_MISSING.ends_with(OMPI_VERSION.lines().next().unwrap()));
+        assert!(LSCPU.contains("Core(s) per socket:                      8"));
+        assert!(BINDINGS.contains("is not bound") && BINDINGS.contains("[hwt:L0]"));
+        assert!(UX_SMALL.contains("done") && UX_SENDRECV.contains("MPI_Sendrecv: done"));
+        assert!(TWO_MAP.contains("Data for node: laptoptwo") && TWO_MAP.contains("rank: 3 Bound"));
+        assert!(ALLOC_ERROR_DOC.starts_with("There are not enough slots"));
+        assert!(RAYON_MAIN.contains("par_chunks_mut(n)"));
     }
 }

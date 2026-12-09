@@ -4,7 +4,8 @@ The material of the lab "Race, steal, exchange, measure" in the course
 "Parallel programming". The lab lesson in Learn says what to predict
 before each run and what to look for after it. Part one uses only what
 is in this folder, Rust and a C compiler with OpenMP. Part two needs
-Rayon and Open MPI on your own machines.
+Rayon and Open MPI on your own machines (the lab's Rayon program is
+written beside this folder, in `rayon-plate`, not inside it).
 
 ## Setting up
 
@@ -47,10 +48,26 @@ Every Rust program is run as `cargo run -q --release --bin <name> -- ...`;
 | `ring.c` | part two: the token ring in C with MPI |
 | `unsafe_exchange.c` | part two: two ranks that both `MPI_Send` first, with its own 10 s limit, or `MPI_Sendrecv` |
 
-`ring.c` and `unsafe_exchange.c` were written from the MPI 4.1 standard
-on a machine without MPI and have not been compiled or run; their first
-line says so. They were only checked for C syntax against a header of the
-standard's bindings.
+`ring.c` and `unsafe_exchange.c` were written from the MPI 4.1 standard,
+then compiled with `mpicc` of Open MPI 5.0.10 (GCC 15.2, Ubuntu 26.04)
+without a warning and run; their first line says so.
+
+## What was run where
+
+Part one ran on the course's 2-core ARM server (Rust 1.99.1, GCC 15.2).
+Part two ran on the laptop `laptopone` (Ryzen 7 5700U, 8 cores, 16
+threads, Ubuntu 26.04.1, Open MPI 5.0.10 from Ubuntu's packages, Rust
+1.99.1, Rayon 1.12.0), and the optional ring across two laptops between
+`laptopone` and `laptoptwo` (i5-8265U, 4 cores) over an Ethernet cable.
+What the lab quotes came from those runs. Not run: the install commands
+for Fedora (`dnf`, `module load`) and the Mac (`brew`), `ssh-copy-id`
+(the key was added to `authorized_keys` by hand), and the notes on Open
+MPI 4.1.
+
+On Ubuntu 26.04, `mpirun` frames every message it gives in "Sorry! You
+were supposed to get help about: ..." because Ubuntu installs PRRTE's
+help texts only under `/usr/share/doc/libprrte-dev`; the name in the
+frame finds the text there. Use `ompi_info --version` for the version.
 
 `cargo test --release` checks that the threaded sweep gives the serial
 plate to the bit at several thread counts, and that a TCP link carries the
@@ -66,7 +83,8 @@ exits with status 1. `ring` and `halo` give up on any read or write that
 waits 10 s. Every rank is a thread of one process, every socket is on
 127.0.0.1 with a port the system chooses, and nothing is left running
 afterwards. As a second guard the lab runs them under `timeout 20`.
-`unsafe_exchange` sets `alarm(10)` and ends itself the same way.
+`unsafe_exchange` sets `alarm(10)` and ends itself the same way; on the
+laptop both ranks reported and `mpirun` exited with status 3.
 
 ## The plates
 
