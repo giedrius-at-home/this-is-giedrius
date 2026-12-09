@@ -10,10 +10,11 @@
 //! Slurm's rules, defaults and messages are from the documentation of
 //! Slurm 26.11 (`quickstart_admin`, `job_launch`, `slurm.conf`,
 //! `slurmdbd.conf`, `accounting`, `authentication`, `configless_slurm`,
-//! `upgrades`, `scontrol`, `sinfo`, `sdiag`) and from the source at tag
-//! `slurm-26-11-0-1` (`src/slurmctld/controller.c`, `ping_nodes.c`,
-//! `agent.c`, `job_mgr.c`, `node_mgr.c`, `state_save.c`,
-//! `src/slurmd/slurmstepd/mgr.c`,
+//! `upgrades`, `network`, `scontrol`, `sinfo`, `sdiag`) and from the source
+//! at tag `slurm-26-11-0-1` (`src/slurmctld/controller.c`, `slurmctld.h`,
+//! `ping_nodes.c`, `agent.c`, `job_mgr.c`, `node_mgr.c`, `state_save.c`,
+//! `src/slurmd/slurmstepd/mgr.c`, `src/api/step_launch.c`,
+//! `src/slurmdbd/proc_req.c`,
 //! `src/plugins/accounting_storage/slurmdbd/slurmdbd_agent.c`,
 //! `src/common/slurm_protocol_common.h`, `msg_type.h`,
 //! `slurm_protocol_api.c`), read on 9 December 2026. No Slurm runs on the
@@ -47,16 +48,28 @@ fn ping_interval(timeout: u32) -> u32 {
     (timeout / 3).max(1)
 }
 
+/// Seconds after a ping that its answer is recorded. `ping_nodes()` takes
+/// its `now` before the pings go out through the agent, and
+/// `_node_did_resp()` in `node_mgr.c` sets `last_response = time(NULL)`
+/// when the reply is processed: later, here by one second.
+const ANSWER_LAG: u32 = 1;
+
 /// When the controller flags a node not responding, and when it marks it
-/// DOWN, for a node that registered at 0 and answers every ping sent
-/// before `silent`, by the rules of `ping_nodes.c`: a pass every
-/// `ping_interval`; a node is pinged only if its last answer is older than
-/// one interval; an unanswered ping flags it after `msg` seconds
+/// DOWN, for a node whose registration at 0 and answers to every ping sent
+/// before `silent` are recorded [`ANSWER_LAG`] after the ping, by the rules
+/// of `ping_nodes.c`: a pass every `ping_interval`; a node is pinged only if
+/// its last answer is older than the pass's time minus one interval
+/// (`still_live_time`); an unanswered ping flags it after `msg` seconds
 /// (`MessageTimeout`); a pass marks it DOWN if its last answer is no later
-/// than the previous pass's time minus `SlurmdTimeout`.
+/// than the previous pass's time minus `SlurmdTimeout` (`node_dead_time`).
 fn ping_times(timeout: u32, msg: u32, silent: u32) -> (u32, u32) {
+    pings(timeout, msg, silent, ANSWER_LAG)
+}
+
+/// [`ping_times`] with answers recorded `lag` seconds after their ping.
+fn pings(timeout: u32, msg: u32, silent: u32, lag: u32) -> (u32, u32) {
     let step = ping_interval(timeout);
-    let mut last: u32 = 0;
+    let mut last: u32 = lag;
     let mut prev: u32 = 0;
     let mut flagged: Option<u32> = None;
     for k in 1..100_000 {
@@ -66,7 +79,7 @@ fn ping_times(timeout: u32, msg: u32, silent: u32) -> (u32, u32) {
         }
         if last + step < pass {
             if pass < silent {
-                last = pass;
+                last = pass + lag;
             } else if flagged.is_none() {
                 flagged = Some(pass + msg);
             }
@@ -80,13 +93,13 @@ fn ping_times(timeout: u32, msg: u32, silent: u32) -> (u32, u32) {
 /// 2 not answered. The same rules as [`ping_times`].
 fn passes(timeout: u32, silent: u32, until: u32) -> Vec<(u32, u8)> {
     let step = ping_interval(timeout);
-    let mut last: u32 = 0;
+    let mut last: u32 = ANSWER_LAG;
     let mut out = vec![(0, 1)];
     let mut pass = step;
     while pass <= until {
         if last + step < pass {
             if pass < silent {
-                last = pass;
+                last = pass + ANSWER_LAG;
                 out.push((pass, 1));
             } else {
                 out.push((pass, 2));
@@ -102,11 +115,20 @@ fn passes(timeout: u32, silent: u32, until: u32) -> Vec<(u32, u8)> {
 /// Seconds from going silent to being marked DOWN, at its shortest and
 /// longest over every whole second a node may go silent in a cycle.
 fn delays(timeout: u32) -> (u32, u32) {
+    delays_after(timeout, ANSWER_LAG)
+}
+
+/// [`delays`] if answers were recorded in the second of their ping.
+fn delays_same_second(timeout: u32) -> (u32, u32) {
+    delays_after(timeout, 0)
+}
+
+fn delays_after(timeout: u32, lag: u32) -> (u32, u32) {
     let step = ping_interval(timeout);
     let mut least = u32::MAX;
     let mut most = 0;
     for silent in 1..=6 * step {
-        let (_, down) = ping_times(timeout, 10, silent);
+        let (_, down) = pings(timeout, 10, silent, lag);
         least = least.min(down - silent);
         most = most.max(down - silent);
     }
@@ -144,10 +166,11 @@ fn dbd_hours(limit: u32, jobs_an_hour: u32, records: u32, job_records: u32) -> (
 fn daemons() -> Lesson {
     let (least, most) = delays(300);
     let (_, down_q) = ping_times(300, 10, 90);
-    let (_, worst135) = delays(135);
-    let (_, worst150) = delays(150);
+    let (_, worst105) = delays(105);
+    let (_, worst120) = delays(120);
+    let (least0, most0) = delays_same_second(300);
     let limit = max_dbd_msgs(10_000, 200);
-    let (full, jobs_full) = dbd_hours(limit, 400, 6, 2);
+    let (full, jobs_full) = dbd_hours(limit, 400, 7, 3);
     let steps = stepds(3, 2);
     Lesson::new("schedulers", "daemons", "Slurm from the inside: daemons and their state", 30)
         .summary("Follow a job through Slurm's daemons message by message, say what each failure stops and what it does not, compute when a silent node is marked DOWN and how long accounting survives without its database, and upgrade a cluster in an order that never breaks it.")
@@ -160,7 +183,7 @@ The parts, in the words of Slurm 26.11's `quickstart_admin.html` and `job_launch
 - **slurmctld**, the controller, one a cluster (with optional backups): "It orchestrates Slurm activities, including queuing of jobs, monitoring node states, and allocating resources to jobs." It holds the queue, the node table and the scheduling loops of *Priority, fair share and backfill*, and writes them to disk.
 - **slurmd** "executes on every compute node". It registers the node, answers the controller's pings and starts what it is asked to start.
 - **slurmstepd**, started by slurmd, one for each job step on each node. It "Creates a container for the job step using a proctrack plugin", changes to your user ID and forks your tasks: the parent of your processes and the keeper of the step's cgroup, the `slurmstepd.scope` tree of the last lesson.
-- **slurmdbd**, the database daemon, usually on a host of its own in front of MySQL or MariaDB ("MySQL or MariaDB is the preferred database"). It keeps what outlives a job: the associations (account, user and their limits, which `sacctmgr` edits), the usage behind fair share, and every job's record for `sacct`.
+- **slurmdbd**, the database daemon, usually on a host of its own in front of MySQL or MariaDB (`accounting.html`: "MySQL or MariaDB is the preferred database"). It keeps what outlives a job: the associations (account, user and their limits, which `sacctmgr` edits), the usage behind fair share, and every job's record for `sacct`.
 - **slurmrestd** "can be deployed to provide a REST API that can be used to interact with the Slurm cluster programmatically".
 
 Each is a systemd unit (`systemctl enable slurmctld`, `slurmdbd` or `slurmd` on the hosts that run them), started and restarted as *Services that stay up* showed. No Slurm runs on the machine this lesson was written on: every command here is **not run**, and the figures run the documented rules as models.
@@ -192,8 +215,9 @@ Every message carries a credential. `AuthType=auth/munge` is the default: a `mun
                 "Database host to every compute node, TCP 6818",
             ],
             &[0, 1, 2, 3],
-            "Four. `sbatch` talks to the controller (6817); the controller pings and launches through each slurmd (6818); the nodes report back, slurmstepd's completions and slurmd's registrations, to the controller (6817); and only the controller sends job records to slurmdbd (6819).
-\nNo compute node talks to the database: slurmdbd is the only client of MariaDB (3306), and the controller is the only one that writes job records through it, which is why a dead slurmdbd is a problem of the controller's memory and not of the nodes. Nor does slurmdbd ever call a node. Two you may need besides: `sacct` and `sacctmgr` on the login node reach slurmdbd on 6819, and an `srun` run on the login node talks to the compute nodes' slurmd directly.",
+            "The first four of these six. `sbatch` talks to the controller (6817); the controller pings and launches through each slurmd (6818); the nodes report back, slurmstepd's completions and slurmd's registrations, to the controller (6817); and only the controller sends job records to slurmdbd (6819).
+\nNo compute node talks to the database: slurmdbd is the only client of MariaDB (3306), and the controller is the only one that writes job records through it, which is why a dead slurmdbd is a problem of the controller's memory and not of the nodes. Nor does slurmdbd ever call a node.
+\nFirewalls inside the cluster need more than these four. The compute nodes reach each other's slurmd (6818) for the forwarding tree; slurmstepd connects back to `srun`'s own ports (random, or `SrunPortRange`); `sacct` and `sacctmgr` on the login node reach slurmdbd on 6819; and slurmdbd connects to the controller to push account changes. `network.html` prints 6819 for that last one, which looks like a slip: the controller registers its own `SlurmctldPort` with slurmdbd (`register_ctld_msg->port` in `src/slurmdbd/proc_req.c`), 6817 by default. And the page asks for \"IP connectivity bidirectionally between all hosts in each cluster\".",
         )
         .hint("Draw who sends what to whom during a job. Which daemon is the database's only client?")
         .text(
@@ -203,25 +227,25 @@ Every message carries a credential. `AuthType=auth/munge` is the default: a `mun
 1. `sbatch` sends `REQUEST_SUBMIT_BATCH_JOB`; the controller answers with the job's id. The job is PENDING, and its record goes to slurmdbd.
 2. The scheduler gives it c1 and c2: RUNNING.
 3. The controller sends `REQUEST_BATCH_JOB_LAUNCH` to slurmd on the first node, which starts a slurmstepd for the batch step, which runs your script.
-4. `srun` asks the controller for a step (`REQUEST_JOB_STEP_CREATE`) and gets back a credential "signed by the cred plugin".
-5. `srun` sends `REQUEST_LAUNCH_TASKS` to "the slurmd daemon on node zero", which "forwards the request to the slurmd daemons on other nodes" along a tree `TreeWidth` wide (16 by default). Each slurmd checks the credential and "spawns a slurmstepd program to manage the job step". "slurmctld is not involved in task launch."
-6. When the tasks end, slurmstepd reports `REQUEST_STEP_COMPLETE` to the controller. The page says `srun` notifies the controller; in the source both do, and `src/slurmd/slurmstepd/mgr.c` retries "indefinitely" to "Prevent orphan job step if slurmctld is down".
-7. The script ends, and the batch slurmstepd sends `REQUEST_COMPLETE_BATCH_SCRIPT`, retrying every 15 seconds until the controller answers.
-8. The controller sends `REQUEST_TERMINATE_JOB` to each node; slurmd kills what is left (SIGTERM, `KillWait`, SIGKILL), runs the `Epilog` and answers `MESSAGE_EPILOG_COMPLETE`. The job is COMPLETED, and its end record goes to slurmdbd.
+4. `srun` asks the controller for a step (`REQUEST_JOB_STEP_CREATE`) and gets back "a digitally signed credential (by the cred plugin)".
+5. `srun` sends `REQUEST_LAUNCH_TASKS` to "the slurmd daemon on node zero", which "forwards the request to the slurmd daemons on other nodes" along a tree `TreeWidth` wide (16 by default). Each slurmd checks the credential and "spawns a slurmstepd program to manage the job step". "Note that the slurmctld daemon is not directly involved in task launch."
+6. When the tasks end, the step's completion goes to the controller as `REQUEST_STEP_COMPLETE`. The page says `srun` notifies the controller; in the source it is slurmstepd: each node's slurmstepd reports to its parent in a tree, the first node's reports to slurmctld, and `src/slurmd/slurmstepd/mgr.c` retries that "indefinitely" to "Prevent orphan job step if slurmctld is down". `srun` sends `REQUEST_STEP_COMPLETE` itself only for nodes whose launch failed.
+7. The script ends; the batch slurmstepd sends `REQUEST_COMPLETE_BATCH_SCRIPT`, retrying every 15 s. The controller records the job COMPLETED and sends its end record to slurmdbd; `squeue` shows it CG while the nodes clean up.
+8. The controller sends `REQUEST_TERMINATE_JOB` to each node; slurmd kills what is left (SIGTERM, `KillWait`, SIGKILL), runs the `Epilog` and answers `MESSAGE_EPILOG_COMPLETE`, and the nodes are free.
 
 All the while the controller pings every slurmd (`REQUEST_PING`). The figure plays this one message at a time, and lets you break one part whenever you like.
 "##,
         )
         .figure(
             fig("slurm-life"),
-            "Slurm's daemons as a model, and job 4242 (two nodes, one `srun` of two tasks that run 20 minutes) as 13 numbered messages: press **Next message**. **Break** stops one part at the moment you pick it; picking **nothing** repairs it. The consequences are the documented ones: a client gives up on a silent controller after `MessageTimeout` (10 s); slurmstepd retries its completions; the controller pings every 100 s and marks a silent node DOWN by the source's rule for `SlurmdTimeout=300`; a requeued job waits 120 s (`cred_expire`); with `ReturnToService=0` a DOWN node stays DOWN until you press it to resume it. The clock and the job's sizes are the model's, and it allows one fault at a time.",
+            "Slurm's daemons as a model, and job 4242 (two nodes, one `srun` of two tasks that run 20 minutes) as 12 numbered messages: press **Next message**. **Break** stops one part at the moment you pick it; picking **nothing** repairs it. The consequences are the documented ones: a client gives up on a silent controller after `MessageTimeout` (10 s); slurmstepd retries its completions; the controller pings every 100 s and marks a silent node DOWN by the source's rule for `SlurmdTimeout=300`; a requeued job waits 120 s (`requeue_delay`, which defaults to `cred_expire`); with `ReturnToService=0` a DOWN node stays DOWN until you press it to resume it. The clock and the job's sizes are the model's, and it allows one fault at a time.",
         )
         .goal(
             "ctlddown",
             "Stop slurmctld while the job runs, and still have the job end COMPLETED.",
             fig("slurm-life"),
             "gap=1&state=COMPLETED",
-            "Let the job start (message 3), pick **slurmctld**, press on, then pick **nothing**. While the tasks run nothing needs the controller: `srun` already holds its credential and slurmstepd runs the tasks. What does need it waits: slurmstepd retries the step's completion every 60 s and the script's every 15 s, `squeue` and `sinfo` fail, and nothing new is scheduled. Restarted, slurmctld reloads its state from disk, takes the held completions and ends the job: COMPLETED.
+            "Let the tasks start (message 8), pick **slurmctld**, press on, then pick **nothing**. While the tasks run nothing needs the controller: `srun` already holds its credential and slurmstepd runs the tasks. What does need it waits: slurmstepd retries the step's completion every 60 s and the script's every 15 s, `squeue` and `sinfo` fail, and nothing new is scheduled. Restarted, slurmctld reloads its state from disk, takes the held completions and ends the job: COMPLETED.
 \nTwo moments are not harmless. Stopped before message 1, `sbatch` gives up after `MessageTimeout` and no job exists. Stopped just before message 6, `srun` cannot create its step, `Unable to create step for job 4242: Unable to contact slurm controller (connect failure)`, the script ends with that error, and the job is FAILED with nothing wrong in it. The step's request is not one `srun` retries (`launch_step_retry_errno()` in the source lists the errors it does).",
         )
         .hint("The tasks must already be running when you stop it. Then repair it before the end.")
@@ -230,7 +254,7 @@ All the while the controller pings every slurmd (`REQUEST_PING`). The figure pla
             "Now make the job requeued.",
             fig("slurm-life"),
             "requeued=1",
-            "Stop slurmd on c2, or set c2's clock wrong, while the tasks run, and keep pressing. The tasks on c2 go on (slurmstepd does not need slurmd), but c2 no longer answers pings. It is flagged not responding (`sinfo` shows `alloc*`), then marked DOWN, here 200 to 400 s after it went quiet. Marking a node DOWN kills its jobs: 4242 is a batch job and `JobRequeue=1` is the default, so it is killed on c1 as well and goes back to PENDING; `sacct -D` shows the run that ended `NODE_FAIL`. It may start again after `cred_expire`, 120 s (`slurm.conf`: \"This also controls how long a requeued job must wait before starting again\"), but not on c2: with `ReturnToService=0` the node stays DOWN after slurmd returns, until an administrator resumes it.
+            "Stop slurmd on c2, or set c2's clock wrong, while the tasks run, and keep pressing. The tasks on c2 go on (slurmstepd does not need slurmd), but c2 no longer answers pings. It is flagged not responding (`sinfo` shows `alloc*`), then marked DOWN, here 300 to 499 s after it went quiet. Marking a node DOWN kills its jobs: 4242 is a batch job and `JobRequeue=1` is the default, so it is killed on c1 as well and goes back to PENDING; `sacct -D` shows the run that ended `NODE_FAIL`. It may start again after `SchedulerParameters=requeue_delay`, which \"Defaults to the AuthInfo=cred_expire setting, which itself defaults to 120 seconds\", but not on c2: with `ReturnToService=0` the node stays DOWN after slurmd returns, until an administrator resumes it.
 \nThe clock fault is the nastier one: `systemctl status slurmd` on c2 says active, and only its log says `Munge decode failed` and `Check for out of sync clocks`. And repair either fault before the node is marked, and nothing is lost: slurmd registers, reports the steps it still runs, and the job finishes. That is how a site restarts slurmd under running jobs.",
         )
         .hint("Which part, if it stops answering, does the controller notice by itself after a while?")
@@ -238,7 +262,7 @@ All the while the controller pings every slurmd (`REQUEST_PING`). The figure pla
             r##"
 **What each failure stops.** The documentation states the rules the figure followed, in `upgrades.html` and `accounting.html` of 26.11:
 
-- **Controller down**: "job submissions are not accepted, queued jobs are not scheduled, and information about completing jobs is held." Running jobs run on. A command tries each `SlurmctldHost` for `MessageTimeout` (10 s) and fails with `Unable to contact slurm controller (connect failure)` (`slurm_protocol_api.c`).
+- **Controller down**: "job submissions are not accepted, queued jobs are not scheduled, and information about completing jobs is held." Running jobs run on. A command cycles through all the `SlurmctldHost` lines for `MessageTimeout` (10 s) in total, then fails with `Unable to contact slurm controller (connect failure)` (`_open_controller()` in `slurm_protocol_api.c`).
 - **slurmd down**: "Upgrades will not interrupt running jobs as long as SlurmdTimeout is not reached during the process. However, while the slurmd is down for upgrades, new jobs will not be started and finishing jobs will wait to report back to the controller until it comes back online."
 - **slurmdbd down**: "slurmctld will utilize an internal cache until SlurmDBD is returned to service", and "if SlurmDBD is down long enough for the number of queued records to exceed the maximum queue size then messages will begin to be dropped." `sacct` and `sacctmgr`, which ask slurmdbd, fail; jobs do not notice. One exception: "SlurmDBD must be responding when slurmctld is first started since no cache of this critical data will be available."
 - **MUNGE broken** (keys that differ, a `munged` that is not running, a clock off by more than a credential's lifetime): that host's messages are refused, and to the controller it is a silent node.
@@ -253,7 +277,7 @@ So the cluster degrades piece by piece, and the piece whose loss you notice last
             "",
             &format!(
                 "{steps}. One for the batch step, on the first node; then each `srun` is a step, and each step has a slurmstepd on each of its nodes: 3 × 2 = 6. In all 1 + 6 = {steps}, never more than 3 at once.
-\nThe same count gives the messages that grow with the job: each step costs one `REQUEST_JOB_STEP_CREATE` to the controller, one launch that the tree delivers to both slurmd, and a completion from each node; and `sacct` shows five lines, the job, `.batch`, `.0`, `.1` and `.2`. Sites that set `PrologFlags=Contain` (for `pam_slurm_adopt`, so that an `ssh` into the node lands in the job's cgroup) add an extern step, one more slurmstepd on each node."
+\nThe same count gives the messages that grow with the job: each step costs one `REQUEST_JOB_STEP_CREATE` to the controller, one launch that the tree delivers to both slurmd, and completions that the nodes gather up the tree, one of which reaches the controller; and `sacct` shows five lines, the job, `.batch`, `.0`, `.1` and `.2`. Sites that set `PrologFlags=Contain` (for `pam_slurm_adopt`, so that an `ssh` into the node lands in the job's cgroup) add an extern step, one more slurmstepd on each node; `PrologFlags=X11` and `RunInJob` imply `Contain`."
             ),
         )
         .hint("Each step has one slurmstepd on each node it runs on. Is the script itself a step?")
@@ -263,15 +287,16 @@ So the cluster degrades piece by piece, and the piece whose loss you notice last
 
 - `controller.c` runs a ping pass every `SlurmdTimeout / 3` seconds: "We ping nodes that haven't responded in SlurmdTimeout/3". At the default, every 100 s.
 - In `ping_nodes.c` a pass pings a node only if its last answer is older than that; a node that answered at the previous pass is skipped. A healthy node is asked every other pass.
-- A ping not answered within `MessageTimeout` flags the node not responding, and `sinfo` adds a `*` to its state: "The node is presently not responding and will not be allocated any new work."
+- An answer counts from when the controller processes it: `last_response = time(NULL)` in `node_mgr.c`, a moment after the pass that sent the ping. The figure and the numbers here take one second.
+- A ping that gets no answer flags the node not responding, and `sinfo` adds a `*` to its state: "The node is presently not responding and will not be allocated any new work." A host that hangs has `MessageTimeout` to answer; a stopped slurmd refuses the connection, and the controller tries again every second for `MessageTimeout`, at most 10 s (`slurm_send_addr_recv_msgs()` in `slurm_protocol_api.c`).
 - A pass marks a node DOWN ("Not responding") if its last answer is no later than the previous pass's time minus `SlurmdTimeout`.
 
-So a node is marked at the first pass at least `SlurmdTimeout + SlurmdTimeout / 3` after its last answer: 400 s at the default. Counted from the moment it really went silent, anything from {least} s to {most} s, depending on where in the cycle it fell silent. `MessageTimeout` decides when the `*` appears, not when DOWN does.
+So a node is marked one or two passes after `SlurmdTimeout` has passed since its last answer was recorded. At the default, take an answer to the ping of 200 s, recorded at 201 s. The 300 s run out at 501 s, just after the pass of 500 s; the first pass whose previous pass is that late is the one at 700 s, 500 s after the ping. Were the answer recorded in the ping's own second, the pass of 500 s would already count, and DOWN would come one pass earlier, at 600 s. Counted from the moment the node really went silent, anything from {least} s to {most} s ({least0} s to {most0} s in the same-second case), depending on where in the cycle it fell silent. `MessageTimeout` decides when the `*` appears, not when DOWN does.
 "##
         ))
         .figure(
             fig("slurm-down"),
-            "Node c2 runs batch job 4300 on the model's time line, from 0, when c2 registered, to 1200 s. The controller's ping passes follow the source's rules for the `SlurmdTimeout` you set; c2 answers every ping until the moment it goes silent. On the ping row, a filled dot is an answer, a hollow dot a ping not answered, a short tick a pass that skipped c2. **The job** picks its fate at DOWN: requeued, Slurm's default for a batch job, or ended with `--no-requeue`.",
+            "Node c2 runs batch job 4300 on the model's time line, from 0, when c2 registered, to 1400 s. The controller's ping passes follow the source's rules for the `SlurmdTimeout` you set; c2 answers every ping until the moment it goes silent (hangs), and each answer is recorded a second after its ping. On the ping row, a filled dot is an answer, a hollow dot a ping not answered, a short tick a pass that skipped c2. **The job** picks its fate at DOWN: requeued, Slurm's default for a batch job, or ended with `--no-requeue`.",
         )
         .goal(
             "threemin",
@@ -279,19 +304,19 @@ So a node is marked at the first pass at least `SlurmdTimeout + SlurmdTimeout / 
             fig("slurm-down"),
             "largest=1",
             &format!(
-                "135 s. Its passes are 45 s apart, and the unluckiest node hangs one second after answering a ping: it is marked at the first pass 135 + 45 = 180 s after that answer, {worst135} s after it hung. At 150 s the worst case is {worst150} s. The worst case is always just under 4/3 of `SlurmdTimeout`, and the best about 2/3.
-\nA short timeout has a price: a node that stalls for a minute (a job swapping, a file system that hangs) is marked DOWN and its jobs killed for nothing, and `slurm.conf` warns that on shared nodes \"the slurmd daemon could be paged out\". That is why the default is 300, and why `upgrades.html` raises `SlurmdTimeout` before a long slurmd restart."
+                "105 s. Its passes are 35 s apart, and the unluckiest node hangs one second after answering a ping: its answer is recorded a second after the ping, the 105 s run out just after a pass, and it is marked two passes later, 105 + 2 × 35 = 175 s after that ping, {worst105} s after it hung. At 120 s the worst case is {worst120} s. The worst case is always just under 5/3 of `SlurmdTimeout`, and the best `SlurmdTimeout` itself. Were answers recorded in the ping's own second, DOWN would come a pass sooner and 135 s would do; the source's order, ping first and answer after, costs that pass.
+\nA short timeout has a price: a node that stalls for a minute (a job swapping, a file system that hangs) is marked DOWN and its jobs killed for nothing; the `MessageTimeout` entry of `slurm.conf` warns that on shared nodes \"the slurmd daemon could be paged out\". That is why the default is 300, and why `upgrades.html` raises `SlurmdTimeout` before a long slurmd restart."
             ),
         )
         .hint("Move the silence to just after an answered ping, then lower the timeout until DOWN comes within 180 s of it.")
         .number(
             "downat",
-            "Defaults: `SlurmdTimeout=300`, `MessageTimeout=10`. The controller's passes run at 12:00:00, 12:01:40, 12:03:20 and every 100 s after; c2 answered the ping of 12:00:00. Its slurmd hangs at 12:01:30. How many seconds after 12:00:00 is c2 marked DOWN?",
+            "Defaults: `SlurmdTimeout=300`, `MessageTimeout=10`. The controller's passes run at 12:00:00, 12:01:40, 12:03:20 and every 100 s after; c2 answered the ping of 12:00:00, and the controller recorded the answer at 12:00:01. Its slurmd hangs at 12:01:30. How many seconds after 12:00:00 is c2 marked DOWN?",
             f64::from(down_q),
             "s",
             &format!(
-                "{down_q}, at 12:06:40. The pass at 12:01:40 skips c2, whose answer is only 100 s old. The pass at 12:03:20 pings it and gets no answer: at 12:03:30 it is flagged not responding. At 12:05:00 the previous pass (12:03:20) minus 300 s is 11:58:20, and the last answer, 12:00:00, is later: not yet. At 12:06:40 the previous pass (12:05:00) minus 300 is 12:00:00, and the last answer is no later: DOWN.
-\nThat is {} s after the hang and 400 s after the last answer. The tempting 300 s after the hang, 12:06:30, is what the sentence in `slurm.conf` suggests; the source counts from the last answer, at passes only.",
+                "{down_q}, at 12:08:20. The pass at 12:01:40 skips c2, whose answer is younger than 100 s. The pass at 12:03:20 pings it and gets no answer: at 12:03:30 it is flagged not responding. A pass marks it when the last answer is no later than the previous pass minus 300 s. At 12:05:00 that is 11:58:20; at 12:06:40 it is 12:00:00, and the answer, 12:00:01, is a second later: not yet. At 12:08:20 it is 12:01:40: DOWN.
+\nThat is {} s after the hang. Had the answer been recorded at 12:00:00 itself, the pass at 12:06:40 would have marked it, 400 s after the ping. The tempting 300 s after the hang, 12:06:30, is what the sentence in `slurm.conf` suggests; the source counts from the last answer, at passes only.",
                 down_q - 90
             ),
         )
@@ -299,7 +324,7 @@ So a node is marked at the first pass at least `SlurmdTimeout + SlurmdTimeout / 
         .hint("Go pass by pass. Which passes ping c2, and at which one is the previous pass 300 s after its last answer?")
         .text(
             r##"
-**After DOWN.** A node marked DOWN stays DOWN by default, even when its slurmd comes back. `ReturnToService`, 0 by default: "A node will remain in the DOWN state until a system administrator explicitly changes its state (even if the slurmd daemon registers and resumes communications)." With 1, "A DOWN node will become available for use upon registration with a valid configuration only if it was set DOWN due to being non-responsive"; with 2, whatever the reason. The default is the careful one: a node that vanished may have a failing disk or memory module, and must earn its jobs back.
+**After DOWN.** A node marked DOWN stays DOWN by default, even when its slurmd comes back. `ReturnToService`, 0 by default: "A node will remain in the DOWN state until a system administrator explicitly changes its state (even if the slurmd daemon registers and resumes communications)." With 1, "A DOWN node will become available for use upon registration with a valid configuration only if it was set DOWN due to being non-responsive"; with 2, whatever the reason. With 1, a node that was rebooted while DOWN (the usual cure for a hung node) does not come back by itself: it is set DOWN again as "Node unexpectedly rebooted". The default is the careful one: a node that vanished may have a failing disk or memory module, and must earn its jobs back.
 
 A node that reboots *before* the timeout is a separate case: it registers with a new boot time, and the controller sets it DOWN as "Node unexpectedly rebooted" and kills its jobs (`node_mgr.c`); only `ReturnToService=2` returns it to service by itself. So after a maintenance reboot, by hand (**not run**):
 
@@ -316,46 +341,48 @@ scontrol update NodeName=c2 State=RESUME   # back to IDLE once it registers
             r##"
 **The controller's state.** What slurmctld knows lives in memory and, within seconds, in files under `StateSaveLocation` (default `/var/spool`; "Since all running and pending job information is stored here, the use of a reliable file system (e.g. RAID) is recommended"). In the source: `job_state`, `node_state`, `part_state`, `resv_state` and `trigger_state`, each written whole; every job's script and environment under `hash.N/job.ID/`; and `dbd.messages`, the accounting records still waiting for slurmdbd.
 
-They are written often, not at once. `quickstart_admin.html`: "Slurmctld writes state frequently (every five seconds by default)", and "Any time the slurmctld daemon or hardware fails before state information reaches disk can result in lost state" (`SAVE_MAX_WAIT`, 5, in `state_save.c`). A clean stop, `systemctl stop slurmctld`, writes everything. A crash keeps the last save, and `job_mgr.c` decides what to do where the files and the nodes disagree: a job a node runs that the controller does not know is an "Orphan", killed; one it believes PENDING that a node runs is killed and queued again; one it believes RUNNING that its batch node no longer has is requeued, "not found BatchStartTime after startup", to run a second time. And "If a controller comes up without access to the state information, queued and running jobs will be cancelled."
+They are written often, not at once. `quickstart_admin.html`: "Slurmctld writes state frequently (every five seconds by default)", and "Any time the slurmctld daemon or hardware fails before state information reaches disk can result in lost state". The source's rule, in `state_save.c`, is not a five-second clock: a save starts as soon as a change is pending, provided at least `SAVE_MAX_WAIT` (5 s) has passed since the previous save began. A lone change is written at once; one that follows another within 5 s waits for the rest of those 5 s. `controller.c` also saves everything every `PERIODIC_CHECKPOINT` (300 s). A clean stop, `systemctl stop slurmctld`, writes everything. A crash keeps the last save, and `job_mgr.c` decides what to do where the files and the nodes disagree: a job a node runs that the controller does not know is an "Orphan", killed; one it believes PENDING that a node runs is killed and queued again; one it believes RUNNING that its batch node no longer has is requeued, "not found BatchStartTime after startup", to run a second time. And "If a controller comes up without access to the state information, queued and running jobs will be cancelled."
 
 A **backup controller** is a second `SlurmctldHost` line: "If the primary host fails, the first backup will change from standby to primary", after `SlurmctldTimeout` (120 s), reading the same `StateSaveLocation`, which must be "readable and writable by both systems". That directory is the cluster's memory: shared storage for it is the price of high availability, and a backup that cannot read it is the third way to stop in the figure.
 "##,
         )
         .figure(
             fig("slurm-state"),
-            "Forty seconds of the controller's changes, as a model: job 4300 ends, 4301 and 4302 are submitted and start, 4301 ends, 4303 is submitted. A change reaches the files at the next save, every 5 s. Pick how slurmctld stops and when; on the right, what the restarted controller and the nodes make of the files, by the rules of `job_mgr.c` above. The toggle keeps slurmdbd down all along, so every change's accounting record (one each, in the model) waits in the controller. The jobs and times are the model's.",
+            "Forty seconds of the controller's changes, as a model: job 4300 ends, 4301 and 4302 are submitted and start, 4301 ends, 4303 is submitted. A change waits at most 5 s: slurmctld starts a save as soon as something changed, but never sooner than 5 s after the last one began. Pick how slurmctld stops and when; on the right, what the restarted controller and the nodes make of the files, by the rules of `job_mgr.c` above. The toggle keeps slurmdbd down all along, so every change's accounting record (one each, in the model) waits in the controller. The jobs and times are the model's.",
         )
         .goal(
             "nolost",
             "The figure starts with a crash at 23 s, which costs job 4302 a restart. Find a moment at which slurmctld can crash and come back without a job lost, killed or run twice.",
             fig("slurm-state"),
             "kind=crash&harm=0",
-            "Any moment with no change since the last save: 1 to 3 s, 5 or 6, 10 or 11, 15 to 21, 25 to 30, 35 or 40. At 23 s, 4302's start (at 22 s) had not reached `job_state`: the restarted controller thinks it PENDING, c2's slurmd reports it running, and it is killed and queued again. At 13 s, 4302's submission is lost altogether: `sbatch` printed a job id that no longer exists. At 32 s, 4301's end is lost, so the controller looks for a running job that is gone and requeues it: the work is done twice.
-\nNo moment is safe for accounting. Switch slurmdbd off: a crash loses every waiting record, because `dbd.messages` is written when slurmctld shuts down (`slurmdbd_agent_fini()`), not as records arrive. A clean stop loses nothing at any moment, which is why an upgrade stops the controller rather than killing it.",
+            "Any moment with no change waiting for a save: 1 to 6 s, 9, 14 to 21, 24 to 33, or 36 to 40. A lone change is saved at once; trouble comes from a change that follows another within 5 s. At 23 s, 4302's start (at 22 s) waits for the save at 24 s, 5 s after the one its submission started at 19 s: the restarted controller thinks it PENDING, c2's slurmd reports it running, and it is killed and queued again. At 7 s, 4301's submission waits for the save at 9 s and is lost altogether: `sbatch` printed a job id that no longer exists. At 35 s, 4301's end waits for the save at 36 s, so the controller looks for a running job that is gone and requeues it: the work is done twice.
+\nNo moment is safe for accounting. Switch slurmdbd off: a crash loses the queue itself, because `dbd.messages` is written when slurmctld shuts down (`slurmdbd_agent_fini()`), not as records arrive. The step records and node events are gone, and only the jobs still in `job_state` get their start records sent again when slurmctld comes back (`job_mgr.c`: \"make sure we have started this job in accounting\"), and the finished ones among them their end records. A clean stop loses nothing at any moment, which is why an upgrade stops the controller rather than killing it.",
         )
-        .hint("The files lag the truth by up to 5 s. When do they agree with it?")
+        .hint("The files lag the truth by up to 5 s, and only after a change that came soon after another. When do they agree with it?")
         .text(
             r##"
-**The accounting queue.** While slurmdbd is away, its records wait in slurmctld's memory, up to `MaxDBDMsgs`: "The default value is 10000, or MaxJobCount * 2 + Node Count * 4, whichever is greater." `slurmdbd_agent.c` shows what follows. From half of it, every 120 s: `agent queue filling (...), MaxDBDMsgs=..., RESTART SLURMDBD NOW`. At the limit, with the default `max_dbd_msg_action=discard`, it throws away every queued step record ("purge %d step records") to keep the jobs' own. When the queue is full again, `slurm.conf` says the job start records go next; the source at the tag purges only step records, and then discards each new record (`agent queue is full (...), discarding`). `max_dbd_msg_action=exit` instead saves the queue and stops slurmctld.
+**The accounting queue.** While slurmdbd is away, its records wait in slurmctld's memory, up to `MaxDBDMsgs`: "The default value is 10000, or MaxJobCount * 2 + Node Count * 4, whichever is greater." `slurmdbd_agent.c` shows what follows. From half of it, every 120 s: `agent queue filling (...), MaxDBDMsgs=..., RESTART SLURMDBD NOW`. At the limit, with the default `SlurmctldParameters=max_dbd_msg_action=discard`, it throws away every queued step record ("purge %d step records") to keep the jobs' own, and does so again each time the count reaches `MaxDBDMsgs - 1`. When the queue is full of job records, `slurm.conf` says the job start records go next; the source at the tag purges only step records, and then discards each new record (`agent queue is full (...), discarding`). `max_dbd_msg_action=exit` instead saves the queue and stops slurmctld.
 
 `sdiag`, the scheduler's own statistics (**not run**), shows the queue as `DBD Agent queue size`: "If this number begins to grow more than half of the max queue size, the slurmdbd and the database should be investigated immediately." It shows the loops of *Priority, fair share and backfill* too: for the main scheduler `Last cycle` and `Mean depth cycle`; for backfill `Total backfilled jobs (since last slurm start)`, `Last cycle` in microseconds and `Last depth cycle`, the jobs the last pass looked at, to set against `bf_max_job_test` and `bf_interval`.
 "##,
         )
         .about(
             "dbdhours",
-            "slurmdbd's host fails on Friday at 18:00. The cluster has 200 nodes and the default `MaxJobCount` (10 000), and `MaxDBDMsgs` is not set. Jobs finish at 400 an hour, and in this model each sends 6 records: its own start and end, and the start and end of its two steps (the batch step and one `srun`). After how many hours is the queue full?",
+            "slurmdbd's host fails on Friday at 18:00. The cluster has 200 nodes and the default `MaxJobCount` (10 000), and `MaxDBDMsgs` is not set. Jobs finish at 400 an hour, and in this model each sends 7 records, as job 4242 did in the first figure: one at submission (it did not start at once), its start and its end, and the start and end of its two steps (the batch step and one `srun`). After how many hours is the queue full?",
             full,
             0.05,
             "hours",
             &format!(
-                "{full:.2}. `MaxDBDMsgs` is the larger of 10 000 and 2 × 10 000 + 4 × 200 = {}, so {}. The jobs send 400 × 6 = 2 400 records an hour: {} ÷ 2 400 = {full:.2} hours, about 02:40 on Saturday. The warning starts at half, {}, after {:.2} hours.
-\nThat is not yet the loss of job records. At the limit the step records, 4 of every 6, are purged; the jobs' own, 800 an hour, keep coming, and fill the queue alone after {} ÷ 800 = {jobs_full:.0} hours, Saturday at 20:00. From then each new record is discarded, and those jobs never reach `sacct` or fair share. A weekend without slurmdbd is survivable for the jobs, not for the books.",
+                "{full:.2}. `MaxDBDMsgs` is the larger of 10 000 and 2 × 10 000 + 4 × 200 = {}, so {}. The jobs send 400 × 7 = 2 800 records an hour: {} ÷ 2 800 = {full:.2} hours, about {} on Saturday. The warning starts at half, {}, after {:.2} hours.
+\nThat is not yet the loss of job records. At the limit the step records, 4 of every 7, are purged; the jobs' own, 3 × 400 = 1 200 an hour, keep coming, and fill the queue alone after {} ÷ 1 200 = {jobs_full:.1} hours, Saturday at {}. From then each new record is discarded, and those jobs never reach `sacct` or fair share. A weekend without slurmdbd is survivable for the jobs, not for the books.",
                 grouped(u128::from(limit)),
                 grouped(u128::from(limit)),
                 grouped(u128::from(limit)),
+                time_of_day(18.0 + full),
                 grouped(u128::from(limit / 2)),
-                f64::from(limit / 2) / 2400.0,
-                grouped(u128::from(limit))
+                f64::from(limit / 2) / 2800.0,
+                grouped(u128::from(limit)),
+                time_of_day(18.0 + jobs_full)
             ),
         )
         .hint("First the limit: the larger of 10 000 and twice the job count plus four times the nodes. Then the records an hour.")
@@ -368,7 +395,7 @@ Upgrades follow `upgrades.html`. A major release comes every six months (25.05, 
         )
         .figure(
             fig("slurm-upgrade"),
-            "A cluster at Slurm 24.11, as a model. Pick a release for slurmdbd, slurmctld and slurmd; the model upgrades the login node's commands with the compute nodes. A line joins two parts that must talk, checked by `upgrades.html`'s rules: the side allowed to be newer (slurmdbd towards slurmctld and the commands, slurmctld towards slurmd and the commands) may be the same release or up to three newer, never older. A downgrade is refused. Below, the steps you took, and whether any of them broke a line.",
+            "A cluster at Slurm 24.11, as a model. Pick a release for slurmdbd, slurmctld and slurmd; the model upgrades the login node's commands with the compute nodes. A line joins two parts that must talk, checked by `upgrades.html`'s rules: the side allowed to be newer (slurmdbd towards slurmctld and the commands, slurmctld towards slurmd and the commands) may be the same release or up to three newer, never older. A downgrade is refused. Below, the steps you took, and whether any of them broke a line. The model has no jobs: on a real cluster, between the hops, wait until every job started under 24.11 has ended.",
         )
         .goal(
             "rolling",
@@ -376,6 +403,7 @@ Upgrades follow `upgrades.html`. A major release comes every six months (25.05, 
             fig("slurm-upgrade"),
             "done=1&clean=1",
             "Two hops. 26.11 accepts 26.05, 25.11 and 25.05, not 24.11, so the cluster must stop at a release in between that still accepts 24.11: 25.05, 25.11 or 26.05. For example slurmdbd to 26.05, then slurmctld, then slurmd; then slurmdbd to 26.11, slurmctld, slurmd. In each hop slurmdbd goes first because it must never be older than the controller, and the controller before the nodes for the same reason. `upgrades.html`: \"It is required to perform upgrades from incompatible prior versions in steps\".
+\nBetween the hops, wait until every job started under 24.11 has ended. Its slurmstepd processes stay at 24.11 after slurmd is upgraded, and the page says: \"Before considering the upgrade complete, wait for all jobs that were already running to finish\", and \"upgrading outside of their compatibility window will result in the jobs being killed and job accounting being lost.\"
 \nThe traps the figure shows: the controller first leaves it newer than slurmdbd, and its records pile up in the queue of the last step; slurmdbd straight to 26.11 is four releases ahead of a 24.11 controller; and the login node left behind at 24.11 cannot run `sacct` against a 26.11 slurmdbd.",
         )
         .hint("Which releases does 26.11 accept? Find one in between that also accepts 24.11, and go there first, database first.")
@@ -383,17 +411,18 @@ Upgrades follow `upgrades.html`. A major release comes every six months (25.05, 
             "upgradeorder",
             "Put a major upgrade of a running cluster in the order `upgrades.html` gives.",
             &[
-                "Raise SlurmdTimeout and SlurmctldTimeout, and run scontrol reconfigure",
                 "Back up the accounting database and StateSaveLocation",
                 "Upgrade and start slurmdbd",
+                "Raise SlurmdTimeout and SlurmctldTimeout, and run scontrol reconfigure",
                 "Upgrade and restart slurmctld",
                 "Upgrade and restart slurmd on the compute nodes",
-                "Upgrade the login nodes' commands",
                 "Restore the timeouts, and run scontrol reconfigure",
+                "Upgrade the login nodes' commands",
             ],
-            "Timeouts first: \"If the timeout is reached, nodes may be marked DOWN and their jobs killed\", and a slurmd restart that takes longer than the time it takes to mark a node is exactly that, as the second figure showed. Then backups, because a downgrade is not supported once a daemon has started. Then slurmdbd, which must never be older than the controller and may take tens of minutes to convert the database while the controller queues its records; then slurmctld, which must never be older than the slurmd daemons; then the nodes, and the commands last. Restoring the timeouts closes the window in which a truly dead node would go unnoticed for long.",
+            "Backups first, because a downgrade is not supported once a daemon has started: the page's procedure begins with \"Create backups\". Then slurmdbd, which must never be older than the controller and may take tens of minutes to convert the database while the controller queues its records.
+\nAfter slurmdbd, before the controller stops: raise the timeouts. It is step 1 of the page's slurmctld procedure (\"Increase configured SlurmdTimeout and SlurmctldTimeout values and execute scontrol reconfig\"), because \"If the timeout is reached, nodes may be marked DOWN and their jobs killed\", and a slurmd restart that takes longer than the time it takes to mark a node is exactly that, as the second figure showed. Then slurmctld, which must never be older than the slurmd daemons; then the nodes. Restoring the timeouts is the last step of that same procedure and closes the window in which a truly dead node would go unnoticed for long. The login nodes' commands come after the core daemons: \"After core Slurm components have been upgraded, upgrade additional components along with their systemd unit files (if used) and client commands\".",
         )
-        .hint("Each daemon must be at least as new as everything that talks to it. And what protects running jobs while slurmd is down?")
+        .hint("Each daemon must be at least as new as everything that talks to it. And when must the timeouts be raised: before what stops, and after what?")
         .text(
             "**What you can do now**
 
@@ -438,6 +467,14 @@ fn clock(seconds: u32) -> String {
         seconds / 60 % 60,
         seconds % 60
     )
+}
+
+/// The time of day `hours` after midnight, past days dropped, to the
+/// nearest minute, as "hh:mm".
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn time_of_day(hours: f64) -> String {
+    let minutes = (hours * 60.0).round() as u32 % (24 * 60);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// `text` cut into lines of at most `width` characters, at spaces.
@@ -502,94 +539,89 @@ struct Msg {
     arrows: &'static [(Place, Place)],
     /// What happens, in a sentence.
     text: &'static str,
-    /// Whether it sends one accounting record to slurmdbd.
-    record: bool,
+    /// How many accounting records it sends to slurmdbd.
+    records: u32,
     /// Seconds after the previous message that it happens.
     after: u32,
 }
 
-const MSGS: [Msg; 13] = [
+const MSGS: [Msg; 12] = [
     Msg {
         arrows: &[(Place::Login, Place::Ctld)],
         text: "sbatch sends REQUEST_SUBMIT_BATCH_JOB; slurmctld answers with job 4242, PENDING.",
-        record: false,
+        records: 0,
         after: 0,
     },
     Msg {
         arrows: &[(Place::Ctld, Place::Dbd)],
         text: "slurmctld sends the pending job's record to slurmdbd.",
-        record: true,
+        records: 1,
         after: 0,
     },
     Msg {
         arrows: &[(Place::Ctld, Place::Dbd)],
         text: "The scheduler gives 4242 c1 and c2: RUNNING. Its start record goes to slurmdbd.",
-        record: true,
+        records: 1,
         after: 1,
     },
     Msg {
         arrows: &[(Place::Ctld, Place::C1)],
         text: "slurmctld sends REQUEST_BATCH_JOB_LAUNCH to slurmd on c1, the first node.",
-        record: false,
+        records: 0,
         after: 0,
     },
     Msg {
         arrows: &[],
         text: "slurmd on c1 starts slurmstepd for 4242.batch, which runs the script as you.",
-        record: true,
+        records: 1,
         after: 1,
     },
     Msg {
         arrows: &[(Place::C1, Place::Ctld)],
         text: "srun sends REQUEST_JOB_STEP_CREATE; slurmctld answers with step 4242.0 and a signed credential.",
-        record: false,
+        records: 0,
         after: 1,
     },
     Msg {
         arrows: &[(Place::C1, Place::C2)],
         text: "srun sends REQUEST_LAUNCH_TASKS to slurmd on c1, which forwards it to c2.",
-        record: false,
+        records: 0,
         after: 0,
     },
     Msg {
         arrows: &[],
         text: "Each slurmd starts slurmstepd for 4242.0; it makes the step's cgroup and forks the task. The tasks run 20 minutes.",
-        record: true,
+        records: 1,
         after: 1,
     },
     Msg {
         arrows: &[(Place::C2, Place::C1), (Place::C1, Place::Ctld)],
-        text: "The tasks end; slurmstepd reports REQUEST_STEP_COMPLETE up the tree to slurmctld.",
-        record: true,
+        text: "The tasks end; c2's slurmstepd reports to c1's, which sends REQUEST_STEP_COMPLETE to slurmctld.",
+        records: 1,
         after: 1200,
     },
     Msg {
-        arrows: &[(Place::C1, Place::Ctld)],
-        text: "The script ends; the batch slurmstepd sends REQUEST_COMPLETE_BATCH_SCRIPT. The job is COMPLETING.",
-        record: true,
+        arrows: &[(Place::C1, Place::Ctld), (Place::Ctld, Place::Dbd)],
+        text: "The script ends: REQUEST_COMPLETE_BATCH_SCRIPT. slurmctld records 4242 COMPLETED and sends its end records (batch step, job) to slurmdbd; squeue shows CG.",
+        records: 2,
         after: 1,
     },
     Msg {
         arrows: &[(Place::Ctld, Place::C1), (Place::Ctld, Place::C2)],
         text: "slurmctld sends REQUEST_TERMINATE_JOB to both slurmd; each kills what is left and runs the epilog.",
-        record: false,
+        records: 0,
         after: 0,
     },
     Msg {
         arrows: &[(Place::C1, Place::Ctld), (Place::C2, Place::Ctld)],
-        text: "Both slurmd answer MESSAGE_EPILOG_COMPLETE: the job is over.",
-        record: false,
+        text: "Both slurmd answer MESSAGE_EPILOG_COMPLETE: c1 and c2 are free.",
+        records: 0,
         after: 1,
-    },
-    Msg {
-        arrows: &[(Place::Ctld, Place::Dbd)],
-        text: "slurmctld sends the job's end record to slurmdbd; sacct can show it.",
-        record: true,
-        after: 0,
     },
 ];
 
-/// The model's `SlurmdTimeout`, `MessageTimeout` and `cred_expire`.
+/// The model's `SlurmdTimeout`, `MessageTimeout` and `requeue_delay` (by
+/// default `cred_expire`).
 const LIFE_TIMEOUT: u32 = 300;
 const LIFE_MSG: u32 = 10;
 const CRED_EXPIRE: u32 = 120;
@@ -597,7 +629,7 @@ const CRED_EXPIRE: u32 = 120;
 /// One job's life through the daemons, with one part broken at a time.
 #[derive(Clone, Debug)]
 pub struct Life {
-    /// The next message, 0 to 12; 13 when the job is over.
+    /// The next message, 0 to 11; 12 when the job is over.
     next: usize,
     clock: u32,
     /// When the next message is due.
@@ -644,17 +676,19 @@ impl Life {
         (3..=11).contains(&self.next)
     }
 
+    /// The job's state as the controller records it: COMPLETED (or FAILED)
+    /// from the batch script's completion, while the nodes still clean up.
     fn state(&self) -> &'static str {
         match self.next {
             0 => "not submitted",
             1 | 2 => "PENDING",
             3..=9 => "RUNNING",
-            10 | 11 => "COMPLETING",
             _ if self.failed => "FAILED",
             _ => "COMPLETED",
         }
     }
 
+    /// What `squeue` shows: CG until the epilogs are done.
     fn short_state(&self) -> &'static str {
         match self.next {
             0 => "",
@@ -685,15 +719,20 @@ impl Life {
             }
     }
 
-    fn record(&mut self) -> String {
+    fn record(&mut self, n: u32) -> String {
         if self.fault == Fault::Dbd {
-            self.queued += 1;
+            self.queued += n;
             format!(
-                " slurmdbd is down: the record waits in slurmctld ({} queued).",
+                " slurmdbd is down: {} in slurmctld ({} queued).",
+                if n == 1 {
+                    "the record waits"
+                } else {
+                    "the records wait"
+                },
                 self.queued
             )
         } else {
-            self.stored += 1;
+            self.stored += n;
             String::new()
         }
     }
@@ -832,11 +871,13 @@ impl Life {
             .filter(|&(a, b)| !(self.down && (a == Place::C2 || b == Place::C2)))
             .collect();
         let mut said = format!("{n}. {}", msg.text);
-        if self.next == 11 && self.failed {
-            said = format!("{n}. Both slurmd answer MESSAGE_EPILOG_COMPLETE: the job is FAILED.");
+        if self.next == 9 && self.failed {
+            said = format!(
+                "{n}. The script ends with srun's error: REQUEST_COMPLETE_BATCH_SCRIPT. slurmctld records 4242 FAILED and sends its end records to slurmdbd."
+            );
         }
-        if msg.record {
-            said.push_str(&self.record());
+        if msg.records > 0 {
+            said.push_str(&self.record(msg.records));
         }
         self.said = said;
         self.next += 1;
@@ -942,7 +983,7 @@ impl Life {
             "squeue: error, slurmctld does not answer".to_owned()
         } else if self.next == 0 {
             "squeue: no job yet".to_owned()
-        } else if self.next >= 12 {
+        } else if self.next >= MSGS.len() {
             format!(
                 "squeue: 4242 gone (after MinJobAge); it ended {}",
                 self.state()
@@ -1013,9 +1054,9 @@ impl Figure for Life {
     fn draw(&self) -> String {
         let mut svg = Svg::new();
         let shown_n = if self.next >= MSGS.len() {
-            "all 13 messages done".to_owned()
+            "all 12 messages done".to_owned()
         } else {
-            format!("next: message {} of 13", self.next + 1)
+            format!("next: message {} of 12", self.next + 1)
         };
         svg.text(
             (4.0, 13.0),
@@ -1189,9 +1230,9 @@ impl Figure for Life {
 
 // A node that stops answering.
 
-const DOWN_SPAN: u32 = 1200;
+const DOWN_SPAN: u32 = 1400;
 const DOWN_X0: f64 = 34.0;
-const DOWN_SCALE: f64 = 0.295;
+const DOWN_SCALE: f64 = 0.2525;
 
 fn dx(t: u32) -> f64 {
     DOWN_X0 + f64::from(t.min(DOWN_SPAN)) * DOWN_SCALE
@@ -1340,10 +1381,10 @@ impl Figure for Down {
             format!("A pass every SlurmdTimeout/3 = {step} s; c2 is pinged"),
             format!("only when its last answer is more than {step} s old."),
             format!(
-                "c2 last answered at {} s and went silent at {} s.",
-                self.last_answer(),
-                self.silent
+                "c2 answered the ping of {} s (recorded 1 s later);",
+                self.last_answer()
             ),
+            format!("it went silent at {} s.", self.silent),
             format!(
                 "MessageTimeout {} s: flagged not responding at {flag_at} s.",
                 self.msg
@@ -1359,7 +1400,7 @@ impl Figure for Down {
             },
         ];
         for (i, line) in lines.iter().enumerate() {
-            svg.text((4.0, 172.0 + 18.0 * i as f64), "lf-small", line);
+            svg.text((4.0, 166.0 + 17.0 * i as f64), "lf-small", line);
         }
         svg.done()
     }
@@ -1452,15 +1493,15 @@ const JOBS: [u32; 4] = [4300, 4301, 4302, 4303];
 const EVENTS: [(u32, usize, Ev); 7] = [
     (4, 0, Ev::End),
     (7, 1, Ev::Submit),
-    (12, 2, Ev::Submit),
-    (14, 1, Ev::Start("c1")),
+    (10, 1, Ev::Start("c1")),
+    (19, 2, Ev::Submit),
     (22, 2, Ev::Start("c2")),
-    (31, 1, Ev::End),
-    (36, 3, Ev::Submit),
+    (31, 3, Ev::Submit),
+    (34, 1, Ev::End),
 ];
 const STATE_SPAN: u32 = 40;
 /// `SAVE_MAX_WAIT`, seconds.
-const SAVE_EVERY: u32 = 5;
+const SAVE_WAIT: u32 = 5;
 
 /// A job's state as some set of changes has it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1488,9 +1529,34 @@ enum Fate {
     Cancelled,
 }
 
+/// The moments the controller's state-save thread starts a save, by the
+/// rule of `slurmctld_state_save()`: as soon as a change is pending, but no
+/// sooner than `SAVE_MAX_WAIT` after the previous save began. The model's
+/// last save before 0 is long past, and a save takes no time.
+fn save_times() -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut pending: Option<u32> = None;
+    let mut last: Option<u32> = None;
+    for &(t, _, _) in &EVENTS {
+        if pending.is_some_and(|p| t <= p) {
+            continue;
+        }
+        if let Some(p) = pending {
+            out.push(p);
+            last = Some(p);
+        }
+        pending = Some(last.map_or(t, |l| t.max(l + SAVE_WAIT)));
+    }
+    out.extend(pending);
+    out
+}
+
 /// When a change made at `t` reaches the files.
 fn saved_at(t: u32) -> u32 {
-    (t / SAVE_EVERY + 1) * SAVE_EVERY
+    save_times()
+        .into_iter()
+        .find(|&s| s >= t)
+        .unwrap_or(u32::MAX)
 }
 
 fn job_state(job: usize, included: impl Fn(u32) -> bool) -> Js {
@@ -1542,8 +1608,13 @@ impl State {
         }
     }
 
+    /// The last save begun by the stop; 0 for the one before the model.
     fn last_save(&self) -> u32 {
-        self.at / SAVE_EVERY * SAVE_EVERY
+        save_times()
+            .into_iter()
+            .filter(|&s| s <= self.at)
+            .max()
+            .unwrap_or(0)
     }
 
     fn fate(&self, job: usize) -> Fate {
@@ -1633,12 +1704,16 @@ impl Figure for State {
         svg.text(
             (4.0, 12.0),
             "lf-small lf-muted",
-            "The controller's changes, in seconds; saved every 5 s",
+            "The controller's changes, in seconds; a save waits up to 5 s",
         );
         svg.line((SX0, 32.0), (sx(STATE_SPAN), 32.0), "lf-rule");
         for t in (0..=STATE_SPAN).step_by(5) {
             svg.line((sx(t), 28.0), (sx(t), 36.0), "lf-rule");
             svg.text((sx(t), 26.0), "lf-mid lf-small lf-muted", &t.to_string());
+        }
+        // The saves, as short marks under the axis.
+        for s in save_times() {
+            svg.line((sx(s), 34.0), (sx(s), 40.0), "lf-accent-line");
         }
         // A bar for each job, as it really went.
         for (j, id) in JOBS.iter().enumerate() {
@@ -1749,7 +1824,7 @@ impl Figure for State {
         svg.text(
             (4.0, 306.0),
             "lf-small lf-muted",
-            "Red line: the stop. Dashed: the last save before it.",
+            "Red: the stop. Dashed: the last save before it. Ticks: saves.",
         );
         svg.done()
     }
@@ -2079,22 +2154,33 @@ mod tests {
     #[test]
     fn the_numbers_of_the_text() {
         assert_eq!(ping_interval(300), 100);
-        // Silent at 250 after answering at 200: flagged at 410, DOWN at 600.
-        assert_eq!(ping_times(300, 10, 250), (410, 600));
-        // The question: hangs at 90 s, DOWN at 400 s.
-        assert_eq!(ping_times(300, 10, 90), (210, 400));
-        assert_eq!(delays(300), (200, 399));
-        assert_eq!(delays(135).1, 179);
-        assert_eq!(delays(150).1, 199);
-        // DOWN comes SlurmdTimeout + SlurmdTimeout/3 after the last answer.
+        // Silent at 250 after answering the ping of 200 (recorded at 201):
+        // flagged at 410, DOWN at 700.
+        assert_eq!(ping_times(300, 10, 250), (410, 700));
+        // Recorded in the ping's own second, one pass earlier.
+        assert_eq!(pings(300, 10, 250, 0), (410, 600));
+        // The question: hangs at 90 s, DOWN at 500 s, 410 s after the hang;
+        // 400 s in the same-second case.
+        assert_eq!(ping_times(300, 10, 90), (210, 500));
+        assert_eq!(pings(300, 10, 90, 0).1, 400);
+        assert_eq!(delays(300), (300, 499));
+        assert_eq!(delays_same_second(300), (200, 399));
+        // The three-minute question: 105 s, not 120 s; 135 s if same-second.
+        assert_eq!(delays(105).1, 174);
+        assert_eq!(delays(120).1, 199);
+        assert_eq!(delays_same_second(135).1, 179);
+        assert_eq!(delays_same_second(150).1, 199);
+        // DOWN comes SlurmdTimeout + 2 x SlurmdTimeout/3 after the ping.
         let (_, down) = ping_times(300, 10, 201);
-        assert_eq!(down - 200, 400);
+        assert_eq!(down - 200, 500);
         assert_eq!(max_dbd_msgs(10_000, 200), 20_800);
         assert_eq!(max_dbd_msgs(1_000, 10), 10_000);
-        let (full, jobs) = dbd_hours(20_800, 400, 6, 2);
-        assert!((full - 8.666_666).abs() < 1e-3);
-        assert!((jobs - 26.0).abs() < 1e-9);
-        assert!((10_400.0_f64 / 2400.0 - 4.333).abs() < 1e-3);
+        let (full, jobs) = dbd_hours(20_800, 400, 7, 3);
+        assert!((full - 7.428_571).abs() < 1e-5);
+        assert!((jobs - 17.333_333).abs() < 1e-5);
+        assert!((10_400.0_f64 / 2800.0 - 3.714).abs() < 1e-3);
+        assert_eq!(time_of_day(18.0 + full), "01:26");
+        assert_eq!(time_of_day(18.0 + jobs), "11:20");
         assert_eq!(stepds(3, 2), 7);
         // 26.11 talks to 26.05, 25.11 and 25.05, not 24.11.
         assert!(talks(1, 4) && talks(3, 4) && !talks(0, 4) && !talks(4, 3));
@@ -2159,11 +2245,17 @@ mod tests {
         until(&mut f, 3);
         assert_eq!(f.state(), "RUNNING");
         assert!(f.squeue().contains("4242 R on c[1-2]"));
+        until(&mut f, 10);
+        assert_eq!(f.state(), "COMPLETED");
+        assert_eq!(f.stored, 7);
+        assert!(f.squeue().contains("4242 CG on c[1-2]"));
+        assert!(f.said.contains("records 4242 COMPLETED"));
         finish(&mut f);
         assert_eq!(f.state(), "COMPLETED");
         assert_eq!(f.clock, 1206);
         assert_eq!(f.stored, 7);
         assert!(f.draw().contains("sacct: 7 records stored"));
+        assert!(f.draw().contains("all 12 messages done"));
     }
 
     #[test]
@@ -2189,6 +2281,8 @@ mod tests {
         g.act(&press("next"));
         assert!(g.failed && g.said.contains("Unable to create step"));
         g.act(&choose("break", 0));
+        g.act(&press("next"));
+        assert!(g.said.contains("records 4242 FAILED"));
         finish(&mut g);
         assert!(g.reached("gap=1&state=FAILED"));
         assert!(!g.reached("state=COMPLETED"));
@@ -2216,7 +2310,7 @@ mod tests {
         assert_eq!(f.state(), "PENDING");
         let (_, down) = ping_times(LIFE_TIMEOUT, LIFE_MSG, at);
         assert_eq!(f.clock, down);
-        assert!((200..400).contains(&(down - at)));
+        assert!((300..500).contains(&(down - at)));
         assert!(f.said.contains("NODE_FAIL"));
         // It waits for c2; repairing slurmd is not enough.
         f.act(&press("next"));
@@ -2257,6 +2351,13 @@ mod tests {
         h.act(&choose("break", 0));
         assert_eq!((h.queued, h.stored), (0, 7));
         assert_eq!(h.state(), "COMPLETED");
+        // slurmdbd down from the batch script's end: the end records wait.
+        let mut m = Life::new(&fig("slurm-life"));
+        until(&mut m, 9);
+        m.act(&choose("break", 2));
+        m.act(&press("next"));
+        assert_eq!((m.stored, m.queued), (5, 2));
+        assert!(m.said.contains("the records wait"));
         // A node silent while the job ends: it completes without c2.
         let mut k = Life::new(&fig("slurm-life"));
         until(&mut k, 10);
@@ -2269,21 +2370,21 @@ mod tests {
     fn the_down_figure_follows_the_ping_rules() {
         let mut f = Down::new(&fig("slurm-down"));
         assert!(!f.reached("largest=1"));
-        assert_eq!(f.times(), (410, 600));
+        assert_eq!(f.times(), (410, 700));
         assert_eq!(f.last_answer(), 200);
-        assert!(f.readout().contains("marked DOWN at 600 s, 350 s later"));
+        assert!(f.readout().contains("marked DOWN at 700 s, 450 s later"));
         assert!(
             f.draw()
-                .contains("Silent to DOWN at this SlurmdTimeout: 200 s to 399 s.")
+                .contains("Silent to DOWN at this SlurmdTimeout: 300 s to 499 s.")
         );
         // MessageTimeout moves the star, not DOWN.
         f.act(&set("msg", 60.0));
-        assert_eq!(f.times(), (460, 600));
-        f.act(&set("timeout", 150.0));
-        assert!(!f.reached("largest=1"));
-        f.act(&set("timeout", 135.0));
-        assert!(f.reached("largest=1&timeout=135"));
+        assert_eq!(f.times(), (460, 700));
         f.act(&set("timeout", 120.0));
+        assert!(!f.reached("largest=1"));
+        f.act(&set("timeout", 105.0));
+        assert!(f.reached("largest=1&timeout=105"));
+        f.act(&set("timeout", 90.0));
         assert!(!f.reached("largest=1"));
         // No requeue: NODE_FAIL.
         f.act(&choose("policy", 1));
@@ -2291,27 +2392,30 @@ mod tests {
         // The question's node.
         let mut g = Down::new(&fig("slurm-down"));
         g.act(&set("silent", 90.0));
-        assert_eq!(g.times().1, 400);
-        assert!(g.draw().contains("c2 last answered at 0 s"));
-        // The longest case fits the axis.
+        assert_eq!(g.times().1, 500);
+        assert!(g.draw().contains("c2 answered the ping of 0 s"));
+        // The slider stops at 400 s.
         g.act(&set("timeout", 600.0));
         g.act(&set("silent", 410.0));
         assert_eq!(g.silent, 400);
-        assert_eq!(g.times().1, 800);
+        assert_eq!(g.times().1, 1000);
         assert!(g.reached("within=0"));
+        // The latest DOWN over every setting fits the axis.
         let latest = (2..=40)
             .flat_map(|t| (1..=40).map(move |s| ping_times(t * 15, 60, s * 10).1))
             .max();
-        assert_eq!(latest, Some(1170));
+        assert_eq!(latest, Some(1365));
+        assert!(latest.is_some_and(|t| t <= DOWN_SPAN));
     }
 
     #[test]
     fn a_restart_keeps_what_was_saved() {
         let mut f = State::new(&fig("slurm-state"));
         assert!(!f.reached("kind=crash&harm=0"));
+        assert_eq!(save_times(), vec![4, 9, 14, 19, 24, 31, 36]);
         assert_eq!(f.fate(2), Fate::Rerun);
         assert!(f.readout().contains("4302 killed, queued again"));
-        assert!(f.draw().contains("job_state saved at 20 s"));
+        assert!(f.draw().contains("job_state saved at 19 s"));
         let safe: Vec<u32> = (1..=40)
             .filter(|&t| {
                 f.act(&set("at", f64::from(t)));
@@ -2321,16 +2425,17 @@ mod tests {
         assert_eq!(
             safe,
             vec![
-                1, 2, 3, 5, 6, 10, 11, 15, 16, 17, 18, 19, 20, 21, 25, 26, 27, 28, 29, 30, 35, 40
+                1, 2, 3, 4, 5, 6, 9, 14, 15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 28, 29, 30,
+                31, 32, 33, 36, 37, 38, 39, 40
             ]
         );
-        f.act(&set("at", 13.0));
-        assert_eq!(f.fate(2), Fate::Lost);
-        f.act(&set("at", 32.0));
+        f.act(&set("at", 7.0));
+        assert_eq!(f.fate(1), Fate::Lost);
+        f.act(&set("at", 35.0));
         assert_eq!(f.fate(1), Fate::Twice);
         f.act(&set("at", 4.0));
-        assert_eq!(f.fate(0), Fate::Twice);
-        f.act(&set("at", 14.0));
+        assert_eq!(f.fate(0), Fate::Fine(Js::Done));
+        f.act(&set("at", 12.0));
         assert_eq!(f.fate(1), Fate::Rerun);
         // A clean stop never harms.
         f.act(&choose("kind", 0));
