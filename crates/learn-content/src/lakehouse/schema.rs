@@ -129,7 +129,7 @@ To enable schema migration using DataFrameWriter or DataStreamWriter, please set
 For other operations, set the session configuration spark.databricks.delta.schema.autoMerge.enabled to "true". See the documentation specific to the operation for details.
 ```
 
-Safe up-casts are a SQL matter. A SQL `INSERT INTO` gets casts to the table's types first, by Spark's `spark.sql.storeAssignmentPolicy` (`ANSI` by default), so an `INT` value goes into a `BIGINT` column; a DataFrame append of the same data does not get them. The source's comment: "we only want to up-cast for SQL insert into by name".
+Safe up-casts are a SQL matter. A SQL `INSERT INTO` gets casts to the table's types first, by Spark's `spark.sql.storeAssignmentPolicy` (`ANSI` by default), so an `INT` value goes into a `BIGINT` column; a DataFrame append of the same data by name does not get them (`insertInto`, which goes by position, does). The source's comment: "we only want to up-cast for SQL insert into by name".
 "#,
         )
         .text(
@@ -211,7 +211,7 @@ DuckDB's `union_by_name=true` lines up columns by name, and finds four: `['trip_
             "cents",
             &format!(
                 "{}. By name, `fare_cents` is found in `f1` and `f2` (the old column, id 2) and in `f4` (the new one): 250 + 310 + 420 + 180 + 275 + 330 = {}. `f3` stored its fares as `fare` and contributes nothing. The right answer, by id, is {}: only `f4` holds the new column.
-\nThe two errors run in opposite directions: the rename loses 500 cents of real data (`f3`), the drop and add resurrect 1 160 cents that were dropped. A sum that is off by both looks plausible, which is what makes it dangerous.",
+\nThe whole error is the resurrection: 1 160 cents, the dropped fares of `f1` and `f2`. `f3`'s 500 cents are missed by name too, but by now they belong to the dropped column, so missing them is right; the rename's loss showed only while `fare` was the live column, between the rename and the drop. A sum that is wrong and still looks plausible is what makes this dangerous.",
                 grouped(by_name.unsigned_abs().into()),
                 grouped(by_name.unsigned_abs().into()),
                 by_id
@@ -261,12 +261,12 @@ Enabling it on an existing table rewrites nothing: in the `v4.4.1` source (`Delt
             ],
             &[0, 1, 3],
             "The drop is one `metaData` action. The files are untouched, so the values are in them, and version 39's schema still names the column, so time travel reads it. A purge rewrites the files that hold a column outside the current schema, and `VACUUM` deletes the old ones once their tombstones are older than the retention.
-\nThe re-added `card_id` is a new column, with a new id and a physical name `col-…`, so it reads NULL in every old file: no resurrection, which is the point of column mapping. And the log is not clean: the older commits and checkpoints keep each file's statistics, `card_id`'s minimum and maximum among them, until log clean-up removes them (30 days by default), as *Updates and deletes* found for deleted rows.",
+\nThe re-added `card_id` is a new column, with a new id and a physical name `col-…`, so it reads NULL in every old file: no resurrection, which is the point of column mapping. And the log is not clean: the older commits and checkpoints keep each file's statistics, `card_id`'s minimum and maximum among them; every checkpoint repeats them while those files are live, so they leave the log only after a purge has rewritten the files and log clean-up (30 days by default) has passed that commit, as *Updates and deletes* found for deleted rows.",
         )
         .hint("A drop changes the schema. What changes the files, and what removes old files and old commits?")
         .text(
             r#"
-**Type widening** (the table property `delta.enableTypeWidening`, the reader-and-writer feature `typeWidening`, reader version 3 and writer version 7; "fully supported in Delta Lake 4.0 and above") lets a column's type grow without a rewrite. The protocol's list, which the `v4.4.1` source follows: `BYTE` → `SHORT` → `INT` → `LONG`; `FLOAT` → `DOUBLE`; `BYTE`, `SHORT` or `INT` → `DOUBLE`; `DATE` → `TIMESTAMP_NTZ`; and decimals that keep every digit (`DECIMAL(p, s)` → `DECIMAL(p + k₁, s + k₂)` with k₁ ≥ k₂ ≥ 0; an `INT` to at least `DECIMAL(10, 0)`, a `LONG` to at least `DECIMAL(20, 0)`). `ALTER TABLE trips ALTER COLUMN fare_cents TYPE BIGINT` writes `metaData`, records `{"fromType":"integer","toType":"long"}` in the field's `delta.typeChanges`, and readers convert the old files' values when they read. The documentation says the integer-to-`DOUBLE` and integer-to-`DECIMAL` changes are never applied by schema evolution, only by hand; in the `v4.4.1` source the internal setting `typeWidening.allowAutomaticWidening` is `always` by default, which lets `mergeSchema` apply them too. The source wins. The same widening read on this machine, an `INT32` file and an `INT64` file of one column:
+**Type widening** (the table property `delta.enableTypeWidening`, the reader-and-writer feature `typeWidening`, reader version 3 and writer version 7; "fully supported in Delta Lake 4.0 and above") lets a column's type grow without a rewrite. The protocol's list, which the `v4.4.1` source follows: `BYTE` → `SHORT` → `INT` → `LONG`; `FLOAT` → `DOUBLE`; `BYTE`, `SHORT` or `INT` → `DOUBLE`; `DATE` → `TIMESTAMP_NTZ`; and decimals that keep every digit (`DECIMAL(p, s)` → `DECIMAL(p + k₁, s + k₂)` with k₁ ≥ k₂ ≥ 0; an `INT` to at least `DECIMAL(10, 0)`, a `LONG` to at least `DECIMAL(20, 0)`). `ALTER TABLE trips ALTER COLUMN fare_cents TYPE BIGINT` writes `metaData`, records `{"fromType":"integer","toType":"long"}` in the field's `delta.typeChanges`, and readers convert the old files' values when they read. The documentation says the integer-to-`DOUBLE` and integer-to-`DECIMAL` changes are never applied by schema evolution, only by hand; in the `v4.4.1` source the internal setting `typeWidening.allowAutomaticWidening` is `always` by default, which lets `mergeSchema` apply them too. The code at `v4.4.1` does otherwise, and this lesson follows the code; the documentation may lag. The same widening read on this machine, an `INT32` file and an `INT64` file of one column:
 
 ```
 pyarrow as BIGINT: [250, 310, 3000000000]
@@ -303,12 +303,12 @@ ALTER TABLE trips SET TBLPROPERTIES (
   'delta.columnMapping.mode' = 'name');
 ```
 
-The documentation's warning: "Protocol version upgrades are irreversible". `RESTORE` never lowers the protocol (*Snapshots and time travel*). Since 4.0, `ALTER TABLE ... DROP FEATURE` removes some features (column mapping, deletion vectors, type widening, `CHECK` constraints and a few more) by rewriting what uses them and adding the writer feature `checkpointProtection`; removing that too takes `TRUNCATE HISTORY`, two runs at least 24 hours apart, and the history older than 24 hours. So list the table's readers before you switch a feature on.
+The documentation's warning: "Protocol version upgrades are irreversible". `RESTORE` never lowers the protocol (*Snapshots and time travel*). Since 4.0, `ALTER TABLE ... DROP FEATURE` removes some features: for column mapping (droppable since 3.3), deletion vectors and type widening it rewrites the files that use them and adds the writer feature `checkpointProtection`; `checkConstraints` can be dropped once you have dropped every constraint yourself. Removing `checkpointProtection` too takes `TRUNCATE HISTORY`, two runs at least 24 hours apart, and the history older than 24 hours. So list the table's readers before you switch a feature on.
 "#,
         )
         .figure(
             fig("evo-clients"),
-            "`trips` created at protocol (1, 2). Press a feature to switch it on by its table property, the way `v4.4.1` raises the protocol, or off again. Below, the protocol that results, and four clients: A implements reader version 1 and writer version 4, B reader 2 and writer 5, neither with table features; C has table features and knows every feature here but `typeWidening`; D knows them all. The clients are the model's.",
+            "`trips` created at protocol (1, 2). Press a feature to switch it on, the way `v4.4.1` raises the protocol (a table property for most, a generated or identity column for those two), or off again: off shows a new table created without it, since a real table keeps its protocol. Below, the protocol that results, and four clients: A implements reader version 1 and writer version 4, B reader 2 and writer 5, neither with table features; C has table features and knows every feature here but `typeWidening`; D knows them all. The clients are the model's.",
         )
         .goal(
             "readers",
@@ -337,10 +337,10 @@ The documentation's warning: "Protocol version upgrades are irreversible". `REST
             r#"
 **Who notices downstream.**
 
-- **A stream that reads `trips`.** The documentation: "When you update a Delta table schema, streams that read from that table terminate. If you want the stream to continue you must restart it." The error is `DELTA_SCHEMA_CHANGED` ("Please try restarting the query"), and after an added column a restart goes on with the new schema. A rename or a drop is not additive: on a table with column mapping, a stream needs the reader option `schemaTrackingLocation`, a directory inside its checkpoint location, or it fails with `DELTA_STREAMING_INCOMPATIBLE_SCHEMA_CHANGE_USE_SCHEMA_LOG`. With it, the stream reads every version in that version's own schema, stops at the change and records it, and on restart asks you to fix the sink and then unblock it, for one stream with a reader option (`allowSourceColumnRename`, `allowSourceColumnDrop`) or for all with a setting such as `spark.databricks.delta.streaming.allowSourceColumnRenameAndDrop`.
+- **A stream that reads `trips`.** The documentation: "When you update a Delta table schema, streams that read from that table terminate. If you want the stream to continue you must restart it." The error is `DELTA_SCHEMA_CHANGED_WITH_VERSION` ("Detected schema change in version …", then "Please try restarting the query"), and after an added column a restart goes on with the new schema. A rename or a drop is not additive: on a table with column mapping, a stream needs the reader option `schemaTrackingLocation`, a directory inside its checkpoint location, or it fails with `DELTA_STREAMING_INCOMPATIBLE_SCHEMA_CHANGE_USE_SCHEMA_LOG`. With it, the stream reads every version in that version's own schema, stops at the change and records it, and on restart asks you to fix the sink and then unblock it, for one stream with a reader option (`allowSourceColumnRename`, `allowSourceColumnDrop`) or for all with a setting such as `spark.databricks.delta.streaming.allowSourceColumnRenameAndDrop`.
 - **Views.** "If you alter a Delta table schema, you must recreate derivative views to account for any additions to the schema."
 - **Jobs that go by position.** `INSERT INTO trips VALUES (...)`, `INSERT INTO trips SELECT ...` without column names, and `df.write.insertInto("trips")` match columns by position, so an `ADD COLUMNS ... FIRST` or `AFTER` shifts every column after it. Name your columns.
-- **Change data feed.** The column-mapping page warns that enabling column mapping "might break downstream operations that rely on Delta change data feed", and at `v4.4.1` some operations are refused on a table with the feed after a rename or a drop.
+- **Change data feed.** The column-mapping page warns that enabling column mapping "might break downstream operations that rely on Delta change data feed", and at `v4.4.1` a read of the change feed fails when its range of versions spans a rename or a drop.
 
 Iceberg had no such history to repair: its specification says "Columns in Iceberg data files are selected by field id", and its tables had field ids from the first format version, so rename and drop were metadata changes from the start; its type promotions in format versions 1 and 2 (`int` to `long`, `float` to `double`, a wider decimal precision) are a shorter list than Delta's. The last lesson takes that design apart.
 "#,
