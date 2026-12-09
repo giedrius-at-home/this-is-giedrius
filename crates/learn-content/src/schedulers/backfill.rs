@@ -136,7 +136,7 @@ Every `PriorityWeight*` defaults to 0. Then the sum is 0 for every job, and the 
         )
         .figure(
             fig("bf-factors"),
-            "Five jobs of the two groups, in queue order, on the model's cluster of 32 nodes of 64 cores. The sliders set four weights; the association, QOS, TRES and site terms are 0 and so is nice. Each bar is a job's priority in its four parts, and the number is the priority, cut to a whole number as the source does. The factors follow the rules above from the model's own numbers: `PriorityMaxAge` 7 days; partitions `cpu`, `gpu` and `interactive` with `PriorityJobFactor` 1, 2 and 4; fair-share factors 1.0 for `vision` and 0.5 for `mobility`, which the Fair Tree steps below explain.",
+            "Five jobs of the two groups, in queue order, on the model's cluster of 32 nodes of 64 cores. The sliders set four weights; the association, QOS, TRES and site terms are 0 and so is nice. Each bar is a job's priority in its four parts, and the number is the priority, cut to a whole number as the source does. The factors follow the rules above from the model's own numbers: `PriorityMaxAge` 7 days; partitions `cpu`, `gpu` and `interactive` with `PriorityJobFactor` 1, 2 and 4; fair-share factors 1.0 for `vision` and 0.5 for `mobility`, as Fair Tree gives them when each group has one user and there are no other users on the cluster, which the steps below explain.",
         )
         .goal(
             "passft",
@@ -144,12 +144,12 @@ Every `PriorityWeight*` defaults to 0. Then the sum is 0 for every job, and the 
             fig("bf-factors"),
             "passes=1",
             "The fastest way is the fair-share weight. At `PriorityWeightAge=1000` the trial's age is worth 1000 × 30/168 = 178.6 and the fine-tune's 1000 × 2/168 = 11.9: the trial leads by 166.7. Fair share gives `vision` 0.5 more than `mobility`, so a weight of 500 adds 250 to that difference the other way, and the fine-tune passes (1011 to 928).
-\nThe tempting lever is job size, since the fine-tune is four times the trial's cores. But both are one node of 32, and the size factor is the mean of the node and CPU fractions: 0.03125 against 0.0195, a gap of 0.0117. It would take a weight over 14 000 to beat the age gap; the slider stops at 10 000. Setting the age weight to 0 works too, if any other weight separates them: with every weight 0 the two tie at priority 1 and the older submission, the trial, goes first.",
+\nThe tempting lever is job size, since the fine-tune is four times the trial's cores. But both are one node of 32, and the size factor is the mean of the node and CPU fractions: 0.03125 against 0.0195, a gap of 0.0117. At an age weight of 1000 it would take a size weight over 14 000 to beat the age gap (the slider stops at 10 000). Halve the age weight and 7 500 does it: size can only win once age counts for less. Setting the age weight to 0 works too, if any other weight separates them: with every weight 0 the two tie at priority 1 and the older submission, the trial, goes first.",
         )
         .hint("Which factor differs most between the two jobs in the fine-tune's favour? Age favours the trial by 0.167.")
         .number(
             "prio",
-            "A site uses the documentation's example weights: `PriorityWeightFairshare=5000`, `PriorityWeightJobSize=1000`, `PriorityWeightAge=1000`, the rest 0. The sweep trial has waited 30 hours (`PriorityMaxAge` is 7 days), its group's fair-share factor is 0.5, and it asks for 1 node and 16 cores of a cluster of 32 nodes and 2048 cores. What is its priority?",
+            "A site uses the weights of `priority_multifactor.html`'s worked example in prose (not its slurm.conf example): `PriorityWeightFairshare=5000`, `PriorityWeightJobSize=1000`, `PriorityWeightAge=1000`, the rest 0. The sweep trial has waited 30 hours (`PriorityMaxAge` is 7 days), its group's fair-share factor is 0.5, and it asks for 1 node and 16 cores of a cluster of 32 nodes and 2048 cores. What is its priority?",
             f64::from(sweep),
             "",
             &format!(
@@ -175,7 +175,7 @@ The **classic** factor, used only with `PriorityFlags=NO_FAIR_TREE`, is
 F = 2**(-U/S)
 ```
 
-with *S* the normalized shares and *U* the normalized decayed usage (an "effective" usage that also counts the parent account's use). A group that used exactly its share has *U* = *S* and *F* = 0.5; one that used nothing has 1.0; one that used twice its share, 0.25.
+(the page writes `2**(-U/S/d)`, with *d* the `FairShareDampeningFactor`, 1 by default), with *S* the normalized shares and *U* the normalized decayed usage (an "effective" usage that also counts the parent account's use). A group that used exactly its share has *U* = *S* and *F* = 0.5; one that used nothing has 1.0; one that used twice its share, 0.25.
 "#,
         )
         .about(
@@ -200,9 +200,9 @@ with *S* the normalized shares and *U* the normalized decayed usage (an "effecti
 LF = S / U
 ```
 
-with *S* its shares over the shares of itself and its siblings, and *U* its usage over theirs: above 1 under-served, below 1 over-served, infinite with no usage. It sorts the siblings by *LF*, walks the tree depth first, and ranks users as it meets them. A user's factor is their rank over the number of users: the first of *n* gets *n*/*n* = 1.0. The point, from `fair_tree.html`: if account A has a higher *LF* than its sibling B, every user of A ranks above every user of B.
+with *S* its shares over the shares of itself and its siblings, and *U* its usage over theirs: above 1 under-served, below 1 over-served, infinite with no usage. It sorts the siblings by *LF*, walks the tree depth first, and ranks users as it meets them. A user's factor is their rank over the number of user associations in the whole tree, active or not: the first of *n* gets *n*/*n* = 1.0. The point, from `fair_tree.html`: if account A has a higher *LF* than its sibling B, every user of A ranks above every user of B.
 
-For two groups with equal shares and one user each, the group that used less gets 1.0 and the other 0.5, however close their usage. To read it all (**not run**):
+For two groups with equal shares and one user each, and no other users in the tree, the group that used less gets 1.0 and the other 0.5, however close their usage. To read it all (**not run**):
 
 ```
 sshare -l -A mobility,vision    # shares, usage, Level FS and FairShare
@@ -215,7 +215,7 @@ sprio -l -u $USER               # each of your pending jobs, factor by factor
         )
         .figure(
             fig("bf-share"),
-            "Four weeks of the two groups' use, in the model's units, 100 a day between them: in week one `mobility` takes 80 and `vision` 20, then 50 each. Each day's use is added at the end of the day and decays with the half-life you set. Above, `mobility`'s part of the two groups' decayed usage, against its share of 50% and the line at 55% that this figure calls level. Below the bars, the numbers on the day you pick: decayed usage, the classic factor and Fair Tree's Level Fairshare and factor, with one user in each group.",
+            "Four weeks of the two groups' use, in the model's units, 100 a day between them: in week one `mobility` takes 80 and `vision` 20, then 50 each. Each day's use is added at the end of the day and decays with the half-life you set. Above, `mobility`'s part of the two groups' decayed usage, against its share of 50% and the line at 55% that this figure calls level. Below the bars, the numbers on the day you pick: decayed usage, the classic factor and Fair Tree's Level Fairshare and factor, with one user in each group and no other users in the tree.",
         )
         .goal(
             "level",
@@ -231,7 +231,7 @@ sprio -l -u $USER               # each of your pending jobs, factor by factor
         .hint("Move the half-life down from 7 and watch the part on day 14 cross 55%.")
         .choice(
             "fairtree",
-            "Under Fair Tree, `mobility` and `vision` have equal shares and one user each. On some day `mobility`'s Level FS is 0.98 and `vision`'s 1.02. What fair-share factors does `sprio` show for their jobs?",
+            "Under Fair Tree, `mobility` and `vision` have equal shares and one user each, and these are the only two user associations on the cluster. On some day `mobility`'s Level FS is 0.98 and `vision`'s 1.02. What fair-share factors does `sprio` show for their jobs?",
             &[
                 "`mobility` 0.49 and `vision` 0.51",
                 "`mobility` 0.5 and `vision` 1.0",
@@ -251,7 +251,7 @@ That rule protects the big job at the head. Without it, a stream of small jobs w
         )
         .text(
             r#"
-**Backfill** (`SchedulerType=sched/backfill`, the default) runs every `bf_interval` seconds (30). It takes every running job and assumes it ends at its **time limit**, not when it will really end, which no one knows. Then it goes down the queue in priority order, up to `bf_max_job_test` jobs (500 in the source and on `slurm.conf.html`; `sched_config.html` says 100, and the source wins), and for each it finds the earliest time, within `bf_window` minutes (1440) and to the nearest `bf_resolution` seconds (60), at which the nodes it asks for are free for its whole time limit. If that time is now, the job starts. If not, the job may get a **reservation**: those nodes, at that time, are marked taken for every job after it. A lower job therefore starts now only if it fits around the reservations of the jobs above it: it "does not delay the expected start time of any higher priority job". For speed, it reserves whole nodes.
+**Backfill** (`SchedulerType=sched/backfill`, the default) runs every `bf_interval` seconds (30). It takes every running job and assumes it ends at its **time limit**, not when it will really end, which no one knows. Then it goes down the queue in priority order, up to `bf_max_job_test` jobs (500 in the source and on `slurm.conf.html`; `sched_config.html` says 100, and the source wins), and for each it finds the earliest time, within `bf_window` minutes (1440) and to the nearest `bf_resolution` seconds (60), at which the nodes it asks for are free for its whole time limit. If that time is now, the job starts. If not, the job may get a **reservation**: those nodes, at that time, are marked taken for every job after it. A lower job therefore starts now only if it fits around the reservations of the jobs above it: it "does not delay the expected start time of any higher priority jobs". For speed, it reserves whole nodes.
 
 How many reservations? The literature has two answers. **EASY** backfill, from Lifka's scheduler for the IBM SP at Argonne (1995), reserves for the first job in the queue only; any other job may start if it does not delay that one. **Conservative** backfill reserves for every job, so no job can be delayed by one below it; Mu'alem and Feitelson (*IEEE Transactions on Parallel and Distributed Systems*, 2001) compared the two. In Slurm the choice is `bf_job_part_count_reserve`, documented as "reserve resources for the specified count of highest priority jobs in each partition", and in `backfill.c`:
 
@@ -268,7 +268,7 @@ The default is 0, and 0 skips the check: every job the pass tests and cannot sta
         )
         .figure(
             fig("bf-chart"),
-            "One backfill pass at minute 0 over 8 nodes, played job by job with **Next job**. Plain boxes: the running jobs A, B and C, drawn to the end of their time limits. Tinted boxes: the queue in priority order, J1 first; a solid edge starts now, a dashed edge is a reservation, and the list below says which. Your job is J5, whose nodes and time limit the sliders set; **Reservations** picks them for the top job only (EASY) or for every job (Slurm's default). The model plans in whole minutes, takes the lowest free nodes, and lets a job end in the minute the next begins; the jobs and times are its own.",
+            "One backfill pass at minute 0 over 8 nodes, played job by job with **Next job**. Plain boxes: the running jobs A, B and C, drawn to the end of their time limits. Tinted boxes: the queue in priority order, J1 first; a solid edge starts now, a dashed edge is a reservation, and the list below says which. Your job is J5, whose nodes and time limit the sliders set; **Reservations** picks them for the top job only (EASY) or for every job (Slurm's default). The model plans in whole minutes, takes the lowest free nodes, and lets a job end in the minute the next begins; the jobs and times are its own. Under EASY the model still shows when a job without a reservation could start; Slurm does not compute one.",
         )
         .goal(
             "easyonly",
@@ -276,7 +276,7 @@ The default is 0, and 0 skips the check: every job the pass tests and cannot sta
             fig("bf-chart"),
             "easy=1&cons=0",
             "Any limit from 91 to 150 minutes, on 1 or 2 nodes. Only N7 and N8 are free now. Under both rules J1 holds them from minute 150, so J5 must end by then. Under conservative backfill J3 holds a reservation too, from minute 90 on N1 to N3 and N7 to N8, the hole A leaves before J1 starts, and J5 must end by 90.
-\nUnder EASY J5 starts, and the readout shows the price: J1 still starts at 150, but at the next pass J3 cannot use that hole and its estimate moves from 90 to 270. EASY protects the head job; the jobs between it and you are on their own.",
+\nUnder EASY J5 starts, and the readout shows the price: J1 still starts at 150, but at the next pass J3 cannot use that hole: the model's estimate for it moves from 90 to 270. (Slurm itself computes no start time for a job that may not reserve, so `squeue --start` would have none to show.) EASY protects the head job; the jobs between it and you are on their own.",
         )
         .hint("Under conservative backfill, which reservation sits on N7 and N8 first? Under EASY, which one?")
         .goal(
@@ -284,7 +284,7 @@ The default is 0, and 0 skips the check: every job the pass tests and cannot sta
             "Back under Slurm's default, find a time limit for J5 that is one minute too long to backfill.",
             fig("bf-chart"),
             "over=1",
-            "91 minutes, on 1 or 2 nodes. At 90 J5 ends as J3's reservation begins and starts now; at 91 it would overlap J3, so it waits for the first time 2 nodes are free for 91 minutes: minute 270, after J1. One minute of limit costs four and a half hours of waiting. Under EASY the edge is 150/151, set by J1.
+            "91 minutes, on 1 or 2 nodes. At 90 J5 ends as J3's reservation begins and starts now; at 91 it would overlap J3, so it waits for the first time its nodes are free for 91 minutes: minute 270 on 2 nodes, after J1 (240 on 1 node, when C ends). One minute of limit costs four and a half hours of waiting. Under EASY the edge is 150/151, set by J1.
 \nThis is why the limit you write matters even when the job will not use it: the scheduler plans with the limit, never with your hopes.",
         )
         .hint("Find the longest limit that still starts now, then add a minute.")
@@ -304,7 +304,7 @@ With `--time-min`, "the job may have its `--time` limit lowered to a value no lo
         )
         .figure(
             fig("bf-early"),
-            "The same queue played over time, J5 now fixed at 2 nodes and 120 minutes. The sliders set when A, B and C really end; their limits are still 90, 150 and 240 minutes, and the scheduler plans with those. The queued jobs run to their limits. A pass runs at minute 0 and whenever a job ends (Slurm runs one on events and every `bf_interval` too). Boxes show what ran; a dashed line, a limit not used; the dots under the axis, the passes; the accent line, J1's reservation from the first pass.",
+            "The same queue played over time, J5 now fixed at 2 nodes and 120 minutes. The sliders set when A, B and C really end; their limits are still 90, 150 and 240 minutes, and the scheduler plans with those. The queued jobs run to their limits. A pass runs at minute 0 and whenever a job ends. In Slurm the main scheduler runs at the event and the next backfill pass follows within `bf_interval` (30 s), which a chart in minutes cannot tell apart. Boxes show what ran; a dashed line, a limit not used; the dots under the axis, the passes; the accent line, J1's reservation from the first pass.",
         )
         .goal(
             "early",
@@ -355,7 +355,7 @@ PriorityMaxAge=7-0
             f64::from(skipped),
             "jobs",
             &format!(
-                "{skipped}. A pass tests jobs in priority order and stops after 500 (the source's `DEF_BF_MAX_JOB_TEST`, 500; `sched_config.html` still says 100, and the source and `slurm.conf.html` agree on 500). The documentation: \"Until an attempt is made to backfill schedule a job, its expected initiation time value will not be set.\"
+                "{skipped}, at least: a pass that runs out of time (`bf_max_time`, 30 s by default) stops earlier. A pass tests jobs in priority order and stops after 500 (the source's `DEF_BF_MAX_JOB_TEST`, 500; `sched_config.html` still says 100, and the source and `slurm.conf.html` agree on 500). The documentation: \"Until an attempt is made to backfill schedule a job, its expected initiation time value will not be set.\"
 \nThose {skipped} cannot backfill in this pass either, however small. A low-priority 10-minute job at place 900 waits until enough jobs ahead of it start or leave; raising `bf_max_job_test` costs the controller time on every pass, which is why the documentation suggests a small value for large clusters."
             ),
         )
@@ -755,7 +755,7 @@ impl Chart {
             Fate::Starts => format!("starts now on {}", node_names(&d.nodes)),
             Fate::Reserved => format!("reserved from {} min on {}", d.start, node_names(&d.nodes)),
             Fate::Estimate if d.start == u32::MAX => "can never fit".to_owned(),
-            Fate::Estimate => format!("no reservation; could start at {} min", d.start),
+            Fate::Estimate => format!("no reservation; model's estimate {} min", d.start),
         }
     }
 }
@@ -836,7 +836,7 @@ impl Figure for Chart {
             svg.text(
                 (4.0, top + 84.0),
                 "lf-small lf-warn",
-                &format!("Next pass: {name}'s estimate moves from {a} to {b} min."),
+                &format!("Next pass: the model's estimate for {name} moves from {a} to {b} min."),
             );
         }
         svg.done()
@@ -919,7 +919,7 @@ impl Figure for Chart {
         );
         if let Some((name, a, b)) = self.delayed().first() {
             out.push_str(&format!(
-                " J1 still starts at {}, but at the next pass {name}'s estimate moves from {a} to {b} min.",
+                " J1 still starts at {}, but at the next pass the model's estimate for {name} moves from {a} to {b} min.",
                 head.start
             ));
         }
@@ -1113,7 +1113,7 @@ impl Figure for Early {
             let plan = match first.fate {
                 Fate::Starts => "started in the first pass".to_owned(),
                 Fate::Reserved => format!("first pass reserved {}", first.start),
-                Fate::Estimate => format!("first pass estimated {}", first.start),
+                Fate::Estimate => format!("model's first estimate {}", first.start),
             };
             let start = s.as_ref().map_or("never started".to_owned(), |(t, _)| {
                 format!("started at {t}")
@@ -1750,6 +1750,9 @@ mod tests {
         let too_long = Chart::decide_as(Mode::Conservative, ask(2, 91));
         assert_eq!(too_long[4].fate, Fate::Reserved);
         assert_eq!(too_long[4].start, 270);
+        // On 1 node, 91 minutes wait only for C's end.
+        let one = Chart::decide_as(Mode::Conservative, ask(1, 91));
+        assert_eq!((one[4].fate, one[4].start), (Fate::Reserved, 240));
         let easy_long = Chart::decide_as(Mode::Easy, ask(2, 151));
         assert_eq!(
             (easy_long[4].fate, easy_long[4].start),
@@ -1871,6 +1874,14 @@ mod tests {
         // Size alone cannot do it within the slider.
         let mut g = Factors::new(&fig("bf-factors"));
         g.act(&set("size", 10_000.0));
+        assert!(!g.reached("passes=1"));
+        // Halve the age weight and size can do it.
+        g.act(&set("age", 500.0));
+        g.act(&set("size", 7500.0));
+        assert!(g.reached("passes=1"));
+        assert_eq!(Factors::priority_with(&g.weights, 0), 740);
+        assert_eq!(Factors::priority_with(&g.weights, 1), 735);
+        g.act(&set("size", 7000.0));
         assert!(!g.reached("passes=1"));
         // Every weight 0: first in, first out.
         let mut h = Factors::new(&fig("bf-factors"));
