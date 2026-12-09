@@ -5,6 +5,7 @@
 //! only [`figure`], so a lesson's words are not shipped with the app.
 
 pub mod bits;
+pub mod capstone;
 pub mod dataflow;
 pub mod formats;
 pub mod kit;
@@ -12,6 +13,7 @@ pub mod lakehouse;
 pub mod linux;
 pub mod map;
 pub mod performance;
+pub mod quantum;
 pub mod query;
 pub mod rust;
 pub mod streaming;
@@ -30,6 +32,8 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         dataflow::figure,
         streaming::figure,
         lakehouse::figure,
+        quantum::figure,
+        capstone::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))

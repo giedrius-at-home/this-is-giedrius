@@ -286,44 +286,7 @@ pub fn stages() -> Vec<StageDef> {
             id: "horizon",
             title: "Horizon",
             about: "What is arriving in the machine rooms, and one system that ties the stages together.",
-            courses: vec![
-                planned(
-                    "quantum",
-                    "Quantum computing for infrastructure people",
-                    "What a quantum computer computes, why simulating one needs a supercomputer, and how computing centres host them.",
-                    25,
-                    (
-                        "A parallel statevector simulator",
-                        "Gates applied to a vector of amplitudes, parallelised, until memory stops you: the doubling per qubit, measured.",
-                    ),
-                    &[
-                        "A qubit, without mysticism",
-                        "Gates and circuits",
-                        "Entanglement and measurement",
-                        "Simulating a quantum computer on a classical one",
-                        "What quantum computers may be good for, and what not",
-                        "Quantum hardware in a computing centre",
-                    ],
-                ),
-                planned(
-                    "capstone",
-                    "Capstone",
-                    "One system from stages two to four, built, measured and written up for people who hire.",
-                    40,
-                    (
-                        "A data and training platform, end to end",
-                        "Data lands in a lakehouse table, a job scheduler trains a model on it across machines, a server answers with it, and a dashboard shows it is healthy.",
-                    ),
-                    &[
-                        "Design: the write-up before the code",
-                        "The data path",
-                        "The training path",
-                        "The serving path",
-                        "Operations: metrics, alerts, a failure drill",
-                        "The report: what you measured and what you would change",
-                    ],
-                ),
-            ],
+            courses: vec![crate::quantum::course(), crate::capstone::course()],
         },
     ]
 }
