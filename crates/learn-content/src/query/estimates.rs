@@ -47,7 +47,7 @@ What an engine keeps, gathered by `ANALYZE` or its equivalent:
 - for each column, the number of **distinct values** (often written NDV), the **NULL count**, the **minimum** and **maximum**;
 - for some columns, the **most common values** (MCVs) with their frequencies, and a **histogram**.
 
-PostgreSQL shows them in the view `pg_stats` (`n_distinct`, `null_frac`, `most_common_vals`, `most_common_freqs`, `histogram_bounds`). Spark 4.3.0 collects them with `ANALYZE TABLE trips COMPUTE STATISTICS FOR COLUMNS station_id, fare_cents` and shows them with `DESC EXTENDED trips station_id` (`min`, `max`, `num_nulls`, `distinct_count`, `avg_col_len`, `max_col_len`, `histogram`). Delta writes the minimum, the maximum, the NULL count and the row count of every file, for the first 32 columns by default (`delta.dataSkippingNumIndexedCols`): those are the zone maps of *Skipping the data you do not need*, kept for skipping files.
+PostgreSQL shows them in the view `pg_stats` (`n_distinct`, `null_frac`, `most_common_vals`, `most_common_freqs`, `histogram_bounds`). Spark 4.3.0 collects them with `ANALYZE TABLE trips COMPUTE STATISTICS FOR COLUMNS station_id, fare_cents` and shows them with `DESC EXTENDED trips station_id` (`min`, `max`, `num_nulls`, `distinct_count`, `avg_col_len`, `max_col_len`, `histogram`). Delta writes the minimum, the maximum, the NULL count and the row count of every file, for the first 32 columns by default (`delta.dataSkippingNumIndexedCols`; on Databricks managed tables, predictive optimisation may choose the columns instead): those are the zone maps of *Skipping the data you do not need*, kept for skipping files.
 
 With those numbers come the textbook estimates. For a table of N rows:
 
@@ -87,7 +87,7 @@ A **histogram** keeps more of the shape. Two kinds:
 - **Equi-width**: cut [min, max] into B buckets of equal width and count the rows in each. Easy, but a bucket that straddles a dense spot and an empty one averages them.
 - **Equi-depth** (also called equi-height): choose the bounds so that each bucket holds the same number of rows, N/B. Dense stretches get narrow buckets and sparse ones wide buckets, so the error of any bucket is bounded by its share of rows. It stores only the B + 1 bounds: the counts are all N/B.
 
-Inside a bucket both assume uniformity, and take the share of the bucket that the predicate covers. Engines use equi-depth. PostgreSQL's `histogram_bounds` are "values that divide the column's values into groups of approximately equal population", up to 100 buckets at the default `default_statistics_target` of 100, and they leave out the most common values, whose frequencies are kept exactly in `most_common_freqs`. Spark "currently only supports equi-height" histograms, and collects none unless `spark.sql.statistics.histogram.enabled` is true (false by default in 4.3.0).
+Inside a bucket both assume uniformity, and take the share of the bucket that the predicate covers. Engines use equi-depth. PostgreSQL's `histogram_bounds` are "values that divide the column's values into groups of approximately equal population", up to 100 buckets at the default `default_statistics_target` of 100, and they leave out the most common values, whose frequencies are kept exactly in `most_common_freqs`. Spark's documentation says "Currently, Spark only supports equi-height histogram", and Spark collects none unless `spark.sql.statistics.histogram.enabled` is true (false by default in 4.3.0).
 
 MCVs are the fix for equality on a skewed column. Without them an engine has only the distinct count, and you can see the result in DuckDB 2.0.1, run from Python (the table has one station with 30% of the 100 000 trips, as a hub would):
 
@@ -269,14 +269,14 @@ No single estimate in that plan is bad: a factor of 4 on one join is what a corr
         .text(
             "A wrong number is harmless until it changes a choice. The ones that matter:
 
-- **Too small.** A nested loop chosen for an input estimated at a few rows that has a million: in the Leis paper, most of PostgreSQL's slowest queries were this. A broadcast in Spark of a table estimated under 10 MB that is 10 GB. A hash table built on the side that turned out larger.
+- **Too small.** A nested loop without an index chosen for an input estimated at a few rows that has a million: in the Leis paper, most of PostgreSQL's queries that did not finish in reasonable time were this. A broadcast in Spark of a table estimated under 10 MB that is 10 GB. A hash table built on the side that turned out larger.
 - **Too large.** A shuffle and a sort-merge join where a broadcast would have done; a join order that avoids an intermediate result that was in fact small.
 
-The choice itself is made by a **cost model**: a weighted sum of the estimated work of each operator, in pages read, rows handled and comparisons made. PostgreSQL 19 states its weights as settings, measured in units of one sequential page read: `seq_page_cost` 1.0, `random_page_cost` 4.0, `cpu_tuple_cost` 0.01, `cpu_index_tuple_cost` 0.005, `cpu_operator_cost` 0.0025. A sequential scan of 10 000 pages holding 1 000 000 rows costs 10 000 × 1.0 + 1 000 000 × 0.01 = 20 000. The weights are averages, guesses about hardware, and the rows they multiply are estimates. That the paper found the weights to matter little next to the rows says how far off the rows are.",
+The choice itself is made by a **cost model**: a weighted sum of the estimated work of each operator, in pages read, rows handled and comparisons made. PostgreSQL 19 states its weights as settings, by convention in units of one sequential page read: `seq_page_cost` 1.0, `random_page_cost` 4.0, `cpu_tuple_cost` 0.01, `cpu_index_tuple_cost` 0.005, `cpu_operator_cost` 0.0025. A sequential scan of 10 000 pages holding 1 000 000 rows costs 10 000 × 1.0 + 1 000 000 × 0.01 = 20 000. The weights are averages, guesses about hardware, and the rows they multiply are estimates. That the paper found the weights to matter little next to the rows says how far off the rows are.",
         )
         .figure(
             fig("est-pick"),
-            "A join of a filtered input R to `trips` (1 000 000 rows on 10 000 pages, with an index on the join key), in the cost units of PostgreSQL. A nested loop looks each row of R up in the index: 2 random pages, 8 units a row. A hash join reads `trips` once, 20 000 units, and adds 0.02 a row of R. The optimiser picks by the estimate of R's rows; you pay by the true rows.",
+            "A join of a filtered input R to `trips` (1 000 000 rows on 10 000 pages, with an index on the join key), in a simplified model that borrows PostgreSQL's cost units, not its own formulas. A nested loop looks each row of R up in the index: 2 random pages, 8 units a row. A hash join reads `trips` once, 20 000 units, and adds 0.02 a row of R. The optimiser picks by the estimate of R's rows; you pay by the true rows.",
         )
         .goal(
             "flip",
@@ -285,7 +285,7 @@ The choice itself is made by a **cost model**: a weighted sum of the estimated w
             "flip=1",
             "At an estimate of 2 500 the nested loop costs 8 × 2 500 = 20 000 and the hash join 20 000 + 0.02 × 2 500 = 20 050, so the nested loop wins by a hair; at 3 150 the hash join wins. The break-even is 20 000 ÷ 7.98 ≈ 2 506 rows.
 
-Now leave the estimate below it and move the truth. At a true 100 000 rows the nested loop costs 800 000 and the hash join 22 000: 36 times as much, chosen because of an estimate 100 times too small. The other way round the loss is bounded: a hash join chosen for a small R costs at most about 20 000 more than the nested loop would have. That asymmetry is why the paper suggests that an optimiser should weigh the risk of a plan, not only its expected cost, and why it switched PostgreSQL's nested loops off to measure the rest.",
+Now leave the estimate below it and move the truth. At a true 100 000 rows the nested loop costs 800 000 and the hash join 22 000: 36 times as much, chosen because of an estimate 100 times too small. The other way round the loss is bounded: a hash join chosen for a small R costs at most about 20 000 more than the nested loop would have. That asymmetry is why the paper suggests that an optimiser should weigh the risk of a plan, not only its expected cost, and why it switched off PostgreSQL's plain nested loops (those without an index lookup, whose cost grows with the product of the inputs) to measure the rest.",
         )
         .hint("Move the estimate one step at a time near where the two lines cross, and watch the plan named under the chart.")
         .text(
@@ -325,7 +325,7 @@ trips|trips_line|100000 50000
 trips|trips_station|100000 250
 ```
 
-Each row of `sqlite_stat1` gives the rows of the index and then the *average* rows per distinct value of its column. Run the same `EXPLAIN QUERY PLAN` again and the plan becomes `SEARCH trips USING INDEX trips_fare (fare_cents>? AND fare_cents<?)`: 550 index entries instead of 25 000 for `IC`.
+Each row of `sqlite_stat1` gives the rows of the index and then the *average* rows per distinct value of its column. Run the same `EXPLAIN QUERY PLAN` again and the plan becomes `SEARCH trips USING INDEX trips_fare (fare_cents>? AND fare_cents<?)`: 550 index entries instead of 25 000 for `IC` (the true counts; SQLite itself works from the averages above).
 
 The average is also its limit. For `station_id = 1 AND fare_cents > 2090` SQLite uses `trips_station` for station 1 exactly as for station 377: it believes 250 rows either way. Station 1 has 30 000, of which 100 pass the fare; `trips_fare` would have read 450. A build with `SQLITE_ENABLE_STAT4` keeps samples of each index in `sqlite_stat4` that show such skew; `PRAGMA compile_options;` says whether yours has it; the 3.46.1 these outputs come from does not.
 "#,
@@ -338,15 +338,15 @@ What you can do when an estimate is wrong, roughly in the order to try them:
 2. **Give the engine statistics on column groups**, where it has them. PostgreSQL's extended statistics:
 
 ```sql
-CREATE STATISTICS stations_city_province (dependencies, mcv)
+CREATE STATISTICS stations_city_province (dependencies)
     ON city, province FROM stations;
 ANALYZE stations;
 ```
 
-`dependencies` measures how far one column determines the other and stops the planner from multiplying in a condition that adds nothing; `mcv` keeps the most common *pairs* with their frequencies.
+`dependencies` measures how far one column determines the other and stops the planner from multiplying in a condition that adds nothing. The other kind, `mcv`, keeps the most common *pairs* with their frequencies, but only as many as the statistics target, 100 by default. For a pair left out of the list the planner multiplies as before, and it then skips the dependencies too. With 250 cities, give `dependencies` alone, or raise the target of the statistics object (`ALTER STATISTICS stations_city_province SET STATISTICS 1000`) so that every pair is kept.
 3. **Rewrite the predicate** so that the estimate has less to guess: drop a condition another one implies; write a range on the column instead of a function round it (*The optimiser*).
 4. **A hint** (`/*+ BROADCAST(stations) */` in Spark SQL) fixes the plan, not the estimate, and stays when the data changes. A last resort.
-5. **Let the engine look while it runs.** Spark's adaptive query execution, on by default since 3.2.0, re-plans at each shuffle from the true sizes of what has been computed: the dataflow course takes it apart.
+5. **Let the engine look while it runs.** Spark's adaptive query execution, on by default since 3.2.0, re-plans at each stage boundary (a shuffle or a broadcast) from the true sizes of what has been computed: the dataflow course takes it apart.
 "#,
         )
         .multi(
@@ -357,11 +357,11 @@ ANALYZE stations;
                 "`ANALYZE` again with a statistics target of 1 000 on both columns",
                 "An equi-depth histogram on `province`",
                 "Dropping `province = 'Overijssel'` from the query, since the city implies it",
-                "`CREATE STATISTICS ... (mcv) ON city, province FROM stations`, then `ANALYZE`",
+                "`CREATE STATISTICS ... (mcv) ON city, province FROM stations` with its target raised to 1000, then `ANALYZE`",
                 "A hint that forces a hash join",
             ],
             &[0, 3, 4],
-            "The error is in the product, so only something that sees both columns together, or removes the product, repairs it. Dependency statistics record that the city determines the province, and the planner then leaves the province's 1/12 out. An MCV list on the pair stores how often (Zwolle, Overijssel) occurs. Dropping the implied condition leaves one condition and nothing to multiply.
+            "The error is in the product, so only something that sees both columns together, or removes the product, repairs it. Dependency statistics record that the city determines the province, and the planner then leaves the province's 1/12 out. An MCV list on the pair stores how often (Zwolle, Overijssel) occurs, provided the list is long enough to hold all 250 pairs: at the default target of 100 it may leave Zwolle out, and the estimate is the product again. Dropping the implied condition leaves one condition and nothing to multiply.
 
 A higher statistics target gives better statistics *of each column alone*: still two separate shares, still multiplied. A histogram on `province` describes its values, not their link to `city`, and an equality on 12 values was not the problem anyway. A hint changes the plan, which may be the practical fix, but the estimate stays wrong and so does everything built on it above.",
         )
