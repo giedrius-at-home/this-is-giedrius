@@ -2396,7 +2396,7 @@ mod tests {
             "at about 240.1 s",
             "about 150.1 s",
             "22 minutes instead of 20",
-            "copy at 47.3 s",
+            "copy at 46.3 s",
             "ends at 57.9 s, with 56.9 s",
             "defaults end it at 64.3 s",
             "the stage ends at 60.3 s",
