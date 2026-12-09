@@ -53,7 +53,7 @@ A **log** like Kafka's, in Rust, with nothing but the standard library. Records 
 
 Before each measurement you predict what it will show. At the end you have a log you wrote, a table of what durability and state cost, and a crash you can account for byte by byte.
 
-It is about 1 200 lines of Rust for you, in one crate with no dependencies.
+It is about 1 200 lines of Rust for you, in one crate with no dependencies. Expect 30 to 50 hours; milestones 3 and 7 are the steepest.
 
 **Why it is worth building**
 
@@ -119,7 +119,7 @@ fn milestones() -> Vec<Milestone> {
         milestone(
             "m1_record",
             "Records and batches",
-            "Write `Record`, `Batch` and `Header`: how a batch is written and read, and `crc32c`. A batch is a header of 33 bytes, its base offset, its length, a checksum and the rest, then its records, each 20 bytes of fixed fields and its key and value. Every number is big-endian, with a fixed width where Kafka uses varints. The checksum is CRC-32C, Kafka's, and covers everything after the length and the checksum itself, so that offsets can be given without computing it again.
+            "Write `Record`, `Batch` and `Header`: how a batch is written and read, and `crc32c`. A batch is a header of 33 bytes, its base offset, its length, a checksum and the rest, then its records, each 20 bytes of fixed fields and its key and value. Every number is big-endian, with a fixed width where Kafka uses varints. The checksum is CRC-32C, the kind Kafka uses, and covers every byte after its own field, from the magic byte to the end (not the base offset, the length or itself), so that offsets can be given without computing it again.
 
 The tests check a batch worked out by hand to the byte, and then everything a damaged file can hold: bytes that end too soon, a length no batch can have, a wrong magic byte, a checksum that does not match, and a batch whose checksum matches but whose insides do not hold together. Each is a variant of `DecodeError` of its own, found in a fixed order, and a decode reads only its own batch.
 

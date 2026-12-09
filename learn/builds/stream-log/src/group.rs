@@ -112,7 +112,7 @@ impl Group {
     ///
     /// What [`Log::open`] and [`Log::read`] answer, and
     /// [`Error::Corrupt`] for a record of this group and topic whose
-    /// value is not 8 bytes.
+    /// value is not 8 bytes (with `error` a `DecodeError::Malformed`).
     pub fn open(
         storage: Arc<dyn Storage>,
         group: &str,

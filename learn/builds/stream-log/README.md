@@ -104,8 +104,10 @@ paragraphs for the write-up.
   acknowledged write means* is what this leaves out.
 - **Its own batch layout.** Fixed-width fields where Kafka uses varints,
   no producer id, epoch or sequence, no compression and no headers. The
-  checksum is the same kind, CRC-32C, and covers the same part, the
-  batch after its offset and length.
+  checksum is the same kind, CRC-32C, and covers almost the same part:
+  everything after the length except its own field (from the magic byte
+  on). Kafka's starts after its CRC field, so it also leaves out the
+  partition leader epoch and the magic byte that come before it.
 - **Keyless records go round robin**, where Kafka's producer sticks to
   one partition for a batch before it moves on.
 - **The offsets log is one plain log**, where Kafka's
@@ -238,14 +240,16 @@ alias sl=target/release/stream-log
 consume it as a group:
 
 ```bash
-sl append --dir ~/sl-data --topic checkins --key S001 '{"card":7}' '{"card":8}'
-sl read --dir ~/sl-data --topic checkins
-sl groups --dir ~/sl-data --topic checkins --group alerts --max 1 --commit
+sl append --dir ~/sl-data --topic demo --key S001 '{"card":7}' '{"card":8}'
+sl read --dir ~/sl-data --topic demo
+sl groups --dir ~/sl-data --topic demo --group alerts --max 1 --commit
 ```
 
 Run the last line a few times and watch the group's lag fall. A topic
 must be opened with the same number of partitions every time
-(`--partitions`, 4 by default).
+(`--partitions`, 4 by default). Use another topic than `checkins` here:
+the measurements below need the check-ins alone in their topic, and a
+record appended by hand carries today's time.
 
 **Test data.** Check-ins at stations, produced in the order they arrive:
 most a few seconds after the gate saw the card, a share (`--tunnel`, 5 %
@@ -275,7 +279,9 @@ explanation of why is the best paragraph a write-up can have.
 
 Measure with `--release` on a machine that is doing nothing else, on a
 real disk (not `/tmp`, which is memory on many Linux systems), and note
-the machine. Take the best of three runs. The expectations below are
+the machine. Take the best of three runs. For `run-windows`, give each
+run a new `--job` name (or delete `~/sl-data/jobs`): a job run again
+goes on from its checkpoint and has nothing left to do. The expectations below are
 from the course's server, a cloud machine of 2 cores with a network
 block volume; yours will differ, which is the point of measuring.
 
@@ -295,8 +301,8 @@ Kafka's default is the last: it leaves durability to replication, which
 this build does not have.
 
 **The sequential read against the disk.** 256 MiB of log read from the
-start, a megabyte at a time. The first run writes it; run it again to
-read it.
+start, a megabyte at a time. The first run writes it and reads it; later
+runs only read.
 
 ```bash
 sl bench-read --dir ~/sl-data --mib 256
@@ -306,7 +312,8 @@ That second run reads from the page cache. To read from the disk, drop
 the cache first (`sync; echo 3 | sudo tee /proc/sys/vm/drop_caches` on
 Linux, `sudo purge` on a Mac) and run it again. Measure the disk's own
 sequential rate beside it (on Linux, `dd` of a segment with
-`iflag=direct`). Predict which is slower, the disk or your decoding, and
+`iflag=direct`; on a Mac, `sudo purge` and then
+`dd if=<segment> of=/dev/null bs=1m`). Predict which is slower, the disk or your decoding, and
 by how much.
 
 On the course's server the read from the page cache gives about 370 MB/s,
@@ -316,7 +323,8 @@ checksum, computed a byte at a time from a table. The disk itself read
 
 **Recovery against the size of the last segment.** A log whose last
 segment holds 1, 4, 16 and 64 MiB, with its last 100 bytes cut off.
-Predict the time from your read rate above, and the bytes recovery cuts
+The benchmark recovers a segment it has just written, so it reads from
+the page cache. Predict the time from your read rate above, and the bytes recovery cuts
 from the size of the last batch (10 records of 1 000 bytes).
 
 ```bash

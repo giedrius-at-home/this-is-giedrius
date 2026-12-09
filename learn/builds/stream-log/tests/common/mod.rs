@@ -302,7 +302,8 @@ pub fn read_all(log: &stream_log::Log, from: u64, max_bytes: u64) -> Vec<(u64, R
 
 /// The windowed count of `src/windows.rs`, written the plainest way: a
 /// list of open counts searched from end to end, which the tests set
-/// beside yours.
+/// beside yours. A model, slow on purpose: write your own from the docs
+/// in `src/windows.rs`.
 pub struct Model {
     size: i64,
     allowance: i64,
