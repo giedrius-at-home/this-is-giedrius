@@ -200,25 +200,7 @@ pub fn stages() -> Vec<StageDef> {
                         "Containers on a cluster: Apptainer",
                     ],
                 ),
-                planned(
-                    "networks",
-                    "Networks and interconnects",
-                    "From an Ethernet frame to RDMA: why a training cluster's network is not an office network.",
-                    40,
-                    (
-                        "A reliable transport over UDP, then RDMA",
-                        "Your own sequencing, acknowledgement and congestion window; then the same transfer with RDMA verbs over software RoCE.",
-                    ),
-                    &[
-                        "Frames, packets, segments: the layers with real bytes",
-                        "TCP: reliability and congestion control",
-                        "Where the kernel costs time: copies and interrupts",
-                        "RDMA: bypassing the kernel",
-                        "InfiniBand and RoCE",
-                        "Topologies: fat tree, dragonfly, and why",
-                        "Measuring a network: latency, bandwidth, jitter",
-                    ],
-                ),
+                crate::networks::course(),
                 planned(
                     "storage",
                     "Storage systems",
