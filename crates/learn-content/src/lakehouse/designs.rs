@@ -203,11 +203,15 @@ const MINUTES_A_DAY: u64 = 1440;
 /// and a `metadata.json`.
 const ICEBERG_OBJECTS: u64 = 3;
 
-/// Metadata objects a day of minute appends writes, Iceberg and Delta
-/// (a commit file each, and a checkpoint and `_last_checkpoint` every 10).
-fn objects_a_day() -> (u64, u64) {
-    let delta = MINUTES_A_DAY + 2 * (MINUTES_A_DAY / 10);
-    (MINUTES_A_DAY * ICEBERG_OBJECTS, delta)
+/// Metadata objects a day of minute appends writes, Iceberg and Delta's
+/// Spark connector (a commit file and its `.crc` each, and a checkpoint
+/// and an overwrite of `_last_checkpoint` every 10), and the Delta
+/// objects left at the day's end (one `_last_checkpoint`).
+fn objects_a_day() -> (u64, u64, u64) {
+    let checkpoints = MINUTES_A_DAY / 10;
+    let delta = 2 * MINUTES_A_DAY + 2 * checkpoints;
+    let left = 2 * MINUTES_A_DAY + checkpoints + 1;
+    (MINUTES_A_DAY * ICEBERG_OBJECTS, delta, left)
 }
 
 /// 00:30 on 9 December 2026 in Amsterdam (UTC+1), in seconds from the epoch.
@@ -217,7 +221,7 @@ fn check_in() -> i64 {
 
 #[allow(clippy::too_many_lines)]
 fn designs() -> Lesson {
-    let (iceberg_day, delta_day) = objects_a_day();
+    let (iceberg_day, delta_day, delta_left) = objects_a_day();
     let mixed = iceberg_plan(1_000_000, 100, false);
     let day_value = day(check_in());
     Lesson::new(
@@ -253,7 +257,7 @@ Delta keeps nearly the same facts in other places: the schema and partition colu
 
 ```json
 {"format-version":2,"table-uuid":"80ba29a7-…","location":"s3://lake-eu/warehouse/trips",
- "last-sequence-number":1003,"last-column-id":5,"current-schema-id":0,
+ "last-sequence-number":1002,"last-column-id":5,"current-schema-id":0,
  "schemas":[{"type":"struct","schema-id":0,"fields":[{"id":1,"name":"trip_id","required":true,"type":"long"},
    …,{"id":4,"name":"started_at","required":false,"type":"timestamptz"},…]}],
  "default-spec-id":0,"partition-specs":[{"spec-id":0,"fields":[
@@ -287,13 +291,13 @@ Delta keeps nearly the same facts in other places: the schema and partition colu
 **A commit, in Iceberg.** A writer reads the current metadata, writes its data files, then a new manifest for them, a new manifest list naming the new manifest and the old ones it keeps, and a new metadata file adding a snapshot that points to that list. Nothing it has written is part of the table yet. Then the swap, in the specification's words: writers commit "by swapping the table's metadata file pointer from the base version to the new version", and the catalogue does it only if the pointer still names the base. How each catalogue does it, in 1.12.0:
 
 - **REST catalogue**: the client does not send a metadata file. It sends `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}` with **requirements**, such as `assert-ref-snapshot-id` (the branch `main` still points at the snapshot I read) or `assert-table-uuid`, and **updates**, such as `add-snapshot` and `set-snapshot-ref`. The service answers `409` when "one or more requirements failed. The client may retry", and on success returns the new metadata and its `metadata-location`. A separate endpoint commits to several tables "in an atomic operation".
-- **JDBC catalogue**: a row per table, swapped by `UPDATE … SET metadata_location = ?, previous_metadata_location = ? WHERE catalog_name = ? AND table_namespace = ? AND table_name = ? AND metadata_location = ?`: one row changed is a commit, none is a conflict.
+- **JDBC catalogue**: a row per table, swapped (after a SELECT that fails early if the pointer has already moved) by `UPDATE … SET metadata_location = ?, previous_metadata_location = ? WHERE catalog_name = ? AND table_namespace = ? AND table_name = ? AND metadata_location = ?`: one row changed is a commit, none is a conflict (the statement as written for the catalogue's original, V0, table schema).
 - **Hive Metastore**: a lock on the table in the metastore (`engine.hive.lock-enabled`, on by default), then a check that the table's `metadata_location` is still the base, then `alter_table`.
 - **AWS Glue**: Glue's optimistic locking: "each table has a version id", and the update succeeds "as long as the version ID on the server side remains unchanged".
 - **Nessie**: "Any transaction on a Nessie enabled Iceberg table is a single commit in Nessie", on a branch of a repository of tables, like Git's.
 - **Hadoop tables**, a directory and no service: write `<uuid>.metadata.json`, rename it to `v<V+1>.metadata.json`. The specification: "**deprecated** and will be removed in version 4 of this spec. The scheme is **unsafe** in object stores and local file systems."
 
-**Delta, in the same terms.** The data files, then one new file, `_delta_log/<version>.json`, created only if absent: the conditional create of *Files on object storage* and *The transaction log*. The swap happens in the table's directory, and needs a store that can create-if-absent: ADLS's conditional create, or S3's conditional `PutObject` since August 2024, which Databricks Runtime 14.3 LTS and above use; open-source Delta 4.4.1 on S3 still goes through `S3DynamoDBLogStore`, a DynamoDB table, for writers on more than one cluster. So an Iceberg table cannot be committed to without a catalogue, and a Delta table can, given such a store.
+**Delta, in the same terms.** The data files, then one new file, `_delta_log/<version>.json`, created only if absent: the conditional create of *The transaction log*. The swap happens in the table's directory, and needs a store that can create-if-absent: ADLS's conditional create, or S3's conditional `PutObject` since August 2024, which Databricks Runtime 14.3 LTS and above use; open-source Delta 4.4.1 on S3 still goes through `S3DynamoDBLogStore`, a DynamoDB table, for writers on more than one cluster. So an Iceberg table cannot be committed to safely on an object store without a catalogue, and a Delta table can, given such a store.
 "#,
     )
     .figure(
@@ -315,12 +319,12 @@ Delta keeps nearly the same facts in other places: the schema and partition colu
         iceberg_day as f64,
         "objects",
         &format!("{}. Each commit writes a manifest for the new file, a manifest list and a metadata file: 3 objects, and 1 440 commits. Plus one row updated in the database each time, which is not in storage.
-\nDelta writes {} for the same day: 1 440 commit files, and with `delta.checkpointInterval` at 10, 144 checkpoints and 144 rewrites of `_last_checkpoint`. Through a REST catalogue the Iceberg count is the same, but the service writes the metadata file, not the client. The tempting 1 440 counts commits. And every one of these files stays until something deletes it: 1.12.0 keeps old metadata files unless `write.metadata.delete-after-commit.enabled` (off by default) lets it delete all but the last `write.metadata.previous-versions-max`, 100; manifest lists go when `expire_snapshots` removes their snapshots.", grouped(u128::from(iceberg_day)), grouped(u128::from(delta_day))),
+\nDelta's Spark connector writes {} objects for the same day: 1 440 commit files, 1 440 `.crc` checksum files beside them, and with `delta.checkpointInterval` at 10, 144 checkpoints and 144 overwrites of the one `_last_checkpoint`, so {} objects remain. The two designs write the same order of objects; Iceberg's three are all needed to commit, where two of Delta's four kinds are helpers for readers. Through a REST catalogue the Iceberg count is the same, but the service writes the metadata file, not the client. The tempting 1 440 counts commits. And all of Iceberg's stay until something deletes them: 1.12.0 keeps old metadata files unless `write.metadata.delete-after-commit.enabled` (off by default) lets it delete all but the last `write.metadata.previous-versions-max`, 100; manifest lists go when `expire_snapshots` removes their snapshots.", grouped(u128::from(iceberg_day)), grouped(u128::from(delta_day)), grouped(u128::from(delta_left))),
     )
     .hint("Name the three metadata files one Iceberg append writes, then multiply.")
     .text(
         r#"
-**When the swap fails.** Both designs are optimistic (*Optimistic concurrency and conflicts*). The Iceberg specification puts the rule in one sentence: a writer retries by "re-applying metadata changes", and "a change that rewrites files can be applied to a new table snapshot if all of the rewritten files are still in the table". Appends have no requirements; replace and delete operations need their files still present; a schema or partition-spec change needs the schema unchanged. Above that floor, "Writers can select what to validate and can make different isolation guarantees", and in Spark they choose by the table properties `write.delete.isolation-level`, `write.update.isolation-level` and `write.merge.isolation-level`, each `serializable` by default or `snapshot`. In the 1.12.0 Spark connector:
+**When the swap fails.** Both designs are optimistic (*Optimistic concurrency and conflicts*). The Iceberg specification puts the rule in one sentence: a writer retries by "re-applying metadata changes", and "a change that rewrites files can be applied to a new table snapshot if all of the rewritten files are still in the table". Appends have no requirements; replace and delete operations need their files still present, though "Delete operations based on expressions can always be applied (e.g., where timestamp < X)"; a schema or partition-spec change needs the schema unchanged. Above that floor, "Writers can select what to validate and can make different isolation guarantees", and in Spark they choose by the table properties `write.delete.isolation-level`, `write.update.isolation-level` and `write.merge.isolation-level`, each `serializable` by default or `snapshot`. In the 1.12.0 Spark connector:
 
 - a copy-on-write `DELETE`, `UPDATE` or `MERGE` validates from the snapshot it scanned, with its own filter as the conflict filter: under `serializable`, no new data files that match the filter and no new deletes; under `snapshot`, no new deletes only;
 - a merge-on-read one checks that the data files it deletes from are still there and that no conflicting delete files were added, and under `serializable` also that no matching data files were added.
@@ -335,16 +339,16 @@ Delta keeps nearly the same facts in other places: the schema and partition colu
             "B appends check-ins of 8 December; A also appended check-ins of 8 December.",
             "B deletes one card's rows of 8 December by copy-on-write; A had compacted the files of 8 December.",
             "B deletes rows of 7 December by merge-on-read at isolation level `snapshot`; A appended check-ins of 8 December.",
-            "B runs a copy-on-write `DELETE … WHERE started_at < '2026-12-09'` at isolation level `serializable`; A appended check-ins of 8 December.",
+            "B runs a copy-on-write `UPDATE trips SET fare_cents = 0 WHERE started_at < '2026-12-09'` at isolation level `serializable`; A appended check-ins of 8 December.",
         ],
         &[0, 2],
         "The first and the third. Appends have no requirements, so B's append is re-applied on top of A's. The merge-on-read delete of 7 December needs its data files still present and no new conflicting deletes; A only added files, of another day, so it passes (and would pass under `serializable` too, since A's new files cannot match B's filter on 7 December).
-\nThe second fails because the files B rewrote are gone: A replaced them with a compacted file, and a rewrite \"can be applied to a new table snapshot if all of the rewritten files are still in the table\". The fourth is the tempting one: B's rows are all older than A's, but under `serializable` B validates that no new data file **matches its filter**, and A's file of 8 December lies below `2026-12-09`. At isolation level `snapshot` it would succeed.",
+\nThe second fails because the files B rewrote are gone: A replaced them with a compacted file, and a rewrite \"can be applied to a new table snapshot if all of the rewritten files are still in the table\". The fourth is the tempting one: the rows B rewrites were all there before A's, but a copy-on-write `UPDATE` under `serializable` validates that no new data file **matches its filter**, and A's file of 8 December lies below `2026-12-09`: rows B's update should have changed arrived after it read. At isolation level `snapshot` it would succeed. (A `DELETE` with the same filter would succeed even under `serializable`: on whole days Spark runs it as a delete by expression, which needs no file read and no validation.)",
     )
     .hint("For each, ask: are the files B rewrites still there, and does anything A added match B's filter?")
     .text(
         r#"
-**Planning a query.** To find one day of `trips`, Delta's reader reads `_last_checkpoint`, lists `_delta_log`, reads the checkpoint and the commits after it, and filters every `add` by its partition value and statistics. Iceberg's reads `metadata.json`, the manifest list, only the manifests whose partition summary may hold the day, and in them only the entries that match. The specification's goal for the design is "O(1) remote calls to plan the files for a scan and not O(n)".
+**Planning a query.** To find one day of `trips`, Delta's minimal reader, as the protocol describes it, reads `_last_checkpoint`, lists `_delta_log`, reads the checkpoint and the commits after it, and filters every `add` by its partition value and statistics. Iceberg's reads `metadata.json`, the manifest list, only the manifests whose partition summary may hold the day, and in them only the entries that match. The specification's goal for the design is "O(1) remote calls to plan the files for a scan and not O(n)".
 
 How many bytes each costs depends on how the metadata is encoded, so this lesson measured it, for 20 000 files of `trips` with statistics on its five columns:
 
@@ -359,7 +363,7 @@ iceberg: metadata.json with 100 snapshots: 83293 B
 iceberg: metadata.json with 10000 snapshots: 6864751 B
 ```
 
-The Delta lines are real files: commits and a checkpoint written with pyarrow 26.0.1, as the log lesson wrote them. The Iceberg manifest lines are **a model**: no Avro library was at hand, so the script encoded each entry by Avro's binary rules (variable-length zig-zag integers, length-prefixed strings and bytes, each `map<int, …>` as an array of key-value records, as Iceberg stores them) and compressed blocks of about 64 000 bytes with deflate at level 9, the codec 1.12.0's `write.avro.compression-codec` names (`gzip`, "deflate with 9 level"). The block size is the model's choice. The `metadata.json` files are real JSON with the specification's fields, written compactly. A Delta checkpoint and an Iceberg manifest come out within a factor of 1.5 per file; the shapes, not the encodings, make the difference.
+The Delta lines are real files: commits and a checkpoint written with pyarrow 26.0.1, as the log lesson wrote them. They carry each `add`'s statistics once, as a JSON string; a checkpoint written by Delta's Spark connector also carries them parsed, in `stats_parsed`, by default, so it is likely larger than 200 B an `add`. The Iceberg manifest lines are **a model**: no Avro library was at hand, so the script encoded each entry by Avro's binary rules (variable-length zig-zag integers, length-prefixed strings and bytes, each `map<int, …>` as an array of key-value records, as Iceberg stores them) and compressed blocks of about 64 000 bytes with deflate at level 9, what 1.12.0's `write.manifest.compression-codec` (default `gzip`) gives in Avro. The block size is the model's choice, close to Avro's default. The `metadata.json` files are real JSON with the specification's fields, written compactly. A Delta checkpoint and an Iceberg manifest come out within a factor of 1.5 per file; the shapes, not the encodings, make the difference.
 "#,
     )
     .figure(
@@ -371,7 +375,7 @@ The Delta lines are real files: commits and a checkpoint written with pyarrow 26
         "Set the table so that Iceberg's planner fetches at most a tenth of the bytes Delta's does.",
         fig("ice-tree"),
         "tenth=iceberg",
-        "A large table with sorted manifests: 1 000 000 files make 17 manifests, and the day sits in one of them, so Iceberg fetches about 8 MiB where Delta's checkpoint is 191 MiB. Iceberg's bytes grow with the size of one manifest; Delta's with the number of files in the table.
+        "A large table with sorted manifests: 1 000 000 files make 17 manifests, and in the model the day sits in one of them (at a boundary, two), so Iceberg fetches about 8 MiB where Delta's checkpoint is 191 MiB. Iceberg's bytes grow with the size of one manifest; Delta's with the number of files in the table.
 \nNow turn it round. Make the manifests mixed: every manifest may hold the day, so Iceberg opens all 17 and fetches about 133 MiB, the same order as Delta. And keep 10 000 snapshots on a table of 1 000 files: `metadata.json` alone is 6.6 MiB, while Delta's checkpoint is 195 KiB, and Delta fetches less than a thirtieth of Iceberg's bytes. History that Iceberg keeps sits in the one file every reader must read first, which is why snapshots are expired after 5 days by default (`history.expire.max-snapshot-age-ms`).",
     )
     .hint("Make the table as large as the slider allows, and keep each manifest to a run of days.")
@@ -381,7 +385,7 @@ The Delta lines are real files: commits and a checkpoint written with pyarrow 26
         mixed.gets as f64,
         "objects",
         &format!("{}. The metadata file, the manifest list, and every manifest: 1 000 000 / 60 000 = 16.7, so 17 manifests, and none can be skipped, because each one's partition summary spans the whole year. About {} in all.
-\nAfter `rewrite_manifests`, which \"rewrites manifests for a table to optimize scan planning\" and sorts their entries by partition, the same query fetches 3 objects. Delta fetches 8 either way (`_last_checkpoint`, a listing, the checkpoint, 5 commits) but reads 1 000 000 `add`s every time. The tempting 3 assumes pruning; pruning needs the manifests to be sorted the way the queries filter.", mixed.gets, bytes(mixed.bytes as f64)),
+\nAfter `rewrite_manifests`, documented as \"Rewrite manifests for a table to optimize scan planning.\", and sorts their entries by partition, the same query fetches 3 objects. Delta's minimal reader, as the protocol describes it, fetches 8 either way (`_last_checkpoint`, a listing, the checkpoint, 5 commits) but reads 1 000 000 `add`s every time; Spark also reads the `.crc` (*The transaction log*). The tempting 3 assumes pruning; pruning needs the manifests to be sorted the way the queries filter.", mixed.gets, bytes(mixed.bytes as f64)),
     )
     .hint("Two objects above the manifests, then how many manifests, and how many can the summaries rule out?")
     .text(
@@ -406,14 +410,14 @@ The specification's test values hold in this lesson's code: `bucket` hashes the 
     )
     .figure(
         fig("ice-hidden"),
-        "One month of `trips`, 31 daily partitions, declared three ways: a Delta table whose job writes `dt`; a Delta table with `dt` generated as `CAST(started_at AS DATE)`; an Iceberg table partitioned by `day(started_at)`. Pick a filter and the day it names; a cell is a partition the planner keeps by partition values alone (file statistics may skip more afterwards). The session time zone is UTC; Amsterdam is UTC+1 in December.",
+        "One month of `trips`, 31 daily partitions, declared three ways: a Delta table whose job writes `dt`; a Delta table with `dt` generated as `CAST(started_at AS DATE)`; an Iceberg table partitioned by `day(started_at)`. Pick a filter and the day it names; a cell is a partition the planner keeps by partition values alone (file statistics may skip more afterwards). Each range is half-open, `>=` its start and `<` its end, as people write it. The session time zone is UTC; Amsterdam is UTC+1 in December.",
     )
     .goal(
         "spread",
         "Find a filter that keeps all 31 partitions of one table and a single partition of another.",
         fig("ice-hidden"),
         "spread=1",
-        "The range on `started_at` in UTC. The table whose job writes `dt` keeps 31: nothing ties `dt` to `started_at` for its planner. The generated column keeps 1, and so does `day(started_at)`.
+        "The range on `started_at` in UTC. The table whose job writes `dt` keeps 31: nothing ties `dt` to `started_at` for its planner. The generated column keeps 2: Delta turns `started_at < '2026-12-09'` into `dt <= DATE '2026-12-09'`, because a cast to a date cannot tell where in the day the bound falls; `day(started_at)` keeps 1.
 \nThe other two show the rest. The filter on `dt` works on both Delta tables and is refused by Iceberg's, which has no column `dt`: the partition value is hidden, and that is the point. And the Amsterdam day, 23:00 UTC to 23:00 UTC, keeps 2 days under both derived partitionings, because the partitions are UTC days; the explicit table keeps 31 again.",
     )
     .hint("Try each filter in turn and compare the three rows.")
@@ -467,7 +471,7 @@ read as a Puffin deletion-vector-v1 blob of 52 bytes:
 **History.** Both keep old versions readable until something deletes them, by different rules.
 
 - **Iceberg**: every snapshot stays in `metadata.json` until `expire_snapshots` removes it; the procedure's defaults are `older_than` 5 days ago and `retain_last` 1, matching `history.expire.max-snapshot-age-ms` and `history.expire.min-snapshots-to-keep`. It deletes the expired snapshots' manifest lists, the manifests no remaining snapshot uses, and "data files which are uniquely required by those old snapshots". Named references keep their snapshots: `ALTER TABLE rides.trips CREATE TAG month_end AS OF VERSION 7 RETAIN 365 DAYS`, then `SELECT … VERSION AS OF 'month_end'`, while `TIMESTAMP AS OF` and `VERSION AS OF <snapshot-id>` reach any snapshot still there. **Branches** are references that take commits of their own, for writing, auditing and publishing.
-- **Delta**: every version stays readable until `VACUUM` deletes the files it removed more than `delta.deletedFileRetentionDuration` ago (7 days by default), and the commits themselves go after `delta.logRetentionDuration` (30 days), which may not be shorter. Time travel is refused beyond the data-file retention (*Snapshots and time travel*). The Delta protocol at `v4.4.1` has no named references: no tags, no branches.
+- **Delta**: time travel is refused to a version older than `delta.deletedFileRetentionDuration` (7 days by default), the data-file retention (*Snapshots and time travel*), and `VACUUM` deletes the files removed more than that long ago; the commits themselves go after `delta.logRetentionDuration` (30 days), which may not be shorter. The Delta protocol at `v4.4.1` has no named references: no tags, no branches.
 
 The difference is the unit. Iceberg expires **snapshots** and then deletes what no kept snapshot needs; Delta deletes **files** by the time they were removed. And files that no commit ever named, from a failed writer, are deleted by `remove_orphan_files` (older than 3 days by default) in Iceberg and by `VACUUM` in Delta. Compaction has its Iceberg names too: `rewrite_data_files` (bin-pack or sort, to 512 MiB files by default) and `rewrite_manifests`.
 "#,
@@ -491,7 +495,7 @@ The difference is the unit. Iceberg expires **snapshots** and then deletes what 
 
 The bridges write one design's metadata for the other's files:
 
-- **UniForm**, in Delta: `'delta.enableIcebergCompatV2' = 'true'` and `'delta.universalFormat.enabledFormats' = 'iceberg'` make every Delta commit also produce Iceberg metadata, generated "asynchronously" after the commit and possibly covering several commits, in `<table-path>/metadata/v<version-number>-uuid.metadata.json`. The `v4.4.1` documentation lists the limits: column mapping required, no deletion vectors, Iceberg readers only ("If any external writer … may destroy your Delta table"), and a Hive Metastore as the catalogue. The source has an `IcebergCompatV3` that writes Iceberg format version 3 and allows deletion vectors, which the documentation does not describe.
+- **UniForm**, in Delta: `'delta.enableIcebergCompatV2' = 'true'` and `'delta.universalFormat.enabledFormats' = 'iceberg'` make every Delta commit also produce Iceberg metadata, generated "asynchronously" after the commit and possibly covering several commits, in `<table-path>/metadata/v<version-number>-uuid.metadata.json`. The `v4.4.1` documentation lists the limits: column mapping required, no deletion vectors, Iceberg readers only ("If any external writer … may destroy your Delta table"), and a Hive Metastore as the catalogue. The source has an `IcebergCompatV3`, which the documentation does not describe: it writes Iceberg format version 3, requires column mapping and row tracking, and its checks do not forbid deletion vectors (inferred from the source: V1 and V2 list them as incompatible, V3 does not).
 - **Apache XTable** (incubating, formerly OneTable) "reads the existing metadata of your table and writes out metadata for one or more other table formats": Delta, Iceberg and Hudi in any direction.
 - **Iceberg's format version 3** came towards Delta: deletion vectors in the same bytes, row lineage (`_row_id`, `_last_updated_sequence_number`) where Delta has row tracking, a `variant` type where Delta has `variantType`, and default values.
 
@@ -885,13 +889,13 @@ fn race(design: usize, overlap: bool) -> Vec<Request> {
                 ..req(
                     'A',
                     "UPDATE … WHERE metadata_location = '00007-…'",
-                    "1 row: the pointer names 00008-a",
+                    "after a SELECT; 1 row: the pointer names 00008-a",
                 )
             });
             rows.push(req(
                 'B',
                 "UPDATE … WHERE metadata_location = '00007-…'",
-                "0 rows: CommitFailedException",
+                "its SELECT or 0 rows: CommitFailedException",
             ));
             if overlap {
                 rows.push(req(
@@ -1182,11 +1186,15 @@ impl Hidden {
         if declared == 0 {
             return Some(all);
         }
-        // A range of seconds in UTC, projected to UTC days.
+        // A half-open range of seconds in UTC, projected to UTC days.
+        // Iceberg turns `< hi` into `<= day(hi - 1)`; Delta's generated
+        // column cannot tell where in the day the bound falls, and turns
+        // it into `dt <= CAST(hi AS DATE)`.
         let shift = if self.filter == 2 { 3_600 } else { 0 };
         let lo = named * 86_400 - shift;
         let hi = (named + 1) * 86_400 - shift;
-        let (first, last) = (day(lo), day(hi - 1));
+        let last = if declared == 1 { day(hi) } else { day(hi - 1) };
+        let first = day(lo);
         Some(
             all.into_iter()
                 .filter(|d| {
@@ -1663,9 +1671,10 @@ mod tests {
     #[test]
     fn the_numbers_asked_are_computed() {
         let lesson = designs();
-        // Three objects a commit, 1 440 commits; Delta 1 440 + 144 + 144.
+        // Three objects a commit, 1 440 commits; Delta 1 440 + 1 440 + 144 + 144,
+        // leaving 1 440 + 1 440 + 144 + 1.
         assert_eq!(asked(&lesson, "objects"), 4_320.0);
-        assert_eq!(objects_a_day(), (4_320, 1_728));
+        assert_eq!(objects_a_day(), (4_320, 3_168, 3_025));
         // 1 000 000 files, 60 322 entries a manifest: 17 manifests, all opened.
         assert_eq!(per_manifest(), 60_322);
         assert_eq!(manifests(1_000_000), 17);
@@ -1790,6 +1799,13 @@ mod tests {
         assert!(!f.reached(&g));
         let h = Hidden { filter: 2, day: 8 };
         assert_eq!(h.kept(1), Some(vec![7, 8]));
+        // The UTC day: Delta's generated dt keeps the next day too, Iceberg not.
+        let utc = Hidden { filter: 1, day: 8 };
+        assert_eq!(utc.kept(1), Some(vec![8, 9]));
+        assert_eq!(utc.kept(2), Some(vec![8]));
+        assert_eq!(utc.counts(), [Some(31), Some(2), Some(1)]);
+        let last = Hidden { filter: 1, day: 31 };
+        assert_eq!(last.kept(1), Some(vec![31]));
         assert_eq!(h.kept(2), Some(vec![7, 8]));
         assert_eq!(h.kept(0).map(|k| k.len()), Some(31));
         // On 1 December the Amsterdam day starts in November.
