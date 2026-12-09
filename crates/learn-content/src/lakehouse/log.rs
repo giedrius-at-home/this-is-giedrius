@@ -136,7 +136,7 @@ The figure below is a longer history: twelve commits of `trips` over three days,
             fig("tlog-replay"),
             "most=1",
             "Version 9, with 5 live files: `m1`, `o1`, `s5`, `s6` and `s7`, holding 2 605 rows. Commit 9 was a stream batch that wrote two files (two tasks, two files), on top of `s5` from commit 7.
-\nCommit 10, an `OPTIMIZE`, brings it down to 3: it removes `s5`, `s6` and `s7` and adds `o2` with their 1 030 rows, with `dataChange` false. The row count is the same at 9 and 10; only the files changed. Every stream commit adds at least one file and only compaction or an overwrite takes them away, which is why a table that a stream writes to needs compaction (lesson six).
+\nCommit 10, an `OPTIMIZE`, brings it down to 3: it removes `s5`, `s6` and `s7` and adds `o2` with their 1 030 rows, with `dataChange` false. The row count is the same at 9 and 10; only the files changed. Every stream commit adds at least one file; only commits that rewrite files (compaction, a `MERGE`, a `DELETE`, an overwrite) take them away, which is why a table that a stream writes to needs compaction (lesson six).
 \nNote that version 8 changed the schema and no file: `ALTER TABLE ... ADD COLUMNS` is one `metaData` action, and the old files, which lack the new column, are read with nulls in it.",
         )
         .hint("Each stream commit adds; MERGE, OPTIMIZE and DELETE swap several files for one. Slide and watch the count on the right.")
@@ -223,7 +223,7 @@ Delta on S3 had to work around the gap, and its open-source Spark connector stil
             r#"
 A stream that commits every minute makes 1 440 commits a day. Replaying all of them for every query would cost more each day. So every so many commits a writer writes a **checkpoint**: the replayed state of one version, as Parquet.
 
-- It is named by its version: `00000000000000000010.checkpoint.parquet`. It holds one action a row, each kind of action a struct column (`add`, `remove`, `metaData`, `protocol`, `txn`): the protocol, the metadata, the live files, the transaction ids, and the tombstones not yet expired. Not `commitInfo`.
+- It is named by its version: `00000000000000000010.checkpoint.parquet`. It holds one action a row, each kind of action a struct column (`add`, `remove`, `metaData`, `protocol`, `txn`, and `domainMetadata` where a table has any): the protocol, the metadata, the live files, the transaction ids, and the tombstones not yet expired. Not `commitInfo`.
 - `_delta_log/_last_checkpoint` is a small JSON file that points at the newest checkpoint, so that a reader need not list the whole log to find it.
 - How often: the table property `delta.checkpointInterval`, "How often to checkpoint the delta log", in commits. Its default in the v4.4.1 source (`DeltaConfig.scala`) is `10`.
 
@@ -234,7 +234,7 @@ checkpoint rows: 7 bytes: 11975
 {"version":2,"size":7,"sizeInBytes":11975,"numOfAddFiles":2}
 ```
 
-Seven rows: the protocol, the metadata, the stream's `txn`, two live files and two tombstones. A reader that loads the newest version then fetches: `_last_checkpoint`; a listing of `_delta_log` that starts at the checkpoint's version, which the 20-digit names make possible; the checkpoint; and every commit after it. It replays the commits on top of the checkpoint, and has the table. (The protocol also allows a checkpoint split into parts, and V2 checkpoints that keep the file actions in `_sidecars/` files; the idea is the same.)
+Seven rows: the protocol, the metadata, the stream's `txn`, two live files and two tombstones. A reader that loads the newest version then fetches: `_last_checkpoint`; a listing of `_delta_log` that starts at the checkpoint's version, which the 20-digit names make possible (the protocol allows it; Delta's Spark connector by default lists the whole directory and keeps the names from that version on); the checkpoint; and every commit after it. It replays the commits on top of the checkpoint, and has the table. (The protocol also allows a checkpoint split into parts, and V2 checkpoints that keep the file actions in `_sidecars/` files; the idea is the same.)
 "#,
         )
         .figure(
@@ -248,7 +248,7 @@ Seven rows: the protocol, the metadata, the stream's `txn`, two live files and t
             "worst=12",
             "10. The worst moment is just before a checkpoint: with an interval of *k*, the newest checkpoint can be *k* − 1 commits behind. The reader then makes 1 request for the pointer, 1 for the listing, 1 for the checkpoint and *k* − 1 for the commits: *k* + 2. At 10 that is 12; at 11 it is 13.
 \nDelta's default interval is exactly 10. A larger interval writes fewer checkpoints and makes every reader fetch more commits; a smaller one does the opposite. For a stream that commits every minute, 10 means a checkpoint every 10 minutes.
-\nNow switch the pointer off: without `_last_checkpoint` the reader must list the log from the beginning to find the newest checkpoint, one page of 1 000 keys at a time.",
+\nNow switch the pointer off: without `_last_checkpoint` the reader must list the log from the beginning to find the newest checkpoint, one page of 1 000 keys at a time on S3.",
         )
         .hint("Move the version until the newest checkpoint is as far behind as it can be, and count the requests. How does that count grow with the interval?")
         .number(
@@ -256,7 +256,7 @@ Seven rows: the protocol, the metadata, the stream's `txn`, two live files and t
             "A table's `delta.checkpointInterval` is 10 and `_last_checkpoint` is up to date. How many requests does a reader make to load version 1 234?",
             7.0,
             "requests",
-            "The newest checkpoint is at version 1 230, the largest multiple of 10 not above 1 234. The reader makes: 1 GET of `_last_checkpoint`, 1 LIST of `_delta_log` from version 1 230, 1 GET of `00000000000000001230.checkpoint.parquet`, and 4 GETs of the commits 1 231 to 1 234. 1 + 1 + 1 + 4 = 7.
+            "The newest checkpoint is at version 1 230, the largest multiple of 10 not above 1 234. The reader makes: 1 GET of `_last_checkpoint`, 1 LIST of `_delta_log` from version 1 230, 1 GET of `00000000000000001230.checkpoint.parquet`, and 4 GETs of the commits 1 231 to 1 234. 1 + 1 + 1 + 4 = 7. That is the protocol's minimal reader, the figure's model. Delta's own Spark connector at v4.4.1 also reads the version's `.crc` checksum file, and by default it lists the whole `_delta_log` directory and filters the names; listing from a version is an option on S3 (`delta.enableFastS3AListFrom`).
 \nNot 1 234: the commits before the checkpoint are never read. And the time is set more by round trips than by count: pointer, then listing, then everything else at once, about 3 × 50 ms in the figure's model plus the time to download the checkpoint.",
         )
         .hint("Where is the newest checkpoint at or below 1 234? Count the pointer, the listing, the checkpoint and the commits after it.")
@@ -267,7 +267,7 @@ Seven rows: the protocol, the metadata, the stream's `txn`, two live files and t
             1.0,
             "MiB",
             "365 × 1 440 = 525 600 live files. 3 662 379 / 20 000 = 183.1 bytes an action. 525 600 × 183.1 ≈ 96 247 000 bytes, and 96 247 000 / 1 048 576 ≈ 91.8 MiB.
-\nEvery reader that loads the newest version downloads that, every time, before it plans: about 0.9 s at 100 MiB/s. And the writer that makes a checkpoint every 10 commits writes 91.8 MiB every 10 minutes, about 13 GiB a day. The same actions as JSON lines took 589 bytes each, so the commits themselves are larger still; Parquet's columns compress the repeated parts of paths and statistics.
+\nEvery new reader (a fresh cluster or process) that loads the newest version downloads that, before it plans: about 0.9 s at 100 MiB/s. And the writer that makes a checkpoint every 10 commits writes 91.8 MiB every 10 minutes, about 13 GiB a day. The same actions as JSON lines took 589 bytes each, so the commits themselves are larger still; Parquet's columns compress the repeated parts of paths and statistics.
 \nCompacted into files of 128 MiB, the year's 100 GiB is 800 files, and the checkpoint is about 146 KB. The size of the log follows the number of files, not of rows: small files cost twice, once in the listing of the last lesson and once in every checkpoint.",
         )
         .hint("How many files does one a minute for a year make? Multiply by the bytes an action: 3 662 379 / 20 000.")
@@ -275,10 +275,10 @@ Seven rows: the protocol, the metadata, the stream's `txn`, two live files and t
             r#"
 Each `add` carries `stats`, and that makes the log an index. A reader filters files by their statistics before it opens any, as *Skipping the data you do not need* did with the footer's statistics of each row group, but one level up and without a single request to a data file: the statistics are in the log it has already loaded.
 
-The protocol's statistics: `numRecords`, and per column `minValues`, `maxValues` and `nullCount`. String values are cut to a prefix (in the v4.4.1 Spark connector, 32 characters, an internal setting) and timestamps to milliseconds. Which columns get them is a table property, from the v4.4.1 source:
+The protocol's statistics: `numRecords`, and per column `minValues`, `maxValues` and `nullCount`. String values are cut to a prefix, 32 characters by default in the v4.4.1 Spark connector (the table property `delta.dataSkippingStringPrefixLength` changes it); a cut maximum gets a high tie-breaker character appended, so that it is still at least every value in the file. Timestamps are cut to milliseconds. Which columns get them is a table property, from the v4.4.1 source:
 
-- `delta.dataSkippingNumIndexedCols`, default `32`: the first 32 columns of the schema; `-1` for all.
-- `delta.dataSkippingStatsColumns`: a list of columns that "takes precedence over dataSkippingNumIndexedCols".
+- `delta.dataSkippingNumIndexedCols`, default `32`: the first 32 columns of the schema (nested fields counted one by one); `-1` for all.
+- `delta.dataSkippingStatsColumns`: a list of columns that, when set, takes precedence over `dataSkippingNumIndexedCols`.
 
 So in a table of 40 columns, a filter on the 35th skips nothing unless the column is named:
 
@@ -287,7 +287,7 @@ ALTER TABLE trips SET TBLPROPERTIES
   ('delta.dataSkippingStatsColumns' = 'station,fare_cents');
 ```
 
-Changing it does not recompute old statistics: files written before keep what they have, until they are rewritten.
+Changing it does not recompute old statistics, but it changes at once which ones are used: stats on columns no longer named are ignored even where they exist, and files written before the change have none for the newly named columns, so they are kept until they are rewritten.
 
 The rules a file is skipped by are the zone-map rules: `x = v` cannot match a file whose range excludes `v`; `x < v` cannot match one whose minimum is `v` or more. And `nullCount` adds one: a file in which every value of `x` is null (`nullCount` equal to `numRecords`) matches no comparison at all, and only `IS NULL` keeps it.
 "#,
