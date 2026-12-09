@@ -1,0 +1,20 @@
+# The lab of the course "Streaming and logs": a log kept on disk the way
+# Kafka keeps one (segments, a sparse index, checksums, retention,
+# compaction, partitions), small enough to read in a sitting. It stands
+# outside the repository's workspace, so the folder can be copied anywhere
+# and built there.
+[package]
+name = "streaming-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "minilog"
+path = "src/main.rs"
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]
