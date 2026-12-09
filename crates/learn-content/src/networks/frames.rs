@@ -8,7 +8,7 @@
 //! by line rate, MTU and the data in each frame.
 //!
 //! Facts are from RFC 768, 791, 1071, 1191, 2018, 2474, 3168, 5737,
-//! 7042, 7323, 7348, 8200, 8201 and 9293, IANA's EtherType registry (as
+//! 9542, 7323, 7348, 8200, 8201 and 9293, IANA's EtherType registry (as
 //! updated on 3 November 2024) and the Linux source at tag v7.0
 //! (`net/ipv4/ip_input.c`, `drivers/net/loopback.c`). The sizes of
 //! Ethernet's preamble, gap, minimum frame and FCS are IEEE 802.3's,
@@ -52,7 +52,7 @@ In *Fluent Linux* ("Addresses, routes and sockets") you opened sockets and sent 
 
 A **layer**, concretely, is code that takes the bytes handed down from above, puts its own **header** in front of them, and hands the result down. TCP puts 20 to 60 bytes in front of your data, and the result is a **segment**. IP puts 20 bytes (IPv4) or 40 (IPv6) in front of the segment: a **packet**. Ethernet puts 14 bytes in front and 4 behind: a **frame**. The receiver peels them off in the opposite order, and each layer reads its own header to decide who gets the rest: Ethernet's type field says "IP", IP's protocol field says "TCP", TCP's port says which socket.
 
-Here is one whole frame: your laptop sending the five bytes `GET /` to a web server on the same switch, over a TCP connection that is already open. A Python script on this machine built it field by field from the RFCs with the `struct` module and computed both checksums. Nothing was captured (this server allows no capture), and the addresses are from the ranges reserved for documentation, RFC 7042 for the MAC addresses and RFC 5737 for the IP addresses:
+Here is one whole frame: your laptop sending the five bytes `GET /` to a web server on the same switch, over a TCP connection that is already open. A Python script on this machine built it field by field from the RFCs with the `struct` module and computed both checksums. Nothing was captured (this server allows no capture), and the addresses are from the ranges reserved for documentation, RFC 9542 (which replaced RFC 7042) for the MAC addresses and RFC 5737 for the IP addresses:
 
 ```
 0000  00 00 5e 00 53 02 00 00 5e 00 53 01 08 00 45 00
@@ -62,7 +62,7 @@ Here is one whole frame: your laptop sending the five bytes `GET /` to a web ser
 0040  fb f1 47 45 54 20 2f
 ```
 
-71 bytes: 14 of Ethernet, 20 of IPv4, 32 of TCP and 5 of yours, the last five (`47 45 54 20 2f` is `GET /` in ASCII). By the end of the lesson you can read every one of them.
+71 bytes as the kernel hands them to the network card: 14 of Ethernet, 20 of IPv4, 32 of TCP and 5 of yours, the last five (`47 45 54 20 2f` is `GET /` in ASCII). The card adds the 4-byte FCS, 75 in all. By the end of the lesson you can read every one of them.
 "#,
     )
     .text(
@@ -98,7 +98,7 @@ Every multi-byte field in every header of this lesson is **big-endian**, "networ
 The **IPv4 header** (RFC 791 section 3.1) is 20 bytes without options. Offsets from its first byte, which is byte 14 of the frame:
 
 - 0: **version** (4 bits, `4`) and **IHL** (4 bits), the header's length in 32-bit words. The minimum is 5, 20 bytes; the most, 15, is 60. Together: `45`.
-- 1: the old type-of-service byte, now six bits of **DSCP**, a class for the routers' queues (RFC 2474 section 3; `000000` is the default), and two of **ECN** (RFC 3168 section 5: `00` not ECN-capable, `01` and `10` capable, `11` congestion experienced).
+- 1: the old type-of-service byte, now six bits of **DSCP**, a class for the routers' queues (RFC 2474 section 3; `000000` is the default, section 4.1), and two of **ECN** (RFC 3168 section 5: `00` not ECN-capable, `01` and `10` capable, `11` congestion experienced).
 - 2: **total length**, header and data, in bytes, so at most 65 535.
 - 4: **identification**; 6: three **flags** (a reserved bit, DF "don't fragment" and MF "more fragments") and the 13-bit **fragment offset**, counted in 8-byte units. They matter only when a packet is cut up, the last part of this lesson.
 - 8: **TTL**. Each router that forwards the packet decreases it, and at zero the packet is destroyed. `/proc/sys/net/ipv4/ip_default_ttl` on this machine says 64.
@@ -117,16 +117,16 @@ The **TCP header** (RFC 9293 section 3.1) is 20 bytes plus options. Offsets from
 - 4: **sequence number**, the number of this segment's first data byte in the stream; 8: **acknowledgement number**, the next byte the sender expects from the other side. The next lesson lives in these two.
 - 12: **data offset**, 4 bits, the header's length in 32-bit words ("where the data begins"), then 4 reserved bits; at 13, eight **control bits**: CWR, ECE, URG, ACK, PSH, RST, SYN, FIN. `18` is ACK and PSH.
 - 14: **window**, how many more bytes the receiver will take, an unsigned 16-bit number; 16: **checksum**; 18: **urgent pointer**, which almost nothing uses.
-- 20: **options**, each a kind byte, then (except kinds 0 and 1) a length byte and its data: 0 end of the list; 1 no-operation, used as padding; 2 **MSS**, length 4, sent only with SYN (RFC 9293 section 3.2); 3 **window scale**, length 3, a shift of at most 14 applied to every window, so up to 1 GiB (RFC 7323 section 2); 4 **SACK permitted**, length 2, only with SYN (RFC 2018); 8 **timestamps**, length 10, two 4-byte clock values (RFC 7323 section 3).
+- 20: **options**, each a kind byte, then (except kinds 0 and 1) a length byte and its data: 0 end of the list; 1 no-operation, used as padding; 2 **MSS**, length 4, sent only with SYN (RFC 9293 section 3.2); 3 **window scale**, length 3, a shift of at most 14 applied to every window except in the SYNs, so up to 1 GiB (RFC 7323 section 2); 4 **SACK permitted**, length 2, only with SYN (RFC 2018); 8 **timestamps**, length 10, two 4-byte clock values (RFC 7323 section 3).
 
-In the frame: `c7 38 00 50`, port 51 000 to port 80; data offset `80`, 8 words, so 32 bytes of header; then `01 01 08 0a` and eight bytes, two no-ops and a timestamps option, 12 bytes in the layout RFC 7323 recommends in its appendix A. Linux puts it on every segment when `/proc/sys/net/ipv4/tcp_timestamps` is 1, as it is here.
+In the frame: `c7 38 00 50`, port 51 000 to port 80; data offset `80`, 8 words, so 32 bytes of header; then `01 01 08 0a` and eight bytes, two no-ops and a timestamps option, 12 bytes in the layout RFC 7323 recommends in its appendix A. Linux offers it in every SYN when `/proc/sys/net/ipv4/tcp_timestamps` is 1, as it is here (1 also means a random clock offset per connection), and once both ends have agreed, it is on every segment.
 
 **UDP** (RFC 768) is four 2-byte fields and nothing else: source port, destination port, length (of header and data, at least 8), checksum.
 "#,
     )
     .figure(
         fig("frame-build"),
-        "The frame above, as rows of 16 bytes: Ethernet, IPv4, TCP, your data, and the FCS the network card adds. Press a field to read its name, its place, its value and where it is defined; **−1** and **+1** change it, and every length and both checksums are computed again, unless **Keep the old checksums** holds them as they were. **Timestamps option** takes the 12 bytes of options out or puts them back. The last line is what the server (192.0.2.20, port 80, with this one connection open) does with the frame. Ports, numbers and the window are the model's choices.",
+        "The frame above, as rows of 16 bytes: Ethernet, IPv4, TCP, your data, and the FCS the network card adds. Press a field to read its name, its place, its value and where it is defined; **−1** and **+1** change it, and every length and both checksums are computed again, unless **Keep the old checksums** holds them as they were. **Timestamps option** takes the 12 bytes of options out or puts them back. (Without it the server here still delivers, as Linux v7.0 does; RFC 7323 says a receiver SHOULD drop a segment that lacks the option once both ends agreed to it.) The control bits, the IP flags and the timestamp values are fixed: one press would turn the segment into a reset, a fragment or one that the timestamp check (PAWS) may refuse, which this model does not follow. The last line is what the server (192.0.2.20, port 80, with this one connection open, expecting this sequence number and having sent everything up to this acknowledgement number) does with the frame. Ports, numbers and the window are the model's choices.",
     )
     .goal(
         "badip",
@@ -190,19 +190,19 @@ TCP and UDP add a **pseudo-header** under their sum, never sent: over IPv4, the 
         "RFC 1071's example bytes, `00 01 f2 03 f4 f5 f6 f7`, sum to `ddf2`. What checksum would a sender write for them, in hex?",
         &["220d", "0x220d"],
         "Invert every bit of `ddf2`: d (1101) becomes 2 (0010), f becomes 0, 2 becomes d. `220d`.
-\nCheck it the receiver's way: `ddf2` + `220d` = `ffff`. Inverting is the same as subtracting each hex digit from f, so you can do it in your head. The sum itself, `ddf2`, is never sent: the tempting mistake is to write the sum rather than its inversion, and then an undamaged packet would sum to `bbe4`, not `ffff`.",
+\nCheck it the receiver's way: `ddf2` + `220d` = `ffff`. Inverting is the same as subtracting each hex digit from f, so you can do it in your head. The sum itself, `ddf2`, is never sent: the tempting mistake is to write the sum rather than its inversion, and then an undamaged packet would sum to `bbe5`, not `ffff`.",
     )
     .with(fig("frame-sum").set("start", "rfc1071"))
     .hint("A checksum is the sum with every bit inverted: 15 minus each hex digit.")
     .text(
         r#"
-What does a 16-bit sum catch? Any single damaged bit, and any burst of damage within one 16-bit word. What does it miss? Anything that leaves the sum the same:
+What does a 16-bit sum catch? Any single damaged bit, and any damage confined to one 16-bit word, except a word of `0000` turned into `ffff` or back. What does it miss? Anything that leaves the sum the same:
 
 - two 16-bit words swapped (addition does not care about order: RFC 1071 says so in its section 2, "the sum can be done in any order");
 - one word raised by some amount and another lowered by the same;
 - a word of `0000` turned into `ffff` (in ones'-complement arithmetic both are zero).
 
-The Ethernet FCS is a CRC-32, which catches every burst of damage up to 32 bits long and does care about order. Then why have the weak sum at all? Because the FCS protects one hop. Each switch and router checks the frame, takes it apart, and builds a new frame with a new FCS; damage done *inside* a switch, or in a host's memory, gets a fresh, correct CRC. The TCP checksum is the only one that goes from the sending socket to the receiving one. It is the same idea as the CRC-32 of each record in *Streaming and logs* ("Build and break a log"): a check made by the writer and verified by the final reader.
+The Ethernet FCS is a CRC-32, which catches every burst of damage up to 32 bits long and does care about order. Then why have the weak sum at all? Because the FCS protects one hop. Each router, and most switches, check the frame and build a new one with a new FCS; damage done *inside* a switch or router, or in a host's memory, gets a fresh, correct CRC. The TCP checksum is the only one that goes from the sending socket to the receiving one. It is the same idea as the CRC-32 of each record in *Streaming and logs* ("Build and break a log"): a check made by the writer and verified by the final reader.
 
 Two more facts about real machines. A network card usually computes the TCP checksum itself (**checksum offload**). And on loopback nobody computes it at all: `ethtool -k lo` here reports `tx-checksumming: on` and `rx-checksumming: on [fixed]`, and the loopback driver's own history, in its source, reads "Don't bother computing the checksums on packets received on the loopback interface".
 "#,
@@ -218,7 +218,7 @@ Two more facts about real machines. A network card usually computes the TCP chec
     .hint("Data byte 0 and data byte 2 are each the high byte of a 16-bit word. What happens to the sum if one goes up by one and the other down by one?")
     .text(
         r#"
-The **IPv6 header** (RFC 8200 section 3) is always 40 bytes: version (4 bits, `6`), **traffic class** (8 bits, the same DSCP and ECN), **flow label** (20 bits), **payload length** (16 bits, everything after these 40 bytes), **next header** (8 bits, 6 or 17 as in IPv4's protocol field), **hop limit** (8 bits, IPv4's TTL), and the two 16-byte addresses. There is no header checksum, so a router that decreases the hop limit has nothing to fix up. Options went into **extension headers** (hop-by-hop, routing, fragment, destination options, and the two of IPsec), each naming the next in a chain. TCP's and UDP's pseudo-header grows to 40 bytes (section 8.1), and since the IP header no longer checks itself, "Unlike IPv4, ... the UDP checksum is not optional"; over IPv4 a UDP checksum of zero means "none was computed" (RFC 768).
+The **IPv6 header** (RFC 8200 section 3) is always 40 bytes: version (4 bits, `6`), **traffic class** (8 bits, the same DSCP and ECN), **flow label** (20 bits), **payload length** (16 bits, everything after these 40 bytes), **next header** (8 bits, 6 or 17 as in IPv4's protocol field), **hop limit** (8 bits, IPv4's TTL), and the two 16-byte addresses. There is no header checksum, so a router that decreases the hop limit has nothing to fix up. Options went into **extension headers** (hop-by-hop, routing, fragment, destination options, and the two of IPsec), each naming the next in a chain. TCP's and UDP's pseudo-header grows to 40 bytes (section 8.1), and since the IP header no longer checks itself, "the UDP checksum is not optional" by default (tunnels may be exempted, RFC 6936); over IPv4 a UDP checksum of zero means "none was computed" (RFC 768).
 
 The **MTU** is the largest IP packet a link carries: 1 500 bytes on standard Ethernet. The **MSS** is the largest TCP payload, announced in the SYN; RFC 9293 section 3.7.1: it "should be equal to the effective MTU minus the fixed IP and TCP headers". Over IPv4 that is 1 500 − 20 − 20 = **1 460**. With timestamps on every segment, 12 of those bytes are options, so each full segment carries **1 448** bytes of data; over IPv6, 1 440 and 1 428. **Jumbo frames**, usually an MTU of 9 000, are not in the Ethernet standard: every card and switch on the path must be set to them. The network interface of this server, a cloud virtual machine, has an MTU of 9 000 (`/sys/class/net/enp0s6/mtu`).
 "#,
@@ -233,13 +233,13 @@ $ ip link show lo
     link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
 ```
 
-Linux's loopback driver (v7.0, `drivers/net/loopback.c`) still builds a 14-byte Ethernet header, with both addresses zero; no preamble, gap or FCS exists because nothing reaches a wire. An IP packet cannot exceed 65 535 bytes, its total length's limit, and `ss -tin` on a connection a Python script opened over 127.0.0.1 here shows it (line shortened):
+Linux's loopback device (v7.0, `drivers/net/loopback.c`) declares a 14-byte Ethernet header (`hard_header_len = ETH_HLEN`, `eth_header_ops`), so every packet on lo gets one, built by `eth_header` with both addresses zero and type `0x0800`, which the driver reads back off with `eth_type_trans`; no preamble, gap or FCS exists because nothing reaches a wire. An IP packet cannot exceed 65 535 bytes, its total length's limit, and `ss -tin` on a connection a Python script opened over 127.0.0.1 here shows it (line shortened):
 
 ```
 cubic wscale:10,10 rto:201 rtt:0.046/0.025 mss:32768 pmtu:65535 rcvmss:536 advmss:65483 cwnd:10 bytes_sent:5 …
 ```
 
-`advmss:65483` is 65 535 − 20 − 20 − 12: the MSS this end announced, the same arithmetic as 1 448. (The `mss` it sends with, 32 768, is lower for reasons of the kernel's own, not explained here.) Numbers you measure on loopback are therefore not numbers for Ethernet.
+`advmss:65483` is 65 535 − 20 − 20 − 12. The SYN announced 65 495 (65 535 − 40, as RFC 9293 says, without options); once both ends had agreed on timestamps, Linux took their 12 bytes off, the same arithmetic as 1 448. (The `mss` it sends with, 32 768, is lower for reasons of the kernel's own, not explained here.) Numbers you measure on loopback are therefore not numbers for Ethernet.
 
 Headers also nest. A **VLAN tag** adds 4 bytes. A **VXLAN** tunnel (RFC 7348, an Informational RFC), which many cloud and Kubernetes networks use to give each tenant or pod network its own flat layer 2, wraps the whole inner frame, without its FCS, in an 8-byte VXLAN header (with a 24-bit network id), a UDP header (destination port 4789), an outer IPv4 header and an outer Ethernet header: 8 + 8 + 20 + 14 = **50** bytes more. RoCEv2, the RDMA of lesson five, is the same trick: InfiniBand's transport headers carried inside UDP.
 "#,
@@ -300,7 +300,7 @@ The running example of this course: one step of a data-parallel job, a ring all-
     .hint("How many bytes of data does one full segment carry? 1 500 less the IPv4 header, the TCP header and its 12 bytes of timestamps.")
     .text(
         r#"
-What if a packet is larger than a link on its path? IPv4 lets a router **fragment** it: cut the payload into pieces whose sizes are multiples of 8 bytes, each with a copy of the header, the same identification, its offset in 8-byte units, and MF set on all but the last. Only the destination puts them back together, and if one fragment is lost, the whole packet is lost: TCP must resend all of it, and the receiver holds the other pieces in memory meanwhile. Nobody wants that, so TCP avoids it. It sets DF on every packet and uses **path MTU discovery** (RFC 1191): a router that would have to fragment drops the packet instead and sends back an ICMP message "fragmentation needed and DF set" with the next hop's MTU, and the sender lowers its packet size. `/proc/sys/net/ipv4/ip_no_pmtu_disc` is 0 on this machine, so it is on, and the frame of the figure has DF set (`40 00`). IPv6 went further: routers never fragment, "fragmentation in IPv6 is performed only by source nodes" (RFC 8200 section 5), every link must carry at least 1 280 bytes, and RFC 8201 does the discovery with ICMPv6 "Packet Too Big". Both depend on those ICMP messages getting back: a firewall that drops them leaves a connection that opens and then stalls on its first full-sized segment.
+What if a packet is larger than a link on its path? IPv4 lets a router **fragment** it: cut the payload into pieces whose sizes are multiples of 8 bytes, each with a copy of the header, the same identification, its offset in 8-byte units, and MF set on all but the last. Only the destination puts them back together, and if one fragment is lost, the whole packet is lost: TCP must resend all of it, and the receiver holds the other pieces in memory meanwhile. Nobody wants that, so TCP avoids it. It sets DF on every packet and uses **path MTU discovery** (RFC 1191): a router that would have to fragment drops the packet instead and sends back an ICMP message "fragmentation needed and DF set" with the next hop's MTU, and the sender lowers its packet size. `/proc/sys/net/ipv4/ip_no_pmtu_disc` is 0 on this machine, so it is on, and the frame of the figure has DF set (`40 00`). IPv6 went further: routers never fragment, "fragmentation in IPv6 is performed only by source nodes" (RFC 8200 section 4.5), every link must carry at least 1 280 bytes (section 5), and RFC 8201 does the discovery with ICMPv6 "Packet Too Big". Both depend on those ICMP messages getting back: a firewall that drops them leaves a connection that opens and then stalls on its first full-sized segment.
 "#,
     )
     .text(
@@ -376,6 +376,11 @@ const SEQ: u32 = 0x6b8b_4567;
 const GET: &[u8] = b"GET /";
 /// The window scale the connection agreed in its SYNs (the model's).
 const SCALE: u32 = 7;
+/// What the server has sent up to: its SND.UNA and SND.NXT, both.
+const ACK: u32 = 0x327b_23c6;
+/// The server's receive window, and the largest window it has been
+/// offered: 502 × 2⁷ (the model's).
+const WINDOW: u32 = 502 << SCALE;
 
 /// Every field of the segment that is not computed from the others.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -419,7 +424,7 @@ impl Packet {
             sport: LAPTOP_PORT,
             dport: SERVER_PORT,
             seq: SEQ,
-            ack: 0x327b_23c6,
+            ack: ACK,
             flags: 0x18,
             window: 502,
             urgent: 0,
@@ -598,9 +603,11 @@ const STAMPS: [(&str, Layer, usize); 4] = [
 ];
 
 /// The fields that −1 and +1 change; the others are computed or fixed.
-const EDITABLE: [&str; 17] = [
+/// The TCP control bits, the IP flags and the timestamp values are fixed:
+/// a press would make a reset, a fragment or a segment PAWS may refuse.
+const EDITABLE: [&str; 15] = [
     "dmac", "smac", "type", "tos", "id", "ttl", "proto", "sip", "dip", "sport", "dport", "seq",
-    "ack", "flags", "win", "urg", "tsval",
+    "ack", "win", "urg",
 ];
 
 /// The frame's fields in order, with the padding and FCS the card adds.
@@ -674,7 +681,18 @@ enum Verdict {
     NotTcp(u8),
     TcpSum,
     Reset,
-    Seq,
+    /// Every data byte is one the server already has.
+    Stale,
+    /// The first byte lies beyond the receive window.
+    Outside,
+    /// It acknowledges bytes the server never sent.
+    Unsent,
+    /// Its acknowledgement is older than the largest window behind.
+    OldAck,
+    /// It starts this many bytes before the next byte expected.
+    Partial(usize),
+    /// It starts after the next byte expected.
+    Held,
     Delivered,
 }
 
@@ -688,7 +706,12 @@ impl Verdict {
             Self::NotTcp(_) => "proto",
             Self::TcpSum => "tcp",
             Self::Reset => "reset",
-            Self::Seq => "seq",
+            Self::Stale => "stale",
+            Self::Outside => "outside",
+            Self::Unsent => "unsent",
+            Self::OldAck => "oldack",
+            Self::Partial(_) => "partial",
+            Self::Held => "held",
             Self::Delivered => "none",
         }
     }
@@ -699,10 +722,35 @@ impl Verdict {
             Self::NotIp => "IPv4 never sees it: another EtherType".to_owned(),
             Self::IpSum => "IP drops it: the header checksum fails".to_owned(),
             Self::NotHost => "IP drops it: not addressed to this host".to_owned(),
-            Self::NotTcp(p) => format!("IP hands it to protocol {p}, not to TCP"),
+            Self::NotTcp(p) => match p {
+                1 => "IP hands it to ICMP, which finds no valid message in it and drops it"
+                    .to_owned(),
+                2 => "IP hands it to IGMP, which finds no valid message in it and drops it"
+                    .to_owned(),
+                17 => "IP hands it to UDP, which finds no valid datagram in it and drops it"
+                    .to_owned(),
+                p => format!(
+                    "no handler for protocol {p} (unless a module adds one): IP drops it, sends ICMP protocol unreachable"
+                ),
+            },
             Self::TcpSum => "TCP drops it: the checksum fails".to_owned(),
             Self::Reset => "TCP answers with a reset: no such connection".to_owned(),
-            Self::Seq => "TCP takes it, but not as the next bytes".to_owned(),
+            Self::Stale => {
+                "TCP already has these bytes: it answers with an ACK and drops them".to_owned()
+            }
+            Self::Outside => {
+                "it lies outside the window: TCP answers with an ACK and drops it".to_owned()
+            }
+            Self::Unsent => {
+                "it acknowledges bytes never sent: TCP answers with an ACK and drops it".to_owned()
+            }
+            Self::OldAck => "TCP drops it: its acknowledgement is too old".to_owned(),
+            Self::Partial(k) => format!(
+                "TCP drops the {} it already has and delivers the other {}",
+                counted(k, "byte", "bytes"),
+                data - k
+            ),
+            Self::Held => "TCP holds it until the bytes before it arrive".to_owned(),
             Self::Delivered => format!(
                 "TCP delivers {} to the socket on port 80",
                 counted(data, "byte", "bytes")
@@ -757,7 +805,7 @@ impl Build {
     }
 
     fn editable(key: &str) -> bool {
-        EDITABLE.contains(&key) || key == "tsecr" || data_index(key).is_some()
+        EDITABLE.contains(&key) || data_index(key).is_some()
     }
 
     #[allow(clippy::cast_possible_truncation)]
@@ -781,11 +829,8 @@ impl Build {
             "dport" => p.dport = step(u64::from(p.dport), by, 16) as u16,
             "seq" => p.seq = step(u64::from(p.seq), by, 32) as u32,
             "ack" => p.ack = step(u64::from(p.ack), by, 32) as u32,
-            "flags" => p.flags = step(u64::from(p.flags), by, 8) as u8,
             "win" => p.window = step(u64::from(p.window), by, 16) as u16,
             "urg" => p.urgent = step(u64::from(p.urgent), by, 16) as u16,
-            "tsval" => p.tsval = step(u64::from(p.tsval), by, 32) as u32,
-            "tsecr" => p.tsecr = step(u64::from(p.tsecr), by, 32) as u32,
             key => {
                 if let Some(i) = data_index(key).filter(|i| *i < p.data.len()) {
                     p.data[i] = step(u64::from(p.data[i]), by, 8) as u8;
@@ -811,8 +856,32 @@ impl Build {
             Verdict::TcpSum
         } else if p.dport != SERVER_PORT || p.sport != LAPTOP_PORT || p.sip != LAPTOP_IP {
             Verdict::Reset
-        } else if p.seq != SEQ {
-            Verdict::Seq
+        } else {
+            Self::tcp_verdict(p)
+        }
+    }
+
+    /// RFC 9293 section 3.10.7.4 in its order: is the segment acceptable
+    /// by its sequence number, then is its acknowledgement one the server
+    /// can take, then what of its data is new.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+    fn tcp_verdict(p: &Packet) -> Verdict {
+        let len = p.data.len() as i64;
+        let behind = i64::from(p.seq.wrapping_sub(SEQ) as i32);
+        let acked = i64::from(p.ack.wrapping_sub(ACK) as i32);
+        let window = i64::from(WINDOW);
+        if behind + len <= 0 {
+            Verdict::Stale
+        } else if behind >= window {
+            Verdict::Outside
+        } else if acked > 0 {
+            Verdict::Unsent
+        } else if acked < -window {
+            Verdict::OldAck
+        } else if behind < 0 {
+            Verdict::Partial(usize::try_from(-behind).unwrap_or(0))
+        } else if behind > 0 {
+            Verdict::Held
         } else {
             Verdict::Delivered
         }
@@ -1001,13 +1070,28 @@ impl Build {
     }
 }
 
+/// `text` cut between words into lines of at most `width` characters.
+fn lines_of(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
 fn data_index(key: &str) -> Option<usize> {
     key.strip_prefix('p').and_then(|i| i.parse().ok())
 }
 
 impl Figure for Build {
     fn size(&self) -> (u32, u32) {
-        (400, 270)
+        (400, 286)
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -1133,18 +1217,18 @@ impl Figure for Build {
             );
         }
         let verdict = self.verdict();
-        svg.text(
-            (8.0, rule + 56.0),
-            &format!(
-                "lf-small lf-bold {}",
-                if verdict == Verdict::Delivered {
-                    "lf-good"
-                } else {
-                    "lf-bad"
-                }
-            ),
-            &format!("The server: {}.", verdict.said(p.data.len())),
+        let class = format!(
+            "lf-small lf-bold {}",
+            match verdict {
+                Verdict::Delivered | Verdict::Partial(_) => "lf-good",
+                Verdict::Held => "lf-warn",
+                _ => "lf-bad",
+            }
         );
+        let said = format!("The server: {}.", verdict.said(p.data.len()));
+        for (i, line) in lines_of(&said, 58).iter().enumerate() {
+            svg.text((8.0, rule + 56.0 + 16.0 * i as f64), &class, line);
+        }
         svg.done()
     }
 
@@ -1189,7 +1273,7 @@ impl Figure for Build {
         let (ip, tcp) = self.written();
         let ok = |good: bool| if good { "passes" } else { "fails" };
         format!(
-            "{name} is selected ({value}); in this {}-byte frame the IP header checksum {} and the TCP checksum {}, so the server: {}.",
+            "{name} is selected ({value}); in this frame of {} bytes before the FCS the IP header checksum {} and the TCP checksum {}, so the server: {}.",
             14 + self.pkt.ip_len(),
             ok(self.pkt.ip_ok(ip)),
             ok(self.pkt.tcp_ok(tcp)),
@@ -2197,6 +2281,15 @@ mod tests {
         let example = [0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7];
         assert_eq!(ones_sum(&example), 0xddf2);
         assert_eq!(checksum(&example), 0x220d);
+        // Writing the sum instead of its inversion: the receiver gets
+        // the sum twice.
+        let doubled = add_folded(0xddf2, 0xddf2);
+        assert_eq!(doubled, 0xbbe5);
+        assert!(
+            question(&frames(), "rfc1071")
+                .explain
+                .contains(&format!("`{doubled:04x}`"))
+        );
         let lesson = frames();
         let Asked::Word { accepted } = &question(&lesson, "rfc1071").answer else {
             panic!("rfc1071 is a word");
@@ -2256,7 +2349,7 @@ mod tests {
         f.act(&press("down"));
         f.act(&hit("f:seq"));
         f.act(&press("up"));
-        assert_eq!(f.verdict(), Verdict::Seq);
+        assert_eq!(f.verdict(), Verdict::Held);
         f.act(&press("down"));
         f.act(&hit("f:win"));
         f.act(&press("keep"));
@@ -2278,9 +2371,97 @@ mod tests {
         // The timestamps toggle recomputes lengths and pads the frame.
         let mut g = Build::new(&fig("frame-build"));
         g.act(&press("stamps"));
-        assert!(told(&g).contains("59-byte frame"));
+        assert!(told(&g).contains("frame of 59 bytes before the FCS"));
         assert_eq!(g.verdict(), Verdict::Delivered);
         assert!(picture(&g).contains("Padding to 60 bytes"));
+    }
+
+    #[test]
+    fn the_fixed_fields_cannot_be_pressed() {
+        for key in ["flags", "frag", "tsval", "tsecr", "nop", "len", "tcpsum"] {
+            let mut f = Build::new(&fig("frame-build").set("field", key));
+            assert_eq!(f.chosen, key);
+            let before = f.pkt.clone();
+            f.act(&press("down"));
+            f.act(&press("up"));
+            f.act(&press("up"));
+            assert_eq!(f.pkt, before, "{key} changed");
+            assert!(
+                f.controls()
+                    .iter()
+                    .all(|c| !matches!(c, Control::Button { enabled: true, .. }))
+            );
+        }
+    }
+
+    #[test]
+    fn the_acknowledgement_number_is_checked() {
+        let mut f = Build::new(&fig("frame-build").set("field", "ack"));
+        f.act(&press("up"));
+        assert_eq!(f.verdict(), Verdict::Unsent);
+        assert!(told(&f).contains("acknowledges bytes never sent"));
+        f.act(&press("down"));
+        f.act(&press("down"));
+        assert_eq!(f.verdict(), Verdict::Delivered, "an old ACK is ignored");
+        // Older than the largest window: dropped.
+        let mut p = Packet::get();
+        p.ack = ACK.wrapping_sub(WINDOW + 1);
+        assert_eq!(Build::tcp_verdict(&p), Verdict::OldAck);
+        p.ack = ACK.wrapping_sub(WINDOW);
+        assert_eq!(Build::tcp_verdict(&p), Verdict::Delivered);
+    }
+
+    #[test]
+    fn the_sequence_number_is_checked() {
+        let mut f = Build::new(&fig("frame-build").set("field", "seq"));
+        f.act(&press("down"));
+        assert_eq!(f.verdict(), Verdict::Partial(1));
+        assert!(
+            told(&f).contains("drops the 1 byte it already has and delivers the other 4"),
+            "{}",
+            told(&f)
+        );
+        for _ in 0..3 {
+            f.act(&press("down"));
+        }
+        assert_eq!(f.verdict(), Verdict::Partial(4));
+        f.act(&press("down"));
+        assert_eq!(f.verdict(), Verdict::Stale);
+        let mut p = Packet::get();
+        p.seq = SEQ.wrapping_add(WINDOW - 1);
+        assert_eq!(Build::tcp_verdict(&p), Verdict::Held);
+        p.seq = SEQ.wrapping_add(WINDOW);
+        assert_eq!(Build::tcp_verdict(&p), Verdict::Outside);
+        // The sequence check comes before the acknowledgement's.
+        p.seq = SEQ.wrapping_sub(5);
+        p.ack = ACK + 1;
+        assert_eq!(Build::tcp_verdict(&p), Verdict::Stale);
+    }
+
+    #[test]
+    fn other_protocols_and_long_verdicts() {
+        let mut f = Build::new(&fig("frame-build").set("field", "proto"));
+        f.act(&press("up"));
+        assert_eq!(f.verdict(), Verdict::NotTcp(7));
+        assert!(told(&f).contains("ICMP protocol unreachable"));
+        let mut all = vec![
+            Verdict::Stale,
+            Verdict::Outside,
+            Verdict::Unsent,
+            Verdict::OldAck,
+            Verdict::Partial(4),
+            Verdict::Held,
+            Verdict::NotMine,
+            Verdict::NotIp,
+        ];
+        all.extend([1u8, 2, 17, 255].map(Verdict::NotTcp));
+        for v in all {
+            let lines = lines_of(&format!("The server: {}.", v.said(5)), 58);
+            assert!(
+                lines.len() <= 2 && lines.iter().all(|l| l.chars().count() <= 58),
+                "{lines:?}"
+            );
+        }
     }
 
     #[test]
@@ -2442,6 +2623,7 @@ mod tests {
         assert!((framed - 0.207).abs() < 0.0005, "{framed}");
         // 65 535 less IPv4, TCP and timestamps: loopback's advmss.
         assert_eq!(65_535 - 20 - 20 - 12, 65_483);
+        assert_eq!(65_535 - 40, 65_495);
         // One 64-byte frame at 10 Gb/s every 67.2 ns.
         assert!((84.0 * 8.0 / 10.0 - 67.2_f64).abs() < 1e-9);
     }
