@@ -1,0 +1,27 @@
+[package]
+name = "query-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A small vectorised query engine over column batches in Arrow's layout, with a row-at-a-time engine to beat, hash aggregation and joins, sorting, a rule-based optimiser and morsel-driven threads"
+publish = false
+
+[lib]
+name = "query_engine"
+
+# The program that loads the course's tables, runs a query by hand and
+# takes the measurements.
+[[bin]]
+name = "qe"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Columns, hash tables and threads are all this needs, and the standard
+# library offers them safely.
+[lints.rust]
+unsafe_code = "forbid"
