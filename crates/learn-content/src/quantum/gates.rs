@@ -240,7 +240,7 @@ Three numbers give a circuit's size. Its **width** is the number of qubits: 3 ab
 
 Gates on different qubits act on different bits of the index, so they **commute**: their order does not matter, and they may share a column. Above, `h q[0]` and `h q[1]` share column 1; `t q[1]` must wait for `h q[1]`, column 2; and `cx q[1], q[2]` must wait for `t q[1]`, column 3. Depth 3. Gates that share a qubit do not commute in general: H then S is not S then H.
 
-On a device, depth is roughly how long a run takes, while the qubits lose their state as time passes (lesson 6). In a simulator, every gate is one pass of the loop over the vector, so the count is what costs.
+On a device, depth, once the circuit is compiled to the device's own gates, is a rough measure of how long a run takes, while the qubits lose their state as time passes (lesson 6). In a simulator, every gate is one pass of the loop over the vector, so the count is what costs.
 ",
         )
         .figure(
@@ -280,7 +280,7 @@ s q[0];
         .hint("Place each gate in the column after the last gate on any of its qubits.")
         .text(
             r"
-Which gates does a quantum computer need? Not every unitary as a gate of its own: a small set gets as close as you like to any of them. H, T and CNOT form such a **universal** set: every unitary on any number of qubits can be approximated to any accuracy by a circuit of these three (Nielsen and Chuang, section 4.5). How long that circuit must be is the subject of the Solovay–Kitaev theorem. Dawson and Nielsen's form of its algorithm (2005) approximates a gate to within ε with O(log^3.97 (1/ε)) gates: from ε = 10⁻³ to 10⁻⁴ that bound grows by (4/3)^3.97 ≈ 3.1 times, and from 10⁻⁹ to 10⁻¹⁰ by about 1.5. The length grows far more slowly than the accuracy.
+Which gates does a quantum computer need? Not every unitary as a gate of its own: a small set gets as close as you like to any of them. H, T and CNOT form such a **universal** set: every unitary on any number of qubits can be approximated to any accuracy by a circuit of these three (Nielsen and Chuang, section 4.5). How long the circuit for one gate must be is the subject of the Solovay–Kitaev theorem. Dawson and Nielsen's form of its algorithm (2005) approximates a gate to within ε with O(log^3.97 (1/ε)) gates: from ε = 10⁻³ to 10⁻⁴ that bound grows by (4/3)^3.97 ≈ 3.1 times, and from 10⁻⁹ to 10⁻¹⁰ by about 1.5. The length grows far more slowly than the accuracy.
 
 Take T away and something else happens. Circuits of H, S and CNOT alone, the **Clifford** circuits, can be simulated efficiently on a classical computer, at any number of qubits: the Gottesman–Knill theorem, as Aaronson and Gottesman state it (Physical Review A 70, 052328, 2004). Such circuits make states spread over all 2ⁿ strings, and a laptop still follows them by another method than the vector (lesson 4). What a classical machine cannot shortcut comes from the gates outside this set, T among them.
 ",
@@ -293,7 +293,7 @@ Take T away and something else happens. Circuits of H, S and CNOT alone, the **C
                 "H and CNOT gates only",
                 "X, Z, CZ and SWAP gates only",
                 "H, T and CNOT gates",
-                "H, S, T and CNOT, where every T is followed at once by another T on the same qubit",
+                "H, S, T and CNOT, where the T gates come in adjacent pairs on the same qubit",
             ],
             &[0, 1, 2, 4],
             "The theorem covers every circuit whose gates are built from H, S and CNOT. H and CNOT alone is a subset. X = H S S H and Z = S S; CZ is CNOT with H on the target before and after; SWAP is three CNOTs: all four are Clifford circuits in disguise. T followed at once by T is S, so the last circuit is one too.
