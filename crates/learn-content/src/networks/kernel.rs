@@ -55,7 +55,7 @@ const HEADERS: f64 = 52.0;
 const FRAMING: f64 = 38.0;
 /// Bytes of line time a full segment takes beyond its data.
 const PER_FRAME: f64 = HEADERS + FRAMING;
-/// The device's `gro_max_size` here.
+/// The device's `gro_ipv4_max_size` (and `gro_max_size`) here.
 const GRO_MAX: f64 = 65_536.0;
 
 /// Nanoseconds `bytes` of line time take at `gbps` (a Gb/s is a bit a
@@ -75,7 +75,8 @@ fn frames_for(bytes: f64, mtu: f64) -> f64 {
 }
 
 /// The full segments GRO merges into one packet: `skb_gro_receive` refuses
-/// a segment once the packet, headers included, would reach `gro_max_size`.
+/// a segment once the packet, IP and TCP headers included, would reach
+/// `gro_ipv4_max_size`.
 fn gro_segments(mtu: f64) -> f64 {
     ((GRO_MAX - 1.0 - HEADERS) / mss(mtu)).floor()
 }
@@ -109,6 +110,7 @@ fn kernel() -> Lesson {
     let bare = work(65_536.0, 1500.0, false, Reader::Sleep);
     let zc = work(65_536.0, 1500.0, true, Reader::ZeroCopy);
     let zc9 = work(65_536.0, 9000.0, true, Reader::ZeroCopy);
+    let zc9_bare = work(65_536.0, 9000.0, false, Reader::ZeroCopy);
     let copy9 = work(65_536.0, 9000.0, true, Reader::Sleep);
     let small = work(64.0, 1500.0, true, Reader::Sleep);
     let small_busy = work(64.0, 1500.0, true, Reader::Busy);
@@ -153,13 +155,13 @@ It cannot be done that way, and the receive path is built so as not to do it tha
 
 1. **The ring.** The driver gives the network card, the **NIC**, rings of descriptors, each pointing at an empty buffer in memory. The NIC writes each arriving frame into the next buffer by **DMA**, direct memory access, without the CPU, and marks the descriptor done. `ethtool -g` shows a ring's size: 256 descriptors on this server.
 2. **The interrupt.** `Documentation/networking/napi.rst`: "In basic operation the device notifies the host about new events via an interrupt. The host then schedules a NAPI instance to process the events." **NAPI** is the kernel's receive mechanism (the name "no longer stands for anything in particular"). The handler does little more than schedule it, and masks the interrupt: "Drivers should keep the interrupts masked after scheduling the NAPI instance - until NAPI polling finishes any further interrupts are unnecessary."
-3. **The poll.** In a **softirq**, the deferred half of interrupt work that the kernel runs soon after the handler returns, `net_rx_action` calls the driver's poll, which takes finished descriptors off the ring, wraps each frame in an `sk_buff` (the kernel's record of a packet) and gives the ring a fresh buffer. One poll takes at most its **budget**: 64 frames, the weight `NAPI_POLL_WEIGHT` that every driver's instance gets (`include/linux/netdevice.h`). One softirq run stops after `net.core.netdev_budget` frames in all, 300 here, or `netdev_budget_usecs`, 2 000 µs here; then `net_rx_action` (`net/core/dev.c`) counts a `time_squeeze` and leaves the rest for its next run. A poll that empties the ring ends with `napi_complete_done`, and only then does the driver unmask the interrupt.
-4. **GRO**, generic receive offload, merges consecutive segments of one flow into one large packet before IP sees them: up to {per} full segments of 1 448 bytes, because `skb_gro_receive` (`net/core/gro.c`) refuses a segment once the packet, headers included, would reach the device's `gro_max_size`, 65 536 bytes here. `napi_complete_done` sends what GRO holds up the stack.
+3. **The poll.** In a **softirq**, the deferred half of interrupt work that the kernel runs soon after the handler returns, `net_rx_action` calls the driver's poll, which takes finished descriptors off the ring, wraps each frame in an `sk_buff` (the kernel's record of a packet) and gives the ring a fresh buffer. One poll takes at most its **budget**, the instance's weight: 64 frames, `NAPI_POLL_WEIGHT`, the default that `netif_napi_add` gives and the most drivers are advised to use (`include/linux/netdevice.h`); this server's `virtio_net` uses 64 (`/sys/module/virtio_net/parameters/napi_weight`). One softirq run stops after `net.core.netdev_budget` frames in all, 300 here, or `netdev_budget_usecs`, 2 000 µs here; then `net_rx_action` (`net/core/dev.c`) counts a `time_squeeze` and leaves the rest for its next run. A poll that empties the ring ends with `napi_complete_done`, and only then does the driver unmask the interrupt.
+4. **GRO**, generic receive offload, merges consecutive segments of one flow into one large packet before IP sees them: up to {per} full segments of 1 448 bytes, because `skb_gro_receive` (`net/core/gro.c`) refuses a segment once the packet would reach the device's `gro_ipv4_max_size` (`gro_max_size` for IPv6), 65 536 bytes here for both, counting the IP and TCP headers. `napi_complete_done` sends what GRO holds up the stack.
 5. **IP and TCP** run once per merged packet: the checks, the socket lookup, the sequence numbers, an ACK to schedule.
 6. **The socket.** The data waits in the socket's receive queue, within `tcp_rmem`, and the kernel wakes the thread blocked in `recv`.
 7. **The copy.** `recv` is a system call (*System calls: asking the kernel*; the Linux lab's `dd` run came to about 300 ns a call), and it copies the bytes from the kernel's buffers into yours: a pass over every byte at memory speed, about 10 GB/s for one core (*Memory bandwidth and why more cores stop helping*).
 
-One training step of the running example, 4.875 GB at an MTU of 1 500, is {} frames through stages 1 to 4, and with GRO only {} packets through stage 5.
+One training step of the running example, 4.875 GB at an MTU of 1 500, is {} frames through stages 1 to 4, and with GRO at best {} packets through stage 5, if every merged packet reached the limit.
 "#,
             whole(step_frames),
             whole(step_packets),
@@ -176,7 +178,7 @@ One training step of the running example, 4.875 GB at an MTU of 1 500, is {} fra
                 "The data waits in the socket's receive queue",
                 "recv copies it into the program's memory",
             ],
-            "The NIC acts first and alone: the frame is in memory before any core knows it exists. The interrupt only says that something arrived; the real work runs later, in the softirq, a ring's worth at a time. GRO must come before IP and TCP, since its whole point is that they run once per merged packet instead of once per frame. The data then sits in the socket until the program asks for it, and the copy is the last step, made by the program's own system call, on the program's own time.
+            "The NIC acts first and alone: the frame is in memory before any core knows it exists. The interrupt only says that something arrived; the real work runs later, in the softirq, a budget's worth at a time. GRO must come before IP and TCP, since its whole point is that they run once per merged packet instead of once per frame. The data then sits in the socket until the program asks for it, and the copy is the last step, made by the program's own system call, on the program's own time.
 \nThe order to remember is where the batching happens: the interrupt is shared by a poll's frames, IP and TCP by GRO's segments, and the system call by however much data waited in the socket.",
         )
         .hint("The NIC acts before any core does. And GRO exists to make the protocol code run fewer times.")
@@ -205,7 +207,7 @@ $ cat /proc/net/softnet_stat
 00184475 00000000 00000001 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000001 00000000 00000000
 ```
 
-`/proc/net/softnet_stat` has one line per core and fifteen hexadecimal columns, which `softnet_seq_show` in `net/core/net-procfs.c` writes at v7.0 in this order: packets **processed**, packets **dropped** at the backlog, **time_squeeze** (a softirq run that stopped on its budget with work left), six zeros kept for counters that no longer exist, packets received from other cores by RPS, the flow-limit count, the backlog's length, the core's number, and the two parts of that length. CPU0 has processed 0x004e97ba = 5 150 650 packets and run out of budget 0x94 = 148 times; CPU1 has processed 1 590 389.
+`/proc/net/softnet_stat` has one line per core and fifteen hexadecimal columns, which `softnet_seq_show` in `net/core/net-procfs.c` writes at v7.0 in this order: packets **processed**, packets **dropped** at the backlog, **time_squeeze** (a softirq run that used up its packet or time budget), six zeros kept for counters that no longer exist, the times another core woke this one with an inter-processor interrupt to process packets that RPS steered to it, the flow-limit count, the backlog's length, the core's number, and the two parts of that length. CPU0 has processed 0x004e97ba = 5 150 650 packets and run out of budget 0x94 = 148 times; CPU1 has processed 1 590 389.
 
 `rx-usecs 0` and `rx-frames 1` mean no coalescing at all: an interrupt for every frame, which a figure below prices.
 "#,
@@ -220,11 +222,13 @@ $ cat /proc/net/softnet_stat
             fig("kern-path"),
             "size=65536&fills=1",
             &format!(
-                "Zero-copy receive, with GRO on, at either MTU: at 1 500 the core needs {} for a message the link delivers in {}, and at 9 000 only {}.
+                "Zero-copy receive, with GRO on, at either MTU: at 1 500 the core needs {} for a message the link delivers in {}, and at 9 000 only {}. Even with GRO off, jumbo frames with zero-copy get there: {} against {}, since 8 frames make only 8 passes of IP and TCP.
 \nNo configuration that keeps the copy gets there. Copying 65 536 bytes at 10 GB/s takes {} by itself, more than the link's {} for the whole message: at 10 GB/s a core copies 80 Gb/s at most. With the copy, GRO and an MTU of 1 500 the core manages {} Gb/s; jumbo frames raise it to {} Gb/s, since the per-frame stages shrink sixfold, but the copy stays. Without GRO it is {} Gb/s: 46 passes of IP and TCP instead of 2. Busy polling changes nothing here: under load the reader is never asleep, and busy polling buys latency, not throughput.",
                 ns_label(zc.cpu),
                 ns_label(zc.link),
                 ns_label(zc9.cpu),
+                ns_label(zc9_bare.cpu),
+                ns_label(zc9_bare.link),
                 ns_label(65_536.0 / COPY_GBS),
                 ns_label(base.link),
                 tidy(base.core_gbps(65_536.0), 1),
@@ -240,7 +244,7 @@ $ cat /proc/net/softnet_stat
             "size=64&under_us=1",
             &format!(
                 "Busy polling: {} from the first bit on the wire to the program, against {} for a reader that sleeps. A sleeping reader pays three waits the busy poller does not: the NIC's coalescing timer, the interrupt, and the wake-up of the thread. The busy poller's thread spins in the kernel and finds the frame in the ring itself, before any interrupt.
-\nThe price is a core. The spinning thread uses its core fully, at any load, so busy polling costs one core per polling thread to save some 11 µs a message, while the work per message stays the same, {}: it is a trade of a core for latency. MTU and GRO hardly matter for a message of one frame. Zero-copy receive does not help either: for 64 bytes the copy takes {}, and the reader still sleeps.",
+\nThe price is a core. The spinning thread holds its core for up to the `SO_BUSY_POLL` time on every wait, so a thread that polls continuously costs a core to save some 11 µs a message, while the work per message stays the same, {}: it is a trade of a core for latency. MTU and GRO hardly matter for a message of one frame. Zero-copy receive does not help either: for 64 bytes the copy takes {}, and the reader still sleeps.",
                 ns_label(small_busy.latency),
                 ns_label(small.latency),
                 ns_label(small.cpu),
@@ -328,7 +332,7 @@ The counts change from run to run: a second run gave 9 704 segments for the 64-b
         )
         .text(
             r#"
-**Interrupt coalescing.** An interrupt per frame, as this server's NIC is set, is the dearest case. A NIC can wait and raise one interrupt for several frames. `ethtool -C` sets when, and the kernel's header for it, `include/uapi/linux/ethtool.h`, gives the rule: interrupts "should be coalesced until (usecs > 0 && time_since_first_completion >= usecs) || (max_frames > 0 && completed_frames >= max_frames)". `rx-usecs` is "How many usecs to delay an RX interrupt after a packet arrives", `rx-frames` the "Maximum number of packets to receive before an RX interrupt", and "To disable coalescing, set usecs = 0 and max_frames = 1": exactly the setting above.
+**Interrupt coalescing.** An interrupt per frame, as this server's NIC is set, is the dearest case. A NIC can wait and raise one interrupt for several frames. `ethtool -C` sets when, and the kernel's header for it, `include/uapi/linux/ethtool.h`, gives the rule: interrupts "should be coalesced until (usecs > 0 && time_since_first_completion >= usecs) || (max_frames > 0 && completed_frames >= max_frames)". `rx-usecs` is "How many usecs to delay an RX interrupt after a packet arrives", `rx-frames` the "Maximum number of packets to receive before an RX interrupt", and "To disable coalescing, set usecs = 0 and max_frames = 1": exactly the setting above. The header adds: "Some implementations ignore the value of max_frames and use the condition time_since_first_completion >= usecs"; the figure below assumes the count is honoured.
 
 Every interrupt saved is CPU saved, paid for in latency: the first frame of a batch waits for the rest. **Adaptive** coalescing, in the drivers that have it, moves between the two by itself, "to improve latency under low packet rates and improve throughput under high packet rates". NAPI adds batching of its own on top: while a poll runs the interrupt stays masked, so a busy queue raises few interrupts whatever the setting, and `gro_flush_timeout` with `napi_defer_hard_irqs` can keep it masked for longer (napi.rst, "Software IRQ coalescing"). Changing the setting takes root, `sudo ethtool -C eth0 adaptive-rx off rx-usecs 50 rx-frames 64`: part two of this course's lab, not run here.
 "#,
@@ -342,19 +346,19 @@ Every interrupt saved is CPU saved, paid for in latency: the first frame of a ba
             "64 KiB messages arrive 5 000 times a second. Bring the interrupts under 10 000 a second while no frame waits more than 50 µs.",
             fig("kern-irq").set("msg", 1).set("rate", 5000),
             "msg=1&rate=5000&irqs_below=10000&wait_at_most=50",
-            "One interrupt per message does it: 5 000 a second. Any rx-frames of 46 or more with an rx-usecs between 6 and 50 does it, and so does rx-frames 46 with rx-usecs 0, firing on each message's last frame. A message's 46 frames arrive within about 5.5 µs and the next message 200 µs later, so a timer of 6 to 50 µs catches the whole message and nothing after it.
-\nSet the timer above 50 µs and the first frame waits too long; set it under 6 µs and the timer splits each message in two, 10 000 interrupts a second. And set rx-frames to 64 with rx-usecs 0, the frame count alone: a message never brings 64 frames, so its frames wait for the next message, 200 µs later. That is why the rule has a timer: under light traffic the count alone can wait for ever.",
+            "One interrupt per message does it: 5 000 a second. Any rx-frames from 47 up with an rx-usecs between 6 and 50 does it. So does rx-frames 46 with any rx-usecs except 1 to 5, since the count then fires on each message's last frame before the timer can. A message's 46 frames arrive within about 5.5 µs and the next message 200 µs later, so a timer of 6 to 50 µs catches the whole message and nothing after it.
+\nSet the timer above 50 µs with rx-frames over 46 and the first frame waits too long. Set it under 6 µs and the timer splits each message into two or more batches, 10 000 interrupts a second or more. And set rx-frames to 64 with rx-usecs 0, the frame count alone: a message never brings 64 frames, so its frames wait for the next message, 200 µs later. That is why the rule has a timer: under light traffic the count alone can wait for ever.",
         )
         .hint("A message is 46 frames within about 5.5 µs, and the next one comes 200 µs later. Let one interrupt cover exactly one message.")
         .about(
             "irqrate",
             "Full frames arrive steadily at 10 Gb/s, 812 744 a second. The NIC is set to rx-usecs 50 and rx-frames 128. How many interrupts a second does it raise?",
             irqs,
-            250.0,
+            100.0,
             "interrupts a second",
             &format!(
                 "About {}. Frames come every 1 538 × 8 / 10 = 1 230.4 ns. The timer runs from the first frame of a batch, and the frames that arrive before it has waited 50 µs are the ones at 0, 1.23, …, 49.2 µs: 50 000 / 1 230.4 = {}, so {} frames. That is fewer than 128, so the timer, not the count, ends each batch, and the next batch starts with the frame after it, {} × 1 230.4 ns after the last one began: {} / {} = {} interrupts a second.
-\nThe quick answer, one interrupt every 50 µs, 20 000 a second, is close; a batch spans a whole number of frames, a little more than 50 µs, which is where the difference comes from. Without coalescing it would be 812 744 interrupts a second, one a frame: at 1 µs each, 81% of a core in handlers alone.",
+\nThe quick answer, one interrupt every 50 µs, 20 000 a second, is not it: a batch is a whole number of frames, 41, and 41 frames span 41 × 1 230.4 = 50 446 ns, a little more than 50 µs, so there are fewer batches a second. Without coalescing it would be 812 744 interrupts a second, one a frame: at 1 µs each, 81% of a core in handlers alone.",
                 whole(irqs),
                 tidy(50_000.0 / line_ns(1538.0, 10.0), 2),
                 batch,
@@ -395,19 +399,19 @@ rx-gro-list: off
 rx-udp-gro-forwarding: off
 ```
 
-`rx-gro-hw` is GRO done by the NIC itself. `ip -d link show` gives the limits for this interface: `gso_max_size 65536` and `gro_max_size 65536`.
+`rx-gro-hw` is GRO done by the NIC itself; on this virtual machine that is the host's side of `virtio_net`. `ip -d link show` gives the limits for this interface: `gso_max_size 65536`, `gro_max_size 65536`, and for IPv4 `gso_ipv4_max_size 65536` and `gro_ipv4_max_size 65536`.
 "#,
         )
         .text(
             r#"
 **Spreading over cores.** One core cannot take 100 Gb/s of full frames, so the work is split by flow (`Documentation/networking/scaling.rst`):
 
-- **RSS**, receive side scaling, in the NIC: several receive queues, each with its own interrupt and so its own core. "The filter used in RSS is typically a hash function over the network and/or transport layer headers-- for example, a 4-tuple hash over IP addresses and TCP ports of a packet." The hash's low bits index an **indirection table** of queue numbers; the hash is "usually a Toeplitz hash", and the table should be "at least 4 times larger than the queue count".
-- **RPS**, receive packet steering, "logically a software implementation of RSS": the interrupted core hashes each packet and queues it on another core's backlog, waking that core with an inter-processor interrupt. It is off until set (`rps_cpus` is 0 here).
+- **RSS**, receive side scaling, in the NIC: several receive queues, each with its own interrupt, which can be given its own core. "The filter used in RSS is typically a hash function over the network and/or transport layer headers-- for example, a 4-tuple hash over IP addresses and TCP ports of a packet." The hash's low bits index an **indirection table** of queue numbers; the hash is "usually a Toeplitz hash", and the table should be "at least 4 times larger than the queue count".
+- **RPS**, receive packet steering, "logically a software implementation of RSS": the interrupted core takes each packet's flow hash (from the NIC or computed) and queues it on the backlog of the core that hash picks, waking that core with an inter-processor interrupt. It is off until set (`rps_cpus` is 0 here).
 - **RFS**, receive flow steering, sends a flow's packets to the core where the thread that reads it last ran, "to increase datacache hitrate".
-- **XPS**, transmit packet steering, picks a transmit queue by the sending core.
+- **XPS**, transmit packet steering, picks a transmit queue by the sending core or by the receive queue the flow came in on.
 
-All of them keep a flow on one core, on purpose: the packets of one connection handled on two cores at once could reach TCP out of order. The document names the price: "The trade-off to sending all packets from the same flow to the same CPU is CPU load imbalance if flows vary in packet rate." This server's NIC has a single queue, so all its receive interrupts land on CPU0, as `/proc/interrupts` showed.
+Each keeps a flow's packets on one queue or core at a time, on purpose: the packets of one connection handled on two cores at once could reach TCP out of order. RPS spreads work "without introducing reordering", and RFS moves a flow only when no packets of it are still outstanding on the old core. The document names the price: "The trade-off to sending all packets from the same flow to the same CPU is CPU load imbalance if flows vary in packet rate." This server's NIC has a single queue, so all its receive interrupts land on CPU0, as `/proc/interrupts` showed.
 "#,
         )
         .figure(
@@ -425,13 +429,13 @@ All of them keep a flow on one core, on purpose: the packets of one connection h
         .hint("A flow always lands on the same queue. What happens with a single flow that offers more than a core can take?")
         .text(&format!(
             r#"
-**The copy.** Everything so far works on frames and packets, and batching shrinks it. The copy works on bytes: `recv` reads each byte from the kernel's buffer and writes it into yours, and no batching makes that smaller. At 200 Gb/s, 25 GB/s arrive. One core's `memcpy` runs at about 10 GB/s on a server, so copying alone needs {} cores, all the time. And memory sees each byte three times: the NIC's DMA writes it, the copy reads it and writes it again: 75 GB/s, over a third of the 204.8 GB/s of the eight-channel DDR4-3200 socket in *Memory bandwidth and why more cores stop helping*. Each further copy in your own program, chunks joined into one `bytes`, a buffer turned into a tensor, costs as much again.
+**The copy.** Everything so far works on frames and packets, and batching shrinks it. The copy works on bytes: `recv` reads each byte from the kernel's buffer and writes it into yours, and no batching makes that smaller. At 200 Gb/s, 25 GB/s arrive. One core's `memcpy` runs at about 10 GB/s on a server, so copying alone needs {} cores, all the time. And memory sees each byte three times: the NIC's DMA writes it, the copy reads it and writes it again: 75 GB/s in this count, over a third of the 204.8 GB/s of the eight-channel DDR4-3200 socket in *Memory bandwidth and why more cores stop helping*; that lesson's write-allocate read can add a fourth pass, and a buffer that stays in cache saves some. Each further copy in your own program, chunks joined into one `bytes`, a buffer turned into a tensor, costs as much again.
 "#,
             tidy(copy_cores_200, 1),
         ))
         .figure(
             fig("kern-copy"),
-            "Received bytes on their way from the NIC into the program, and the cores a host spends copying them. The NIC writes each byte into memory by DMA, which costs no core; each copy after that reads it and writes it once, at the rate one core copies. Slide the line rate, the copies each byte goes through, and one core's copy rate. Below: the cores the copies keep busy at full line rate, the memory traffic, and the core-seconds of copying for one training step of the running example. Headers and the rest of the receive path are left out.",
+            "Received bytes on their way from the NIC into the program, and the cores a host spends copying them. The NIC writes each byte into memory by DMA, which costs no core; each copy after that reads it and writes it once, at the rate one core copies; the memory traffic counts those three passes, leaving out a write-allocate read, which can add a fourth, and what a cache saves. Slide the line rate, the copies each byte goes through, and one core's copy rate. Below: the cores the copies keep busy at full line rate, the memory traffic, and the core-seconds of copying for one training step of the running example. Headers and the rest of the receive path are left out.",
         )
         .goal(
             "twocores",
@@ -461,7 +465,7 @@ All of them keep a flow on one core, on purpose: the packets of one connection h
             r#"
 **What can be switched off or gone around**, each with its interface:
 
-- **Busy polling.** A thread waiting in `recv` polls the NIC's queue itself instead of sleeping until the interrupt: "As is the case with any busy polling it trades off CPU cycles for lower latency" (napi.rst). It is set per socket with `SO_BUSY_POLL`, or for every socket with the sysctls `net.core.busy_read` ("Approximate time in us to busy loop waiting for packets on the device queue"; "a value of 50 is recommended" if you enable it globally) and `net.core.busy_poll` for `poll` and `select`. Both are 0 here. An unprivileged process may set `SO_BUSY_POLL` at v7.0 (`net/core/sock.c` checks only that it is not negative; on this machine Python set it to 50 and read 50 back), while `SO_PREFER_BUSY_POLL`, which keeps the interrupts masked, needs `CAP_NET_ADMIN`.
+- **Busy polling.** A thread waiting in `recv` polls the NIC's queue itself instead of sleeping until the interrupt: "As is the case with any busy polling it trades off CPU cycles for lower latency" (napi.rst). It is set per socket with `SO_BUSY_POLL`. `net.core.busy_read` sets the default for every socket ("Approximate time in us to busy loop waiting for packets on the device queue"; "a value of 50 is recommended" if you enable it globally); `net.core.busy_poll` sets how long `poll` and `select` spin on such sockets. Both are 0 here. An unprivileged process may set `SO_BUSY_POLL` at v7.0 (`net/core/sock.c` checks only that it is not negative; on this machine Python set it to 50 and read 50 back; socket(7) in man-pages 6.19 still says raising it "requires CAP_NET_ADMIN", but the code has not checked since at least 6.6), while `SO_PREFER_BUSY_POLL`, which keeps the interrupts masked, needs `CAP_NET_ADMIN`.
 - **`MSG_ZEROCOPY`** on send (`Documentation/networking/msg_zerocopy.rst`): the kernel pins your pages and the NIC reads them, instead of a copy. "As a result, MSG_ZEROCOPY is generally only effective at writes over around 10 KB." The buffer is shared until the kernel says so: it queues a completion "on the socket error queue", and the program must not change the bytes before then. Over loopback, "all packets generated with MSG_ZEROCOPY that are looped to a local socket will incur a deferred copy". This script asks for it on loopback here:
 
 ```python
@@ -510,11 +514,11 @@ Origin 5 is `SO_EE_ORIGIN_ZEROCOPY`; calls 0 to 3, all four sends, are complete 
         .text(
             r#"
 - **`sendfile` and `splice`** move data between file descriptors inside the kernel. *Streaming and logs* showed Kafka serving a log segment from the page cache to a socket with `sendfile`. `splice` "moves data between two file descriptors without copying between kernel address space and user address space", one of them a pipe (`splice(2)`, man-pages 6.19).
-- **io_uring zero-copy receive** (`Documentation/networking/iou-zcrx.rst`, first in the kernel at v6.15) receives payloads "directly into userspace memory", while "the packet headers are processed by the kernel TCP stack as normal". It needs NIC features: header/data split, flow steering and RSS, set up with `ethtool` beforehand. That is the zero-copy receive of the first figure.
+- **io_uring zero-copy receive** (`Documentation/networking/iou-zcrx.rst`, first in the kernel at v6.15) receives payloads "directly into userspace memory"; it "is different to TCP_ZEROCOPY_RECEIVE in that there are no strict alignment requirements and no need to mmap()/munmap()": another way to receive without a copy. Meanwhile "the packet headers are processed by the kernel TCP stack as normal". It needs NIC features: header/data split, flow steering and RSS, set up with `ethtool` beforehand. That is the zero-copy receive of the first figure.
 - **AF_XDP** takes frames before the stack: an XDP program in the driver redirects them, and "AF_XDP sockets enable the possibility for XDP programs to redirect frames to a memory buffer in a user-space application" (`af_xdp.rst`), through rings shared with the kernel. No TCP: the program gets frames.
 - **DPDK** takes the whole NIC away from the kernel. Its poll-mode drivers "bypass the traditional kernel network stack", and "access Rx and Tx descriptors directly in a polling mode without relying on interrupts" (DPDK 26.11.0 documentation). The program owns the rings, spins on its cores, and brings its own protocol, if any.
 
-Every one of them keeps something. Busy polling and zero-copy keep the kernel's TCP in the path of every packet and the CPU on every header. AF_XDP and DPDK drop the kernel, and with it TCP: the program must bring its own reliability, and a core per queue spins. And unless the NIC places the data, the CPU still touches every byte at least once.
+Every one of them keeps something. Busy polling and zero-copy keep the kernel's TCP in the path of every packet and the CPU on every header. AF_XDP drops the kernel's stack and DPDK the kernel's driver too, and with them TCP: the program must bring its own reliability, and a DPDK core per queue spins. And unless the NIC places the data, the CPU still touches every byte at least once.
 "#,
         )
         .multi(
@@ -1791,6 +1795,7 @@ mod tests {
         assert_eq!(steady_batch(spacing, 50_000.0, 128), 41);
         let irqs = 1e9 / spacing / 41.0;
         assert_eq!(whole(irqs), whole(19_823.0));
+        assert_eq!(whole(41.0 * spacing), whole(50_446.0));
         assert_eq!(whole(1e9 / spacing), whole(812_744.0));
         // The copy.
         assert!((200.0 / 8.0 / COPY_GBS - 2.5).abs() < 1e-12);
@@ -1858,6 +1863,17 @@ mod tests {
         assert!(!f.reached("fills=1"), "jumbo frames do not remove the copy");
         f.act(&choose("reader", 2));
         assert!(f.reached("size=65536&fills=1&reader=zc&mtu=9000"));
+        // Even without GRO, jumbo frames and zero-copy keep up.
+        f.act(&press("gro"));
+        assert!(f.reached("size=65536&fills=1&gro=0&mtu=9000"));
+        let w = f.now();
+        assert_eq!((w.frames, w.packets), (8.0, 8.0));
+        assert!((w.cpu - 3_775.0).abs() < 1e-6 && (w.link - 5_300.48).abs() < 1e-6);
+        assert_eq!(
+            (ns_label(w.cpu), ns_label(w.link)),
+            ("3.8 \u{00b5}s".to_owned(), "5.3 \u{00b5}s".to_owned())
+        );
+        f.act(&press("gro"));
         f.act(&choose("mtu", 0));
         assert!(f.reached("size=65536&fills=1"));
         let draw = f.draw();
@@ -1917,6 +1933,24 @@ mod tests {
         f.act(&set("frames", 128.0));
         assert!(!f.reached(goal), "a 5 µs timer splits the message in two");
         assert!((f.run().per_sec - 10_000.0).abs() < 1e-6);
+        // rx-frames 46: the count fires before any timer of 6 µs or more.
+        f.act(&set("frames", 46.0));
+        for usecs in [0.0, 6.0, 50.0, 200.0] {
+            f.act(&set("usecs", usecs));
+            assert!(f.reached(goal), "rx-frames 46, rx-usecs {usecs}");
+        }
+        // A timer of 2 µs cuts each message into three batches.
+        f.act(&set("usecs", 2.0));
+        assert!(!f.reached(goal));
+        assert_eq!(whole(f.run().per_sec), whole(14_996.0));
+        for usecs in 1..=5 {
+            f.act(&set("usecs", f64::from(usecs)));
+            assert!(!f.reached(goal), "rx-usecs {usecs}");
+        }
+        // Over 50 µs with a count above 46, the first frame waits too long.
+        f.act(&set("frames", 47.0));
+        f.act(&set("usecs", 51.0));
+        assert!(!f.reached(goal));
         assert!(f.draw().contains("interrupts a second"));
         assert!(f.readout().contains("rx-usecs 5"));
     }
