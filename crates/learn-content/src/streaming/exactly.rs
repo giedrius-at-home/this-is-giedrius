@@ -1965,7 +1965,7 @@ mod tests {
         );
         // The pipe's.
         assert!(text.contains("The reader has 10 rows for 8 check-ins"));
-        assert!(text.contains("the job goes back to offset 0, and 4 rows are repeated"));
+        assert!(text.contains("the job goes back a whole interval, and 4 rows are repeated"));
     }
 
     #[test]
