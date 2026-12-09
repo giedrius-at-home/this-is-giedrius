@@ -411,7 +411,7 @@ Count
 time: 0.861 s
 ```
 
-`DESCRIBE trips` shows that DuckDB read `started_at` as a `TIMESTAMP` by itself. `ls -l` shows `trips.duckdb` at 23.6 MB, where `trips.db` was 58.6 MB right after loading: compressed columns against rows. Now the plan of December's fares by province, and the same query run:
+`DESCRIBE trips` shows that DuckDB read `started_at` as a `TIMESTAMP` by itself. `ls -l` shows `trips.duckdb` at about 24 MB, where `trips.db` was 58.6 MB right after loading: compressed columns against rows. Now the plan of December's fares by province, and the same query run:
 
 ```bash
 python3 duck.py duck/plan.sql trips.duckdb
@@ -445,7 +445,7 @@ And from `EXPLAIN ANALYZE`, the same nodes with what happened:
 │ 84,931 rows                                0µs │
 ```
 
-The times in the boxes are rounded, and on a query this short most read `0µs`. Read the plan with the five moves of *Reading a query plan from a real engine*. The scan of `trips` reads 3 of its 7 columns (the one the filter tests and the two it passes on), and only 2 of its 10 row groups: the trips were written in time order, so the minimum and maximum of each row group rule out January to October (*Skipping the data you do not need*). The estimate of the scan was 200 000 and the truth 84 931. Put `2026-06-01` in the file and the estimate stays 200 000: DuckDB 2.0.1 gave this range a fixed share of a fifth of the table, not the share of [min, max] it covers. The join inherits it: 200 000 × 400 ÷ 440 = 181 818, with the 440 of `approx_unique` that *Cost models and why estimates go wrong* met. The lowest node where the numbers part is the scan.
+The times in the boxes are rounded, and on a query this short most read `0µs`. Read the plan with the five moves of *Reading a query plan from a real engine*. The scan of `trips` reads 3 of its 7 columns (the one the filter tests and the two it passes on), and only 2 of its 10 row groups (yours may be cut into 9 or another number, since it depends on the threads that loaded them): the trips were written in time order, so the minimum and maximum of each row group rule out everything before mid-November (*Skipping the data you do not need*). The estimate of the scan was 200 000 and the truth 84 931. Put `2026-06-01` in the file and the estimate stays 200 000: DuckDB 2.0.1 gave this range a fixed share of a fifth of the table, not the share of [min, max] it covers. The join inherits it: 200 000 × 400 ÷ 440 = 181 818, with the 440 of `approx_unique` in the table's stored statistics (`SELECT stats(station_id) FROM trips LIMIT 1` shows it) that *Cost models and why estimates go wrong* met. The lowest node where the numbers part is the scan.
 
 The file's last plan is the correlated subquery that took SQLite 2.5 s. Search it for `SEMI`:
 
@@ -482,7 +482,7 @@ time: 0.040 s
 
 The default is the number of cores: 2 here, more on your Mac. Here two threads give 0.068 ÷ 0.040 = 1.7 times the speed. Work out your own speed-up S on p threads, and the serial share it implies by Amdahl's law, s = (p/S − 1) ÷ (p − 1): here (2 ÷ 1.7 − 1) ÷ 1 = 0.18.
 
-Expect your share to be larger, for reasons from *Parallel execution: morsels, pipelines and exchanges*. The query takes some 40 ms, so handing out the work and merging the threads' hash tables weigh more than they would on a long query. `trips` is 10 row groups here, so no more than 10 threads can scan it. An Apple-silicon Mac has fast and slow cores, and the slow ones take morsels too. To see a longer query scale, make the tables three times as large (`cargo run --release -- 3`, then load them again), on a machine with the memory to spare."#,
+Expect your share to be larger, for reasons from *Parallel execution: morsels, pipelines and exchanges*. The query takes some 40 ms, so handing out the work and merging the threads' hash tables weigh more than they would on a long query. `trips` is 10 row groups here, so no more than 10 threads can scan it. An Apple-silicon Mac has fast and slow cores, and the slow ones take morsels too. To see a longer query scale, make the tables three times as large (`cargo run --release -- 3`, then `rm -f trips.db trips.duckdb` and load them again), on a machine with the memory to spare."#,
         )
         .choice(
             "spill",
@@ -526,7 +526,7 @@ SET memory_limit = '15MB';
 Out of Memory Error: failed to allocate data of size 4.0 MiB (13.1 MiB/14.3 MiB used)
 ```
 
-Under 1 GB the query peaked at 51 MB and spilled nothing. Under 30 MB it kept to 30 MB, wrote 4.5 MB to `trips.duckdb.tmp`, and gave the same 986 277 groups, only a few milliseconds slower, since 4.5 MB is little to write and read back. Under 15 MB it failed (the sizes in the message change from run to run); the error goes on to suggest fewer threads, since each thread needs buffers of its own. On your machine the bytes spilled will differ from run to run: how much each thread holds when the limit is reached depends on timing. If 30 MB fails for you, try 40 MB.
+Under 1 GB the query peaked at 51 MB and spilled nothing. Under 30 MB it kept to 30 MB, wrote 4.5 MB to `trips.duckdb.tmp`, and gave the same 986 277 groups, only a few milliseconds slower, since 4.5 MB is little to write and read back. Under 15 MB it failed (the sizes in the message change from run to run); the error goes on to suggest fewer threads (`SET threads=1` does let it finish), since each thread needs buffers of its own. On your machine the bytes spilled will differ from run to run: how much each thread holds when the limit is reached depends on timing. If 30 MB fails for you, try 40 MB.
 
 The default limit is 80% of the machine's memory (`SELECT current_setting('memory_limit')`). On a laptop that is generous; on a server shared with other work, set it yourself."#,
         )

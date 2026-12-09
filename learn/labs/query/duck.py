@@ -63,7 +63,7 @@ def main():
                 table(names, rows)
         except duckdb.Error as error:
             # As the duckdb program does: say what went wrong, and go on.
-            print(str(error).splitlines()[0])
+            print(str(error))
         if timer:
             print(f"time: {time.perf_counter() - start:.3f} s")
         print()

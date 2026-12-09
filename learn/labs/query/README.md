@@ -96,7 +96,7 @@ them and other results as plain columns. Read it first; it is short.
 
 ## Clean up
 
-The generated files are about 55 MB of CSV, a SQLite file of 60 to 85 MB
+The generated files are about 55 MB of CSV, a SQLite file of 60 to 110 MB (it grows with the indexes and does not shrink when they are dropped)
 and a DuckDB file of about 25 MB. Remove them when you are done:
 
 ```bash
