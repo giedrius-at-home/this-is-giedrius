@@ -87,8 +87,8 @@ Its time is the vector too. Every gate is one pass that reads every amplitude an
 Set that against machines. Your server has 12 GB and a laptop 16 GB. Computing centres publish theirs; these were read on their pages on 9 December 2026:
 
 - **Snellius**, the Dutch national supercomputer at SURF in Amsterdam: SURF lists fat nodes with 1 TB and high-memory nodes with 4 TB and 8 TB. It gives no total for the machine.
-- **LUMI**, a EuroHPC system in Kajaani, Finland: its CPU partition, LUMI-C, has 2 048 nodes, 1 888 with 256 GiB, 128 with 512 GiB and 32 with 1 TiB: 568 TiB in all.
-- **JUPITER** at Jülich, which the centre describes as moving to production: its Booster has 5 884 nodes, each with four GH200 superchips that carry 4 × 96 GB of HBM3 on the GPUs and 4 × 120 GB of LPDDR5X on the CPUs. That is 864 GB a node, about 5.08 PB together.
+- **LUMI**, a EuroHPC system in Kajaani, Finland: its CPU partition, LUMI-C, has 2 048 nodes, 1 888 with 256 GiB, 128 with 512 GiB and 32 with 1 TiB: 568 TiB in all by this lesson's sum; the page gives no total.
+- **JUPITER** at Jülich, which the centre describes as moving to production: its Booster has 5 884 nodes, each with four GH200 superchips that carry 4 × 96 GB of HBM3 on the GPUs and 4 × 120 GB of LPDDR5X on the CPUs. That is 864 GB a node, about 5.08 PB together by this lesson's product; the page gives no total.
 
 The published records are of the same size. Häner and Steiger (SC 2017, arXiv:1704.01127) simulated **45 qubits** on Cori II with 8 192 nodes and 0.5 petabytes of memory: a circuit of depth 25 with 569 gates in 552.61 s, 78% of which went to communication and synchronisation. De Raedt and others (Computer Physics Communications, 2019, arXiv:1805.04708) ran their simulator JUQCS at 16 bytes an amplitude up to 43 qubits on JUQUEEN and 45 on the K computer and on Sunway TaihuLight; with an encoding of 2 bytes an amplitude they reached 46, 48 and 48. They also note that a notebook with 16 GB holds 29 qubits at 16 bytes.
 ",
@@ -122,7 +122,7 @@ largest amplitude error,
   after 10 000 gates        3.5 × 10⁻⁶          (the reference)
 ```
 
-The loss of length is not random. 1/√2 rounded to `f32` is 0.70710677, a little below the true 0.70710678…, so every H and every T shrinks the amplitudes it changes by a factor of about 1 − 3.4 × 10⁻⁸, and the shrinking adds up gate after gate: ten times the gates, ten times the loss. A rescale to length 1, one more pass, repairs it. What is left after the rescale is a difference in direction: the squared overlap of the `f32` vector with the `f64` one, both at length 1, is within 2 × 10⁻¹¹ of 1, far below the statistical error, of the order of 1/√N = 10⁻³, of a probability estimated from N = a million shots. For circuits of this size `f32` is ample; very deep circuits and very small probabilities are where `f64` earns its memory.
+The loss of length is not random. 1/√2 rounded to `f32` is 0.70710677, a little below the true 0.70710678…, so every H and every T shrinks the squared length of the amplitudes it changes by a factor of about 1 − 3.4 × 10⁻⁸ (the amplitudes themselves by 1 − 1.7 × 10⁻⁸), and the shrinking adds up gate after gate: ten times the gates, ten times the loss. A rescale to length 1, one more pass, repairs it. What is left after the rescale is a difference in direction: the squared overlap of the `f32` vector with the `f64` one, both at length 1, is within 2 × 10⁻¹¹ of 1, far below the statistical error, of the order of 1/√N = 10⁻³, of a probability estimated from N = a million shots. For circuits of this size `f32` is ample; very deep circuits and very small probabilities are where `f64` earns its memory.
 "#,
     )
     .text(
@@ -253,7 +253,7 @@ The rule for equal chunks: a chunk must be a multiple of 2^(q+1). For qubit 2 th
         r"
 To go faster than one machine's channels, and further than one machine's memory, a simulator spreads the vector over many machines. With 2ᵏ **ranks**, processes with memory of their own, rank r holds the 2ⁿ⁻ᵏ amplitudes whose top k index bits spell r. A gate on one of the low n − k qubits, the **local** qubits, pairs amplitudes on the same rank: every rank runs the pair loop on its part, and nothing crosses the network. A gate on one of the top k qubits, a **global** qubit, pairs every amplitude with one on another rank: each rank with one partner, a pairwise exchange as in *Parallel programming*.
 
-How much moves? Jones and others describe the common scheme, and QuEST's (arXiv:1802.08032): every rank sends its whole part to its partner and receives the partner's, which needs a buffer as large as the part, twice the memory. They also describe sending half of each part, at 1.5 times the memory. Häner and Steiger's first scheme applies a global gate with two pairwise exchanges of half the state vector, and De Raedt and others write that half of all amplitudes have to be transferred to another node. Either way, one global gate sends of the order of the whole state over the network: 16 × 2ⁿ bytes when every rank sends its whole part, half that in the other schemes.
+How much moves? Jones and others describe the common scheme, and QuEST's (arXiv:1802.08032): every rank sends its whole part to its partner and receives the partner's, which needs a buffer as large as the part, twice the memory. They also describe sending half of each part, at 1.5 times the memory. Häner and Steiger's first scheme applies a global gate with two pairwise exchanges of half the state vector, and De Raedt and others write that half of all amplitudes have to be transferred to another node. Either way, one global gate sends of the order of the whole state over the network: 16 × 2ⁿ bytes whether every rank sends its whole part at once or in two halves, and half that when a global qubit is swapped with a local one, as JUQCS does.
 ",
     )
     .number(
@@ -263,7 +263,7 @@ How much moves? Jones and others describe the common scheme, and QuEST's (arXiv:
         "GiB",
         "2⁴⁰ amplitudes over 2¹⁰ ranks are 2³⁰ a rank, 16 GiB at 16 bytes each, and every rank sends all of it: 16 GiB. Together the 1 024 ranks send 16 TiB, the whole state, for one gate.
 
-Put a network of 25 GB/s a node beside a memory of 200 GB/s, both the model's choices: the exchange takes 17.2 GB ÷ 25 GB/s = 0.69 s, the pass over the rank's own memory 0.17 s, so the global gate costs about five local ones. 16 MiB comes from dividing the state by the ranks twice; 8 GiB is the half-part scheme.",
+Put a network of 25 GB/s a node beside a memory of 200 GB/s, both the model's choices: the exchange takes 17.2 GB ÷ 25 GB/s = 0.69 s, the pass over the rank's own memory 0.17 s, so the global gate costs about five local ones. 16 MiB comes from dividing the state by the ranks twice; 8 GiB is one of the two halves of the 1.5-times scheme, which sends both, or what a swap of the global qubit with a local one moves.",
     )
     .hint("First the amplitudes on one rank, then their bytes.")
     .figure(
@@ -315,7 +315,7 @@ The vector is one method of several, and each of the others wins somewhere.
         r"
 In 2019, Arute and others (Nature 574, 505) ran random circuits on Sycamore, a 53-qubit processor, and sampled one circuit instance a million times in about 200 seconds. They estimated that a state-of-the-art supercomputer would need about 10 000 years. Their supplement (arXiv:1910.11333) shows where the number comes from: run times of their Schrödinger–Feynman simulator for 53 qubits, 20 cycles and a fidelity of 0.2%, on one million CPU cores, extrapolated from the average run time. One method, extrapolated. The vector was out of the question: 16 × 2⁵³ bytes are 128 PiB.
 
-The same month, Pednault and others at IBM (arXiv:1910.09534) answered with an estimate: on Summit, with the amplitudes on its 250 PiB of disk (64 PiB of it, in single precision, for 53 qubits), the same circuits would take 2.55 days at high fidelity. The paper says it plainly: they did not carry out these computations. In 2022, Pan, Chen and Zhang (Physical Review Letters 129, 090502) did run it, with tensor networks: one million uncorrelated bitstrings of the 53-qubit, 20-cycle circuit, in about 15 hours on a cluster of 512 GPUs, from an approximate state of fidelity about 0.0037. Their few dozen seconds on a machine of an exaflop is again an estimate, 'ideally'.
+The same month, Pednault and others at IBM (arXiv:1910.09534) answered with an estimate: on Summit, with the amplitudes on its 250 PiB of disk (64 PiB of it, in single precision, for 53 qubits), the same circuits would take 2.55 days at high fidelity. The paper says it plainly: they did not carry out these computations. In 2022, Pan, Chen and Zhang (Physical Review Letters 129, 090502) did run a sampling task on that circuit, at low fidelity, with tensor networks: one million uncorrelated bitstrings of the 53-qubit, 20-cycle circuit, in about 15 hours on a cluster of 512 GPUs, from an approximate state of fidelity about 0.0037. Their few dozen seconds on a machine of an exaflop is again an estimate, 'ideally'.
 
 Read every such claim for what was done: a run, an estimate or an extrapolation; which method; at which fidelity. 'It cannot be simulated' always means: by the methods of that year, at that fidelity.
 ",
