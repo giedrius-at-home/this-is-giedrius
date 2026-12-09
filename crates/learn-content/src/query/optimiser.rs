@@ -168,7 +168,7 @@ QUERY PLAN
 
 A `GROUP BY station_id` builds each station's group from that station's rows alone, so removing the other stations first changes nothing for station 1. A window partitioned by `card_id` numbers the trips of card 7 without looking at any other card. And a `UNION ALL` under a `LIMIT 10` needs at most ten rows from each input.
 
-`fares` and `rn` do not exist below the operators that compute them: this is why SQL has `HAVING`. And a `LIMIT 10` below a `WHERE` takes ten rows and then filters them, which may leave three. Moving a filter below a `LIMIT` is wrong for the same reason, turned round: SQLite's documentation gives exactly this as the case where its push-down must not be used.",
+`fares` and `rn` do not exist below the operators that compute them: this is why SQL has `HAVING`. And a `LIMIT 10` below a `WHERE` takes ten rows and then filters them, which may leave three. Moving a filter below a `LIMIT` is wrong for the same reason, turned round: SQLite's documentation gives exactly this as its example of a case where its push-down must not be used.",
     )
     .hint("For each, ask whether the operator in the way would compute the same thing for the surviving rows if the other rows were gone.")
     .text(
@@ -281,7 +281,7 @@ Four things keep a conjunct out of that form.
 
 **A function or a cast round the column.** `date_format(started_at, 'yyyy-MM') = '2026-12'`, `year(started_at) = 2026`, `lower(name) = 'zwolle'`: no file stores the minimum and maximum of a function's result. Put the arithmetic on the constant's side and leave the column bare: a range on `started_at`. Optimisers know a few such rewrites themselves. Spark's rule `UnwrapCastInBinaryComparison` (in the source of 3.5.0 and of 4.3.0) turns `CAST(started_at AS DATE) = DATE '2026-12-08'` into `started_at >=` that midnight `AND started_at <` the next one. It has no such rule for `date_format` or `year`. Do not count on a rewrite across engines and versions: read the plan.
 
-**A Python UDF.** To the optimiser it is a call into another process. It cannot look inside, so it cannot turn the call into a range, and the rows must be read, decoded and shipped to a Python worker before the first one is tested. The plan shows a `BatchEvalPython` or `ArrowEvalPython` node between the scan and the filter.
+**A Python UDF.** To the optimiser it is a call into another process. It cannot look inside, so it cannot turn the call into a range, and the rows must be read, decoded and shipped to a Python worker before the first one is tested. The plan shows an `ArrowEvalPython` node (Spark 4.2 and later, where a plain `@udf` is Arrow-optimised by default; `BatchEvalPython` before) between the scan and the filter.
 
 ```python
 from pyspark.sql import functions as F
@@ -369,7 +369,7 @@ Trying them all is hopeless well before 10 tables, and every try needs cost esti
 
 System R narrowed the search further, with two choices that many engines kept: left-deep plans only, and no join of two inputs that share no join condition (a **cross product**) as long as another choice exists.
 
-Past a dozen tables even 2ⁿ is too many, and engines turn to heuristics. PostgreSQL 19 searches exhaustively below `geqo_threshold` = 12 items in the `FROM` list and uses a genetic algorithm from there; it also reorders explicit `JOIN`s only while they make at most `join_collapse_limit` = 8 items, and keeps your order above that. DuckDB 2.0.1 orders joins exactly below `approximate_join_order_threshold` = 12 tables and approximately from there (`SELECT * FROM duckdb_settings()` lists it). The simplest approximate method is greedy: it takes the cheapest join it can make now, treats its result as one table and repeats: found in no time, and sometimes far from the best.
+Past a dozen tables even 2ⁿ is too many, and engines turn to heuristics. PostgreSQL 19 searches exhaustively below `geqo_threshold` = 12 items in the `FROM` list and uses a genetic algorithm from there; it also merges explicit `JOIN`s into one list to reorder only while the list stays at most `join_collapse_limit` = 8 items; past that it plans the query in pieces of at most 8, each reordered by itself, and only `join_collapse_limit = 1` keeps exactly the order you wrote. DuckDB 2.0.1 orders joins exactly below `approximate_join_order_threshold` = 12 tables (and gives up the exact search early if it passes 10 000 pairs) and approximately from there (`SELECT * FROM duckdb_settings()` lists it). Its approximate method is greedy, the simplest there is: it takes the cheapest join it can make now, treats its result as one table and repeats: found in no time, and sometimes far from the best.
 ",
     )
     .number(
@@ -394,7 +394,7 @@ The work is a little more than the sets. To find the best left-deep plan of a se
     .hint("Every table is either in a set or not, and one of those combinations is the empty set.")
     .figure(
         fig("opt-order"),
-        "A star: `trips` with a billion rows, and three tables it joins to, each with a filter. Set how many rows each filter keeps, then press the tables in the order to join them. The bars are the rows each join produces, on a logarithmic scale. The figure finds the cheapest order by dynamic programming over the sets of tables, and says how far yours is from it. Like System R, it refuses a cross product. Then move the filters and look for an order more than 100 times dearer than the cheapest.",
+        "A star: `trips` with a billion rows, and three tables it joins to, each with a filter. Set how many rows each filter keeps, then press the tables in the order to join them. The bars are the rows each join produces, on a logarithmic scale. The figure finds the cheapest order by dynamic programming over the sets of tables, and says how far yours is from it. It refuses a cross product, as Spark's reordering does (System R only put them last). Then move the filters and look for an order more than 100 times dearer than the cheapest.",
     )
     .goal(
         "cheapest",
@@ -414,28 +414,28 @@ The figure did not try the orders one by one. Of the 15 non-empty sets of 4 tabl
         r"
 Everything in this lesson was **logical optimisation**: the same operators, moved, merged and reordered. What follows it is **physical planning**: for each join a hash join, a sort-merge join, a nested loop or a broadcast; which input to build the hash table on; how to aggregate. Those choices use the same row counts as the join order, and *Hash joins, sort-merge joins and when each wins*, *Aggregation and hash tables that fit the cache* and *Cost models and why estimates go wrong* take them one at a time.
 
-In Spark the logical optimiser is **Catalyst**. A plan is a tree of objects, a rule is a function from tree to tree that matches a shape (a Filter directly above a Join, as in the first figure), and the rules are grouped into batches, most of which are run again and again until the plan stops changing: a **fixed point**, capped at `spark.sql.optimizer.maxIterations` rounds. Its pushdown, pruning and folding rules are on by default. Its join reordering is not.
+In Spark the logical optimiser is **Catalyst**. A plan is a tree of objects, a rule is a function from tree to tree that matches a shape (a Filter directly above a Join, as in the first figure), and the rules are grouped into batches; the main batch, which holds the pushdown, pruning and folding rules, is run again and again until the plan stops changing: a **fixed point**, capped at `spark.sql.optimizer.maxIterations` rounds (100 by default). Other batches run once. Its pushdown, pruning and folding rules are on by default. Its join reordering is not.
 
 - In Apache Spark 4.3.0, `spark.sql.cbo.enabled` and `spark.sql.cbo.joinReorder.enabled` are both `false` by default. Joins are then planned in the order you wrote them, rearranged only where that avoids a join without a condition (the rule `ReorderJoin`).
-- With both set to `true`, Spark reorders by dynamic programming over sets of tables, refusing cross products as System R did, for up to `spark.sql.cbo.joinReorder.dp.threshold` = 12 tables, and only if the statistics give a row count for every one of them: `ANALYZE TABLE trips COMPUTE STATISTICS`, with `FOR COLUMNS station_id, card_id` added for the distinct counts that the estimates of a join use. With more tables, or one row count missing, the written order stands.
+- With both set to `true`, Spark reorders by dynamic programming over sets of tables, refusing cross products outright (System R only put them last), for up to `spark.sql.cbo.joinReorder.dp.threshold` = 12 tables, and only if the statistics give a row count for every one of them: `ANALYZE TABLE trips COMPUTE STATISTICS`, with `FOR COLUMNS station_id, card_id` added for the distinct counts that the estimates of a join use. With more tables, or one row count missing, the written order stands.
 - Databricks documents that its cost-based optimiser is enabled by default and depends on the same statistics, and that predictive optimisation collects them for managed tables in Unity Catalog.
 
 So on plain Spark the order of your joins is your decision: put the join that removes most rows first.
 
 To see what the rules did, read the scan nodes of `df.explain('formatted')`. You met their three lines in the skipping lesson: `PartitionFilters` (settled from the directory names), `PushedFilters` (handed to the Parquet reader) and `ReadSchema` (the columns left after pruning). Read them as the optimiser's receipt. A condition of your `WHERE` that is in neither list was blocked. A column in `ReadSchema` that you never use means that something above the scan still asks for it. *Reading a query plan from a real engine* comes back to both.
 
-DuckDB prints the same receipt, and you can run it on your laptop. This is the query of the first figure on a `trips.parquet` of 1 000 000 rows for a year, in 10 row groups, in DuckDB 2.0.1: six lines of the `trips` scan in `EXPLAIN ANALYZE`, without the box drawn round them.
+DuckDB prints the same receipt, and you can run it on your laptop. This is the query of the first figure on a `trips.parquet` of 1 000 000 rows spread evenly over 2026 and sorted by time, in 10 row groups, in DuckDB 2.0.1: the main lines of the `trips` scan in `EXPLAIN ANALYZE`, without the box drawn round them.
 
 ```
 Function: PARQUET_SCAN
 Projections: station_id, fare_cents
 Filters:
-(started_at >= '2026-12-01 00:00:00'::TIMESTAMP) AND (started_at < '2027-01-01 00:00:00'::TIMESTAMP)
-Row Groups Scanned: 2 / 10
-83,700 rows
+started_at >= '2026-12-01 00:00:00'::TIMESTAMP
+Row Groups Scanned: 1 / 10
+84,931 rows
 ```
 
-Both rules at once: the condition is inside the scan, and only `station_id` and `fare_cents` leave it (`started_at` is read to test the filter and then dropped). Two row groups, because the one that holds the start of December also holds the end of November.
+Both rules at once: the condition is inside the scan, and only `station_id` and `fare_cents` leave it (`started_at` is read to test the filter and then dropped). One row group, the last, because December is the last twelfth of the year; the rest of that group, the end of November, is read and filtered out. The upper bound is gone from the filter: the file's statistics showed DuckDB that no row is that late.
 ",
     )
     .text(
