@@ -92,7 +92,7 @@ const SHARED_RUN: &str = "-O0:
 1000000 of 1000000 cells set once
 1000000 of 1000000 cells set once";
 
-/// What libgomp's static schedule gave six threads over 1 000 iterations.
+/// What GCC's static schedule gave six threads over 1 000 iterations.
 const SPLIT_RUN: &str = "thread 0: 0 to 166
 thread 1: 167 to 333
 thread 2: 334 to 500
@@ -291,7 +291,7 @@ where
     ID: Fn() -> Self::Item + Sync + Send,
 ```
 
-Two rules come with it. `identity` is a closure, because Rayon calls it once for every piece it splits the work into, and the documentation says the value it makes may be "inserted into the sequence" as many times as needed: it must change nothing, 0 for `+`, 1 for `×`, minus infinity for a maximum. And `op` must be associative, "or else the results will be non-deterministic": Rayon groups the items however its splitting went.
+Two rules come with it. `identity` is a closure, because the documentation says its value "may be inserted into the sequence as needed to create opportunities for parallel execution"; in the source of 1.12.0 that means once for every piece the work is split into. So it must change nothing, 0 for `+`, 1 for `×`, minus infinity for a maximum. And `op` must be associative, "or else the results will be non-deterministic": Rayon groups the items however its splitting went.
 
 `fold` is the other half. `fold(identity, fold_op)` folds each piece serially into an accumulator of its own and returns a parallel iterator *of accumulators*, one for each piece; their number, the documentation says, is nondeterministic. So a `fold` is followed by a `reduce` or a `sum` that combines them. The histogram of the last lesson is exactly this:
 
@@ -318,7 +318,7 @@ let hours = trips
             "It does not compile: the identity of `+` must be 0.",
         ],
         2,
-        "1 is not an identity of `+`, and Rayon calls the identity closure for every piece the range was split into, so each piece starts its total at 1. The result is 5050 plus the number of pieces. That number depends on the pool's size and on stealing, so the program gives different answers on different machines and possibly from run to run.
+        "1 is not an identity of `+`, and Rayon calls the identity closure for every piece the range was split into, so each piece starts its total at 1. The result is 5050 plus the number of pieces, in the source of 1.12.0 (the documentation promises no count). Even on one thread the range is split once, giving 5052, and stealing adds pieces, so the answer changes with the machine and possibly from run to run.
 
 The compiler cannot see this: `|| 1` has the right type, and the type system does not know which value is neutral for your operator. The same mistake in `fold`, starting each accumulator at 1, has the same effect, because `fold` also makes one accumulator a piece.",
     )
@@ -360,13 +360,13 @@ for (i = 0; i < ROWS; i++)
         grid[i][j] += 1.0;
 ```
 
-`i` belongs to the divided loop and is private. `j` is not, so both threads run their inner loop with one shared `j`, and each skips the cells whose `j` the other has just advanced. A 1000 × 1000 grid, then counting the cells that were set once, three runs with two threads of each build:
+`i` belongs to the divided loop and is private. `j` is not, so both threads run their inner loop with one shared `j`, and each thread's inner loop is pushed on by the other's `j++` and pulled back by its `j = 0`: some cells are skipped and others are done twice. A 1000 × 1000 grid, then counting the cells that were set once, three runs with two threads of each build:
 
 ```
 {SHARED_RUN}
 ```
 
-At `-O2` the bug went quiet, most likely because the compiler kept `j` in a register of each thread. It is still a data race.
+At `-O2` the bug went quiet: the assembly shows that the compiler rewrote the inner loop as a pointer walking along the row, two doubles an instruction, and stores the shared `j` only once, its final value 1000, when the thread is done. It is still a data race, and nothing obliges the next compiler to do the same.
 "#
         ),
     )
@@ -392,7 +392,7 @@ At `-O2` the bug went quiet, most likely because the compiler kept `j` in a regi
 
 - `static`: the iterations are cut into chunks of about equal size, at most one a thread. `static, k`: chunks of k iterations dealt to the threads in turn, in the order of their numbers. The division is fixed before the loop runs.
 - `dynamic, k`: each thread takes a chunk of k iterations, and when it has finished, asks for the next, until none are left. With no k, the chunk is 1.
-- `guided, k`: like `dynamic`, but each chunk is proportional to the iterations not yet given out divided by the threads, so the chunks shrink as the loop goes, never below k; with no k, 1.
+- `guided, k`: like `dynamic`, but each chunk is proportional to the iterations not yet given out divided by the threads, so the chunks shrink as the loop goes, never below k except the last; with no k, 1.
 
 With no `schedule` clause the schedule is implementation defined (11.5). `schedule(runtime)` takes it from `OMP_SCHEDULE`, and libgomp's manual for GCC 15.2 says that unset, that is `dynamic` with a chunk of 1. Which thread took which of 10 iterations with `OMP_NUM_THREADS=4` (four threads on two cores: only the division matters here, not the time):
 
@@ -408,11 +408,11 @@ Rayon has no schedule clause. A parallel iterator is split in halves, and the ha
     )
     .number(
         "staticsplit",
-        "libgomp's `schedule(static)` divides 1 000 iterations, numbered from 0, among 6 threads. At which iteration does thread 5, the last, begin?",
+        "GCC's `schedule(static)` divides 1 000 iterations, numbered from 0, among 6 threads. At which iteration does thread 5, the last, begin?",
         f64::from(split_start),
         "",
         &format!(
-            "1 000 = 6 × 166 + 4. The specification asks only for chunks of about equal size; libgomp gives the first 1 000 mod 6 = 4 threads one iteration more, 167, and the other two 166. Thread 5 begins after 4 × 167 + 166 = {split_start}. Run on the server with `OMP_NUM_THREADS=6`:
+            "1 000 = 6 × 166 + 4. The specification asks only for chunks "approximately equal in size". GCC, in the code it generates for `schedule(static)`, gives the first 1 000 mod 6 = 4 threads one iteration more, 167, and the other two 166: that is what eight sizes run here showed, and what the generated assembly computes. Thread 5 begins after 4 × 167 + 166 = {split_start}. Run on the server with `OMP_NUM_THREADS=6`:
 
 ```
 {SPLIT_RUN}
@@ -538,7 +538,7 @@ With two threads, c + d = 1 − 2⁵³ = −(2⁵³ − 1), which is exact: belo
 
 About 2 to 4 µs a loop with two threads on two shared cores, and more on a node with many cores, where the join waits for the slowest of them. The Rust program above spawned fresh threads for every sweep, and its first line priced that at about 120 to 130 µs for two threads on the same busy machine: that is why Rayon and OpenMP keep a pool of threads that wait for the next loop. So a loop must be long enough to pay its fork-join.
 
-**Where the memory lives.** On a node with two sockets, a page of memory sits beside the socket whose thread first wrote it, *Many at once* explained: **first touch**. A grid that one thread fills with zeros sits entirely beside one socket, and the threads on the other then read every cell through the link between the sockets. The rule: initialise in parallel what you compute in parallel, with the same division, so that each thread first touches the rows it will later sweep. In OpenMP that means the same `schedule(static)` on the loop that fills the grid as on the loops that use it; a Rayon pool does not promise which thread takes which piece, so on a two-socket machine `par_chunks_mut` fills only roughly where the sweeps will run.
+**Where the memory lives.** On a node with two sockets, a page of memory sits beside the socket whose thread first wrote it, *Many at once* explained: **first touch**. A grid that one thread fills with zeros sits entirely beside one socket, and the threads on the other then read every cell through the link between the sockets. The rule: initialise in parallel what you compute in parallel, with the same division, so that each thread first touches the rows it will later sweep. In OpenMP that means the same `schedule(static)`, over the same number of iterations, on the loop that fills the grid as on the loops that use it, and threads pinned to their cores (`OMP_PROC_BIND=close` or `spread`), so that thread k stays on the socket where its rows are. The specification promises the same division only for loops in one parallel region (4.4.5); GCC gives it across regions too, but that is the implementation, not a promise. A Rayon pool does not promise which thread takes which piece, so on a two-socket machine `par_chunks_mut` fills only roughly where the sweeps will run.
 "#
         ),
     )
@@ -1028,7 +1028,7 @@ pub fn costs(load: usize) -> Vec<f64> {
     }
 }
 
-/// How libgomp's `schedule(static)` divides `n` iterations among `p`
+/// How GCC's `schedule(static)` divides `n` iterations among `p`
 /// threads: the first n mod p threads get one more. Each thread's first
 /// iteration and count.
 pub fn static_split(n: u32, p: u32) -> Vec<(u32, u32)> {
