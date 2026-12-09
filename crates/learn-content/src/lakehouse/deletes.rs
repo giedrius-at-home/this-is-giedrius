@@ -118,7 +118,7 @@ fn deletes() -> Lesson {
     .summary("Price a DELETE, UPDATE or MERGE by copy-on-write and by deletion vectors, read a deletion vector in the log and on storage, say when a purge pays for itself, make a MERGE touch few files, and say on which day a deleted row's bytes are really gone.")
     .text(
         r#"
-The last two lessons followed whole files: a commit adds and removes them, and `VACUUM` deletes them later. But the three writers of `trips` mostly change *rows*: the nightly `MERGE` corrects a few thousand trips, and the monthly `DELETE` removes the trips of cards whose holders asked to be forgotten. A Parquet file is never changed in place: the protocol says data files "MUST NOT be overwritten", and a Parquet file's footer describes every page before it, so there is nothing to patch. So "delete this row" can mean one of two things:
+The last two lessons followed whole files: a commit adds and removes them, and `VACUUM` deletes them later. But the three writers of `trips` mostly change *rows*: the nightly `MERGE` corrects a few thousand trips, and the monthly `DELETE` removes the trips of cards whose holders asked to be forgotten. A Parquet file is never changed in place: the protocol says data files "MUST NOT be overwritten", and a Parquet file's footer describes every column chunk before it, by offset, and an object in a store cannot be changed in part, so there is nothing to patch. So "delete this row" can mean one of two things:
 
 - **copy-on-write**: read the file, write a new file without the row, and commit a `remove` of the old file and an `add` of the new one;
 - **merge-on-read**: leave the file alone, write down which of its rows are dead, and make every reader skip them, until a later rewrite makes it true.
@@ -137,7 +137,7 @@ part-00000-a1.snappy.parquet: 1048576 rows, 23096772 bytes
 copy-on-write: read 23096772 bytes, wrote part-00000-a2.snappy.parquet: 1048575 rows, 23096848 bytes
 ```
 
-Twenty-three megabytes read and written to delete one row. (The new file is even 76 bytes larger: compression found slightly different runs.) The commit is the one *The transaction log* showed for an overwrite: a `remove` of `a1` and an `add` of `a2`. Readers pay nothing: `a2` is an ordinary file.
+Twenty-three megabytes read and written to delete one row. (The new file is even 76 bytes larger: removing one row shifts every later row in its pages, and the encodings come out slightly different.) The commit is the one *The transaction log* showed for an overwrite: a `remove` of `a1` and an `add` of `a2`. Readers pay nothing: `a2` is an ordinary file.
 
 The measure of the cost is the **write amplification**: bytes written for each byte the change removes. If a file of *n* rows of equal size loses *k* of them, the rewrite writes *n* − *k* rows to remove *k*, an amplification of (*n* − *k*)/*k*. The figures of this lesson use rows of 128 bytes, so a file of 128 MiB holds 2²⁰ = 1 048 576 rows: the model's choice, close to the 107 bytes a row of the 100 GiB `trips`.
 "#,
@@ -180,7 +180,7 @@ because each file escapes all *k* with probability (1 − 1/*N*)^*k*. Once *k* i
         2.0,
         "files",
         &format!(
-            "About {touched:.0}. 5 × 600 = 3 000 rows; each file escapes all of them with probability (799/800)³⁰⁰⁰ ≈ e^(−3.75) ≈ 0.023, so 800 × (1 − 0.023) ≈ {touched:.1} files are rewritten: about {:.1} GiB written to remove 3 000 rows, some 320 KB.
+            "About {touched:.0}. 5 × 600 = 3 000 rows; each file escapes all of them with probability (799/800)³⁰⁰⁰ ≈ e^(−3.75) ≈ 0.023, so 800 × (1 − 0.023) ≈ {touched:.1} files are rewritten: about {:.1} GiB written to remove 3 000 rows, some 384 KB at 128 bytes a row.
 \nThe tempting answer is 3 000 files, or 800 × 3 000 / 800: rows do not each get a file of their own, many share one, and that is the formula's whole point. With deletion vectors the same `DELETE` writes a few kilobytes of bitmaps instead, which is the rest of this lesson.",
             touched * 128.0 / 1024.0
         ),
@@ -188,7 +188,7 @@ because each file escapes all *k* with probability (1 − 1/*N*)^*k*. Once *k* i
     .hint("Each file escapes one row with probability 799/800. What is the chance it escapes all 3 000?")
     .text(
         r#"
-**Deletion vectors** are Delta's merge-on-read. From the protocol at `v4.4.1`: a table that uses them has reader version 3 and writer version 7, with `deletionVectors` in both `readerFeatures` and `writerFeatures`; writers may write new vectors only while the table property `delta.enableDeletionVectors` is `true`, and readers must apply them whether or not it is set. In the `v4.4.1` source the property's default is `false`; once it is on, `DELETE`, `UPDATE` and `MERGE` all write vectors (internal settings `spark.databricks.delta.{delete,update,merge}.deletionVectors.persistent`, all `true`). The documentation gives when each arrived: `DELETE` in 2.4.0, `UPDATE` in 3.0.0, `MERGE` in 3.1.0, and still calls the feature "experimental". **Databricks** adds a workspace setting, "Auto-Enable Deletion Vectors", for new tables on Runtime 14.0 and above and SQL warehouses, whose default "varies by region" and is being moved to all new tables.
+**Deletion vectors** are Delta's merge-on-read. From the protocol at `v4.4.1`: a table that uses them has reader version 3 and writer version 7, with `deletionVectors` in both `readerFeatures` and `writerFeatures`; writers may write new vectors only while the table property `delta.enableDeletionVectors` is `true`, and readers must apply them whether or not it is set. In the `v4.4.1` source the property's default is `false`; once it is on, `DELETE`, `UPDATE` and `MERGE` all write vectors (internal settings `spark.databricks.delta.{delete,update,merge}.deletionVectors.persistent`, all `true`). The documentation gives when each arrived: `DELETE` in 2.4.0, `UPDATE` in 3.0.0 (on by default since 3.1.0), `MERGE` in 3.1.0, and still calls the feature "experimental". **Databricks** adds a workspace setting, "Auto-Enable Deletion Vectors", for new tables on Runtime 14.0 and above and SQL warehouses (so its page on that setting; its deletion vectors page says 14.3 LTS), whose default "varies by region" and is being moved to all new tables.
 
 ```sql
 ALTER TABLE trips SET TBLPROPERTIES ('delta.enableDeletionVectors' = true);
@@ -212,9 +212,9 @@ version 2: live [('part-00000-a1', 'up4TqO-k...')] tombstones [('part-00000-a1',
     )
     .text(
         r#"
-`numRecords` stays the file's physical row count, as the protocol requires, and `tightBounds` false says the minimums and maximums may belong to dead rows: still safe for skipping, no longer exact. The 20 characters of `pathOrInlineDv` are the UUID in Z85, a base-85 code; the file is `deletion_vector_<uuid>.bin` in the table's root.
+`numRecords` stays the file's physical row count, as the protocol requires, and `tightBounds` false says the minimums and maximums may belong to dead rows: still safe for skipping, no longer exact. The 20 characters of `pathOrInlineDv` are the UUID in Z85, a base-85 code; the file is `deletion_vector_<uuid>.bin` in the table's root, or under a short random prefix directory when the table randomises file prefixes, the prefix then leading `pathOrInlineDv`.
 
-The bytes, from the protocol's "Deletion Vector Format", which the script followed: a magic number, 1681511377, then a 64-bit **RoaringBitmap** in the standard portable form: 8 bytes of bucket count and, per bucket of 2³² rows, a 4-byte key and a 32-bit Roaring bitmap. That splits its values into chunks of 65 536, each a **container**: an array of 2-byte values while it holds at most 4 096, a bitset of 8 192 bytes above that. Each container costs 8 bytes of header (key, count and offset). So for rows in one bucket:
+The bytes, from the protocol's "Deletion Vector Format", which the script followed: a magic number, 1681511377, then a 64-bit **RoaringBitmap** in the standard portable form: 8 bytes of bucket count and, per bucket of 2³² rows, a 4-byte key and a 32-bit Roaring bitmap. That splits its values into chunks of 65 536, each a **container**: an array of 2-byte values while it holds at most 4 096, a bitset of 8 192 bytes above that. A third kind, a run container (2 bytes plus 4 for each run of consecutive rows), replaces either when it is smaller, and the `v4.4.1` writer checks this for every new vector (`runOptimize`). For rows scattered at random, as here, that never happens below about 97% of a chunk, so the formula below is exact; for consecutive rows the vector is far smaller. Each container costs 8 bytes of header (key, count and offset). So for rows in one bucket:
 
 sizeInBytes = 24 + 8 × containers + Σ (2 × count, or 8 192).
 
@@ -226,7 +226,7 @@ DV of 10485 random rows (1%): 21122 bytes
 DV of 104857 random rows (10%): 131224 bytes
 ```
 
-The script checked itself against the protocol: its Z85 of the protocol's example UUID gives the example's 20 characters, and its Roaring reader decodes the protocol's inline example to the row indexes the protocol lists, 3, 4, 7, 11, 18 and 29. A second `DELETE` of the file does not append: the `v4.4.1` writer loads the old vector, merges in the new rows and writes the whole bitmap again, as a new vector, packing a commit's vectors into files of up to 2 MiB (`deletionVectors.packing.targetSize`). A row read through the vector with DuckDB:
+The script checked itself against the protocol: its Z85 of the protocol's example UUID gives the example's 20 characters, and its Roaring reader decodes the 32-bit bitmap inside the protocol's inline example to the row indexes the protocol lists, 3, 4, 7, 11, 18 and 29 (the example's own 12-byte header is an older native layout with magic 1681511376, not the format the text specifies). A second `DELETE` of the file does not append: the `v4.4.1` writer loads the old vector, merges in the new rows and writes the whole bitmap again, as a new vector, packing a commit's vectors into files of up to 2 MiB (`deletionVectors.packing.targetSize`). A row read through the vector with DuckDB:
 
 ```
 version 2 read through its DV: 1048571 rows (1048576 in the file, 5 marked)
@@ -251,7 +251,7 @@ rows of c029386: 4 in the Parquet file, 0 in the table
             "The file holding vector `a`",
             "The file holding vector `b`",
             "The data file `g`",
-            "Nothing of `f` until version 4: before it, a live `add` always named `f`",
+            "The data file `f` could not be deleted before version 4: before it, a live `add` always named `f`",
         ],
         &[0, 1, 2, 4],
         "At version 4 the live files are `(g, NULL)` only. The tombstones are `(f, NULL)` from version 2, `(f, a)` from version 3 and `(f, b)` from version 4. `VACUUM` (the `v4.4.1` source collects the vector files of `add`s and `remove`s too) keeps what a live `add` names and what an unexpired tombstone names, so after the retention `f` and both vector files go, and `g` stays.
@@ -265,7 +265,7 @@ rows of c029386: 4 in the Parquet file, 0 in the table
 **What readers pay.** For every file with a vector, a reader fetches and decodes the vector (one more request, small), reads the whole Parquet file, dead rows included, since they share its pages, and drops the marked rows; and its skipping works on wide bounds. Cheap while few rows are dead, and growing with every delete. **The debt is paid** by a rewrite:
 
 - `OPTIMIZE`, in the `v4.4.1` source, picks files under 1 GiB (`optimize.minFileSize`) or with more than 5% of their rows deleted (`optimize.maxDeletedRowsRatio`, 0.05), but a file that ends up alone in its bin is left as it is, so it promises nothing.
-- `REORG TABLE trips APPLY (PURGE)`, in open-source Delta and in **Databricks** alike, rewrites every file that has deleted rows, and the documentation adds "`REORG TABLE` only rewrites files that contain soft-deleted data". `REORG TABLE trips WHERE dt < '2026-12-01' APPLY (PURGE)` limits it to partitions.
+- `REORG TABLE trips APPLY (PURGE)`, in open-source Delta and in **Databricks** alike, rewrites every file that has deleted rows (and files that still hold data of dropped columns), and the documentation adds "`REORG TABLE` only rewrites files that contain soft-deleted data". `REORG TABLE trips WHERE dt < '2026-12-01' APPLY (PURGE)` limits it to partitions.
 
 The figure plays sixty days of this.
 "#,
@@ -296,7 +296,7 @@ The figure plays sixty days of this.
 
 What phase 1 must read is decided before the join: the files whose statistics cannot rule out the parts of the `ON` condition that mention **only the target** (`getTargetOnlyPredicates`). `s.trip_id = t.trip_id` mentions the source, so it prunes nothing; the documentation: "By default, the `merge` operation searches the entire Delta table to find matches." `t.dt IN ('2026-12-07', '2026-12-08')` mentions only the target, and prunes.
 
-**Databricks** has its own `MERGE`: "low shuffle merge", on by default, which passes unchanged rows through without the shuffle and keeps their layout; and on a *partitioned* table with vectors it may rewrite small touched files instead of marking them. Neither is in open-source Delta.
+**Databricks** has its own `MERGE`: "low shuffle merge", on by default, which passes unchanged rows through without the shuffle and tries to keep their Z-order layout; and on a *partitioned* table with vectors it may rewrite small touched files instead of marking them. Neither is in open-source Delta.
 "#,
     )
     .figure(
@@ -332,7 +332,7 @@ What phase 1 must read is decided before the join: the files whose statistics ca
 - lay the table out by what the changes share, by day or clustered on the key when the keys are local (the next lesson);
 - keep the source small: deduplicate it to the latest change a key first, which a merge needs anyway, since two source rows for one target row fail it.
 
-**Applying a change stream** (*Change data capture: a database as a stream*) is exactly such a merge: keep the latest change per key, then delete, update or insert. The `v4.4.1` documentation's pattern, in SQL:
+**Applying a change stream** (*Change data capture: a database as a stream*) is exactly such a merge: keep the latest change per key, then delete, update or insert. The `v4.4.1` documentation's pattern (given there in Python and Scala), in SQL and with a range added to `ON`:
 
 ```sql
 MERGE INTO trips AS t
@@ -343,12 +343,14 @@ WHEN MATCHED THEN UPDATE SET fare_cents = s.fare_cents
 WHEN NOT MATCHED AND NOT s.deleted THEN INSERT *;
 ```
 
+The range is safe only if every change in `latest_changes` is for a trip on or after that day; a change for an older trip would not match, and would be inserted again or its delete lost. Derive the bound from the source (its smallest `dt`), never from the calendar.
+
 **Conflicts stay as they were.** Open-source Delta 4.4.1 checks conflicts by partition and file, as *Optimistic concurrency and conflicts* showed, with or without vectors: a `DELETE` that marks rows in a file commits a `remove` of that file's old logical entry, so an `OPTIMIZE` that compacted the same file, or another `DELETE` that marked it, conflicts with it. `OPTIMIZE`'s own retry loop compares the files it compacted by `(path, vector)`, so a vector added meanwhile makes it fail. Only Databricks' row-level concurrency, which needs vectors, lets two writers of one file through.
 "#,
     )
     .text(
         r#"
-**Deletes for privacy.** Under the GDPR (Regulation (EU) 2016/679) a person may ask to have their data erased "without undue delay", and Article 12(3) gives a controller "one month of receipt of the request" to act. A `DELETE` alone does not erase. The `v4.4.1` documentation: `delete` "does not remove it from the physical storage until the old versions are explicitly vacuumed". The bytes of a deleted row are in:
+**Deletes for privacy.** Under the GDPR (Regulation (EU) 2016/679) where one of the grounds of Article 17 applies, the controller must erase personal data "without undue delay", and Article 12(3) requires it to tell the person what it did "without undue delay and in any event within one month of receipt of the request", a period that may be extended by two further months for complex or numerous requests. A `DELETE` alone does not erase. The `v4.4.1` documentation: `delete` "does not remove it from the physical storage until the old versions are explicitly vacuumed". The bytes of a deleted row are in:
 
 1. **a live file**, with vectors: the row is only marked, until a purge rewrites the file;
 2. **the old file**, after copy-on-write or a purge: a tombstone, kept for time travel until `VACUUM` deletes it, at the first run after its `deletionTimestamp` is older than `delta.deletedFileRetentionDuration`;
@@ -383,7 +385,7 @@ Lowering it also shortens time travel and the longest a reader or a stream may l
         f64::from(december),
         "",
         "13. The purge on Saturday 5 December at 04:00 removes the marked files. `VACUUM` on Sunday 6 December has a cut-off of 29 November at noon: too early. On Sunday 13 December the cut-off is 6 December at noon, after the purge, and the old files go.
-\nTwelve days and ten hours after the `DELETE`, well inside the GDPR's month. The tempting 8 (1 December plus 7 days) forgets that, with vectors, nothing starts the retention until the purge, and that `VACUUM` acts only when it runs. Set `trips` to a 3-day retention and the same schedule gives 13 December still: the Sunday before is 6 December, one day after the purge. Run the purge the night after the `DELETE` and `VACUUM` daily, and it is 9 December with 7 days.",
+\nTwelve days and ten hours after the `DELETE`, well inside the month of Article 12(3), though the duty is \"without undue delay\", not \"within a month\". The tempting 8 (1 December plus 7 days) forgets that, with vectors, nothing starts the retention until the purge, and that `VACUUM` acts only when it runs. Set `trips` to a 3-day retention and the same schedule gives 13 December still: the Sunday before is 6 December, one day after the purge. Run the purge the night after the `DELETE` and `VACUUM` daily, and it is 9 December with 7 days.",
     )
     .hint("Find the first Sunday noon whose cut-off, noon minus 7 days, is after the purge.")
     .with(
