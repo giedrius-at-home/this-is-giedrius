@@ -134,25 +134,7 @@ pub fn stages() -> Vec<StageDef> {
                         "Reading a scaling curve and finding the wall",
                     ],
                 ),
-                planned(
-                    "serving",
-                    "Inference serving",
-                    "Serving a model to many users at once, as the systems that run large language models do.",
-                    35,
-                    (
-                        "A batching inference server",
-                        "Dynamic batching, a queue with deadlines, a key-value cache for generation, and a load test with latency percentiles.",
-                    ),
-                    &[
-                        "Latency, throughput and the percentiles that matter",
-                        "Batching: static, dynamic, continuous",
-                        "The key-value cache in text generation",
-                        "Quantisation and what it costs in quality",
-                        "Queues, admission and backpressure",
-                        "Autoscaling and cold starts",
-                        "Load testing and capacity planning",
-                    ],
-                ),
+                crate::serving::course(),
             ],
         },
         StageDef {
