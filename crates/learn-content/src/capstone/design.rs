@@ -97,10 +97,10 @@ Each non-goal closes a door that would otherwise cost a week: a reviewer who wan
 
 "The Site Reliability Workbook", chapter 2, "Implementing SLOs", recommends one form for the indicator: "the number of good events divided by the total number of events", so that it runs from 0% ("nothing works") to 100% ("nothing is broken"). Each indicator is then a ratio, measured at a stated place, and each objective a target for that ratio over a window. Drukte's four:
 
-- **Freshness.** Good: an event queryable in `trips_events` within 5 minutes of its `event_time`. All: events committed. Measured at the table, from each commit's time against the event times it holds. Objective: 99%.
+- **Freshness.** Good: an event queryable in `trips_events` within 5 minutes of its `event_time`. All: events committed. Measured at the table, from the time each commit becomes visible to a reader against the event times it holds; an event that never lands is caught by comparing the gates' counts with the table's. Objective: 99%.
 - **Serving latency.** Good: a request answered within 200 ms. All: requests received. Measured at the server, and checked from the load tester's side. Objective: 99%.
 - **Availability.** Good: a request answered without an error. All: requests received. Measured at the server. Objective: 99.5% over 30 days.
-- **Training.** Good: a day whose new model, trained on the snapshot of 00:00, is published by 06:00. All: days. Objective: every day; a missed day serves yesterday's model and says so.
+- **Training.** Good: a day whose new model, trained on the snapshot of 00:00, is published by 06:00. All: days. Objective: 30 days out of 30, an absolute that chapter 4 advises against ("Avoid absolutes"), kept because a missed day is cheap: a missed day serves yesterday's model and says so.
 
 The place matters. The chapter notes that measuring only at the server "can miss a range of problems that affect users": a request lost in the network never reaches the server's counters. And the objective is a budget as much as a target. Over 30 days, 99.5% allows 0.5% of the time, or of the requests, to go wrong: that is the **error budget**, priced in the lesson on operations.
 
@@ -338,7 +338,7 @@ The short form of one such decision is Michael Nygard's **architecture decision 
             "\"A database: databases are old-fashioned.\"",
             "\"Training on every commit: 1 440 runs a day for a model of hour-of-week averages that barely changes, with no objective that asks for it.\"",
             "\"Kafka instead of my own log: Kafka is what big companies use.\"",
-            "\"A database: training must re-read the table as it was at 00:00 weeks later; a table format gives that as a version, a database would need a copy kept each night.\"",
+            "\"A database: training must re-read the table as it was at 00:00 weeks later; a table format gives that as a version, a database would need a copy kept each night or system-versioned tables.\"",
         ],
         &[0, 2, 4],
         "A reason that turns an alternative down names a goal or an objective the alternative fails, or a cost it brings, so that a reader who disagrees knows what to argue with. The hourly batch fails a number. Training on every commit costs work that no objective asks for. The database fails a requirement of training and the document says what the alternative would need instead.
@@ -352,7 +352,7 @@ The short form of one such decision is Michael Nygard's **architecture decision 
 
 **The measurement plan.** For each objective: what is measured, where, under what load, and what result counts as failure, all written *before* measuring, so that the result cannot move the line. For serving latency: the server's histogram of times and the load tester's own, at an open-loop 50 requests a second for 10 minutes after a minute of warm-up; failure is more than 1% of requests over 200 ms. The other three in the same form.
 
-**Milestones.** Cut so that the first carries one record end to end: one check-in typed by hand goes into the log, the writer commits it, a job fits a model on that one row, the registry publishes it, and the server answers with it. Every part is a stub, but the path is whole, and every later milestone makes one part real without breaking it. This is often called a **walking skeleton**. Then cut the scope to the hours there are: this course is 40.
+**Milestones.** Cut so that the first carries one record end to end: one check-in typed by hand goes into the log, the writer commits it, a job fits a model on that one row, the registry publishes it, and the server answers with it. Every part is a stub, but the path is whole, and every later milestone makes one part real without breaking it. Alistair Cockburn calls this a **walking skeleton**. Then cut the scope to the hours there are: this course is 40.
 "#,
             grouped(86_400 / 60),
         ),
