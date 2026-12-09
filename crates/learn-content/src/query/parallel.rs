@@ -58,17 +58,18 @@ An exchange sits between two operators and looks like any other operator to both
 
 No other operator knows that it runs in parallel. A hash join written for one thread stays that: the exchange made sure that the rows it gets are all the rows it needs. That is the strength of the model. Parallelism entered Volcano without a change to any operator.
 
-Spark's physical plans are built this way. Its documentation shows the plan of `SELECT k, sum(v) FROM t GROUP BY k` like this (the page of `EXPLAIN` for Spark 4.3; the numbers after `#` vary):
+Spark's physical plans are built this way. For `SELECT k, sum(v) FROM t GROUP BY k` on an integer `v`, Spark 4 prints a plan of this form (not run here; the numbers after `#` and `plan_id` vary, and the `EXPLAIN` page of the documentation still shows the older form of Spark 3.0, with `*(1)` marks and `[id=#59]`):
 
 ```
 == Physical Plan ==
- *(2) HashAggregate(keys=[k#33], functions=[sum(cast(v#34 as bigint))])
- +- Exchange hashpartitioning(k#33, 200), true, [id=#59]
-    +- *(1) HashAggregate(keys=[k#33], functions=[partial_sum(cast(v#34 as bigint))])
-       +- *(1) LocalTableScan [k#33, v#34]
+AdaptiveSparkPlan isFinalPlan=false
++- HashAggregate(keys=[k#33], functions=[sum(v#34)])
+   +- Exchange hashpartitioning(k#33, 200), ENSURE_REQUIREMENTS, [plan_id=59]
+      +- HashAggregate(keys=[k#33], functions=[partial_sum(v#34)])
+         +- LocalTableScan [k#33, v#34]
 ```
 
-Read it from the bottom. Every task sums its own partition by `k` (`partial_sum`), the `Exchange` sends each partial sum to one of 200 partitions by the hash of `k`, and a second aggregate adds up what arrives. In Spark an `Exchange` is a **shuffle**: the tasks on one side write their rows to local files, and the tasks on the other side fetch them, over the network when they run on other machines. It is also where one **stage** of a job ends and the next begins. The dataflow course starts from this line. A join that sends a small table to every task shows a `BroadcastExchange` instead.
+Read it from the bottom (the top line is adaptive execution, which a later step explains). Every task sums its own partition by `k` (`partial_sum`), the `Exchange` sends each partial sum to one of 200 partitions by the hash of `k`, and a second aggregate adds up what arrives. In Spark an `Exchange` is a **shuffle**: the tasks on one side write their rows to local files, and the tasks on the other side fetch them, over the network when they run on other machines. It is also where one **stage** of a job ends and the next begins. The dataflow course starts from this line. A join that sends a small table to every task shows a `BroadcastExchange` instead.
 "#,
     )
     .number(
@@ -132,7 +133,7 @@ The cure is to make the partitions a multiple of the slots (192 or 256), or so m
     .text(
         "Morsel-driven parallelism starts from the other end. There is one plan, and it is cut into **pipelines**: runs of operators that a row passes through without stopping, from a scan up to the next operator that must see all of its input before it can give anything back. That operator is a **pipeline breaker**: the build of a hash table, an aggregate, a sort.
 
-The input of a pipeline is cut into morsels, ranges of rows. In the paper's words, each executing segment 'takes a morsel (e.g, 100,000) of input tuples and executes these, materializing results in the next pipeline breaker'. A **dispatcher** hands out the work. The engine starts one worker thread for each hardware thread and pins it there, and whenever a worker finishes a morsel it asks for the next one. Nobody decides in advance which worker reads which rows. Three things follow:
+The input of a pipeline is cut into morsels, ranges of rows. In the paper's words, each executing segment 'takes a morsel (e.g, 100,000) of input tuples and executes these, materializing results in the next pipeline breaker'. A **dispatcher** hands out the work. The engine starts one worker thread for each hardware thread and pins it there, and whenever a worker finishes a morsel it asks for the next one. Each worker starts on a range of morsels near it, and whoever runs out first takes morsels from the others: no worker is bound to its range. Three things follow:
 
 - **Balance.** A worker that is slow, because its morsels were harder or because its core is shared, simply takes fewer of them. All workers finish within about one morsel of each other.
 - **Elasticity.** The number of workers on a query can change at any morsel boundary, so a query that arrives later can be given some of them at once, without waiting for the first to end.
@@ -220,7 +221,7 @@ Watch the times as well. On 4 cores C takes 25 s and B 0.5 s, while A takes 40 �
     .hint("A pipeline may start only when every hash table it probes, and every table of partial results it reads, has been built.")
     .multi(
         "operators",
-        "Under morsel-driven execution all workers run the same operators on shared state. Which of these designs let a `GROUP BY` or a hash join run that way without the workers waiting on each other?",
+        "Under morsel-driven execution all workers run the same operators on shared state. Which of these designs let a `GROUP BY` or a hash join run that way without the workers waiting on each other and without doing the same work twice?",
         &[
             "Each worker aggregates into a hash table of its own, and the tables are merged at the end",
             "One `HashMap` behind a `Mutex`, which every worker locks for each row it inserts",
@@ -231,12 +232,12 @@ Watch the times as well. On 4 cores C takes 25 s and B 0.5 s, while A takes 40 �
         &[0, 2, 3],
         "Thread-local state merged at the end, a concurrent structure written lock-free, and partitioning so that each worker owns a part: these are the three ways, and HyPer uses the first and third for aggregation and the second for its join.
 
-One lock around one map makes every insert of every worker wait in one queue, and the cache line that holds the lock moves from core to core on each of them (the lesson on false sharing): more workers make it slower. A full copy of the build side for each worker is correct but does all the building p times and keeps p tables in memory, which is a broadcast without the excuse of separate machines.",
+One lock around one map makes every insert of every worker wait in one queue, and the cache line that holds the lock moves from core to core on each of them (true sharing, in the lesson on false sharing and other parallel surprises): more workers make it slower. A full copy of the build side for each worker is correct but does all the building p times and keeps p tables in memory, which is a broadcast without the excuse of separate machines.",
     )
     .text(
         "Morsels fix the balance of the work, not its amount. Amdahl's law from the scaling lesson still holds: with a serial share s, p cores give a speed-up of at most 1/(s + (1 − s)/p). In a query the serial share is the work that runs on one thread: planning, a pipeline with less than a morsel of input (the build of `stations`), the merge of a small aggregate, sending the result to the client, and each moment the workers wait at the end of a pipeline for the slowest of them. HyPer reached a speed-up close to 30 on 32 cores for most TPC-H queries.
 
-The other limit is memory. All cores read their morsels through the same memory channels (the lesson on memory bandwidth). A scan of compressed columns needs few bytes for each row, so it scales until the channels are full and then stops. A probe of a hash table larger than the cache fetches a whole 64-byte line, at a random place, for a key of 8 bytes, so it asks for more bytes for each row and its curve bends at fewer cores. State of each thread has its own trap: counters of different workers in one cache line send that line from core to core on every write (the lesson on false sharing). The paper aligns each worker's range of the dispatcher to a cache line for this reason.
+The other limit is memory. All cores read their morsels through the same memory channels (the lesson on memory bandwidth). A scan of compressed columns needs few bytes for each row, so it scales until the channels are full and then stops. A probe of a hash table larger than the cache fetches a whole 64-byte line, at a random place, for a key of 8 bytes, so it asks for more bytes for each row, and the same channels deliver fewer rows a second. State of each thread has its own trap: counters of different workers in one cache line send that line from core to core on every write (the lesson on false sharing). The paper aligns each worker's range of the dispatcher to a cache line for this reason.
 
 On a machine with two sockets, half the memory belongs to each, and a core reaches the other half through the link between them (the NUMA part of the bandwidth lesson). A dispatcher can give each worker the morsels in its own socket's memory; a plan that dealt out fixed ranges cannot.",
     )
@@ -274,7 +275,7 @@ With cores that each handle 250 million rows a second, 6.25 × 10⁹ ÷ 250 × 1
         "gbs=100&width=16&knee=1",
         "25 cores: they ask for 25 × 250 million × 16 bytes = 100 GB/s, all the memory delivers. On 26 the parallel part takes as long as on 25, so the speed-up stops rising; with the default 1% serial it is 20.2 from 25 cores on.
 
-Change the bytes a row and the knee moves. At 4 bytes, a compressed column, the same memory feeds 100 cores, beyond the slider: the scan scales on every core. At 64 bytes, a cache line for each probe of a large hash table, it feeds 6.25, so 7 cores are all the query can use. This is why the same machine scales one query and not another.",
+Change the bytes a row and the knee moves. At 4 bytes, a compressed column, the same memory feeds 100 cores, beyond the slider: the scan scales on every core. At 64 bytes, a cache line for each probe of a large hash table, the same memory delivers at most 100 ÷ 64 = 1.56 billion probes a second, a quarter of the scan's rows. In this model, where every core still asks for 250 million rows a second, that is 6.25 cores' worth, so the knee is at 7. A real core issues random misses more slowly than that (the queue of misses in the lesson on memory bandwidth), so more cores than 7 share the same lower ceiling. This is why the same machine scales one query and not another.",
     )
     .hint("Each core asks for 250 million × 16 bytes a second. How many such cores fill 100 GB/s?")
     .text(
@@ -283,7 +284,7 @@ Change the bytes a row and the knee moves. At 4 bytes, a compressed column, the 
 - **Spark cuts the plan.** Each stage runs as many tasks as it has partitions, one thread each, and the exchanges between stages move rows between executors through shuffle files. It pays the exchange's costs even on one machine in `local[*]` mode, and in return it scales out to machines that share no memory.
 - **DuckDB cuts the input.** Its plan has no exchange at all. On the server, `EXPLAIN` of a join of `trips` and `stations` grouped by province shows `Hash Group By`, `Projection`, `Hash Join` and two `Seq Scan` boxes, and nothing about threads: the parallelism is in the scheduler, not in the plan. `SET threads = 1;` changes it without a new plan.
 
-On data that fits on one machine, the one machine often wins: no row is serialised or sent, and every core shares one hash table. How often, and by how much, is the subject of 'Scalability! But at what COST?' by Frank McSherry, Michael Isard and Derek Murray, in the reading of the dataflow course, where the argument belongs.",
+On data that fits on one machine, the one machine often wins: no row is serialised or sent, and every core shares one hash table. How often, and by how much, is the subject of 'Scalability! But at what COST?' by Frank McSherry, Michael Isard and Derek Murray (HotOS 2015), which set distributed graph systems against one thread on a laptop. It is in the reading of the dataflow course, where the argument belongs.",
     )
     .text(
         "**What you can do now**
