@@ -74,8 +74,8 @@ fn cpu_efficiency(total_cpu_min: f64, elapsed_min: f64, cpus: f64) -> f64 {
     total_cpu_min / (elapsed_min * cpus) * 100.0
 }
 
-/// `seff`'s memory efficiency, in per cent: `MaxRSS` over the memory
-/// allocated.
+/// `seff`'s memory efficiency, in per cent: the step's memory (the sum of
+/// its tasks' peaks; for one task, its `MaxRSS`) over the memory allocated.
 fn mem_efficiency(max_rss: f64, alloc: f64) -> f64 {
     max_rss / alloc * 100.0
 }
@@ -105,7 +105,7 @@ Two words you will see everywhere. A **TRES**, a trackable resource, is anything
         )
         .text(
             r##"
-A node tells Slurm what it has in two files. In `slurm.conf`, a line for the GPU nodes of the course's model partition `small-g` (the 56 cores and 480 GiB a LUMI-G node leaves to jobs, and 8 GPUs) could read (**not run**, and not LUMI's own configuration, which is not public):
+A node tells Slurm what it has in two files. In `slurm.conf`, a line for the GPU nodes of the course's model partition `small-g` (the 56 cores and memory a LUMI-G node leaves to jobs, "480 GB of the 512 GB" in LUMI's words, here read as Slurm's 480G, and 8 GPUs) could read (**not run**, and not LUMI's own configuration, which is not public):
 
 ```
 GresTypes=gpu
@@ -132,7 +132,7 @@ The figure packs the course's jobs onto two nodes of the shapes the first lesson
             "Bring the nodes to a state in which a waiting job cannot start anywhere, although a node it could run on has at least half its cores idle.",
             fig("res-pack"),
             "stranded=1",
-            "Start four sweep trials on g1. They take 4 × 7 = 28 cores, 4 × 90 = 360 GiB and 4 GPUs, and leave 28 cores, 120 GiB and 4 GPUs. The fine-tune asks for exactly 28 cores and 4 GPUs, which g1 has, and 240 GiB, which it has not; c1 has no GPUs. Half of g1's cores and half its GPUs sit idle, and the fine-tune waits with the reason `Resources`.
+            "Start three or four sweep trials on g1. Four take 4 × 7 = 28 cores, 4 × 90 = 360 GiB and 4 GPUs, and leave 28 cores, 120 GiB and 4 GPUs. The fine-tune asks for exactly 28 cores and 4 GPUs, which g1 has, and 240 GiB, which it has not; c1 has no GPUs. Half of g1's cores and half its GPUs sit idle, and the fine-tune waits with the reason `Resources`. Three trials already do it: they leave 35 cores, 210 GiB and 5 GPUs, still 30 GiB short.
 \nThis is memory **stranding** cores, the most common way a shared node is wasted. Nothing is wrong with the scheduler: the trials asked for about 12.9 GiB a core (90 ÷ 7) on a node that has about 8.6 (480 ÷ 56). A request in proportion to the node leaves no such remainder: LUMI's billing page asks for \"at most 7 CPU cores and 60 GB of memory for each GCD\", and four trials of 60 GB would have left the fine-tune its 240. Try also the preprocess job on c1: 16 cores and 200 GiB leave 112 cores that only small-memory jobs can use.",
         )
         .hint("Which job needs the GPU node, and what does it need besides GPUs? Fill g1 with something memory-hungry first.")
@@ -154,7 +154,7 @@ What is a CPU? On the node line, `Sockets`, `CoresPerSocket` and `ThreadsPerCore
 
 But Slurm hands out cores, not threads. `ThreadsPerCore` on the 26.11 page: "Slurm can allocate resources to jobs down to the resolution of a core." And `CR_Core`, which `CR_Core_Memory` follows: "On nodes with hyper-threads, each thread is counted as a CPU to satisfy a job's resource requirement, but multiple jobs are not allocated threads on the same core. The count of CPUs allocated to a job is rounded up to account for every CPU on an allocated core, which may also impact total allocated memory if it is derived from --mem-per-cpu."
 
-So `--cpus-per-task=4` on such a node is 4 threads on 2 cores, not 4 cores. The `sbatch` page shows the rounding, on cores of two threads (the documentation's example, **not run**):
+So `--cpus-per-task=4` on such a node is 4 threads on 2 cores, not 4 cores. The `sbatch` page shows the rounding, on cores of two threads (the documentation's example, abridged, **not run**):
 
 ```
 $ salloc -n3 --mem-per-cpu=100
@@ -162,7 +162,7 @@ $ sacct -j $SLURM_JOB_ID -X -o jobid%7,reqtres%35,alloctres%35
   17199     billing=3,cpu=3,mem=300M,node=1     billing=4,cpu=4,mem=400M,node=1
 ```
 
-Three CPUs asked, two whole cores given: 4 CPUs, and 4 × 100 MB of memory. With `--threads-per-core=1` (or `--hint=nomultithread`) each task gets a core of its own and uses one thread of it; the same page shows `cpu=6` and `mem=300M`, since "those threads will not be included in the memory per CPU calculation". For numerical code, whose threads fight over one core's arithmetic units, that is often the faster choice.
+Three CPUs asked, two whole cores given: 4 CPUs, and 4 × 100 MiB of memory. With `--threads-per-core=1` (or `--hint=nomultithread`) each task gets a core of its own and uses one thread of it; the same page shows `cpu=6` and `mem=300M`, since "those threads will not be included in the memory per CPU calculation". For numerical code, whose threads fight over one core's arithmetic units, that is often the faster choice.
 "##,
         )
         .number(
@@ -183,7 +183,7 @@ Three CPUs asked, two whole cores given: 4 CPUs, and 4 × 100 MB of memory. With
 **Where the cores are.** A node of two sockets is two NUMA nodes, each with its own memory channels, as *Memory bandwidth and why more cores stop helping* showed; a GPU, too, hangs off one socket's PCIe lanes. A task whose cores, memory and GPU are on the same socket avoids the link between the sockets on every transfer. Slurm places tasks in two steps:
 
 - **Distribution**: `srun --distribution=block:cyclic` (or `-m`). The part after the colon "controls the distribution of allocated CPUs across sockets for binding to tasks". The default there is `cyclic`: task 0 on socket 0, task 1 on socket 1, and so on, round robin, and "Tasks requiring more than one CPU will have all of those CPUs allocated on a single socket if possible". `block` fills socket 0 before it uses socket 1.
-- **Binding**: `--cpu-bind` pins each task to its CPUs, "Used only when the task/affinity plugin is enabled". Without the option, if the step's CPUs equal tasks × CPUs per task, "the tasks will by default be bound to the appropriate resources (auto binding)"; `--cpu-bind=none` turns it off and lets the kernel move each task anywhere in the allocation.
+- **Binding**: `--cpu-bind` pins each task to its CPUs, "Used only when the task/affinity plugin is enabled". Without the option, if no default is configured and the step's sockets, cores or threads equal tasks × CPUs per task, "the tasks will by default be bound to the appropriate resources (auto binding)"; `--cpu-bind=none` turns it off and lets the kernel move each task to any core it may use: the job's cores if `ConstrainCores` fences them, otherwise any core of the node.
 
 GPUs are told their neighbours in `gres.conf`, filled in by `AutoDetect` or by hand, as in `gres.html`'s example `Name=gpu Type=gp100 File=/dev/nvidia0 Cores=0,1`. `--gpu-bind=closest` then binds "each task to the gres(s) which are closest". Without a GPU binding every task sees every GPU of the step, and the program picks one; PyTorch code usually takes its local rank, `cuda:{LOCAL_RANK}`, whether or not that GPU is near.
 
@@ -220,12 +220,12 @@ ConstrainSwapSpace=yes
 - `ConstrainCores`: "constrain allowed cores to the subset of allocated resources", with the cpuset controller.
 - `ConstrainRAMSpace`: "constrain the job's RAM usage by setting the hard memory limit to the allocated memory * AllowedRAMSpace"; `AllowedRAMSpace` is a percentage, 100 by default. "CR_*_Memory must be set in slurm.conf for this parameter to take any effect."
 - `ConstrainSwapSpace`: the same for swap, with `AllowedSwapSpace` (0 by default: RAM and swap together are held to `AllowedRAMSpace`).
-- `ConstrainDevices`: "constrain the job's allowed devices based on GRES allocated resources". cgroup v2 has no device files, so slurmstepd attaches an eBPF program to the job's cgroup; "The only devices that are managed are the ones described in the gres.conf file."
+- `ConstrainDevices`: "constrain the job's allowed devices based on GRES allocated resources". cgroup v2 has no device files, so slurmstepd attaches eBPF programs to the job's, steps' and tasks' cgroups; "The only devices that are managed are the ones described in the gres.conf file."
 "##,
         )
         .text(&format!(
             r##"
-The tree is the one *What a container is made of* built by hand, under a scope of slurmstepd's own. From `cgroup_v2.html`, the documentation's example (**not run**):
+The tree is the one *What a container is made of* built by hand, under a scope of slurmstepd's own. From `cgroup_v2.html`, the documentation's example (abridged, **not run**):
 
 ```
 CGroup: /system.slice/slurmstepd.scope
@@ -241,11 +241,11 @@ CGroup: /system.slice/slurmstepd.scope
         └─system
 ```
 
-Each job is a directory, named since 26.05 by its **SLUID**; `CgroupJobIdPaths=yes` names it `job_123` instead, as before. Each step is a directory under it, with `slurm` for slurmstepd and `user/task_N` for your processes. The limits are files in these directories: `cpuset.cpus.effective` for the cores, `memory.max` for the memory, set at the job and again at each step.
+Each job is a directory, named since 26.05 by its **SLUID**; `CgroupJobIdPaths=yes` names it `job_123` instead, as before. Each step is a directory under it, with `slurm` for slurmstepd and `user/task_N` for your processes. The limits are files in these directories: `cpuset.cpus.effective` for the cores, `memory.max` for the memory, set on the job's directory and again on each step's `user` directory (never per task).
 
 `task_cgroup_memory.c` computes `memory.max` from the request in MiB: `(mb * 1024 * 1024) * (percent / 100.0)`, with `percent` the `AllowedRAMSpace`, cut to a whole number and kept between `MinRAMSpace` (30 MiB) and `MaxRAMPercent` of the node's `RealMemory` (100%). `--mem=16G` is 16 384 MiB, and its `memory.max` is {} bytes.
 
-What follows a breach is the kernel's, as in the container lesson: reclaim, then the OOM killer inside the group. Slurm reads `oom_kill` from the step's and the job's `memory.events`, and its source logs `Detected 1 oom_kill event in StepId=4242.0. Some of the step tasks have been OOM Killed.` The step ends `OUT_OF_MEMORY`, the state the first lesson met. One more thing that is Slurm's: with `jobacct_gather/cgroup`, the plugin "provides cgroup's memory.current value", not the RSS of `/proc`, and "the file cache (active_file and inactive_file in memory.stat) is counted toward RSS and MaxRSS unless JobAcctGatherParams=no_file_cache is set". A job that reads a large Parquet file shows a large `MaxRSS`.
+What follows a breach is the kernel's, as in the container lesson: reclaim, then the OOM killer inside the group. Slurm reads `oom_kill` from the step's and the job's `memory.events`, and its source logs `Detected 1 oom_kill event in StepId=4242.0. Some of the step tasks have been OOM Killed.` By default the kernel kills one process of the group (usually the largest), and the step's other processes run on; `cgroup.conf` says "the step itself will keep running". `--oom-kill-step` (or `TaskPluginParam=OOMKillStep`) makes slurmstepd set the step's `memory.oom.group`, and the whole step dies together. The step ends `OUT_OF_MEMORY`, the state the first lesson met. One more thing that is Slurm's: with `jobacct_gather/cgroup`, the plugin "provides cgroup's memory.current value", not the RSS of `/proc`, and "the file cache (active_file and inactive_file in memory.stat) is counted toward RSS and MaxRSS unless JobAcctGatherParams=no_file_cache is set". A job that reads a large Parquet file shows a large `MaxRSS`.
 "##,
             grouped(u128::from(max16))
         ))
@@ -265,7 +265,7 @@ What follows a breach is the kernel's, as in the container lesson: reclaim, then
         .hint("Turn 16G into MiB, then bytes (× 1 048 576), then take 105%.")
         .figure(
             fig("res-tree"),
-            "A node's cgroup tree as a model, with `CgroupJobIdPaths=yes` so the jobs read `job_4242` and `job_4243`. Job 4242 is a nightly feature task, `--mem=16G` on cores 0 to 3; its batch step holds 0.25 GiB, and its step 0, the Python program, the anonymous memory and the page cache you set. Job 4243, an evaluation with `--mem=32G` on cores 4 to 11, holds 20 GiB. The files show what the kernel would hold after the step ran: cache is reclaimed down to the limit first; if anonymous memory alone passes it, the largest process is killed. Sizes are the model's; the limit is computed as Slurm's source does.",
+            "A node's cgroup tree as a model, with `CgroupJobIdPaths=yes` so the jobs read `job_4242` and `job_4243`. Job 4242 is a nightly feature task, `--mem=16G` on cores 0 to 3; its batch step holds 0.25 GiB, and its step 0, the Python program, the anonymous memory and the page cache you set. Job 4243, an evaluation with `--mem=32G` on cores 4 to 11, holds 20 GiB. The files show what the kernel would hold after the step ran: cache is reclaimed down to the limit first; if anonymous memory alone passes it, step 0's Python process, the largest, is killed. The toggle switches `ConstrainRAMSpace`, with `ConstrainSwapSpace` off throughout. Sizes are the model's; the limit is computed as Slurm's source does. The node has no swap.",
         )
         .goal(
             "oomone",
@@ -273,7 +273,7 @@ What follows a breach is the kernel's, as in the container lesson: reclaim, then
             fig("res-tree"),
             "killed=1&other=1",
             "Raise step 0's anonymous memory to 16 GiB with `AllowedRAMSpace` at 100. With the batch step's 0.25 GiB the job needs 16.25 GiB of memory that cannot be dropped, more than `memory.max`, so the kernel kills the Python process in its cgroup. `oom_kill` goes to 1 in step 0's `memory.events` and in the job's, which counts its children's events. Step 4242.0 ends `OUT_OF_MEMORY`; job 4243 never notices, because the limit and the kill both stayed inside job 4242's directory.
-\nSet `AllowedRAMSpace=105` and the same step survives: 16.25 GiB is under 16.8. Switch `ConstrainRAMSpace` off and nothing stops it at all: `memory.max` reads `max`, and the job takes memory the scheduler thinks is free for others.",
+\nSet `AllowedRAMSpace=105` and the same step survives: 16.25 GiB is under 16.8. Switch `ConstrainRAMSpace` off, with `ConstrainSwapSpace` off as well, and nothing stops it at all: `memory.max` reads `max`, and the job takes memory the scheduler thinks is free for others.",
         )
         .hint("What can the kernel not reclaim? Make that alone larger than the limit.")
         .goal(
@@ -281,7 +281,7 @@ What follows a breach is the kernel's, as in the container lesson: reclaim, then
             "Now make the job use more than 16 GiB of memory in total, anonymous and cache together, and survive because the cache gave way.",
             fig("res-tree"),
             "saved=1",
-            "Any anonymous size up to 15 GiB (with the batch step, 15.25 of the 16), with enough cache that the two together pass 16 GiB: 10 GiB of anonymous memory and 8 of cache, for example. The kernel drops clean cache pages to stay at the limit, `memory.events` counts the `max` hits, and no one is killed.
+            "Any anonymous size up to 15 GiB (at 100%; with the batch step, 15.25 of the 16), with enough cache that the two together pass 16 GiB: 10 GiB of anonymous memory and 8 of cache, for example. The kernel drops clean cache pages to stay at the limit, `memory.events` counts the `max` hits, and no one is killed.
 \nTwo things follow for reading Slurm's numbers. `memory.peak` and `MaxRSS` (which counts the cache) sit at the limit, though the program's own memory is far below it: a full cgroup is not a job in danger. And the job that is killed is the one whose anonymous memory, its arrays and frames, does not fit: no setting for the cache will save it.",
         )
         .hint("Keep the anonymous memory under the limit, then read more data.")
@@ -309,25 +309,25 @@ sock_throttled 0
 memory.peak: 52428800
 ```
 
-The script `inside.sh` read `/proc/self/cgroup` for the group's path, ran `grow.py`, and then `memory.events` and `memory.peak`. `max 53` counts the times the group reached its limit and the kernel reclaimed; `oom 1` and `oom_kill 1` the one time reclaim could not help. The OOM killer chose the largest process, Python, and the shell survived to read the files. Without `-p OOMPolicy=continue` systemd stopped the whole scope after the kill (`Terminated`, status 143): a policy of systemd's, which Slurm's `--oom-kill-step` resembles. Reading a 120 MiB file in the same 50 MiB group ended with status 0 and `oom_kill 0`, the cache reclaimed; writing one with `dd` was killed, twice, which shows that dirty pages are not free to drop until the disk has them.
+The script `inside.sh` read `/proc/self/cgroup` for the group's path, ran `grow.py`, and then `memory.events` and `memory.peak`. `max 53` counts the times the group reached its limit and the kernel reclaimed; `oom 1` and `oom_kill 1` the one time reclaim could not help. The OOM killer chose the largest process, Python, and the shell survived to read the files. Without `-p OOMPolicy=continue` systemd stopped the whole scope after the kill (`Terminated`, status 143): a policy of systemd's, which Slurm's `--oom-kill-step` resembles. Reading a 120 MiB file in the same 50 MiB group ended with status 0 and `oom_kill 0`, the cache reclaimed; writing one with `dd` to the ext4 disk was killed every time, in 8 runs of 8: at the kill, `memory.stat` showed `file_dirty 0` and between 36 and 44 MB as `file_writeback`, cache on its way to disk, which reclaim could not drop until the writes finished. Clean cache gives way at once; cache being written does not, and in a group of 50 MiB the disk did not keep up. (A file on a tmpfs such as `/tmp` is never dropped at all without swap: it is memory, not cache.)
 
 Cores: `taskset -c 1 grep Cpus_allowed_list /proc/self/status` printed `Cpus_allowed_list:	1`. A cpuset is a fence of the same kind: the program sees and uses only those cores. `-p AllowedCPUs=1` did nothing here, since the user's systemd was not given the cpuset controller (the scope's `cgroup.controllers` read `memory pids`); slurmstepd runs as root and has it. macOS has no cgroups; try this on your Linux server.
 "##,
         )
         .multi(
             "fences",
-            "A site has `TaskPlugin=task/cgroup,task/affinity` and turns on `ConstrainCores`, `ConstrainRAMSpace` and `ConstrainDevices`. Your job has 4 cores, `--mem=16G` and one GPU of a node's eight. Tick everything that is true.",
+            "A site has `TaskPlugin=task/cgroup,task/affinity` and turns on `ConstrainCores`, `ConstrainRAMSpace` and `ConstrainDevices`. `ConstrainSwapSpace` stays off, and the nodes have no swap, as compute nodes usually do not. Your job has 4 cores, `--mem=16G` and one GPU of a node's eight. Tick everything that is true.",
             &[
                 "A NumPy step that starts 16 threads is killed for using more than its 4 cores",
                 "A NumPy step that starts 16 threads runs, its threads sharing the 4 cores, and takes longer",
                 "A step whose arrays pass 16 GiB is killed by the kernel and ends OUT_OF_MEMORY",
                 "Reading 40 GB of Parquet with 2 GiB of arrays gets the step killed, since the cache is counted",
-                "`nvidia-smi` in the job shows one GPU, and opening the other seven devices is refused",
-                "With `ConstrainRAMSpace=no`, the same 20 GiB step still ends OUT_OF_MEMORY at 16 GiB",
+                "Opening the device files of the other seven GPUs is refused, so `nvidia-smi` and CUDA can reach only the job's GPU",
+                "With `ConstrainRAMSpace=no` (and swap still unconstrained), the same 20 GiB step still ends OUT_OF_MEMORY at 16 GiB",
             ],
             &[1, 2, 4],
-            "Three are true. Cores are a cpuset: nothing is killed for starting too many threads; 16 threads take turns on 4 cores, and each runs a quarter of the time. (A thread pool sized from the node's core count is the usual cause; set `OMP_NUM_THREADS` from `SLURM_CPUS_PER_TASK`.) Memory is the hard fence: anonymous memory over `memory.max` is killed, inside the job's cgroup only. Devices: the eBPF program allows only the GPU in the job's GRES, so the others cannot be opened.
-\nThe cache does not kill: it is reclaimed, as the figure showed, though it will push `MaxRSS` up. And with `ConstrainRAMSpace=no` (the default) there is no `memory.max` from Slurm at all: the step grows past its request into memory other jobs were promised, until the node itself runs short.",
+            "Three are true. Cores are a cpuset: nothing is killed for starting too many threads; 16 threads take turns on 4 cores, and each runs a quarter of the time. (A thread pool sized from the node's core count is the usual cause; set `OMP_NUM_THREADS` from `SLURM_CPUS_PER_TASK`.) Memory is the hard fence: when anonymous memory passes `memory.max`, the kernel kills a process of the step (usually the largest), inside the job's cgroup only, and the step is marked OUT_OF_MEMORY. Devices: the eBPF program allows only the GPU in the job's GRES, so the others cannot be opened.
+\nThe cache does not kill: it is reclaimed, as the figure showed, though it will push `MaxRSS` up. And with `ConstrainRAMSpace=no` (the default) and `ConstrainSwapSpace` off, there is no `memory.max` from Slurm at all (with `ConstrainSwapSpace=yes`, as in the example above, the swap limit would be written there instead): the step grows past its request into memory other jobs were promised, until the node itself runs short.",
         )
         .hint("Which of the three fences kills, and which only slows or hides?")
         .text(
@@ -338,10 +338,10 @@ Cores: `taskset -c 1 grep Cpus_allowed_list /proc/self/status` printed `Cpus_all
 sacct -j 4300_17 -o JobID,AllocCPUS,Elapsed,TotalCPU,ReqMem,MaxRSS,State
 ```
 
-From the 26.11 `sacct` page: `TotalCPU` is "The sum of the SystemCPU and UserCPU time used", `MaxRSS` the "Maximum resident set size of all tasks in job", and `ReqMem` "Minimum required memory for the job", "only from the job allocation, not the step". `seff 4300_17`, a script in Slurm's `contribs` that a site may install, prints two lines worked from them, as its source does it:
+From the 26.11 `sacct` page: `TotalCPU` is "The sum of the SystemCPU and UserCPU time used", `MaxRSS` the "Maximum resident set size of all tasks in job", and `ReqMem` "Minimum required memory for the job", "only from the job allocation, not the step". `seff 4300_17`, a script in Slurm's `contribs` that a site may install, prints two lines, worked out as its source does:
 
 - `CPU Efficiency`: `TotalCPU` ÷ (`Elapsed` × CPUs) × 100, "of" the core-walltime;
-- `Memory Efficiency`: `MaxRSS` ÷ the memory allocated × 100.
+- `Memory Efficiency`: the step's memory, the sum of its tasks' peaks (`TRESUsageInTot`; for one task, its `MaxRSS`), ÷ the memory allocated (`AllocTRES`) × 100, taking the step with the most.
 
 `--exclusive` does not change the memory arithmetic: the `sbatch` page says such a job "is allocated all CPUs and GRES on all nodes in the allocation, but is only allocated as much memory as it requested". With `ConstrainRAMSpace=yes`, a job holding a whole c1 node with `--exclusive --mem=16G` is still killed at 16 GiB, with 240 GiB idle beside it; `--mem=0` asks for all of it.
 "##,
@@ -362,12 +362,12 @@ From the 26.11 `sacct` page: `TotalCPU` is "The sum of the SystemCPU and UserCPU
             r##"
 **Sharing one GPU.** A GPU in `--gres=gpu:1` is whole: one job, all its memory, all its compute. For the 24 one-hour sweep trials that may be four times what each needs. Slurm offers two ways to share, each a GRES of its own, and `gres.html` is plain about what they promise:
 
-- **MPS** (`GresTypes=gpu,mps`, `Gres=gpu:2,mps:200`): CUDA's Multi-Process Service, by which "each job is allocated some percentage of the GPU's resources". `--gres=mps:25` gets a job `CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=25`, the share of the GPU's compute the MPS server lets it use; a prolog the site writes starts the MPS server. A request "must be satisfied using only one GPU per node".
+- **MPS** (`GresTypes=gpu,mps`, `Gres=gpu:2,mps:200`): CUDA's Multi-Process Service, by which "each job is allocated some percentage of the GPU's resources". `--gres=mps:25` gets a job `CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=25`, the share of the GPU's compute its CUDA contexts may use, a limit set from the job's own environment; a prolog the site writes starts the MPS server. Jobs of different users do not share the GPU at once: they "cannot truly run concurrently on the GPU with MPS; rather, the GPU will be time-sliced between the users". A request "must be satisfied using only one GPU per node".
 - **Shards** (`Gres=gpu:2,shard:64`): "While it does permit multiple jobs to run on a given GPU, by default it does not fence the processes running on the GPU nor constrain its device memory; it only allows the GPU to be shared." A shard is a count for the scheduler, not a slice of the GPU.
 
-New in 26.11, `ConstrainDeviceMemory=yes` in `cgroup.conf` gives each shard "a proportional slice of the device memory of its GPU", enforced through the kernel's `dmem` cgroup controller (kernel 6.14 or later; NVIDIA "since driver release 610"; this machine's kernel lists `dmem` among its controllers). "Exceeding the limit makes further device memory allocations of the job fail." Memory under CUDA's unified memory is not charged, and MIG instances are not covered.
+New in 26.11, `ConstrainDeviceMemory=yes` in `cgroup.conf` gives each shard "a proportional slice of the device memory of its GPU", enforced through the kernel's `dmem` cgroup controller (kernel 6.14 or later; this machine's kernel lists `dmem` among its controllers). "Exceeding the limit makes further device memory allocations of the job fail." It needs `TaskPlugin=task/cgroup` with `ConstrainDevices=yes` ("Enabling ConstrainDeviceMemory without them is rejected at startup") and the `dmem` controller delegated to Slurm's cgroup, and a driver that registers dmem regions: "amdgpu and xe since kernel 6.14, NVIDIA since driver release 610". A GPU without one "keeps today's unenforced behavior", and so do coherent platforms, whose GPU memory "is managed as system memory". Memory under CUDA's unified memory is not charged, and MIG instances are not covered.
 
-**MIG** is the third way: an A100 or later split by the administrator into "up to seven separate, isolated GPU instances", each a GPU with its own type to Slurm (`AutoDetect=nvml` finds them). "Slurm expects MIG devices to already be partitioned, and does not support dynamic MIG partitioning."
+**MIG** is the third way: some newer NVIDIA GPUs, such as the A100, split by the administrator into "up to seven separate, isolated GPU instances", each a GPU with its own type to Slurm (`AutoDetect=nvml` finds them). "Slurm expects MIG devices to already be partitioned, and does not support dynamic MIG partitioning."
 "##,
         )
         .figure(
@@ -379,7 +379,7 @@ New in 26.11, `ConstrainDeviceMemory=yes` in `cgroup.conf` gives each shard "a p
             "Find a setting, and a memory size for trial 1, in which trial 1's memory makes another trial fail.",
             fig("res-share"),
             "victim=1",
-            "Shards without `ConstrainDeviceMemory`, or MPS, with trial 1 above 28 GiB: at 32 GiB, 32 + 12 + 12 = 56 leaves 8 GiB, and trial 4's 12 do not fit. Its error comes from CUDA in trial 4's own log, and its own `sacct` line ends in `FAILED`: nothing in Slurm points at trial 1. Under both settings all four were promised a quarter; MPS fences compute, shards fence nothing, and neither fences memory.
+            "Shards without `ConstrainDeviceMemory`, or MPS, with trial 1 above 28 GiB: at 32 GiB, 32 + 12 + 12 = 56 leaves 8 GiB, and trial 4's 12 do not fit. Its error comes from CUDA in trial 4's own log, and its own `sacct` line ends in `FAILED`: nothing in Slurm points at trial 1. Under both settings all four were promised a quarter. MPS limits each trial's compute, shards limit nothing, and Slurm puts no limit on memory under either (MPS can, through `CUDA_MPS_PINNED_DEVICE_MEM_LIMIT`, if the site's prolog sets it).
 \nWith `ConstrainDeviceMemory=yes` the same growth stops at trial 1's own 16 GiB slice: its allocation fails, the others run. With whole GPUs nothing is shared, and three trials wait in the queue instead. That is the trade: sharing packs more trials onto the GPUs only if every trial keeps to its share, or if the site has turned on the fence.",
         )
         .hint("Which settings promise a quarter of the GPU without enforcing its memory? Then grow trial 1 past what the other three leave.")
@@ -1383,7 +1383,11 @@ impl Figure for Tree {
             } else {
                 "lf-end lf-small lf-good"
             },
-            if o.killed { "step 0 killed" } else { "running" },
+            if o.killed {
+                "python OOM-killed"
+            } else {
+                "running"
+            },
         );
         let max = o.max.map_or("max".to_owned(), |m| m.to_string());
         let events = format!(
@@ -1460,7 +1464,7 @@ impl Figure for Tree {
             (176.0, sy + 30.0),
             "lf-small",
             &if o.killed {
-                "OOM-killed: OUT_OF_MEMORY".to_owned()
+                "killed; step marked OUT_OF_MEMORY".to_owned()
             } else {
                 format!("anonymous {} GiB, running", self.anon)
             },
@@ -1566,7 +1570,7 @@ impl Figure for Tree {
         let o = self.outcome();
         if o.killed {
             format!(
-                "Job 4242 needs {} GiB that cannot be reclaimed against a memory.max of {} bytes, so the kernel killed its step 0 (oom_kill 1 in the step and the job) and the step ends OUT_OF_MEMORY, while job 4243 runs on with its 20 GiB.",
+                "Job 4242 needs {} GiB that cannot be reclaimed against a memory.max of {} bytes, so the kernel killed step 0's Python process, its only one (oom_kill 1 in the step and the job), and the step ends OUT_OF_MEMORY, while job 4243 runs on with its 20 GiB.",
                 size(BATCH + f64::from(self.anon)),
                 o.max.unwrap_or(0)
             )
@@ -1704,7 +1708,7 @@ impl Share {
     fn compute(&self) -> &'static str {
         match self.model {
             0 => "Compute: all of it, for trial 1 alone.",
-            3 => "Compute: 25% each (CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=25).",
+            3 => "Compute: 25% each, from CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=25.",
             _ => "Compute: not divided; every trial's kernels share it.",
         }
     }
@@ -1987,6 +1991,17 @@ mod tests {
         assert_eq!(480 - 4 * 60, 240);
         f.act(&Action::Press("reset".into()));
         assert!(f.runs.is_empty() && f.left[1] == 24);
+        // Three trials already strand the fine-tune.
+        f.act(&hit("job:1"));
+        for _ in 0..3 {
+            f.act(&hit("node:1"));
+        }
+        assert_eq!(f.free(1), (35, 210, 5));
+        assert!(f.reached("stranded=1&running=3"));
+        assert!(f.readout().contains("needs 240 GiB, 210 free"));
+        // Two do not.
+        f.act(&Action::Press("undo".into()));
+        assert!(!f.reached("stranded=1"));
     }
 
     #[test]
