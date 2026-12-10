@@ -163,12 +163,12 @@ They are arranged in three levels. A **thread** belongs to a **block**, and the 
 - `blockDim`: "Size of the block", the same for every block;
 - `gridDim`: "Size of the grid", in blocks.
 
-Indices start at 0, and an unused dimension has size 1. A thread's place in the whole launch, in one dimension, is its block's start plus its place in the block. The guide's vector addition (sections 2.1 and 2.2), with the launch around it:
+Indices start at 0, and an unused dimension has size 1. A thread's place in the whole launch, in one dimension, is its block's start plus its place in the block. The guide's vector addition (section 2.1.2.3.1, its comments left out and the semicolon its listing lacks after `workIndex` added), with the launch of section 2.1.3.1:
 
 ```cpp
 __global__ void vecAdd(float* A, float* B, float* C, int vectorLength)
 {
-    int workIndex = threadIdx.x + blockIdx.x*blockDim.x;
+    int workIndex = threadIdx.x + blockDim.x * blockIdx.x;
     if(workIndex < vectorLength)
     {
         C[workIndex] = A[workIndex] + B[workIndex];
@@ -195,7 +195,7 @@ None of this CUDA was compiled or run for the lesson: there is no GPU here. You 
         blocks as f64,
         "blocks",
         &format!(
-            "{} ÷ 256 = 3 906.25, rounded up: {} blocks. They launch {} × 256 = {} threads, and the {} past the end, all in the last block, fail the guard and do nothing.\n\nThe tempting slip is to divide in integers and stop: `{} / 256` is 3 906 blocks, {} threads, and the last {} elements are never touched. Nothing fails and nothing warns; the result is simply wrong at the end of the array. The guide's own histogram example writes `config.gridDim = array_size / threads_per_block;`, which is right there only because its sizes divide evenly.",
+            "{} ÷ 256 = 3 906.25, rounded up: {} blocks. They launch {} × 256 = {} threads, and the {} past the end, all in the last block, fail the guard and do nothing.\n\nThe tempting slip is to divide in integers and stop: `{} / 256` is 3 906 blocks, {} threads, and the last {} elements are never touched. Nothing fails and nothing warns; the result is simply wrong at the end of the array. The guide's own histogram example writes `config.gridDim = array_size / threads_per_block;`, which is safe there only because its kernel loops over the array in strides of the whole grid (`i += blockDim.x * gridDim.x`), so the threads go round again for what is left; a kernel with one element a thread, like `vecAdd`, has no such second pass.",
             grouped(u128::from(BIG_N)),
             grouped(u128::from(blocks)),
             grouped(u128::from(blocks)),
@@ -311,14 +311,14 @@ The right-hand blocks have two columns past the image and the bottom ones a row:
         r#"
 **The hardware under it.** Section 1.2.2, *GPU Hardware Model*: "the GPU can be considered to be a collection of Streaming Multiprocessors (SMs)", and "Each SM contains a local register file, a unified data cache, and a number of functional units that perform computations." Blocks are what the GPU hands to SMs (section 1.2.2.1):
 
-- "All threads of a thread block are executed by a single SM and, in most cases, run to completion on that SM." A block does not move.
+- "All threads of a thread block are executed by a single SM and, in most cases, run to completion on that SM." A block does not move to another SM (the guide's footnote names rare exceptions, such as dynamic parallelism, where a block may be suspended to memory).
 - An SM runs several blocks at once: the guide's Figure 4 shows "each SM has three thread blocks scheduled simultaneously".
 - "A grid may consist of millions of thread blocks, while the GPU executing the grid may have only tens or hundreds of SMs." The rest wait their turn.
 - "Different thread blocks within the grid are scheduled among the available SMs and may be executed in any order", and the model "requires that it be possible to execute thread blocks in any order, in parallel or in series."
 
 That last rule is what lets one compiled program run on a laptop's GPU and on a data centre's: "The CUDA programming model enables arbitrarily large grids to run on GPUs of any size". A small GPU runs the blocks in more turns.
 
-Inside a block, threads may work together. They share the SM's fast **shared memory**, and `__syncthreads()` "blocks all threads in the thread block until all threads have reached the call" (section 2.2.3.2). That is the next lesson. Between blocks there is no such thing (GPUs of compute capability 9.0 and later add an optional **cluster** of blocks that may, section 1.2.2.1.1; laptopone's 8.6 has none).
+Inside a block, threads may work together. They share the SM's fast **shared memory**, and `__syncthreads()` "blocks all threads in the thread block until all threads have reached the call" (section 2.2.3.2). That is the next lesson. Between the blocks of an ordinary launch there is no such thing (a cooperative launch can synchronise a whole grid, section 4.4; and GPUs of compute capability 9.0 and later add an optional **cluster** of blocks that may, section 1.2.2.1.1; laptopone's 8.6 has none).
 
 The limits, for compute capability 8.6, from the guide's Table 30 (section 5.1.3): at most 1 024 threads a block; a block at most 1 024 in x and in y and 64 in z; a grid at most 2³¹ − 1 blocks in x and 65 535 in y and in z; a warp of 32.
 "#,
@@ -341,7 +341,7 @@ The limits, for compute capability 8.6, from the guide's Table 30 (section 5.1.3
 
 You met the cousin of this in *Vectorisation: what the compiler does and what stops it*: one instruction, several lanes. There the program was written for the lanes, and an `if` became a mask and a select, with both sides computed for every lane, always. In SIMT each thread is written as plain scalar code with its own registers, and the hardware does the masking: "If some threads within a warp follow a control flow branch in execution while others do not, the threads which do not follow the branch will be masked off while the threads which follow the branch are executed." The guide's own contrast: "In SIMD, execution follows a single control flow path, while in SIMT, each thread is allowed to follow its own control flow path."
 
-Allowed, at a price. When the threads of a warp disagree, the warp runs one side with some lanes masked, then the other side with the rest: **warp divergence**. When the whole warp agrees, only the side it takes is run, which a SIMD select never manages. "It follows that utilization of the GPU is maximized when threads within a warp follow the same control flow path."
+Allowed, at a price. When the threads of a warp disagree, the warp runs one side with some lanes masked, then the other side with the rest: **warp divergence**. The Best Practices Guide (section 13.1) says it outright: the different execution paths must be executed separately, and this increases the total number of instructions executed for the warp. When the whole warp agrees, only the side it takes is run, which a SIMD select never manages. "It follows that utilization of the GPU is maximized when threads within a warp follow the same control flow path."
 
 And block sizes: "thread blocks are best specified to have a total number of threads which is a multiple of 32". Otherwise the last warp of every block has lanes with no thread in them, which "will likely lead to suboptimal functional units utilization and memory access for that warp."
 "#,
@@ -364,7 +364,7 @@ And block sizes: "thread blocks are best specified to have a total number of thr
         fig("grid-warp"),
         "pass=32&divergent=0",
         &format!(
-            "Sorted data and t = 32. Warp 0 holds 0 to 31: every lane fails, and the warp issues {} instructions, the if side not at all. Warp 1 holds 32 to 63: every lane passes, {} instructions, the else side skipped. Together {} issues, every lane busy in each.\n\nInterleaved, each warp has 16 lanes that pass and 16 that fail, so each runs both sides: 3 + 6 + 4 + 2 = 15 issues, {} in all. Shuffled, the halves also split inside each warp. The same data, the same work and the same answer; only the order of the data in memory changed which threads of a warp agree. That is why GPU code sorts or groups its data by the path it will take: a renderer by material, a sparse kernel by row length.",
+            "Sorted data and t = 32. Warp 0 holds 0 to 31: every lane fails, and the warp issues {} instructions, the if side not at all. Warp 1 holds 32 to 63: every lane passes, {} instructions, the else side skipped. Together {} issues, every lane busy in each.\n\nInterleaved, each warp has 16 lanes that pass and 16 that fail, so each runs both sides: 3 + 6 + 4 + 2 = 15 issues, {} in all. Shuffled, the halves also split inside each warp. The same data, the same work and the same answer; only the order of the data in memory changed which threads of a warp agree. That is why GPU code often groups its data by the path it will take.",
             best - 11,
             11,
             best,
@@ -392,10 +392,10 @@ And block sizes: "thread blocks are best specified to have a total number of thr
 So, by these two limits alone, an SM of compute capability 8.6 holds
 
 ```
-resident blocks = min(16, ⌊1536 ÷ blockDim⌋)
+resident blocks = min(16, ⌊48 ÷ ⌈blockDim ÷ 32⌉⌋)
 ```
 
-and the GPU holds that many times its number of SMs. A grid larger than that runs in turns: when a block finishes, a waiting one takes its place. Small blocks hit the first limit: 16 blocks of 32 threads are only 512 of the SM's 1 536. A block of 1 024 hits the second: one fits, and two do not, so a third of the SM's threads stay empty. The registers and shared memory each block needs can lower the count further, which is **occupancy**, the subject of *Coalescing, occupancy and other reasons a kernel is slow*.
+which for a block size that is a multiple of 32 is min(16, ⌊1536 ÷ blockDim⌋); and the GPU holds that many times its number of SMs. A grid larger than that runs in turns: when a block finishes, a waiting one takes its place. Small blocks hit the first limit: 16 blocks of 32 threads are only 512 of the SM's 1 536. A block of 1 024 hits the second: one fits, and two do not, so a third of the SM's threads stay empty. The registers and shared memory each block needs can lower the count further, which is **occupancy**, the subject of *Coalescing, occupancy and other reasons a kernel is slow*.
 "#,
         num(SM_THREADS)
     ))
@@ -476,8 +476,8 @@ None of this was run for the lesson; the output is yours to read.
         r#"
 **The same model in other clothes.** The words change between vendors; the shape does not.
 
-- **OpenCL** (its 3.0 API specification, v3.1.2) calls a thread a **work-item**, "One of a collection of parallel executions of a kernel", and a block a **work-group**, "A collection of related work-items that execute on a single compute unit"; its compute unit is the SM's place. A work-item "is distinguished from other work-items by its global ID or the combination of its work-group ID and its local ID within a work-group": blockIdx and threadIdx, with the sum done for you.
-- **Metal**, on the Mac's GPU, has **threadgroups**. Apple's article *Calculating threadgroup and grid sizes* sizes them from `threadExecutionWidth`, "The number of threads the GPU schedules to execute in parallel", which is Metal's word for the warp, and `maxTotalThreadsPerThreadgroup`. Its `dispatchThreads` takes the total number of threads and, on GPUs that support it, lets the edge threadgroups be smaller, where `dispatchThreadgroups` rounds up and the kernel needs its guard.
+- **OpenCL** (its 3.0 API specification, v3.1.2) calls a thread a **work-item**, "One of a collection of parallel executions of a kernel", and a block a **work-group**, "A collection of related work-items that execute on a single compute unit"; its compute unit plays the SM's part. A work-item "is distinguished from other work-items by its global ID or the combination of its work-group ID and its local ID within a work-group": blockIdx and threadIdx, with the sum done for you.
+- **Metal**, on the Mac's GPU, has **threadgroups**. Apple's article *Calculating threadgroup and grid sizes* sizes them from `threadExecutionWidth`, "The number of threads the GPU schedules to execute in parallel", which plays the part of the warp's 32, and `maxTotalThreadsPerThreadgroup`. Its `dispatchThreads` takes the total number of threads and, on GPUs that support it, lets the edge threadgroups be smaller, where `dispatchThreadgroups` rounds up and the kernel needs its guard.
 - **PyTorch** hides all of it. `y = x + 1` on a CUDA tensor launches a kernel whose grid PyTorch works out. At tag v2.15.0, its elementwise kernels use blocks of `num_threads()`, defined as `C10_WARP_SIZE * 4`, which is 32 × 4 = 128 threads in a CUDA build, each thread taking several elements, and `CUDALoops.cuh` sizes the grid as `(N + bws - 1) / bws`, where `bws` is the elements a block takes: the same rounding up as yours.
 "#,
     )
