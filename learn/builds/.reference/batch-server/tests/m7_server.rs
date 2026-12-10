@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use batch_server::model::{Model, text_of, tokens_of};
 use batch_server::{
-    Clock, HttpError, Outcome, RealClock, Response, SECOND, Server, ServerConfig, Target,
+    Clock, Cost, HttpError, MS, Outcome, RealClock, Response, SECOND, Server, ServerConfig, Target,
     VirtualClock, constant_schedule, format_report, poisson_schedule, read_request, read_response,
     reason, report, request, run_closed, run_open, send_one,
 };
@@ -263,6 +263,18 @@ fn a_full_server_says_503_and_when_to_come_back() {
             let r = post(server.addr(), "/generate", "hoi");
             assert_eq!((r.status, r.header("Retry-After")), (503, Some("1")));
         }
+        // No 200 yet: a count of 0 and no percentile lines.
+        let text = get(server.addr(), "/metrics").text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.contains(&"latency_us_count 0"), "{text}");
+        assert!(
+            lines.contains(&"responses_total{status=\"503\"} 3"),
+            "{text}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.starts_with("latency_us{")),
+            "a percentile of no answers in:\n{text}"
+        );
         server.stop();
     });
 }
@@ -429,6 +441,195 @@ fn the_open_loop_times_from_the_schedule_not_the_send() {
             outcomes[1].latency(),
             0,
             "sent on time, on a clock that stood still"
+        );
+        server.stop();
+    });
+}
+
+#[test]
+fn the_open_loop_keeps_to_its_schedule_while_answers_are_slow() {
+    within("an open loop against a slow server", || {
+        // Every step of this server lasts a second (its pace), so no
+        // answer comes before a second has passed since its request was
+        // sent. Five requests are due 20 ms apart. An open loop sends all
+        // five before the first answer can be in. A loop that waits for
+        // an answer before the next send, or joins each sender's thread
+        // before sleeping to the next time, sends the second only after
+        // the first answer: a closed loop in disguise.
+        //
+        // The margins: the last send is due at 80 ms and the first answer
+        // cannot come before 1 000 ms, so a right loop fails only if the
+        // machine delays a send by more than 900 ms; a wrong one always
+        // fails, because its second send comes after the first answer by
+        // construction, however fast or slow the machine. The test takes
+        // about 2 s, far within the 30 s limit.
+        let config = ServerConfig {
+            pace: Some(Cost { t0: SECOND, t1: 0 }),
+            ..ServerConfig::default()
+        };
+        let server = start(config);
+        let target = Target {
+            addr: server.addr(),
+            prompt: "hoi".to_owned(),
+            max_tokens: 1,
+            timeout: WAIT,
+        };
+        let schedule = [0, 20 * MS, 40 * MS, 60 * MS, 80 * MS];
+        let outcomes = run_open(&target, &schedule, &RealClock::new());
+        assert_eq!(outcomes.len(), 5);
+        assert!(outcomes.iter().all(|o| o.status == Some(200)));
+        assert!(
+            outcomes.iter().all(|o| o.sent >= o.intended),
+            "a request went before its time"
+        );
+        let last_send = outcomes.iter().map(|o| o.sent).max().unwrap();
+        let first_answer = outcomes.iter().map(|o| o.done).min().unwrap();
+        assert!(
+            last_send < first_answer,
+            "the last request went at {last_send} µs, after the first answer at {first_answer} µs: the sends followed the answers, not the schedule"
+        );
+        server.stop();
+    });
+}
+
+/// The program of `src/main.rs`, as Cargo built it for these tests.
+const PROGRAM: &str = env!("CARGO_BIN_EXE_batch-server");
+
+/// Runs the program with `args`, which must succeed, and answers what it
+/// printed.
+fn program(args: &[&str]) -> String {
+    let out = std::process::Command::new(PROGRAM)
+        .args(args)
+        .output()
+        .expect("the program runs");
+    assert!(
+        out.status.success(),
+        "batch-server {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn every_command_of_the_program_takes_its_documented_flags() {
+    // Every subcommand with every flag the comment at the top of
+    // src/main.rs gives it, in the forms the README uses (a list of
+    // slots, fractions of a millisecond), at values small enough that
+    // the whole test takes a few seconds. A flag that two parts of the
+    // program read in two different ways fails here.
+    within("the program", || {
+        let sim = program(&[
+            "sim",
+            "--requests",
+            "6",
+            "--min",
+            "2",
+            "--max",
+            "5",
+            "--prompt",
+            "3",
+            "--slots",
+            "2",
+            "--block-size",
+            "4",
+            "--seed",
+            "3",
+        ]);
+        assert!(sim.contains("continuous saves"), "{sim}");
+        let serve = program(&[
+            "serve",
+            "--port",
+            "0",
+            "--slots",
+            "2",
+            "--mode",
+            "static",
+            "--blocks",
+            "64",
+            "--block-size",
+            "4",
+            "--queue",
+            "8",
+            "--max-tokens",
+            "4",
+            "--deadline-ms",
+            "100",
+            "--stall-every-ms",
+            "0",
+            "--stall-ms",
+            "0",
+            "--step-ms",
+            "0",
+            "--seq-ms",
+            "0",
+            "--for",
+            "0",
+        ]);
+        assert!(serve.starts_with("listening on 127.0.0.1:"), "{serve}");
+        let curve = program(&[
+            "curve",
+            "--slots",
+            "1,2",
+            "--rates",
+            "20,40",
+            "--seconds",
+            "0.2",
+            "--step-ms",
+            "2",
+            "--seq-ms",
+            "0.25",
+        ]);
+        assert_eq!(curve.lines().count(), 5, "a header and 4 lines:\n{curve}");
+        let omission = program(&[
+            "omission",
+            "--rate",
+            "20",
+            "--seconds",
+            "0.3",
+            "--stall-ms",
+            "50",
+            "--step-ms",
+            "2",
+            "--seq-ms",
+            "0.25",
+        ]);
+        assert!(omission.contains("closed loop, corrected"), "{omission}");
+        let server = start(ServerConfig::default());
+        let addr = server.addr().to_string();
+        let open = program(&[
+            "open",
+            &addr,
+            "--rate",
+            "20",
+            "--seconds",
+            "0.2",
+            "--poisson",
+            "--seed",
+            "1",
+            "--prompt",
+            "hoi",
+            "--max-tokens",
+            "2",
+        ]);
+        assert!(open.starts_with("sent "), "{open}");
+        let closed = program(&[
+            "closed",
+            &addr,
+            "--users",
+            "2",
+            "--requests",
+            "2",
+            "--interval-ms",
+            "50",
+            "--prompt",
+            "hoi",
+            "--max-tokens",
+            "2",
+        ]);
+        assert!(
+            closed.contains("corrected for an interval of 50 ms"),
+            "{closed}"
         );
         server.stop();
     });

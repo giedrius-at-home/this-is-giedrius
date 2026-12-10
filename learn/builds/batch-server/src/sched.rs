@@ -121,9 +121,11 @@ impl Scheduler {
         todo!()
     }
 
-    /// Lets `request` in at `now`. Refused as [`Refusal::TooLarge`] when
-    /// its tokens are more than the pool's slots or [`MAX_CONTEXT`], the
-    /// smaller (it could never run), else by the queue's rules.
+    /// Lets `request` in at `now`, or refuses it, checked in this order:
+    /// [`Refusal::Invalid`] for an empty prompt or a `max_new` of 0, as
+    /// the queue checks it; then [`Refusal::TooLarge`] when its tokens
+    /// are more than the pool's slots or [`MAX_CONTEXT`], the smaller (it
+    /// could never run); then the queue's rules, in their order.
     pub fn submit(&mut self, request: Request, now: u64) -> Result<(), Refusal> {
         todo!()
     }

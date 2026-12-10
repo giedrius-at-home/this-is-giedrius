@@ -112,33 +112,35 @@ The starter's `README.md` gives the commands for each of the four. Write each pr
 
 ```
 slots,rate,sent,ok,refused,failed,ok_per_s,p50_ms,p99_ms
-1,40,80,80,0,0,26.9,514.0,997.8
-1,160,320,310,10,0,26.8,4816.9,9568.3
-8,80,160,160,0,0,78.7,51.5,57.9
-8,160,320,320,0,0,120.6,368.6,664.8
+1,40,80,80,0,0,26.7,522.2,1018.2
+1,160,320,310,10,0,26.9,4816.9,9554.4
+8,80,160,160,0,0,78.8,51.7,61.4
+8,160,320,320,0,0,120.2,376.8,672.9
 ```
 
-That is 120.6 against 26.8, about 4.5 times; the cost model says 16 × 2.25 ms = 36 ms for one answer alone, 27.8 a second, and 16 × 4 ms = 64 ms for eight together, 125 a second. With one slot the queue of 256 filled and refused 10.
+That is 120.2 against 26.9, about 4.5 times; the cost model says 16 × 2.25 ms = 36 ms for one answer alone, 27.8 a second, and 16 × 4 ms = 64 ms for eight together, 125 a second. With one slot the queue of 256 filled and refused 10.
 
 **Coordinated omission.** One stall of 1 000 ms, two thirds into 6 s at 20 requests a second, timed by an open loop from the schedule and by a closed loop from the send, then the closed loop corrected by your `record_corrected`. Predict the three p99s. The course's server printed:
 
 ```
+a stall of 1000 ms in 6 s at 20 a second:
 open loop, timed from the schedule:
 sent 120, ok 120, refused 0, failed 0
-ok latency (ms): p50 37.887, p90 536.575, p99 1019.903, p99.9 1063.969, max 1063.969
+ok latency (ms): p50 37.887, p90 536.575, p99 1019.903, p99.9 1064.258, max 1064.258
 closed loop, timed from the send:
 sent 120, ok 120, refused 0, failed 0
-ok latency (ms): p50 37.631, p90 38.399, p99 41.471, p99.9 1037.620, max 1037.620
+ok latency (ms): p50 37.631, p90 38.655, p99 52.735, p99.9 1037.601, max 1037.601
 closed loop, corrected for an interval of 50 ms:
 sent 120, ok 120, refused 0, failed 0
-ok latency (ms): p50 37.631, p90 389.119, p99 991.231, p99.9 1037.620, max 1037.620
+ok latency (ms): p50 37.631, p90 389.119, p99 991.231, p99.9 1037.601, max 1037.601
 ```
 
-The closed loop saw one slow answer among 120 and put its p99 at 41 ms; the open loop, 1 020 ms, about 25 times more. The correction gives 991 ms back from the closed loop's own numbers.
+The closed loop saw one slow answer among 120 and put its p99 at 53 ms; the open loop, 1 020 ms, about 19 times more. The correction gives 991 ms back from the closed loop's own numbers.
 
 **Slot-steps and blocks.** 200 answers of 50 to 500 tokens after prompts of 16, on 8 slots, every step counted the same, run statically and then continuously, with no server and no clock. Predict the share of slot-steps continuous batching saves, and the most blocks of 16 the paged cache holds at once against the 512 a contiguous reservation of 1 024 tokens a slot takes. These are counts, the same on every machine:
 
 ```
+200 answers of 50 to 500 tokens (uniform, seed 3), 57011 tokens; prompts of 16; 8 slots; blocks of 16
 batching      steps  idle slot-steps  idle share  mean finish  peak blocks  of contiguous
 static        11371            33957       37.3%         5748          156          30.5%
 continuous     7371             1957        3.3%         3672          167          32.6%
@@ -152,7 +154,7 @@ fn milestones() -> Vec<Milestone> {
         milestone(
             "m1_histogram",
             "A latency histogram",
-            "Write `Histogram`: `record`, `merge`, `percentile` and `record_corrected`. Values are whole microseconds. With S = 2^b sub-buckets, every value below 2S has a bucket of its own; above, each doubling is cut into S equal buckets, so a value is reported by its bucket's highest value, above the true one by less than 1/S of it: under 0.78% at b = 7. A percentile is by the **nearest rank**, ⌈q/100 × n⌉, and floating point must not move it: 99.9 ÷ 100 × 1 000 is 999.0000000000001 in `f64`.
+            "Write `Histogram`: `record`, `merge`, `percentile` and `record_corrected`. Values are whole microseconds. With S = 2^b sub-buckets, every value below 2S has a bucket of its own; above, each doubling is cut into S equal buckets, so a value is reported by its bucket's highest value, above the true one by less than 1/S of it: at b = 7 under 1/128, about 0.78%. A percentile is by the **nearest rank**, ⌈q/100 × n⌉, and floating point must not move it: 99.9 ÷ 100 × 1 000 is 999.0000000000001 in `f64`.
 
 The tests hold every percentile of known sets to the exact one, at every precision from 1 to 12 bits, merge two replicas into the histogram of all their requests, and replay the lesson's stall: 9 999 answers of 1 ms and one of 10.001 s at an interval of 10 ms, which the correction turns into 10 999 values with a p99 of 8.911 s, where uncorrected it reads 1 ms.
 
@@ -172,7 +174,7 @@ Afterwards you can say what a cache saves and why its answer is the same to the 
             "A paged cache",
             "Write `BlockTable`, `BlockPool`, `prefill_paged` and `decode_paged`. The cache lives in **blocks** of a fixed number of slots in one pool, and a sequence's **block table** maps its positions to them. A block is taken, the lowest free one first, only when the last is full; it comes back when its last reference goes. A **fork** shares every block; a write into a shared, partly full block **copies** it first.
 
-The tests follow the blocks through growth, exhaustion and reuse, then the lesson's two examples: a sequence of 6 tokens in blocks of 4 forked and written, and four samples of a 200-token prompt with 100 tokens each in blocks of 64, which hold 11 blocks and made 3 copies. Generation through the pool must equal the model's, in blocks of 1, 3 and 16.
+The tests follow the blocks through growth, exhaustion and reuse, then the lesson's two examples: a sequence of 6 tokens in blocks of 4 forked and written, and four samples of a 200-token prompt with 100 tokens each in blocks of 64, which hold 11 blocks and made 3 copies. A prefill in pieces must fill the last block before it takes a new one, and a prefill into a shared block must count its copy. Generation through the pool must equal the model's, in blocks of 1, 3 and 16.
 
 Afterwards a block table is a page table you wrote. This is *The key-value cache in text generation*, its PagedAttention.",
         ),
@@ -188,7 +190,7 @@ Afterwards a server's answer to too much work is a rule you can state. This is *
         milestone(
             "m5_batcher",
             "The dynamic batcher",
-            "Write `Batcher`, `Cost` and `replay`. A free model takes a batch when `max_batch` requests wait or the oldest has waited `max_delay`, Triton's two settings. `replay` runs arrivals through it on a `Clock`, waking for the next arrival, the end of a pass or the oldest request's delay, with a pass of b costing t0 + t1 × b.
+            "Write `Batcher`, `Cost` and `replay`. A free model takes a batch when `max_batch` requests wait or the oldest has waited `max_delay`, Triton's two settings. `replay` runs arrivals through it on a `Clock`, waking for the next arrival, the end of a pass or the oldest request's delay, with a pass of b costing t0 + t1 × b. Arrivals at an instant are pushed before the poll at that instant, and a replay ends when its last batch is sent, without waiting for that pass to end.
 
 The tests use the lesson's t0 = 20 ms and t1 = 5 ms and state every batch: three requests within 3 ms go together at 10 ms and end at 45 ms; six that arrive meanwhile go four and two; a batch of one is no batching; at 100 requests a second batches settle above 3. On the virtual clock all of it is exact.
 
@@ -199,7 +201,7 @@ Afterwards you can set a batcher for a latency budget and say what it will do. T
             "Continuous batching",
             "Write `Scheduler`. Each step it sets aside the expired, makes room for the running sequences' next token by **preempting** the one admitted last when the pool is short, admits waiting ones in order while their prompts fit, runs one decode for each running sequence and one prefill for each new one, and retires the finished. A preempted sequence comes back first and is recomputed.
 
-The tests take the lesson's six answers of 6, 2, 7, 3, 8 and 2 tokens on 3 slots and state every step: continuously they take 13 steps with 11 slot-steps idle, statically 15 with 17. They preempt the last of three sequences at step 6 and bring it back at step 9, let no later request pass one that does not fit yet, and check every answer against its solo run, with requests arriving over 30 steps into a pool too small for all of them.
+The tests take the lesson's six answers of 6, 2, 7, 3, 8 and 2 tokens on 3 slots and state every step: continuously they take 13 steps with 11 slot-steps idle, statically 15 with 17. They preempt the last of three sequences at step 6 and bring it back at step 9, before a request that waited all along, let no later request pass one that does not fit yet, and check every answer against its solo run, with requests arriving over 30 steps into a pool too small for all of them.
 
 Afterwards you can say what iteration-level scheduling buys and what it costs. This is *Batching: static, dynamic, continuous*, with the preemption of *The key-value cache in text generation*.",
         ),
@@ -208,7 +210,7 @@ Afterwards you can say what iteration-level scheduling buys and what it costs. T
             "The server and the load test",
             "Write the HTTP of `src/http.rs`, the `Server` of `src/server.rs` and the load generator of `src/load.rs`. One request a connection, read on a short thread and handed to the **worker**, which owns the model and the scheduler and answers each request as its sequence finishes. `POST /generate` answers the generated text; `GET /metrics` the counts and the latency percentiles. The **open loop** sends on a schedule, each request on its own thread, and times from when it should have gone; the **closed loop** sends when the last answer is in.
 
-The tests check requests and responses byte for byte, a request cut anywhere, the statuses 400, 404, 405, 413 and 503 with `Retry-After`, six clients batched together each getting its solo answer, the metrics, the schedules, the report line for line, and an open loop on a clock 5 ms behind whose latencies must be 5 000, 4 000 and 3 000 µs.
+The tests check requests and responses byte for byte, a request cut anywhere, the statuses 400, 404, 405, 413 and 503 with `Retry-After`, six clients batched together each getting its solo answer, the metrics, the schedules, the report line for line, an open loop on a clock 5 ms behind whose latencies must be 5 000, 4 000 and 3 000 µs, an open loop that keeps to its schedule while every answer takes a second, and the program run once with every flag it documents.
 
 Afterwards the program that comes with the starter serves, loads and simulates for the measurements. This is *Load testing and capacity planning*, on the threads of *Threads, locks and channels*.",
         ),
@@ -580,7 +582,10 @@ mod tests {
         let test = |name: &str| read(&starter(), &format!("tests/{name}.rs"));
 
         // Milestone 1: 2^-7, the floating-point rank, the stall.
+        // 2^-7 is 0.78125%, a little above 0.78%: "under 1/128, about".
+        assert_eq!(format!("{}", 100.0 / 128.0), "0.78125");
         assert_eq!(format!("{:.2}", 100.0 / 128.0), "0.78");
+        assert!(body(0).contains("under 1/128, about 0.78%"));
         assert_eq!(
             format!("{}", 99.9_f64 / 100.0 * 1000.0),
             "999.0000000000001"
@@ -656,8 +661,11 @@ mod tests {
                 .contains("64 ms for eight together, 125 a second")
         );
         // What the course's server printed, and what the text makes of it.
-        assert_eq!(format!("{:.1}", 120.6 / 26.8), "4.5");
-        assert_eq!(format!("{:.0}", 1019.903 / 41.471), "25");
+        assert_eq!(format!("{:.1}", 120.2 / 26.9), "4.5");
+        assert_eq!(format!("{:.0}", 1019.903 / 52.735), "19");
+        assert!(build.brief.contains("120.2 against 26.9, about 4.5 times"));
+        assert!(build.brief.contains("1 020 ms, about 19 times more"));
+        assert!(build.brief.contains("p99 1019.903,") && build.brief.contains("p99 52.735,"));
         assert_eq!(format!("{:.1}", 100.0 * 32_000.0 / 90_968.0), "35.2");
         assert_eq!(11_371 * 8 - 7_371 * 8, 32_000);
         assert_eq!(format!("{:.1}", 100.0 * 167.0 / 512.0), "32.6");

@@ -171,6 +171,54 @@ fn the_last_admitted_is_preempted_and_recomputed() {
 }
 
 #[test]
+fn a_preempted_sequence_comes_back_before_the_queue() {
+    // The preemption above, with a fourth request waiting from the start
+    // behind the three, on three slots. 3 is preempted at step 6; at
+    // steps 7 and 8 no block is free, for 3 or for 4. At step 9, with 1
+    // and 2 gone, 3 comes back first and 4 after it, though 4 waited all
+    // along and needs one block where 3 needs three.
+    let model = Model::new();
+    let mut s = scheduler(Mode::Continuous, 3, 6, 4);
+    for id in 1..=3 {
+        s.submit(req(id, &[id as u32; 4], 8, 0), 0).unwrap();
+    }
+    s.submit(req(4, &[9], 2, 0), 0).unwrap();
+    let steps = run(&mut s, &model);
+    assert_eq!(steps[0].prefill, [1, 2, 3]);
+    assert_eq!(steps[5].preempted, [3]);
+    assert!(steps[6..8].iter().all(|s| s.prefill.is_empty()));
+    assert_eq!(steps[8].prefill, [3, 4], "the preempted one first");
+    let finish: Vec<(u64, u64)> = steps
+        .iter()
+        .flat_map(|s| s.finished.iter().map(|f| (f.request.id, f.step)))
+        .collect();
+    assert_eq!(finish, [(1, 8), (2, 8), (4, 10), (3, 11)]);
+    check_solo(&model, &steps, 4);
+}
+
+#[test]
+fn submit_checks_invalid_before_too_large() {
+    // In the queue's order (milestone 4): an empty request is Invalid
+    // however large; a request too large for the pool is TooLarge even
+    // when it has expired too; then the queue's own rules.
+    let mut s = scheduler(Mode::Continuous, 2, 2, 4);
+    assert_eq!(s.submit(req(1, &[], 100, 0), 0), Err(Refusal::Invalid));
+    assert_eq!(s.submit(req(2, &[1; 50], 0, 0), 0), Err(Refusal::Invalid));
+    assert_eq!(
+        s.submit(due(3, &[1; 9], 1, 0, 5), 10),
+        Err(Refusal::TooLarge {
+            tokens: 10,
+            limit: 8
+        })
+    );
+    assert_eq!(
+        s.submit(due(4, &[1; 3], 1, 0, 5), 10),
+        Err(Refusal::Expired)
+    );
+    assert_eq!(s.waiting(), 0);
+}
+
+#[test]
 fn a_later_smaller_request_never_jumps_the_line() {
     // Four blocks of 4. 1 holds two blocks and grows to three; 2 needs
     // three for its prompt of 9 and must wait; 3, 4 and 5 need one each

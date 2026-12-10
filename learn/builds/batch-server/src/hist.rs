@@ -17,7 +17,8 @@
 //! **The error.** A bucket is reported by its highest value, so a
 //! reported value is never below the true one, and it is above it by
 //! less than one bucket's width: less than v ÷ S. The relative error is
-//! under 2^−`sub_bits`, 0.78% at 7 bits, the same at 300 µs as at 300 s.
+//! under 2^−`sub_bits`: at 7 bits under 1/128, about 0.78%, the same at
+//! 300 µs as at 300 s.
 //!
 //! **Percentiles** are by the nearest rank, as in the lesson: of n
 //! values the p-th percentile is the value at rank ⌈p/100 × n⌉ in sorted

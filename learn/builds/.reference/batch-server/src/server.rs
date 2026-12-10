@@ -24,9 +24,11 @@
 //! - `GET /metrics`: the counts, in Prometheus's text format, one
 //!   `name value` a line. Among them, for every status the server has
 //!   sent, `responses_total{status="200"} 3`; and `queued_requests`,
-//!   `running_sequences`, `blocks_used` and the percentiles of the
-//!   latency of the 200s, from arrival to answer, in µs:
-//!   `latency_us{quantile="0.99"} 1234`.
+//!   `running_sequences`, `blocks_used`, `latency_us_count` (the 200s
+//!   counted) and the percentiles of the latency of the 200s, from
+//!   arrival to answer, in µs: `latency_us{quantile="0.99"} 1234`.
+//!   Before the first 200 there is no percentile to give: the count is
+//!   `latency_us_count 0` and there is no `latency_us{quantile=…}` line.
 //! - The wrong method on either path is 405 with an `Allow` header
 //!   naming the right one; any other path is 404; a request that cannot
 //!   be read is 400, or 413 when its body is too long.
@@ -34,6 +36,19 @@
 //! Every response is counted before it is written, so a client that has
 //! its answer finds it in `/metrics`. A `/metrics` response counts
 //! itself after its body is made.
+//!
+//! **Arrival.** A request's `arrival` is stamped on the server's clock
+//! by the worker, when it takes the request from its channel and submits
+//! it; its deadline counts from then, and so does the latency `/metrics`
+//! records, up to the end of the step that finished it.
+//!
+//! **Stopping.** Nothing here calls `thread::sleep` (waiting is the
+//! clock's), yet the acceptor blocks in `accept`, and only a connection
+//! wakes it. So `stop` sets a flag that the acceptor reads after each
+//! connection, and then connects to the server's own address once, so
+//! that `accept` returns and the acceptor sees the flag and ends. The
+//! worker waits for requests with a timeout (`recv_timeout`) and looks
+//! at the flag between waits.
 //!
 //! [`ALPHABET`]: crate::model::ALPHABET
 //! [`text_of`]: crate::model::text_of
@@ -167,7 +182,9 @@ impl Server {
         self.addr
     }
 
-    /// Stops accepting, ends the worker and waits for both threads.
+    /// Stops accepting, ends the worker and waits for both threads: sets
+    /// the flag, wakes the acceptor by connecting to [`Server::addr`]
+    /// once, and joins.
     pub fn stop(self) {
         self.stop.store(true, Ordering::SeqCst);
         // Wake the acceptor, blocked in `accept`.

@@ -72,6 +72,21 @@ fn a_rank_is_not_moved_by_floating_point() {
 }
 
 #[test]
+fn a_rank_between_two_values_is_rounded_up() {
+    // Of 10 values, p41 is at rank ⌈4.1⌉ = 5, not at 4: the nearest rank
+    // is a ceiling, never a rounding to the nearest whole number. So is
+    // p31 at ⌈3.1⌉ = 4. The values are below 256, so the buckets are exact.
+    let mut h = Histogram::new(7);
+    for v in 1..=10 {
+        h.record(v * 10);
+    }
+    assert_eq!(h.percentile(41.0), Some(50), "rank ⌈4.1⌉ = 5");
+    assert_eq!(h.percentile(31.0), Some(40), "rank ⌈3.1⌉ = 4");
+    assert_eq!(h.percentile(40.0), Some(40), "rank 4.0 is rank 4");
+    assert_eq!(h.percentile(1.0), Some(10), "rank ⌈0.1⌉ = 1");
+}
+
+#[test]
 fn the_buckets_are_log_linear() {
     let h = Histogram::new(7);
     // 256 to 511: buckets of 2. 512 to 1 023: of 4.

@@ -183,6 +183,22 @@ fn closed(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `args` without the flags in `names` and their values.
+fn without(args: &[String], names: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for arg in args {
+        if skip {
+            skip = false;
+        } else if names.contains(&arg.as_str()) {
+            skip = true;
+        } else {
+            out.push(arg.clone());
+        }
+    }
+    out
+}
+
 /// A server of its own on a free port, with `slots`, paced as the flags
 /// say; the closure loads it; then it stops.
 fn with_server<R>(
@@ -191,7 +207,12 @@ fn with_server<R>(
     stall: Option<Stall>,
     load: impl FnOnce(Target) -> R,
 ) -> Result<R, String> {
-    let mut config = config(args)?;
+    // The caller has read the slots and the stall in its own way (`curve`
+    // takes a list of slots): `config` must not read them again.
+    let mut config = config(&without(
+        args,
+        &["--slots", "--stall-every-ms", "--stall-ms"],
+    ))?;
     config.sched.max_seqs = slots;
     config.stall = stall;
     if config.pace.is_none() {

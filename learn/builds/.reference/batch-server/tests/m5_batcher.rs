@@ -218,6 +218,29 @@ fn a_long_replay_on_the_virtual_clock_is_exact() {
 }
 
 #[test]
+fn arrivals_at_the_end_of_a_pass_are_pushed_before_the_poll() {
+    // A batch of at most 2, a delay of 10 ms. 1 and 2 arrive at 0: a full
+    // batch, sent at once, t(2) = 20 + 5 × 2 = 30 ms, so the model is free
+    // again at 30 ms. 3 arrives at 1 ms and waits (its delay is up at
+    // 11 ms, but the model is busy). 4 arrives at 30 ms, the instant the
+    // pass ends. Arrivals at an instant are pushed before the poll at
+    // that instant, so at 30 ms 3 and 4 wait, a full batch, and go
+    // together until 30 + 30 = 60 ms. A replay that polled first would
+    // send 3 alone at 30 ms, until 55 ms, and 4 after it.
+    let clock = VirtualClock::new();
+    let out = run(&clock, batcher(2, 10 * MS), at_ms(&[0, 0, 1, 30]));
+    assert_eq!(
+        out.dispatches,
+        [dispatch(0, 30, &[1, 2]), dispatch(30, 60, &[3, 4])]
+    );
+    assert_eq!(
+        clock.now(),
+        30 * MS,
+        "the replay ends with the last batch sent, not at its end"
+    );
+}
+
+#[test]
 fn a_clock_that_starts_late_sends_at_once() {
     let clock = VirtualClock::starting_at(50 * MS);
     let out = run(&clock, batcher(4, 10 * MS), at_ms(&[0, 1]));

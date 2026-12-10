@@ -315,6 +315,65 @@ fn forks_go_their_own_ways() {
 }
 
 #[test]
+fn a_prefill_in_pieces_near_exhaustion_fills_the_last_block_first() {
+    // Two blocks of 4. A prefill of 3 positions takes block 0 and leaves
+    // one slot in it; a prefill of 5 more needs one new block, not
+    // ⌈5 ÷ 4⌉ = 2, because its first position goes into block 0's last
+    // slot. With one block free, it fits.
+    let model = Model::new();
+    let mut pool = BlockPool::new(2, 4);
+    let mut table = BlockTable::new();
+    let p = [3, 1, 4, 1, 5, 9, 2, 6];
+    prefill_paged(&model, &mut pool, &mut table, &p[..3], &mut Macs::default()).unwrap();
+    assert_eq!((table.blocks(), pool.free_blocks()), (&[0][..], 1));
+    let logits = prefill_paged(&model, &mut pool, &mut table, &p[3..], &mut Macs::default())
+        .expect("5 more positions need one block, and one is free");
+    assert_eq!(logits, model.forward(&p, &mut Macs::default()));
+    assert_eq!((table.blocks(), table.len()), (&[0, 1][..], 8));
+    assert_eq!(pool.free_blocks(), 0);
+    assert_eq!(
+        decode_paged(&model, &mut pool, &mut table, 1, &mut Macs::default()),
+        Err(OutOfBlocks),
+        "both blocks are full now"
+    );
+}
+
+#[test]
+fn a_prefill_into_a_shared_block_counts_its_copy() {
+    // Three blocks of 4. A holds 6 positions in blocks 0 and 1, and C is
+    // its fork, so block 1, partly full, is shared, and one block is
+    // free. Two more positions for C need that block for the copy of
+    // block 1, and fit; three more would need the copy and a new block,
+    // and are refused before anything changes.
+    let model = Model::new();
+    let p = [1, 2, 3, 4, 5, 6];
+    let mut pool = BlockPool::new(3, 4);
+    let mut a = BlockTable::new();
+    prefill_paged(&model, &mut pool, &mut a, &p, &mut Macs::default()).unwrap();
+    let mut c = pool.fork(&a);
+    assert_eq!(pool.free_blocks(), 1);
+    assert_eq!(
+        prefill_paged(&model, &mut pool, &mut c, &[7, 8, 9], &mut Macs::default()),
+        Err(OutOfBlocks),
+        "a copy and a new block, with one free"
+    );
+    assert_eq!(
+        (c.blocks(), c.len()),
+        (&[0, 1][..], 6),
+        "a refused prefill changes nothing"
+    );
+    assert_eq!((pool.refs(1), pool.free_blocks(), pool.copies()), (2, 1, 0));
+    let logits = prefill_paged(&model, &mut pool, &mut c, &[7, 8], &mut Macs::default())
+        .expect("the copy of block 1 fits in the free block");
+    assert_eq!(c.blocks(), [0, 2]);
+    assert_eq!((pool.refs(1), pool.copies(), pool.free_blocks()), (1, 1, 0));
+    assert_eq!(
+        logits,
+        model.forward(&[1, 2, 3, 4, 5, 6, 7, 8], &mut Macs::default())
+    );
+}
+
+#[test]
 fn a_prefill_that_does_not_fit_takes_nothing() {
     let model = Model::new();
     let mut pool = BlockPool::new(2, 4);

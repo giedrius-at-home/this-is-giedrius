@@ -147,16 +147,26 @@ pub struct Replay {
 }
 
 /// Runs `arrivals` (sorted by arrival) through `batcher` and a model
-/// whose pass on a batch of b takes `cost.of(b)`, on `clock`, which
-/// starts at or before the first arrival.
+/// whose pass on a batch of b takes `cost.of(b)`, on `clock`.
 ///
 /// A request is pushed at the instant it arrives. The model is free from
 /// the start and again at the end of each pass. Whenever it is free, the
 /// batcher is polled; then the clock waits for the next event: the next
 /// arrival, the end of the pass, or (with the model free) the instant
 /// [`Batcher::due`] gives. Arrivals at an instant are pushed before the
-/// batcher is polled at that instant. The replay ends when no arrival is
-/// left and no request waits.
+/// batcher is polled at that instant.
+///
+/// The clock may start after some arrivals. Those are pushed at the
+/// clock's first instant, all together, and keep their own `arrival`:
+/// their delay counts from when they arrived and may be up already, so
+/// the batch can go at once (one whose deadline has passed by then is
+/// refused as expired).
+///
+/// The replay ends when no arrival is left and no request waits. It
+/// returns as soon as the last batch is sent (or the last request is
+/// refused or set aside), and does not wait for that batch's pass to
+/// end: the clock is left at the last batch's start, not moved on to its
+/// end.
 ///
 /// # Panics
 ///

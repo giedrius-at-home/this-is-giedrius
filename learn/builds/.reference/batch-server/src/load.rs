@@ -80,8 +80,10 @@ pub fn constant_schedule(rate: f64, seconds: f64) -> Vec<u64> {
 
 /// Send times of a Poisson process of `rate` a second for `seconds`, from
 /// [`SplitMix64`] seeded with `seed`: the first at the first gap, each
-/// gap −ln(1 − u) ÷ rate seconds for u from [`SplitMix64::unit`],
-/// rounded down to the µs. The same seed gives the same schedule.
+/// gap −ln(1 − u) ÷ rate seconds for u from [`SplitMix64::unit`]. The
+/// gaps are added up in `f64` µs, and each running time is rounded down
+/// to the µs, not each gap: request i is at ⌊gap₁ + … + gapᵢ⌋, while that
+/// sum is before `seconds`. The same seed gives the same schedule.
 ///
 /// # Panics
 ///

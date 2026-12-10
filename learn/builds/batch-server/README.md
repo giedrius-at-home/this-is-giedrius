@@ -126,8 +126,10 @@ the bit, at 38 912 multiply-adds of projections, 12 160 of attention and
 `BlockTable`, `BlockPool`, `prefill_paged` and `decode_paged` in
 `src/paged.rs`: blocks taken from the lowest free one when the last is
 full, refused when none is free, given back on `free`, shared by `fork`,
-copied on write; the lesson's four samples of one prompt in eleven
-blocks; and generation through the pool equal to the model's.
+copied on write; a prefill in pieces that fills the last block before
+it takes a new one, and one into a shared block that counts its copy;
+the lesson's four samples of one prompt in eleven blocks; and
+generation through the pool equal to the model's.
 
 **4. The queue.** `cargo test --test m4_queue`
 
@@ -141,13 +143,16 @@ under overload: `cargo test --test m4_queue -- --ignored`.
 `Batcher`, `Cost` and `replay` in `src/batch.rs`: a batch when
 `max_batch` wait or the oldest has waited `max_delay`, replayed on the
 virtual clock with the lesson's t(b) = 20 ms + 5 ms × b, every batch's
-members, start and end given by the tests.
+members, start and end given by the tests. Arrivals at an instant are
+pushed before the poll at that instant, and a replay ends when the last
+batch is sent, without waiting for its pass to end.
 
 **6. Continuous batching.** `cargo test --test m6_continuous`
 
 `Scheduler` in `src/sched.rs`: expire, make room for the running (and
 preempt the last admitted when there is none), admit, decode and
-prefill, retire. The lesson's six answers on three slots take 13 steps
+prefill, retire. A preempted sequence comes back before the queue's
+requests. The lesson's six answers on three slots take 13 steps
 continuously and 15 statically, step by step as the tests state; every
 answer equals its solo run.
 
@@ -156,13 +161,18 @@ answer equals its solo run.
 `src/http.rs`, `src/server.rs` and `src/load.rs`: requests and responses
 byte for byte, the routes and their statuses, answers equal to solo runs
 while six clients are batched together, `/metrics`, the schedules, the
-report, and an open loop that times from the schedule.
+report, an open loop that times from the schedule and keeps sending on
+it while the answers take a second each, and the program of
+`src/main.rs` run once with every flag it documents.
 
 ## Conventions
 
 - **Time** is a `u64` of microseconds since the clock started. Nothing
   you write calls `Instant::now` or `thread::sleep`: ask the `Clock`.
-  The constants `MS` and `SECOND` are in `src/clock.rs`.
+  The constants `MS` and `SECOND` are in `src/clock.rs`. A thread that
+  blocks in `accept` is not woken by a clock: to stop the server, set a
+  flag and connect once to the server's own address, so that `accept`
+  returns and the thread reads the flag (`Server::stop` says more).
 - **Tokens** are `u32` below 32; `tokens_of` and `text_of` in
   `src/model.rs` turn text into tokens and back.
 - **A step** gives every sequence in it one token. A request of n tokens

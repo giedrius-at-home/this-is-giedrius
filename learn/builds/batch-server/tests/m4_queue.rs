@@ -88,6 +88,24 @@ fn each_refusal_has_its_type() {
 }
 
 #[test]
+fn a_request_of_exactly_the_most_tokens_is_let_in() {
+    let mut q = Queue::new(QueueConfig {
+        max_request_tokens: 12,
+        ..QueueConfig::UNBOUNDED
+    });
+    // 5 + 7 = 12: at the limit is allowed; 5 + 8 = 13 is too large.
+    assert_eq!(q.push(req(1, &[1; 5], 7, 0), 0), Ok(()));
+    assert_eq!(
+        q.push(req(2, &[1; 5], 8, 0), 0),
+        Err(Refusal::TooLarge {
+            tokens: 13,
+            limit: 12
+        })
+    );
+    assert_eq!((q.len(), q.tokens()), (1, 12));
+}
+
+#[test]
 fn the_rules_are_checked_in_their_order() {
     let mut q = Queue::new(QueueConfig {
         max_requests: 0,
