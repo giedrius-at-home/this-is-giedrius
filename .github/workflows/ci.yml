@@ -61,6 +61,7 @@ jobs:
           cargo test --locked --manifest-path learn/builds/.reference/heat-solver/Cargo.toml -- --include-ignored
           cargo test --locked --manifest-path learn/builds/.reference/batch-server/Cargo.toml -- --include-ignored
           cargo test --locked --manifest-path learn/builds/.reference/grad-average/Cargo.toml -- --include-ignored
+          cargo test --locked --manifest-path learn/builds/.reference/cuda-kernels/Cargo.toml -- --include-ignored
 
   supply-chain:
     runs-on: [self-hosted, linux, ARM64]
