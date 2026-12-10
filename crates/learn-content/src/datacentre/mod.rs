@@ -115,7 +115,7 @@ fn reading() -> Vec<Reading> {
             "What SMART counters do and do not predict, over a hundred thousand drives.",
         ),
         read(
-            "What SMART Stats Tell Us About Hard Drives",
+            "What S.M.A.R.T. Hard Drive Errors Actually Tell Us About Failures",
             "Andy Klein, Backblaze",
             "https://www.backblaze.com/blog/what-smart-stats-indicate-hard-drive-failures/",
             "The five SMART attributes one operator watches, with its own fleet's numbers.",
