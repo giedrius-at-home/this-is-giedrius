@@ -17,15 +17,22 @@
 //! Mennekes' page on plug colours and clock positions; Schurter's C14,
 //! C19 and C20 pages; Schneider Electric FAQ FA369327; Rittal's Ri4Power
 //! handbook page on the rated diversity factor; CLEAResult's "80 PLUS PSU
-//! ratings explained"; Regulation (EU) 2019/424 as consolidated on 1 May
-//! 2021; Directive (EU) 2023/1791; Delegated Regulation (EU) 2024/1364;
-//! the Commission's news of 21 September 2026; OCP's Open Rack V3 Base
+//! ratings explained" (clearesult.com/80plus/80plus-psu-ratings-explained,
+//! undated, read again with curl on 10 December 2026); Regulation (EU)
+//! 2019/424, Annex II, read in legislation.gov.uk's copy; Delegated
+//! Regulation (EU) 2024/1364, Article 3 and Annex III, read in lagen.nu's
+//! English copy (celex 32024R1364); Directive (EU) 2023/1791, Article 12,
+//! read in lagen.nu's copy, which is the Swedish text (the lesson gives it
+//! in my words); the Commission's product page for servers and its news of
+//! 21 September 2026; OCP's Open Rack V3 Base
 //! Specification (24 August 2022) and ORv3 Power Shelf specification
-//! (rev 1.0) and its Mt. Diablo specification (8 October 2026); Infineon's
+//! (rev 1.0) and its Mt. Diablo specification (8 October 2026, read again
+//! with curl); Infineon's
 //! slides "Vertical and Substrate Power Delivery Concepts" (17 July 2023);
 //! TI's TIDUFF4 (October 2025); Linux v7.0's powercap documentation,
-//! powercap_sys.c, intel_rapl_msr.c, intel_rapl.h and power_supply_class
-//! documentation; commit 949dd0104c49 ("powercap: restrict energy meter to
+//! powercap_sys.c, intel_rapl_msr.c, intel_rapl.h, arch/x86/events/rapl.c,
+//! tools/power/x86/turbostat/turbostat.8 and power_supply_class
+//! documentation; commit 3521ba1cc351 (psys, 2016); commit 949dd0104c49 ("powercap: restrict energy meter to
 //! root access", 10 November 2020); The Green Grid's White Paper 49 (2012);
 //! ISO/IEC 30134-2:2026, 30134-6 and 30134-9 by their titles and
 //! overviews; CSC's news of 25 April 2023 on Kajaani; Jülich's effzett
@@ -165,7 +172,7 @@ The UPS is the stage with a choice of design. IEC 62040-3 classifies a UPS by ho
     )
     .hint("Divide 80 by 82.555, then multiply one stage's efficiency by that.")
     .text(r##"
-**The PSU and the law.** A PSU's efficiency depends on its load, and both the industry's label and the EU's law are written as efficiencies at fixed loads. The 80 PLUS programme (CLEAResult's page "80 PLUS PSU ratings explained") has a table for "230V, 277V Internal Redundant" supplies, the kind servers carry in pairs: Titanium is 90% at 10% load, 94% at 20%, 96% at 50% and 91% at 100%, and Platinum 88, 90, 94 and 91%. The EU's Regulation 2019/424 on servers, Annex II, as consolidated on 1 May 2021 (amended only by Regulation 2021/341, which changed no PSU figure; the Commission's product page says the regulation "is under review", and EUR-Lex lists no later amendment), sets the floor for every server sold in the EU: "From 1 January 2023", a single-output PSU must reach 90% at 10% load, 94% at 20%, 96% at 50% and 91% at 100%, with a power factor of at least 0.95 at 50%. Those are the Titanium numbers: since 2023 the law asks of a server PSU what the top common label asked before. A multi-output PSU must reach 90, 94 and 91% at 20, 50 and 100%.
+**The PSU and the law.** A PSU's efficiency depends on its load, and both the industry's label and the EU's law are written as efficiencies at fixed loads. The 80 PLUS programme (CLEAResult's page "80 PLUS PSU ratings explained") has a table for "230V, 277V Internal Redundant" supplies, the kind servers carry in pairs: Titanium is 90% at 10% load, 94% at 20%, 96% at 50% and 91% at 100%, and Platinum 88, 90, 94 and 91%. The EU's Regulation 2019/424 on servers, Annex II (the Commission's product page says the regulation "is under review"), sets the floor for every server sold in the EU: "From 1 January 2023", a single-output PSU must reach 90% at 10% load, 94% at 20%, 96% at 50% and 91% at 100%, with a power factor of at least 0.95 at 50%. Those are the Titanium numbers: since 2023 the law asks of a server PSU what the top common label asked before. A multi-output PSU must reach 90, 94 and 91% at 20, 50 and 100%.
 
 The curve has a peak near half load and falls at both ends, and a pair of redundant PSUs shares the load between them. The model node's four 2.6 kW supplies carry about 4 kW, 1 kW each, 38% of their rating. Whether two supplies sharing a load waste more than one carrying it while the other waits depends on where on the curve they sit.
 "##)
@@ -178,13 +185,13 @@ The curve has a peak near half load and falls at both ends, and a pair of redund
         "Find the highest load, in the slider's 50 W steps, at which one supply carrying it all, the other on standby, still wastes less than two sharing it.",
         fig("pwr-curve"),
         "standby_better=1&highest=1",
-        "1 600 W, 62% of one supply's rating. There, one supply loses 86.9 W against 89.2 W for two at 800 W each; at 1 650 W one loses 93.2 W against 90.8 W for two. Below that load, two supplies sit low on the curve where efficiency falls and each pays its own fixed loss; above it, one supply climbs past its peak towards 91%.\n\nThe tempting answer is 1 300 W, half the rating, from the thought that one supply is better only while it stays at or below its 96% peak. But two supplies at 650 W each run at 25% load, 94.3% in the model, and pay twice: the single supply wins well past its peak. The model node's 1 kW a supply is in the range where, in the model, standby would save energy; the redundancy, a second supply already carrying half, is why servers share anyway.",
+        "1 600 W, 62% of one supply's rating. There, one supply loses 86.9 W against 89.2 W for two at 800 W each; at 1 650 W one loses 93.2 W against 90.8 W for two. Below that load, two supplies sit low on the curve where efficiency falls and each pays its own fixed loss; above it, one supply climbs past its peak towards 91%.\n\nThe tempting answer is 1 300 W, half the rating, from the thought that one supply is better only while it stays at or below its 96% peak. But two supplies at 650 W each run at 25% load, 94.3% in the model, and pay twice: the single supply wins well past its peak. The model node's 1 kW a supply puts a pair at 2 000 W, above the crossover: there sharing saves about 43 W, so in the model the node's sharing is also the cheaper arrangement.",
     )
     .hint("Move the load up in 50 W steps and compare the two losses in the readout.")
     .text(r##"
 **Why 48 V.** The PSU's DC output still has to travel along the board to the VRMs, and the current it needs for a given power is I = P / V. For 1 kW, 12 V needs 83.3 A and 48 V needs 20.8 A, a quarter. The heat in a conductor is I²R, so in the same copper the loss falls with the square: a sixteenth. Texas Instruments' design guide TIDUFF4 (October 2025): "The architecture shifts to a higher voltage for distribution, 48V, from 12V, to reduce I²R losses." The last step, to the chip, is where currents grow: Infineon's slides of 17 July 2023 show chips moving to "<1V" and say "200 µOhm PDN: only 12.5W loss at 250A, but 200W at 1000A". Take the model node's 700 W GPU at 0.8 V (the model's voltage): it needs 875 A, which is why the VRMs sit as close to the chip as they can.
 
-The Open Compute Project's **Open Rack V3** moves the PSUs out of the servers into **power shelves** that feed a **busbar** running up the back of the rack. Its base specification (24 August 2022) offers a nominal 51 V, "between 46V and 52V", or 54 V, "between 52V and 56V", and rates each server's connector to the busbar at "100A continuous". The ORv3 power shelf specification (rev 1.0): "6x 3kW rectifier slots. Output power: 15kW with N+1", from "200-277 V nominal" a phase; one supplier lists its ORv3 busbar at 18 kW and 48 V DC. Lesson 2's DGX B300 busbar version takes 54 V DC, and the NVL72's shelves give "50V-51V". The next step is already written down: OCP's Mt. Diablo specification (8 October 2026), from Microsoft, Meta and Google, puts the power in a rack of its own, "from 800kW to 1MW+", and feeds the IT racks at 400 V or 800 V DC.
+The Open Compute Project's **Open Rack V3** moves the PSUs out of the servers into **power shelves** that feed a **busbar** running up the back of the rack. Its base specification (24 August 2022) offers a nominal 51 V, "between 46V and 52V", or 54 V, "between 52V and 56V", and rates each server's connector to the busbar at "100A continuous". The ORv3 power shelf specification (rev 1.0): "6x 3kW rectifier slots. Output power: 15kW with N+1", from "200-277 V nominal" a phase; one supplier lists its ORv3 busbar at 18 kW and 48 V DC. Lesson 2's DGX B300 busbar version takes 54 V DC, and the NVL72's shelves give "50V-51V". The next step is already written down: OCP's Mt. Diablo specification (8 October 2026), from Microsoft, Meta and Google, puts the power in a rack of its own, "from 800kW to 1MW+", and feeds the IT racks at "±400VDC or differential 800Vdc": 400 V either side of a midpoint, 800 V between the poles.
 "##)
     .number(
         "ratio",
@@ -199,7 +206,7 @@ The Open Compute Project's **Open Rack V3** moves the PSUs out of the servers in
 
 **kVA is not kW.** A rating in kVA is volts times amperes, which is what heats a cable and trips a breaker. The power a load turns into work, kW, is kVA times its power factor. Schneider's page for its APC AP8886 calls a similar 32 A three-phase PDU "22kW 230V 32A": kW only at a power factor of 1. A rack of server PSUs at the EU's minimum of 0.95 gets 22.2 × 0.95 = 21.1 kW from that feed.
 
-**What a rating means.** Raritan's blog (18 February 2015): "In North America circuits are to be loaded to 80% of their maximum capacity", while "In Europe and other parts of the world circuits are simply described at their rated capacity, e.g., 16A and 32A." The 80% rule is North American; I found no European rule like it. What European standards define is the rating itself: Schneider's FAQ on its iC60 breakers says IEC 60898-1 testing "is to be done at temperature reference 30°C", so a breaker's rated current is what it carries at that ambient; and IEC 61439-1's **rated diversity factor** is, in Rittal's words, "the factor with which the outgoing feeders of a low-voltage switchgear may be continuously and simultaneously operated, with due regard for reciprocal thermal influences". How much margin an operator keeps below a feed's rating is its own practice and its contract with you, not a European rule.
+**What a rating means.** Raritan's blog (18 February 2015): "In North America circuits are to be loaded to 80% of their maximum capacity", while "In Europe and other parts of the world circuits are simply described at their rated capacity, e.g., 16A and 32A." The 80% rule is North American; I found no European rule like it. What European standards define is the rating itself: Schneider's FAQ on its iC60 breakers says IEC 60898-1 testing "is to be done at temperature reference 30°C", so a breaker's rated current is what it carries at that ambient; and IEC 61439-1's **rated diversity factor** is, in Rittal's words, "the factor with which the outgoing feeders of a low-voltage switchgear may be continuously and simultaneously operated, with due regard for reciprocal thermal influences". In IEC practice the margin sits in the rating's conditions, the reference temperature and the board's diversity factor, rather than in a flat 80%. How much an operator keeps below a feed's rating beyond that is its own practice and its contract with you, not a European rule.
 "##)
     .about(
         "feedkva",
@@ -226,7 +233,7 @@ The hall in the running example limits an air-cooled rack to 20 kW, the model's.
         "Load the rack so that both feeds look comfortable while both are on (each at or below its rating), and yet the whole rack goes dark when you trip one breaker by hand.",
         fig("pwr-feeds"),
         "hand=1&ups=0&pulled=0&fine=1&dark=1",
-        "Any load above 21.1 kW and up to 42.1 kW does it: for example six nodes at 4 kW and the switches, 25 kW, 12.5 kW and 19 A a phase on each feed. Trip A and B must carry 25 kW, 38.0 A a phase; its breaker trips too, and the rack is dark. Each feed looked fine at 59% of its rating, because 2N's promise is not about each feed's load but about the total against one feed.\n\nThe tempting setting is five nodes at 4 kW, 21 kW, past the hall's 20 kW limit: it survives, with 31.9 A on the last feed, 62 W short of its limit. And the 80% thinking misleads the other way: 21 kW is 99.7% of a feed, legal and survivable in this model, with no margin for a hot week.",
+        "Any rack above 21.1 kW whose nodes draw 5 kW or less does it (the sliders reach 8 × 5 + 1 = 41 kW): for example six nodes at 4 kW and the switches, 25 kW, 12.5 kW and 19 A a phase on each feed. Trip A and B must carry 25 kW, 38.0 A a phase; in the model its breaker trips at once and the rack is dark (a real 32 A breaker at 1.19 times its rating may hold for a long time while the cable and PDU run over their rating, which is no better). Each feed looked fine at 59% of its rating, because 2N's promise is not about each feed's load but about the total against one feed. Nodes at 5.5 or 6 kW instead shut down when they lose a feed, since two 2.6 kW supplies give 5.2 kW, and the switches stay up on the other feed.\n\nThe tempting setting is five nodes at 4 kW, 21 kW, past the hall's 20 kW limit: it survives, with 31.9 A on the last feed, 62 W short of its limit. And the 80% thinking misleads the other way: 21 kW is 99.7% of a feed: within the rating, and survivable in this model, but only if the breaker, board and cable were rated for continuous full load at their real temperature.",
     )
     .hint("2N survives a lost feed only while the whole rack fits on one feed. What is one feed's limit in kW?")
     .goal(
@@ -240,7 +247,7 @@ The hall in the running example limits an air-cooled rack to 20 kW, the model's.
     .text(r##"
 **Measuring.** Every layer has its own meter: the hall's meters at the transformer and the UPS; the PDU's per-outlet meters (Raritan's 1%); each PSU's input and output, read through the BMC (lesson 6); and inside the server the CPU's **RAPL** (Running Average Power Limit) energy counters and the GPU's `power.draw`, "for the entire board" in `nvidia-smi`'s words. They never add up to the wall, because each sees only its own part and none sees the losses between them: the PDU outlet sees the PSU's input, RAPL sees a processor package after its VRM, the GPU its board.
 
-Linux shows RAPL through **powercap**. Its documentation (v7.0) describes "power zones" with "energy monitoring attributes (energy_uj, max_energy_range_uj)", and adds "Since Intel RAPL doesn't provide instantaneous power value, there is no power_uw attribute": you take two readings and divide by the time between them. The driver names its domains `package`, `core`, `uncore`, `dram` and `psys`; the kernel's header calls package the "entire package/socket", and on AMD the driver sets up only package and core. `psys`, added in 2016 for "controlling entire SoC instead of just CPU package", depends on the maker: "not all Skylake systems will support PSys". None of them is the wall: not the PSU or charger, not the screen, drives or fans. Since the PLATYPUS attack, which read keys from unprivileged power readings (CVE-2020-8694), Linux makes `energy_uj` readable by root only: commit 949dd0104c49, "powercap: restrict energy meter to root access" (10 November 2020), and v7.0's powercap_sys.c still sets it `S_IRUSR`.
+Linux shows RAPL through **powercap**. Its documentation (v7.0) describes "power zones" with "energy monitoring attributes (energy_uj, max_energy_range_uj)", and adds "Since Intel RAPL doesn't provide instantaneous power value, there is no power_uw attribute": you take two readings and divide by the time between them. The driver names its domains `package`, `core`, `uncore`, `dram` and `psys`; the kernel's header calls package the "entire package/socket", and on AMD the driver sets up only package and core. `psys`, added in 2016 for "controlling entire SoC instead of just CPU package", depends on the maker: "not all Skylake systems will support PSys". None of them is the wall. package, core and dram are parts of the processor and memory; psys, where the maker wires it, is meant as the whole platform's draw (turbostat's manual at v7.0: "Watts consumed by the whole platform (RAPL PSYS)"; the 2016 commit: "useful for thermal and power control when source of power/thermal is not just CPU/GPU"), which still leaves out the adapter's own loss, and laptoptwo's, below, shows it cannot be trusted unchecked. Since the PLATYPUS attack, which read keys from unprivileged power readings (CVE-2020-8694), Linux makes `energy_uj` readable by root only: commit 949dd0104c49, "powercap: restrict energy meter to root access" (10 November 2020), and v7.0's powercap_sys.c still sets it `S_IRUSR`.
 
 On laptopthree (Run 18, 10 December 2026, Ubuntu's kernel 7.0.0-48), first as a user; then a script read each domain's directory, name and `energy_uj` with `sudo cat`, at idle and again 7.2 s apart during a 10 s busy loop on all eight threads. This is an excerpt: `...` marks lines left out, and from the two readings under load the `intel-rapl-mmio` and `uncore` lines are left out too.
 
@@ -270,10 +277,10 @@ intel-rapl:1 psys 36870665986
 elapsed_ns 7232209066
 ```
 
-The package used 15 475 050 654 − 15 177 161 524 = 297 889 130 µJ, 297.9 J in 7.23 s: about 41.2 W (the time brackets both sets of reads, so "about"), against 0.59 W idle. The core, inside the package, took 40.6 W of it, memory 0.30 W, psys 58.5 W. laptopone's Ryzen 7 5700U, whose driver offers only package and core, read 1.47 W idle and 32.9 W loaded, and its GPU's `power.draw` 16.06 W once `nvidia-smi` had woken it; laptoptwo's i5-8265U read 1.87 and 29.0 W, and its psys did not follow the load at all (11.28 W idle, 11.36 W loaded), which nothing read here explains.
+The package used 15 475 050 654 − 15 177 161 524 = 297 889 130 µJ, 297.9 J in 7.23 s: about 41.2 W (the time brackets both sets of reads, so "about"), against 0.59 W idle. The core, inside the package, took 40.6 W of it, memory 0.30 W, psys 58.5 W. laptopone's Ryzen 7 5700U, whose driver offers only package and core, read 1.47 W idle and 32.9 W loaded, of which its core domain read only 3.72 W: the driver reads AMD's core counter, which Linux's perf driver describes as "consumption of a single physical core", so that is probably one core of eight (my inference). Its GPU's `power.draw` read 16.06 W once `nvidia-smi` had woken it. laptoptwo's i5-8265U read 1.87 and 29.0 W, and its psys did not follow the load at all (11.28 W idle, 11.36 W loaded), which nothing read here explains.
 "##)
     .text(r##"
-The only reading of a whole laptop's draw without a meter is its battery's, while it runs on battery: the kernel's power-supply class gives `_NOW` attributes as "momentary/instantaneous values", and that draw is everything after the charger, still not the wall. In Run 18 all three laptops were on AC with full batteries, and their batteries read nothing useful:
+Without a meter, two readings come near a whole laptop's draw: psys where the maker supports it, and the battery's rate while it runs on battery. The kernel's power-supply class gives `_NOW` attributes as "momentary/instantaneous values", and a battery's draw is everything after the charger, still not the wall. In Run 18 all three laptops were on AC, two with full batteries and the third at 99% and not charging, and their batteries read nothing useful:
 
 ```
 AC online=1
@@ -286,19 +293,19 @@ and `upower -d` gave `energy-rate: 0 W` on each. To see a laptop's draw this way
         "rapl",
         "laptopthree's package read about 41.2 W under load, its core 40.6 W and its memory 0.30 W. What would a meter in its wall socket have read?",
         &[
-            "More than 41.2 W, by an amount none of these readings gives: the package is one consumer behind its VRM and the charger, and memory, drives, screen and those losses lie outside it",
+            "More than 41.2 W: the package is one consumer behind its VRM; psys's 58.5 W is the platform's own estimate after the adapter, and only a socket meter sees the adapter's loss too",
             "About 82.0 W, the package, core and memory added together",
             "41.2 W: the package domain is the whole processor, and a laptop is mostly processor",
             "Less than 41.2 W, because RAPL counts energy the chip asks for, not energy it uses",
         ],
         0,
-        "More, by an unknown amount. The kernel calls the package domain the \"entire package/socket\", so it is one consumer, fed through its VRM from a rail the charger makes from the wall; every loss on that way, and every other part, is outside it. The battery could have given the machine's draw after the charger, but it was on AC and read 0.\n\nThe tempting 82.0 W adds domains that nest: the core is inside the package (40.6 of the 41.2 W), so adding them counts the core twice; only dram is a separate domain, and 41.5 W for package and memory is still not the wall. And psys, 58.5 W here, depends on the maker's design, as the kernel's own commit says; on laptoptwo it did not even follow the load.",
+        "More than 41.2 W. The kernel calls the package domain the \"entire package/socket\", so it is one consumer, fed through its VRM; memory, drives and screen lie outside it. psys, 58.5 W here, is meant as the whole platform's draw, but it is the platform's own estimate after the adapter, and on laptoptwo it did not even follow the load; only a socket meter sees the adapter's loss too. The battery could have given the machine's draw after the charger, but it was on AC and read 0.\n\nThe tempting 82.0 W adds domains that nest: the core is inside the package (40.6 of the 41.2 W), so adding them counts the core twice; only dram is a separate domain, and 41.5 W for package and memory is still not the wall. The tempting 41.2 W takes the package for the whole laptop, which psys's own reading already contradicts.",
     )
     .hint("Which domains sit inside which, and which losses sit between the socket and the processor?")
     .text(r##"
-**PUE.** The hall's own measure is **power usage effectiveness**: the facility's energy over the IT equipment's energy. The Green Grid's White Paper 49 (2012) defines it as "the ratio of total facilities energy to IT equipment energy", and prefers energy over a year to a moment's power ("energy-based sampling more accurately reflects long-term energy use"). It is standardised as ISO/IEC 30134-2, whose second edition appeared in January 2026, and the EU's Delegated Regulation 2024/1364 writes it as "PUE = EDC/EIT". The facility side holds, in White Paper 49's words, UPS systems, switchgear, generators, PDUs, batteries "and distribution losses external to the IT equipment", and the cooling. So a PSU's and a server fan's losses count as IT: a more efficient PSU lowers the facility's total and the IT's alike, and barely moves PUE (my reading of the definition). Reused heat lowers no PUE either: White Paper 49 says including reuse "obfuscates results". CSC's news of 25 April 2023 on its Kajaani hall: "LUMI's PUE value with excess heat utilization is 1.24 and without 1.04", because "the priming of the heat with heat pumps will consume energy"; that heat gives "20% of Kajaani's annual district heat". Reuse has its own measure, the **ERF** (ISO/IEC 30134-6: "the ratio of energy being reused divided by the sum of all energy consumed"), and water its own, the **WUE** (ISO/IEC 30134-9).
+**PUE.** The hall's own measure is **power usage effectiveness**: the facility's energy over the IT equipment's energy. The Green Grid's White Paper 49 (2012) defines it as "the ratio of total facilities energy to IT equipment energy", and prefers energy over a year to a moment's power ("energy-based sampling more accurately reflects long-term energy use"). It is standardised as ISO/IEC 30134-2, whose second edition appeared in January 2026, and the EU's Delegated Regulation 2024/1364 writes it as "PUE = EDC/EIT". The facility side holds, in White Paper 49's words, UPS systems, switchgear, generators, PDUs, batteries "and distribution losses external to the IT equipment", and the cooling. So a PSU's and a server fan's losses count as IT: a more efficient PSU lowers the facility's total and the IT's alike, and with the overheads unchanged it even raises PUE slightly, since the IT's energy is the denominator (my reading of the definition). Reused heat lowers no PUE either: White Paper 49 says including reuse "obfuscates results". CSC's news of 25 April 2023 on its Kajaani hall: "LUMI's PUE value with excess heat utilization is 1.24 and without 1.04", because "the priming of the heat with heat pumps will consume energy"; that heat gives "20% of Kajaani's annual district heat". Reuse has its own measure, the **ERF** (ISO/IEC 30134-6: "the ratio of energy being reused divided by the sum of all energy consumed"), and water its own, the **WUE** (ISO/IEC 30134-9).
 
-The EU now asks for these numbers. The Energy Efficiency Directive (EU) 2023/1791, Article 12: "By 15 May 2024 and every year thereafter, Member States shall require owners and operators of data centres in their territory with a power demand of the installed information technology (IT) of at least 500kW" to publish the information in its Annex VII; Delegated Regulation 2024/1364 has them report PUE, WUE, ERF and the renewable energy factor to a European database by 15 May each year for the year before. On 21 September 2026 the Commission proposed a rating scheme on top, whose first labels are "expected to be displayed in 2027". The industry's own pact, the Climate Neutral Data Centre Pact: "By January 1, 2025 new data centers operating at full capacity in cool climates will meet an annual PUE target of 1.3, and 1.4 for new data centers operating at full capacity in warm climates. Existing data centers will achieve these same targets by January 1, 2030." Jülich houses JUPITER in a modular data centre of "around 50 containers" with "hot water cooling" from "36 to over 40 degrees Celsius", and estimates its draw at "around 11 megawatts"; no FZJ page I read gives its PUE. Nor could I find a Dutch co-location operator's own measured annual PUE for a named site, or a PUE for SURF's Snellius.
+The EU now asks for these numbers. The Energy Efficiency Directive (EU) 2023/1791, Article 12, has Member States require, by 15 May 2024 and every year after, the owners and operators of data centres with an installed IT power demand of at least 500 kW to publish the information in its Annex VII. Delegated Regulation 2024/1364 has them report the meters behind these numbers (total and IT energy, water, reused and renewable energy) to a European database, first by 15 September 2024 and then by 15 May each year, and defines PUE, WUE, ERF and the renewable energy factor from them. On 21 September 2026 the Commission proposed a rating scheme on top, whose first labels are "expected to be displayed in 2027". The industry's own pact, the Climate Neutral Data Centre Pact: "By January 1, 2025 new data centers operating at full capacity in cool climates will meet an annual PUE target of 1.3, and 1.4 for new data centers operating at full capacity in warm climates. Existing data centers will achieve these same targets by January 1, 2030." Jülich houses JUPITER in a modular data centre of "around 50 containers" with "hot water cooling" from "36 to over 40 degrees Celsius", and estimates its draw at "around 11 megawatts"; no FZJ page I read gives its PUE. Nor could I find a Dutch co-location operator's own measured annual PUE for a named site, or a PUE for SURF's Snellius.
 "##)
     .figure(
         fig("pwr-pue"),
@@ -1504,6 +1511,8 @@ mod tests {
         assert_eq!(tidy(c.end() / 0.97 * 0.944 * 100.0, 1), "80.3");
         assert_eq!(tidy(c.end() / 0.96 * 0.934 * 100.0, 1), "80.3");
         assert_eq!(tidy(phase_amps(21.0), 1), "31.9");
+        assert_eq!(tidy(phase_amps(25.0) / FEED_A, 2), "1.19");
+        assert_eq!(tidy(8.0 * 5.0 + SWITCH_KW, 0), "41");
         assert_eq!(tidy((feed_kw() - 21.0) * 1000.0, 0), "62");
         assert_eq!(tidy(21.0 / feed_kw() * 100.0, 1), "99.7");
         assert_eq!(tidy(12.5 / feed_kw() * 100.0, 0), "59");
@@ -1639,6 +1648,14 @@ mod tests {
         assert_eq!(tidy(Curve::shared_loss(1600), 1), "89.2");
         assert_eq!(tidy(Curve::standby_loss(1650), 1), "93.2");
         assert_eq!(tidy(Curve::shared_loss(1650), 1), "90.8");
+        // The model node's 1 kW a supply: a pair at 2 000 W, where sharing wins.
+        assert_eq!(tidy(Curve::shared_loss(2000), 1), "100.2");
+        assert_eq!(tidy(Curve::standby_loss(2000), 1), "143.4");
+        assert_eq!(
+            tidy(Curve::standby_loss(2000) - Curve::shared_loss(2000), 0),
+            "43"
+        );
+        assert!(!Curve::standby_better_at(2000));
         // Standby wins everywhere below, sharing everywhere above.
         assert!((2..=32).all(|s| Curve::standby_better_at(s * 50)));
         assert!((33..=52).all(|s| !Curve::standby_better_at(s * 50)));
@@ -1679,6 +1696,8 @@ mod tests {
     fn dark_needs_more_than_one_feed() {
         let goal = "hand=1&ups=0&pulled=0&fine=1&dark=1";
         assert!(!Feeds::new(&fig("pwr-feeds")).reached(goal));
+        let mut biggest = 0.0_f64;
+        let mut not_dark = 0;
         // Over every setting: dark after one trip exactly when the rack
         // asks more than one feed carries and no more than two.
         for topo in 0..3 {
@@ -1706,9 +1725,22 @@ mod tests {
                         one_feed > feed_kw() && demand <= 2.0 * feed_kw() + 1e-9,
                         "{topo} {nodes} {half}"
                     );
+                    if dark {
+                        assert!(half <= 10, "dark only with nodes at 5 kW or less");
+                        biggest = biggest.max(demand);
+                    } else if half > 10 && demand > feed_kw() && f.fine() {
+                        // Nodes at 5.5 or 6 kW drop; the switches stay up.
+                        assert!(f.settle().live[0]);
+                        assert_eq!(Feeds::up_count(&f.settle()), 0);
+                        not_dark += 1;
+                    }
                 }
             }
         }
+        // The largest dark rack is 8 × 5 + 1 kW; seven racks a topology
+        // (5.5 kW at 4 to 7 nodes, 6 kW at 4 to 6) look fine and stay lit.
+        assert_eq!(tidy(biggest, 1), "41");
+        assert_eq!(not_dark, 21);
     }
 
     #[test]
