@@ -147,6 +147,11 @@ fn four_replicas_are_one_process_with_four_times_the_batch() {
 
 #[test]
 fn any_number_of_replicas_is_one_process_with_that_batch() {
+    // Keep the case of 3: of all the cases here, it alone catches a sum
+    // divided by its replica's count before the sums are added. With 1
+    // replica there is nothing to add, and with 4 replicas of 8 every
+    // division is by a power of two, which is exact, so dividing early
+    // gives the same bits; shards of 5 do not.
     replicas_against_one_process(1, 16, 4);
     replicas_against_one_process(3, 5, 8);
 }

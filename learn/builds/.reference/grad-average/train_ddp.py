@@ -3,9 +3,12 @@
     DEV=cpu torchrun --standalone --nnodes=1 --nproc-per-node=2 train_ddp.py
 
 The same tickets as the Rust build (tickets.py makes them, exactly), the
-same model (64 counts, --hidden units, 8 classes; 9 352 parameters at 128),
-the same optimiser (SGD, learning rate 0.05, momentum 0.9) and the same
-sampler: DistributedSampler with set_epoch, each rank a batch of --batch.
+same model (64 counts, --hidden units, 8 classes; 9 352 parameters at 128,
+299 016 at 4096), the same optimiser (SGD, learning rate --lr, 0.05 as in
+the Rust build, momentum 0.9) and the same sampler: DistributedSampler
+with set_epoch, each rank a batch of --batch. The lab's train_ddp.py
+diverged at 0.05 on its larger model and uses 0.01; at --hidden 4096 this
+one has not been run: if its loss climbs, pass --lr 0.01.
 Five lines are marked "the DDP line": in the starter each is a todo() for
 you to write from PyTorch 2.15.0's documentation. They do what your Rust
 ranks do by hand.
@@ -51,6 +54,7 @@ def main():
     ap.add_argument("--tickets", type=int, default=16384)
     ap.add_argument("--batch", type=int, default=64, help="tickets a rank a step")
     ap.add_argument("--hidden", type=int, default=128, help="128 is the build's model")
+    ap.add_argument("--lr", type=float, default=0.05, help="0.05 is the Rust build's")
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--profile", action="store_true", help="profile five steps on rank 0")
     a = ap.parse_args()
@@ -74,7 +78,7 @@ def main():
     torch.manual_seed(1)  # the same initial weights on every rank
     model = nn.Sequential(nn.Linear(64, a.hidden), nn.ReLU(), nn.Linear(a.hidden, 8)).to(dev)
     ddp = DDP(model, device_ids=[local] if cuda else None)  # the DDP line: wrap the model
-    opt = torch.optim.SGD(ddp.parameters(), lr=0.05, momentum=0.9)
+    opt = torch.optim.SGD(ddp.parameters(), lr=a.lr, momentum=0.9)
     loss_fn = nn.CrossEntropyLoss()
     params = sum(p.numel() for p in model.parameters())
     if rank == 0:
@@ -95,7 +99,7 @@ def main():
         sync()
         t = time.perf_counter()
         with ddp.no_sync():
-            loss_fn(ddp(xb), yb).backward()  # the forward pass inside, as the page says
+            loss_fn(ddp(xb), yb).backward()  # the forward pass inside: no_sync's documentation says that otherwise gradients will still be synchronized
         sync()
         times.append(time.perf_counter() - t)
         opt.zero_grad()

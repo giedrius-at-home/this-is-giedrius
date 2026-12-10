@@ -24,7 +24,9 @@ pub struct Config {
     /// rank's batch (the global batch is R times it). With accumulation,
     /// the batch of each of the `accumulate` micro-batches.
     pub batch: usize,
-    /// Micro-batches a step (milestone 7). 1: no accumulation.
+    /// Micro-batches a step: `train::take_batches` takes them from
+    /// milestone 1 on, and milestone 7 checks what they make. 1: no
+    /// accumulation.
     pub accumulate: usize,
     /// SGD's learning rate and momentum.
     pub lr: f32,

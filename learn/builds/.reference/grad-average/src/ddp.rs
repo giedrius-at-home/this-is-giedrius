@@ -8,22 +8,28 @@
 //! stay identical without ever being sent; the tests check it to the bit
 //! after every step, over channels and over TCP.
 //!
-//! **One step of rank r**, in this order:
+//! **One step of rank r**, in this order. Milestone 5 writes it with a
+//! plain all-reduce; milestone 7 puts `precision::exchange` in its place
+//! and adds step 5, and nothing else changes:
 //!
 //! 1. its batch: `train::take_batches` from its sampler's share, whose
 //!    epoch is `num_samples` long (`shuffle` on, the config's `seed` and
 //!    `drop_last`);
 //! 2. its batch's `gradient_sum`: the sum and the count of its tickets;
-//! 3. the sums exchanged by `precision::exchange` with the config's
-//!    algorithm, the wire (`Wire::Half` when `config.half`, else `F32`) and
-//!    the state's scale; with the defaults (scale 1, f32) that is exactly
-//!    `all_reduce` of the sums. Only the gradient travels: 9 352 values;
-//! 4. if the exchange found every value finite: every component divided by
-//!    the global count, the batch's count times the number of ranks (the
-//!    sampler gives every rank the same count, so every rank's j-th batch
-//!    has the same size), as `f32`, then one `Sgd` update; if not, no
-//!    update at all (milestone 7);
-//! 5. `precision::update_scale`, then `state.step` one more.
+//! 3. the sums summed across the ranks. Milestone 5: `all_reduce` with the
+//!    config's algorithm and `Wire::F32`. Milestone 7:
+//!    `precision::exchange` with the config's algorithm, the wire
+//!    (`Wire::Half` when `config.half`, else `F32`) and the state's scale,
+//!    which with the defaults (scale 1, f32) gives exactly the bits of the
+//!    plain all-reduce, so milestones 5 and 6 still pass. Only the
+//!    gradient travels: 9 352 values;
+//! 4. every component divided by the global count, the batch's count
+//!    times the number of ranks (the sampler gives every rank the same
+//!    count, so every rank's j-th batch has the same size), as `f32`, then
+//!    one `Sgd` update. From milestone 7, only when `exchange` found every
+//!    value finite; when it did not, no update at all;
+//! 5. (milestone 7) `precision::update_scale`;
+//! 6. `state.step` one more.
 //!
 //! It returns this rank's own mean loss: its loss sum over its count. The
 //! loss is not exchanged (DDP does not average it either).
@@ -118,8 +124,11 @@ pub struct Finished {
 }
 
 /// Runs one thread a transport, each a [`Rank`] that starts from `state`
-/// and takes `steps` steps; returns every rank's end, in rank order, or
-/// the first rank's error. The threads are joined before it returns.
+/// and takes `steps` steps; returns every rank's end, in rank order. If
+/// any rank's step fails, that rank stops and the run is an error: the
+/// error of the lowest-numbered rank that failed (its partners fail too,
+/// once it is gone). Never `Ok` with a rank that stopped short. The
+/// threads are joined before it returns.
 pub fn train<T: Transport>(
     transports: Vec<T>,
     data: &DataSet,

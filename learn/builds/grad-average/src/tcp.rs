@@ -24,16 +24,27 @@
 //! writes in order, and returns at once. A write that fails ends that
 //! link's writer; the next `send` on that link is an error.
 //!
-//! **Nothing hangs.** Every read gives up after `LINK_LIMIT` with an
-//! error of kind `TimedOut` (a read timeout on the socket), and every
-//! write likewise. Sending to itself or to no rank is `InvalidInput`.
-//! When a `Tcp` is dropped its writers finish what they were given and
-//! end.
+//! **Nothing hangs.** Every read gives up after the mesh's limit,
+//! `LINK_LIMIT` for [`tcp_mesh`], with an error of kind `TimedOut` (a read
+//! timeout on the socket), and every write likewise (a write timeout).
+//! On Linux and macOS a read timeout comes back as an error of kind
+//! `WouldBlock` (the documentation of `TcpStream::set_read_timeout` says
+//! Unix typically does): return it as `TimedOut`. Sending to itself or to
+//! no rank is `InvalidInput`. When a `Tcp` is dropped its writers finish
+//! what they were given and end.
+//!
+//! **What is new here** beside the lab's `Mesh`: a writer thread a link,
+//! so that a send never waits; the counters, payload only; the framing of
+//! bytes; and the timeouts. The tests check the options on every link
+//! ([`Tcp::stream`]) and a read that times out ([`tcp_mesh_with_limit`]
+//! with a short limit), because a mesh without them passes every other
+//! test: it hangs only when a partner stays connected and sends nothing.
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::Duration;
 
 use crate::transport::{Counters, LINK_LIMIT, Transport, bad_peer};
 
@@ -44,9 +55,25 @@ use crate::transport::{Counters, LINK_LIMIT, Transport, bad_peer};
 pub struct Tcp {}
 
 /// `size` ranks joined two by two by TCP on 127.0.0.1. Hand each to a
-/// thread.
+/// thread. Every link has `TCP_NODELAY` and a read and a write timeout of
+/// `LINK_LIMIT`: `tcp_mesh_with_limit(size, LINK_LIMIT)`.
 pub fn tcp_mesh(size: usize) -> io::Result<Vec<Tcp>> {
     todo!()
+}
+
+/// The same mesh with read and write timeouts of `limit` on every link,
+/// so that a test can see a read time out without waiting 10 s.
+pub fn tcp_mesh_with_limit(size: usize, limit: Duration) -> io::Result<Vec<Tcp>> {
+    todo!()
+}
+
+impl Tcp {
+    /// The stream of the link to `peer`, to read its options: `None` for
+    /// this rank itself or a rank that does not exist. (The writer
+    /// thread's clone of it shares the socket, so its options too.)
+    pub fn stream(&self, peer: usize) -> Option<&TcpStream> {
+        todo!()
+    }
 }
 
 impl Transport for Tcp {

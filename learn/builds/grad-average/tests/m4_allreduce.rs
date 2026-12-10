@@ -4,9 +4,14 @@
 mod common;
 
 use std::io;
+use std::time::Duration;
 
 use common::{bits, on_ranks, sent, values, within};
-use grad_average::{Algorithm, Counters, Transport, Wire, all_reduce, chunk, in_memory, tcp_mesh};
+use grad_average::transport::LINK_LIMIT;
+use grad_average::{
+    Algorithm, Counters, Transport, Wire, all_reduce, chunk, in_memory, tcp_mesh,
+    tcp_mesh_with_limit,
+};
 
 const ALL: [Algorithm; 3] = [Algorithm::OneRank, Algorithm::Tree, Algorithm::Ring];
 
@@ -106,6 +111,26 @@ fn a_group_of_one_sends_nothing() {
         let out = on_channels(1, 5, 1, algorithm);
         assert_eq!(out[0].0, values(1, 0, 5));
         assert_eq!(out[0].1, Counters::default());
+    }
+}
+
+#[test]
+fn a_group_of_one_still_rounds_to_the_wire() {
+    // Every rank rounds its own vector to the wire first, a group of one
+    // too: one rank in half precision trains on what many would round.
+    for algorithm in ALL {
+        let (v, counters) = within("a group of one in half precision", move || {
+            let mut t = in_memory(1).pop().expect("a rank");
+            let mut v = vec![1.0, 2049.0, 1e-9, 70_000.0];
+            all_reduce(&mut t, &mut v, algorithm, Wire::Half).expect("the all-reduce");
+            (v, t.counters())
+        });
+        assert_eq!(
+            bits(&v),
+            bits(&[1.0, 2048.0, 0.0, f32::INFINITY]),
+            "{algorithm:?}: each value rounded to the nearest half"
+        );
+        assert_eq!(counters, Counters::default(), "{algorithm:?}: nothing sent");
     }
 }
 
@@ -328,6 +353,71 @@ fn a_send_never_waits_for_its_reader() {
         })
     });
     assert_eq!(got, [(big, true), (big, true)]);
+}
+
+#[test]
+fn every_tcp_link_has_nodelay_and_both_timeouts() {
+    within("the options of a mesh", || {
+        let mesh = tcp_mesh(3).expect("a mesh");
+        for t in &mesh {
+            let r = t.rank();
+            assert!(t.stream(r).is_none(), "rank {r} has no link to itself");
+            assert!(t.stream(3).is_none(), "nor to a rank that does not exist");
+            for peer in (0..3).filter(|&p| p != r) {
+                let s = t
+                    .stream(peer)
+                    .unwrap_or_else(|| panic!("rank {r} has no link to {peer}"));
+                assert!(
+                    s.nodelay().expect("TCP_NODELAY"),
+                    "rank {r} to {peer}: TCP_NODELAY, or Nagle holds back small messages"
+                );
+                assert_eq!(
+                    s.read_timeout().expect("a read timeout"),
+                    Some(LINK_LIMIT),
+                    "rank {r} to {peer}: a read gives up after LINK_LIMIT"
+                );
+                assert_eq!(
+                    s.write_timeout().expect("a write timeout"),
+                    Some(LINK_LIMIT),
+                    "rank {r} to {peer}: a write gives up after LINK_LIMIT"
+                );
+            }
+        }
+        let limit = Duration::from_millis(250);
+        let short = tcp_mesh_with_limit(2, limit).expect("a mesh");
+        let s = short[1].stream(0).expect("a link");
+        assert_eq!(
+            s.read_timeout().unwrap(),
+            Some(limit),
+            "the mesh's own limit"
+        );
+        assert_eq!(s.write_timeout().unwrap(), Some(limit));
+    });
+}
+
+#[test]
+fn a_tcp_partner_that_stays_and_sends_nothing_is_a_timeout_not_a_hang() {
+    // Rank 1 keeps its connections open and sends nothing: only a read
+    // timeout on the socket brings rank 0 back. A limit of 300 ms keeps the
+    // test short; without any timeout the guard fails it after 30 s.
+    let (alone, reduced) = within("a rank waiting for a silent partner", || {
+        let mut mesh = tcp_mesh_with_limit(2, Duration::from_millis(300)).expect("a mesh");
+        let silent = mesh.pop().expect("rank 1");
+        let mut zero = mesh.pop().expect("rank 0");
+        let alone = zero.recv(1).expect_err("nothing came").kind();
+        let mut v = vec![1.0; 8];
+        let reduced = all_reduce(&mut zero, &mut v, Algorithm::Ring, Wire::F32)
+            .expect_err("half a ring")
+            .kind();
+        drop(silent);
+        (alone, reduced)
+    });
+    assert_eq!(
+        alone,
+        io::ErrorKind::TimedOut,
+        "a recv with nothing to read"
+    );
+    assert_eq!(reduced, io::ErrorKind::TimedOut, "an all-reduce alone");
 }
 
 #[test]

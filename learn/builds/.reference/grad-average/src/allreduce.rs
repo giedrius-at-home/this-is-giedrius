@@ -68,9 +68,11 @@ pub fn chunk(c: usize, p: usize, n: usize) -> Range<usize> {
 }
 
 /// Sums `v` across every rank of `t`'s group, in place, by `algorithm`,
-/// with values on the wire as `wire`. A group of one does nothing, and
-/// sends nothing. An error from the transport, or a message of the wrong
-/// length (`InvalidData`), is returned as it is.
+/// with values on the wire as `wire`. A group of one sends nothing, but
+/// still rounds its vector to the wire first, as every rank does: one rank
+/// in half precision trains on the gradient many ranks would round. An
+/// error from the transport, or a message of the wrong length
+/// (`InvalidData`), is returned as it is.
 pub fn all_reduce(
     t: &mut dyn Transport,
     v: &mut [f32],

@@ -58,7 +58,7 @@ pub use ddp::{Finished, Rank, train};
 pub use model::{DataSet, PARAMS, fingerprint, largest_difference};
 pub use precision::{exchange, update_scale};
 pub use shard::DistributedSampler;
-pub use tcp::{Tcp, tcp_mesh};
+pub use tcp::{Tcp, tcp_mesh, tcp_mesh_with_limit};
 pub use train::{
     Gradient, Sgd, Trainer, batch_gradient, batch_positions, batches_in_epoch, epoch_order,
     gradient_sum, take_batches,

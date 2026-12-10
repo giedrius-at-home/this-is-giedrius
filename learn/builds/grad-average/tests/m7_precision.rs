@@ -134,6 +134,16 @@ fn an_overflow_anywhere_is_seen_by_every_rank() {
     for (r, (_, finite, _)) in out.iter().enumerate() {
         assert!(!finite, "rank {r} must see the infinity");
     }
+    // +2 on rank 0 and −2 on rank 2 become +inf and −inf in half, and
+    // their sum is NaN, not an infinity: a check for infinities alone
+    // misses it, though "not finite" covers both.
+    let out = exchanged(3, Algorithm::Ring, Wire::Half, 65_536.0, |r| {
+        vec![1e-4, [2.0, 1e-3, -2.0][r], 1e-5]
+    });
+    for (r, (g, finite, _)) in out.iter().enumerate() {
+        assert!(g[1].is_nan(), "rank {r}: +inf + −inf is NaN, left as it is");
+        assert!(!finite, "rank {r} must see the NaN");
+    }
 }
 
 #[test]
@@ -396,20 +406,31 @@ fn the_scale_is_saved_and_a_half_precision_run_resumes_exactly() {
         })
     };
     let whole = run(fresh_dir("half-whole"), None);
-    let dir = fresh_dir("half");
-    run(dir.clone(), Some(7));
-    let saved = load(&dir).unwrap().unwrap();
-    assert_eq!(
-        (saved.step, saved.scale, saved.good_steps),
-        (6, 64.0, 0),
-        "the scaler's state is saved"
-    );
-    let resumed = run(dir, None);
-    assert_eq!(resumed[0].state, whole[0].state);
     assert_eq!(
         whole[0].state.scale, 256.0,
         "16 doubled after every 3 good steps"
     );
+    // Doubled after steps 3, 6, 9 and 12; saved every 2 steps. The save at
+    // step 4 holds 1 good step and the one at 8 holds 2: a resume that
+    // starts the count again doubles late and ends elsewhere.
+    for (stop, want) in [(5, (4, 32.0, 1)), (7, (6, 64.0, 0)), (9, (8, 64.0, 2))] {
+        let dir = fresh_dir("half");
+        run(dir.clone(), Some(stop));
+        let saved = load(&dir).unwrap().unwrap();
+        assert_eq!(
+            (saved.step, saved.scale, saved.good_steps),
+            want,
+            "stopped after step {stop}: the scaler's state is saved"
+        );
+        let resumed = run(dir, None);
+        for r in 0..2 {
+            assert_eq!(
+                resumed[r].state, whole[r].state,
+                "rank {r}, stopped after step {stop} and resumed from step {}",
+                want.0
+            );
+        }
+    }
 }
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_grad-average");

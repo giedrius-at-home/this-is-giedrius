@@ -2,43 +2,26 @@
 
 use grad_average::{DistributedSampler, epoch_order};
 
-/// PyTorch's `DistributedSampler.__iter__` at v2.15.0, line for line,
-/// with this crate's permutation: the specification the tests hold your
-/// sampler to.
-fn pytorch(s: &DistributedSampler, epoch: u64) -> Vec<usize> {
-    let mut indices: Vec<usize> = if s.shuffle {
+/// The list PyTorch's `DistributedSampler.__iter__` (v2.15.0) deals out,
+/// as `src/shard.rs` states it, written as what it is rather than how it
+/// is made: without `drop_last`, the epoch's order read round and round
+/// until it is R × ⌈len / R⌉ long (padding that is no longer than the list
+/// takes its head, longer padding repeats it whole, and both come to
+/// this); with `drop_last`, the order cut to R × ⌊len / R⌋. Rank r's share
+/// is every R-th of it from r, so the shares, read back in turn (rank 0's
+/// first, rank 1's first, …, rank 0's second, …), must give it again.
+fn dealt(s: &DistributedSampler, epoch: u64) -> Vec<usize> {
+    let order: Vec<usize> = if s.shuffle {
         epoch_order(s.len, s.seed, epoch)
     } else {
         (0..s.len).collect()
     };
-    let num_samples = if s.drop_last && s.len % s.ranks != 0 {
-        // math.ceil((len - R) / R), which is ⌊len / R⌋ (0 when len < R)
-        s.len / s.ranks
+    let total = if s.drop_last {
+        s.len / s.ranks * s.ranks
     } else {
-        s.len.div_ceil(s.ranks)
+        s.len.div_ceil(s.ranks) * s.ranks
     };
-    let total_size = num_samples * s.ranks;
-    if !s.drop_last {
-        let padding_size = total_size - indices.len();
-        if padding_size <= indices.len() {
-            let head = indices[..padding_size].to_vec();
-            indices.extend(head);
-        } else {
-            let times = padding_size.div_ceil(indices.len());
-            let repeated = indices.repeat(times);
-            indices.extend_from_slice(&repeated[..padding_size]);
-        }
-    } else {
-        indices.truncate(total_size);
-    }
-    // indices[rank : total_size : num_replicas]
-    indices
-        .iter()
-        .take(total_size)
-        .skip(s.rank)
-        .step_by(s.ranks)
-        .copied()
-        .collect()
+    (0..total).map(|k| order[k % s.len]).collect()
 }
 
 fn sampler(
@@ -110,17 +93,31 @@ fn every_rank_gets_pytorchs_share_for_many_sizes_and_ranks() {
             for (shuffle, drop_last) in [(true, false), (true, true), (false, false), (false, true)]
             {
                 for epoch in 0..2 {
-                    let mut all = Vec::new();
-                    for rank in 0..ranks {
-                        let s = DistributedSampler::new(len, ranks, rank, 3, shuffle, drop_last);
-                        let share = s.indices(epoch);
-                        let what = format!(
-                            "len {len}, {ranks} ranks, rank {rank}, shuffle {shuffle}, drop_last {drop_last}, epoch {epoch}"
-                        );
-                        assert_eq!(share, pytorch(&s, epoch), "{what}");
-                        assert_eq!(share.len(), s.num_samples(), "{what}: the count");
-                        all.extend(share);
+                    let what = format!(
+                        "len {len}, {ranks} ranks, shuffle {shuffle}, drop_last {drop_last}, epoch {epoch}"
+                    );
+                    let samplers: Vec<DistributedSampler> = (0..ranks)
+                        .map(|rank| {
+                            DistributedSampler::new(len, ranks, rank, 3, shuffle, drop_last)
+                        })
+                        .collect();
+                    let shares: Vec<Vec<usize>> =
+                        samplers.iter().map(|s| s.indices(epoch)).collect();
+                    let count = dealt(&samplers[0], epoch).len() / ranks;
+                    for (rank, (s, share)) in samplers.iter().zip(&shares).enumerate() {
+                        assert_eq!(share.len(), count, "{what}, rank {rank}: the count");
+                        assert_eq!(s.num_samples(), count, "{what}: num_samples");
+                        assert_eq!(s.total_size(), count * ranks, "{what}: total_size");
                     }
+                    let read_back: Vec<usize> = (0..count)
+                        .flat_map(|i| shares.iter().map(move |share| share[i]))
+                        .collect();
+                    assert_eq!(
+                        read_back,
+                        dealt(&samplers[0], epoch),
+                        "{what}: the shares read back in turn"
+                    );
+                    let all: Vec<usize> = shares.concat();
                     let mut distinct = all.clone();
                     distinct.sort_unstable();
                     distinct.dedup();

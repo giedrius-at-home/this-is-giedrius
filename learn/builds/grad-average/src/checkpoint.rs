@@ -27,7 +27,9 @@
 //!    expected;
 //! 3. another version: `Version`;
 //! 4. not exactly 16 + payload + 8 bytes: `Truncated` (fewer) or `TooLong`
-//!    (more), with the length the header promises;
+//!    (more), with `len` the file's length and `expected` the whole
+//!    file's length that the header promises, 16 + payload + 8 (not the
+//!    payload's length it stores): 74 880 for a whole checkpoint;
 //! 5. the payload's FNV-1a is not the one stored: `Checksum`;
 //! 6. a payload whose layout is wrong (shorter than 40 bytes, n not
 //!    9 352, or not 40 + 8n bytes): `Malformed`.
@@ -70,9 +72,12 @@ pub enum CheckpointError {
     NotACheckpoint,
     /// It is of another version.
     Version(u32),
-    /// It is shorter than its header, or than its header promises.
+    /// It is shorter than its header (`expected` None), or than the whole
+    /// file its header promises (`expected` 16 + payload + 8). `len` is
+    /// the file's length.
     Truncated { len: u64, expected: Option<u64> },
-    /// It is longer than its header promises.
+    /// It is longer than the whole file its header promises: `expected`
+    /// is 16 + payload + 8, `len` the file's length.
     TooLong { len: u64, expected: u64 },
     /// Its payload is not the one its checksum was made from.
     Checksum,

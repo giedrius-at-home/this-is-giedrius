@@ -106,16 +106,20 @@ all the earlier ones still do.
 
 `src/train.rs`: `Sgd` with momentum as `torch.optim.SGD` computes it,
 `epoch_order` from seed + epoch, batches with a short last one or none,
-`take_batches` across the end of an epoch, `gradient_sum` and
-`batch_gradient` in their documented order of additions, and `Trainer`.
-The tests fix the weights after 20 and 30 steps to the bit.
+`take_batches` with all `config.accumulate` micro-batches of a step,
+across the end of an epoch (accumulation is written here, once; milestone
+7 checks what it makes), `gradient_sum` and `batch_gradient` in their
+documented order of additions, and `Trainer`. The tests fix the weights
+after 20 and 30 steps to the bit.
 
 **2. The distributed sampler.** `cargo test --test m2_sampler`
 
 `DistributedSampler` in `src/shard.rs`: the count, the padding with the
 first indices (or the list repeated when it is shorter than the padding),
-the cut with `drop_last`, and the stride, against PyTorch 2.15.0's
-`__iter__` for every size from 1 to 40 on 1 to 9 ranks.
+the cut with `drop_last`, and the stride. For every size from 1 to 40 on
+1 to 9 ranks the shares, read back in turn, must give the list PyTorch
+2.15.0's `__iter__` deals out: the epoch's order read round and round to
+R × ⌈n/R⌉, or cut to R × ⌊n/R⌋.
 
 **3. Gradient averaging.** `cargo test --test m3_averaging`
 
@@ -127,33 +131,50 @@ process with the R-fold batch, bit for bit.
 **4. All-reduce.** `cargo test --test m4_allreduce`
 
 `all_reduce` in `src/allreduce.rs`, through one rank, by the binomial tree
-and by the ring, and `Tcp` in `src/tcp.rs`. The tests fix every rank's
-sum to the bit in each algorithm's order, and every rank's messages and
-bytes; the lesson's megabyte on 4 and 8 ranks; TCP equal to the channels;
-a ring of 1 MB messages over TCP that must not deadlock.
+and by the ring, and `Tcp` in `src/tcp.rs`. The lab's mesh showed you
+connections on 127.0.0.1 and the ring's chunks; what is new here is a
+writer thread a link so that a send never waits, the counters, the
+framing of bytes, the wire's rounding (a group of one rounds too), and
+timeouts on every socket. The tests fix every rank's sum to the bit in
+each algorithm's order, and every rank's messages and bytes; the lesson's
+megabyte on 4 and 8 ranks; TCP equal to the channels; a ring of 1 MB
+messages over TCP that must not deadlock; `TCP_NODELAY` and both
+timeouts on every link; and a partner that stays connected and sends
+nothing, which must be a `TimedOut` (on a mesh from `tcp_mesh_with_limit`
+with a limit of 300 ms), not a hang.
 
 **5. Ranks that train together.** `cargo test --test m5_ddp`
 
-`Rank` and `train` in `src/ddp.rs`: the same bits on every rank after
-every step; through one rank, exactly milestone 3's one process; padded
-shares and short batches weighted by their count; TCP equal to the
-channels; one gradient, 37 408 bytes, all-reduced a step.
+`Rank` and `train` in `src/ddp.rs`, with a plain `all_reduce` of the
+sums in f32: `exchange` and `update_scale` come in milestone 7, and
+`src/ddp.rs` lists the step with both. The tests: the same bits on every
+rank after every step; through one rank, exactly milestone 3's one
+process; padded shares and short batches weighted by their count; TCP
+equal to the channels; one gradient, 37 408 bytes, all-reduced a step;
+and a rank whose link breaks makes `train` return its error, never a
+shorter run.
 
 **6. Checkpoints and an exact resume.** `cargo test --test m6_checkpoint`
 
 `src/checkpoint.rs`: the file's layout, every kind of damage refused in a
-stated order, a save that replaces the file in one step, and a run
-stopped after any of nine steps and resumed that ends with the bits of
-the run that was not stopped, on one rank and on three.
+stated order (a length error gives the whole file's length the header
+promises, 74 880 bytes, not the payload's), a save that replaces the file
+in one step, and a run stopped after any of nine steps and resumed that
+ends with the bits of the run that was not stopped, on one rank and on
+three.
 
 **7. Mixed precision and accumulation.** `cargo test --test m7_precision`
 
-`exchange` and `update_scale` in `src/precision.rs`, and accumulation in
-`take_batches`, `Trainer` and `Rank`: gradients that vanish in half
-precision and come back with a scale applied before the conversion, an
-overflow on one rank that every rank skips, GradScaler's rule, half the
-bytes, four micro-batches equal to one batch of four times the size, one
-exchange a step, and the program run once with every flag it documents.
+`exchange` and `update_scale` in `src/precision.rs`, then `Rank::step`
+calls them in place of milestone 5's all-reduce. Accumulation needs no
+new code: `take_batches` has taken the micro-batches since milestone 1,
+and here the tests check what they make. The tests: gradients that
+vanish in half precision and come back with a scale applied before the
+conversion; an overflow on one rank that every rank skips, and +∞ and −∞
+from two ranks that sum to NaN; GradScaler's rule; half the bytes; four
+micro-batches equal to one batch of four times the size; one exchange a
+step; the scaler's state saved and resumed, also from a save with good
+steps counted; and the program run once with every flag it documents.
 
 ## Conventions
 
@@ -177,8 +198,9 @@ exchange a step, and the program run once with every flag it documents.
 
 No test reads a clock. Every test that runs ranks runs them on threads
 under a limit of 30 seconds (`within` in `tests/common/mod.rs`), and a
-rank waits at most 10 s for a message (`LINK_LIMIT`), so a deadlock fails
-the test with a message instead of hanging the run. Checkpoint tests write
+rank waits at most 10 s for a message (`LINK_LIMIT`; 300 ms on the one
+mesh that tests the timeout), so a deadlock fails the test with a message
+instead of hanging the run. Checkpoint tests write
 into folders under `target`. The whole suite takes some seconds: the
 crate builds its tests with optimisation level 1 (`Cargo.toml`), which
 keeps every float operation as written.
@@ -291,27 +313,43 @@ gigabit Ethernet (8 ms) and ten times slower (80):
 ga link --ranks 2 --delay-per-mb 0,8,80
 ```
 
-Predict the speed-up at 8 from the bytes a rank sends a step and what a
-batch of 256 costs to compute. The measure is the speed-up at 8. The
-course's server printed, about, on two shared cores (yours will differ):
+Predict before you run it: the bytes rank 0 sends a step (its counters
+show them exactly); the time 80 ms a million bytes must add to a step,
+bytes × delay; and the delay from which two ranks are slower than one,
+counting only the delay: (one rank's step − a batch of 256 computed
+alone) ÷ the millions of bytes a step, which the program works out from
+your own two compute times. The measure is what the delay of 80 adds to
+a step (the step at 80 minus the step at 0) over bytes × delay. Run it
+several times: one run says little. The course's server printed, about,
+on two shared cores (yours will differ), the first of five runs of the
+release build:
 
 ```text
-9352 parameters, 37408 bytes of f32 gradient; a global batch of 512; 2 ranks over TCP with the ring, 37408 bytes a rank a step
-1 rank, batch 512: 13.97 ms a step; a batch of 256 computed alone: 6.74 ms
-delay 0 ms a million bytes: 2 ranks 9.83 ms a step, of which all but the compute 31%; the delay alone 0.000 ms; speed-up over 1 rank 1.42
-delay 8 ms a million bytes: 2 ranks 11.42 ms a step, of which all but the compute 41%; the delay alone 0.299 ms; speed-up over 1 rank 1.22
-delay 80 ms a million bytes: 2 ranks 13.80 ms a step, of which all but the compute 51%; the delay alone 2.993 ms; speed-up over 1 rank 1.01
+9352 parameters, 37408 bytes of f32 gradient; a global batch of 512; 2 ranks over TCP with the ring, 37408 bytes a rank a step by the formula
+1 rank, batch 512: 3.71 ms a step; a batch of 256 computed alone: 1.65 ms; counting only the delay, 2 ranks are slower than 1 from (3.71 - 1.65) / 0.037408 = 55.1 ms a million bytes
+delay 0 ms a million bytes: rank 0 sent 37408 bytes a step, bytes x delay 0.000 ms; its sends took 1.538 ms, sleeps included, its receives 0.187 ms; 2 ranks 3.95 ms a step; speed-up over 1 rank 0.94
+delay 8 ms a million bytes: rank 0 sent 37408 bytes a step, bytes x delay 0.299 ms; its sends took 1.780 ms, sleeps included, its receives 0.154 ms; 2 ranks 4.22 ms a step, +0.27 ms against delay 0; speed-up over 1 rank 0.88
+delay 80 ms a million bytes: rank 0 sent 37408 bytes a step, bytes x delay 2.993 ms; its sends took 3.909 ms, sleeps included, its receives 0.392 ms; 2 ranks 7.07 ms a step, +3.12 ms against delay 0; speed-up over 1 rank 0.53
 ```
 
-At 8 ms a million bytes the delay alone is 0.3 ms a step, yet the step took 1.6 ms longer than with none: two ranks and their writer threads share two cores, so the waits do not stay as short as they are written. The speed-up is about 1.2, from 1.4 with no delay; at 80 it is gone.
+What held in all ten runs, two series of five with a load average of 1.5 to 2.0: rank 0 counted 37 408 bytes a step, the n of a ring of two. Its sends took longer than the sleep their bytes ask for, at every delay: 1.51 to 2.74 ms a step at 8 (0.30 asked) and 3.91 to 5.11 at 80 (2.99 asked). A sleep never lasts less than asked, and even with no delay the sends took 0.63 to 1.74 ms a step: each hands its frame to a writer thread, and on two busy cores the thread that is woken may take the core (the likely reason; the program does not time the wake-ups). The step at 80 was 2.99 to 4.35 ms longer than at 0: the delay adds its bytes × delay, about, and on a loaded machine more. That ratio, 1.00 to 1.45 here, is the measure.
+
+What did not hold is the speed-up: 0.84 to 1.29 with no delay, 0.52 to 1.13 at 8, 0.45 to 0.60 at 80. Two ranks and their writer threads on two shared cores may be slower than one rank at any delay, as in the run above: the speed-up tells you about the machine, the added time about the link. The break-even delay, counting only the delay, is the program's formula from your own two compute times: 47 to 55 ms a million bytes in eight runs here, 81 in one, and in one, where the batch of 256 alone took as long as the batch of 512, none at all. Past it two ranks lose on any machine; below it they win only if the fixed costs leave room, which on a laptop's free cores they may.
 
 **DDP on your laptops** (not run by any test, and never on the course's
 server). Write `train_ddp.py`'s five DDP lines from PyTorch 2.15.0's
 documentation (`torch.distributed.init_process_group`,
 `torch.utils.data.distributed.DistributedSampler` and its `set_epoch`,
-`torch.nn.parallel.DistributedDataParallel`,
-`torch.distributed.destroy_process_group`), then make the environment on
-laptopone as the lab did:
+`torch.nn.parallel.DistributedDataParallel`, which on the GPU takes
+`device_ids`, the one device of this rank,
+`torch.distributed.destroy_process_group`). Then, on laptopone, clone your
+repository and make the environment as the lab did, inside the build's
+folder (`.gitignore` already leaves out `.venv/`, `run/` and
+`__pycache__/`):
+
+```bash
+cd ~/code/grad-average
+```
 
 ```bash
 uv venv --python 3.14
@@ -322,11 +360,15 @@ source .venv/bin/activate
 ```
 
 ```bash
-uv pip install torch numpy
+uv pip install torch==2.15.0 numpy
 ```
 
 First check that Python makes your tickets, the same classes as the Rust
-program:
+program. Run this where you build the Rust part: it needs your release
+build, and `tickets.py` only Python's standard library. On a laptop
+without Rust, run `python3 tickets.py 4096` alone and compare its line
+with the one the release build printed on your other machine: the tickets
+are the same everywhere.
 
 ```bash
 python3 tickets.py 4096 && target/release/grad-average tickets --tickets 4096
@@ -343,12 +385,17 @@ DEV=cpu torchrun --standalone --nnodes=1 --nproc-per-node=2 train_ddp.py
 ```
 
 The measure is the tickets a second with two processes over one. Predict
-it first: the lab measured this on the larger model (`--hidden 4096`
-makes the hidden layer the lab's size). Run both again with `--profile` and keep rank
-0's table for the write-up.
+it first from the lab's numbers, bearing in mind the sizes: the lab's
+model had 4.2 million parameters, this one 9 352 (37 408 bytes a step);
+`--hidden 4096` makes it 299 016 (1.2 MB a step, 32 times this model's,
+still 14 times fewer than the lab's). The learning rate is the Rust
+build's, 0.05; the lab's larger model diverged at 0.05 and used 0.01, and
+at `--hidden 4096` this script has not been run: if the loss climbs, add
+`--lr 0.01`. Run both again with `--profile` and keep rank 0's table for
+the write-up.
 
-**Across the cable.** laptoptwo makes the same environment with the CPU
-build (`uv pip install torch --index-url
+**Across the cable.** laptoptwo makes the same environment in its clone
+with the CPU build (`uv pip install torch==2.15.0 --index-url
 https://download.pytorch.org/whl/cpu`, then `uv pip install numpy`). As
 in the lab, laptopone hosts the rendezvous and needs `--rdzv-conf=is_host=1`
 because it does not take the cable's address for its own; use the
@@ -367,7 +414,11 @@ DEV=cpu GLOO_SOCKET_IFNAME=enp2s0f1 torchrun --nnodes=2 --nproc-per-node=1 --rdz
 The measure is the tickets a second of the two laptops over laptopone's
 one rank. Predict the all-reduce's share from 37 408 bytes a step and the
 cable's 941 Mbit/s before you look; then do it again with `--hidden 4096`
-and find the wall (*Reading a scaling curve and finding the wall*).
+(and `--lr 0.01` if you needed it) and find the wall (*Reading a scaling
+curve and finding the wall*).
+
+None of this part has been run as written here: the lab's runs on the
+same laptops are what it stands on.
 
 ## Publishing
 

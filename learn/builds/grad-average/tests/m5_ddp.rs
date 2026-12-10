@@ -2,10 +2,12 @@
 
 mod common;
 
+use std::io;
+
 use common::{bits, on_ranks, sent, within};
 use grad_average::{
-    Algorithm, Config, Counters, DataSet, DistributedSampler, Rank, Replica, Sgd, State, Trainer,
-    Transport, Weighting, data_parallel_step, fingerprint, gradient_sum, in_memory,
+    Algorithm, Config, Counters, DataSet, DistributedSampler, InMemory, Rank, Replica, Sgd, State,
+    Trainer, Transport, Weighting, data_parallel_step, fingerprint, gradient_sum, in_memory,
     largest_difference, tcp_mesh, train,
 };
 
@@ -267,4 +269,77 @@ fn a_rank_whose_partner_is_gone_fails_instead_of_hanging() {
         rank.step(&DataSet::new(64)).unwrap_err()
     });
     assert!(!err.to_string().is_empty());
+}
+
+/// A transport that works for `sends_left` sends and then fails every
+/// send with `ConnectionReset`, as a link whose peer was killed.
+struct Failing {
+    inner: InMemory,
+    sends_left: usize,
+}
+
+impl Transport for Failing {
+    fn rank(&self) -> usize {
+        self.inner.rank()
+    }
+    fn size(&self) -> usize {
+        self.inner.size()
+    }
+    fn send(&mut self, to: usize, bytes: &[u8]) -> io::Result<()> {
+        if self.sends_left == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "a link broken by the test",
+            ));
+        }
+        self.sends_left -= 1;
+        self.inner.send(to, bytes)
+    }
+    fn recv(&mut self, from: usize) -> io::Result<Vec<u8>> {
+        self.inner.recv(from)
+    }
+    fn counters(&self) -> Counters {
+        self.inner.counters()
+    }
+}
+
+/// `train` on `ranks` ranks for 6 steps, where rank `broken` can send
+/// `sends` messages: the steps every rank reached, or the error.
+fn train_with_a_broken_link(ranks: usize, broken: usize, sends: usize) -> io::Result<Vec<u64>> {
+    let c = config(8, Algorithm::Ring);
+    within("train with a broken link", move || {
+        let transports: Vec<Failing> = in_memory(ranks)
+            .into_iter()
+            .map(|inner| Failing {
+                sends_left: if inner.rank() == broken {
+                    sends
+                } else {
+                    usize::MAX
+                },
+                inner,
+            })
+            .collect();
+        let ends = train(transports, &DataSet::new(96), c, &State::new(&c), 6)?;
+        Ok(ends.iter().map(|end| end.state.step).collect())
+    })
+}
+
+#[test]
+fn train_returns_the_error_of_a_rank_and_never_a_short_run() {
+    // A ring of 2 sends twice a step: rank 0's link breaks at the first
+    // send of step 3. Rank 1 then fails too, once rank 0 is gone; the error
+    // returned is rank 0's, the lowest rank that failed.
+    match train_with_a_broken_link(2, 0, 4) {
+        Ok(steps) => panic!("train returned Ok with ranks at steps {steps:?}: an error was lost"),
+        Err(e) => assert_eq!(
+            e.kind(),
+            io::ErrorKind::ConnectionReset,
+            "rank 0's own error: {e}"
+        ),
+    }
+    // The last rank of 3 fails at its first send: an error all the same.
+    let out = train_with_a_broken_link(3, 2, 0);
+    assert!(out.is_err(), "train returned {out:?}");
+    // And with no failure, every rank reaches step 6.
+    assert_eq!(train_with_a_broken_link(2, 0, usize::MAX).unwrap(), [6, 6]);
 }

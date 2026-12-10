@@ -26,9 +26,9 @@ pub fn project() -> Build {
             ),
             measure(
                 "link",
-                "A global batch of 512 on 2 ranks over TCP slowed by 8 ms a million bytes: the speed-up over 1 rank",
+                "A global batch of 512 on 2 ranks over TCP slowed by 80 ms a million bytes: what the delay adds to a step, over bytes × delay",
                 "×",
-                false,
+                true,
             ),
             measure(
                 "laptop",
@@ -53,7 +53,7 @@ const BRIEF: &str = "You are going to write by hand what `DistributedDataParalle
 
 Ranks are threads of one process, so nothing has to be started by hand, and every message and byte a rank sends is counted. The model's `exp` and `ln` use only + − × ÷, so the same operations in the same order give the same bits on any machine: the tests can say that four ranks end with exactly the weights of one process with four times the batch, and that a run killed after any step and resumed ends with exactly the weights of the run that was not.
 
-It is about 1 000 lines of Rust for you, in one crate with no dependencies, and 5 lines of Python.
+It is about 600 lines of Rust for you, in one crate with no dependencies, and 5 lines of Python.
 
 **Why it is worth building**
 
@@ -125,17 +125,19 @@ formulas: one rank (P - 1)n, tree ceil(log2 P)n, ring 2(P - 1)n/P; all ranks 2(P
 
 At 8 ranks the tree's root sends 112 224 bytes, three whole gradients, and every rank of the ring 65 464, 1.75 of one: the tree's busiest rank sends 1.71 times as much. All three send 523 712 bytes in all; the ring spreads them evenly, with 14 messages a rank where the tree has 3, which is why a small message goes faster by the tree.
 
-**The link.** A global batch of 512, on one rank against two ranks of 256 over TCP slowed by 0, 8 (gigabit Ethernet's line rate) and 80 ms a million bytes. Predict the speed-up at 8 from the bytes a rank sends a step and what a batch of 256 costs to compute. The course's server printed, about, on two shared cores (yours will differ):
+**The link.** A global batch of 512, on one rank against two ranks of 256 over TCP slowed by 0, 8 (gigabit Ethernet's line rate) and 80 ms a million bytes. Predict before you run it: the bytes rank 0 sends a step, which its counters will show exactly; the time 80 ms a million bytes must add to a step, bytes × delay; and the delay from which two ranks are slower than one, counting only the delay: (one rank's step − a batch of 256 computed alone) ÷ the millions of bytes a step, which the program works out from your own two compute times. The course's server printed, about, on two shared cores (yours will differ), the first of five runs of the release build:
 
 ```
-9352 parameters, 37408 bytes of f32 gradient; a global batch of 512; 2 ranks over TCP with the ring, 37408 bytes a rank a step
-1 rank, batch 512: 13.97 ms a step; a batch of 256 computed alone: 6.74 ms
-delay 0 ms a million bytes: 2 ranks 9.83 ms a step, of which all but the compute 31%; the delay alone 0.000 ms; speed-up over 1 rank 1.42
-delay 8 ms a million bytes: 2 ranks 11.42 ms a step, of which all but the compute 41%; the delay alone 0.299 ms; speed-up over 1 rank 1.22
-delay 80 ms a million bytes: 2 ranks 13.80 ms a step, of which all but the compute 51%; the delay alone 2.993 ms; speed-up over 1 rank 1.01
+9352 parameters, 37408 bytes of f32 gradient; a global batch of 512; 2 ranks over TCP with the ring, 37408 bytes a rank a step by the formula
+1 rank, batch 512: 3.71 ms a step; a batch of 256 computed alone: 1.65 ms; counting only the delay, 2 ranks are slower than 1 from (3.71 - 1.65) / 0.037408 = 55.1 ms a million bytes
+delay 0 ms a million bytes: rank 0 sent 37408 bytes a step, bytes x delay 0.000 ms; its sends took 1.538 ms, sleeps included, its receives 0.187 ms; 2 ranks 3.95 ms a step; speed-up over 1 rank 0.94
+delay 8 ms a million bytes: rank 0 sent 37408 bytes a step, bytes x delay 0.299 ms; its sends took 1.780 ms, sleeps included, its receives 0.154 ms; 2 ranks 4.22 ms a step, +0.27 ms against delay 0; speed-up over 1 rank 0.88
+delay 80 ms a million bytes: rank 0 sent 37408 bytes a step, bytes x delay 2.993 ms; its sends took 3.909 ms, sleeps included, its receives 0.392 ms; 2 ranks 7.07 ms a step, +3.12 ms against delay 0; speed-up over 1 rank 0.53
 ```
 
-At 8 ms a million bytes the delay alone is 0.3 ms a step, yet the step took 1.6 ms longer than with none: two ranks and their writer threads share two cores, so the waits do not stay as short as they are written. The speed-up is about 1.2, from 1.4 with no delay; at 80 it is gone.
+What held in all ten runs, two series of five with a load average of 1.5 to 2.0: rank 0 counted 37 408 bytes a step, the n of a ring of two. Its sends took longer than the sleep their bytes ask for, at every delay: 1.51 to 2.74 ms a step at 8 (0.30 asked) and 3.91 to 5.11 at 80 (2.99 asked). A sleep never lasts less than asked, and even with no delay the sends took 0.63 to 1.74 ms a step: each hands its frame to a writer thread, and on two busy cores the thread that is woken may take the core (the likely reason; the program does not time the wake-ups). The step at 80 was 2.99 to 4.35 ms longer than at 0: the delay adds its bytes × delay, about, and on a loaded machine more. That ratio, 1.00 to 1.45 here, is the measure.
+
+What did not hold is the speed-up: 0.84 to 1.29 with no delay, 0.52 to 1.13 at 8, 0.45 to 0.60 at 80. Two ranks and their writer threads on two shared cores may be slower than one rank at any delay, as in the run above: the speed-up tells you about the machine, the added time about the link. The break-even delay, counting only the delay, is the program's formula from your own two compute times: 47 to 55 ms a million bytes in eight runs here, 81 in one, and in one, where the batch of 256 alone took as long as the batch of 512, none at all. Past it two ranks lose on any machine; below it they win only if the fixed costs leave room, which on a laptop's free cores they may.
 
 **DDP on laptopone** and **across the cable** are measured only on your laptops: `train_ddp.py` once you have written its five DDP lines, on one process and on two on laptopone's CPU, then on laptopone and laptoptwo joined by the cable, as in the lab. Predict each from the lab's numbers first: the lab's model had 4.2 million parameters, this one 9 352, so a step sends about 450 times fewer bytes.";
 
@@ -144,9 +146,9 @@ fn milestones() -> Vec<Milestone> {
         milestone(
             "m1_training",
             "The training loop",
-            "Write `Sgd`, `epoch_order`, `batches_in_epoch`, `batch_positions`, `take_batches`, `gradient_sum`, `batch_gradient` and `Trainer` in `src/train.rs`. SGD with momentum is `torch.optim.SGD`'s rule: v = μ·v + g, then w = w − lr·v. Every epoch has its own order, a permutation from seed + epoch; its last batch is short, or dropped with `drop_last`. A gradient is the running sum over a batch's tickets in the order given; a batch cut into P strided parts adds the parts' sums in order from part 0's, then divides once by the whole count.
+            "Write `Sgd`, `epoch_order`, `batches_in_epoch`, `batch_positions`, `take_batches`, `gradient_sum`, `batch_gradient` and `Trainer` in `src/train.rs`. SGD with momentum is `torch.optim.SGD`'s rule: v = μ·v + g, then w = w − lr·v. Every epoch has its own order, a permutation from seed + epoch; its last batch is short, or dropped with `drop_last`. `take_batches` takes all of a step's `accumulate` micro-batches, one after another, across the end of an epoch if need be: accumulation is written here, once, and milestone 7 only checks what it makes. A gradient is the running sum over a batch's tickets in the order given; a batch cut into P strided parts adds the parts' sums in order from part 0's, then divides once by the whole count.
 
-The tests check the rule by hand, the walk through epochs, a short last batch divided by its own size, the loss falling, and the weights after 20 and 30 steps fixed to the bit by two fingerprints.
+The tests check the rule by hand, the walk through epochs, three micro-batches that run into the next epoch, a short last batch divided by its own size, the loss falling, and the weights after 20 and 30 steps fixed to the bit by two fingerprints.
 
 Afterwards you have a training loop whose every bit is fixed for a seed. This is *Where the time goes in a training step*.",
         ),
@@ -155,7 +157,7 @@ Afterwards you have a training loop whose every bit is fixed for a seed. This is
             "The distributed sampler",
             "Write `DistributedSampler` in `src/shard.rs`, PyTorch 2.15.0's: each of R ranks gets ⌈n/R⌉ indices of an epoch (⌊n/R⌋ with `drop_last`), the list is padded to R times that with its own first indices, and rank r takes every R-th from r. The order is reshuffled by epoch, as `set_epoch` does.
 
-The tests take the lesson's 10 tickets on 4 ranks, padded to 12, then every size from 1 to 40 on 1 to 9 ranks against a transcription of PyTorch's `__iter__`, fewer tickets than ranks, and a new order every epoch.
+The tests take the lesson's 10 tickets on 4 ranks, padded to 12; then every size from 1 to 40 on 1 to 9 ranks, whose shares read back in turn must give the list PyTorch's `__iter__` deals out (the epoch's order read round and round to R·⌈n/R⌉, or cut to R·⌊n/R⌋); fewer tickets than ranks; and a new order every epoch.
 
 Afterwards you can say what each rank reads and which tickets count twice. This is *Data loading as the usual bottleneck*.",
         ),
@@ -171,18 +173,18 @@ Afterwards you can say why averaging the averages is wrong, and why the order of
         milestone(
             "m4_allreduce",
             "All-reduce",
-            "Write `all_reduce` in `src/allreduce.rs`, through one rank, by a binomial tree and by a ring, and `Tcp` in `src/tcp.rs`. Through one rank, rank 0 adds everyone's vector in rank order and sends the sum back. The tree reduces to rank 0 in ⌈log₂ P⌉ rounds and broadcasts back. The ring cuts the vector into P chunks, from ⌊c·n/P⌋, and runs P − 1 steps of scatter-reduce and P − 1 of all-gather. `Tcp` joins every pair of ranks by a connection on 127.0.0.1, frames each message with its length, and gives each link a writer thread so that a send never waits.
+            "Write `all_reduce` in `src/allreduce.rs`, through one rank, by a binomial tree and by a ring, and `Tcp` in `src/tcp.rs`. Through one rank, rank 0 adds everyone's vector in rank order and sends the sum back. The tree reduces to rank 0 in ⌈log₂ P⌉ rounds and broadcasts back. The ring cuts the vector into P chunks, from ⌊c·n/P⌋, and runs P − 1 steps of scatter-reduce and P − 1 of all-gather. `Tcp` joins every pair of ranks by a connection on 127.0.0.1, frames each message with its length, and gives each link a writer thread so that a send never waits. The lab's mesh already showed you connections on 127.0.0.1, the ring's chunks and the tree's rounds; what is new here, and the point of the milestone, is the writer thread a link, the counters, the framing of bytes, the wire's rounding (a group of one sends nothing but still rounds), and a timeout on every socket.
 
-The tests fix every rank's sum to the bit in each algorithm's order and every rank's messages and bytes; the lesson's megabyte, where the ring's busiest rank sends 1.5 MiB at 4 ranks and 1.75 at 8, the tree's root 2 and 3, the one rank 3 and 7; TCP equal to the channels; a ring of 1 MB messages over TCP that must not deadlock; and errors instead of hangs.
+The tests fix every rank's sum to the bit in each algorithm's order and every rank's messages and bytes; the lesson's megabyte, where the ring's busiest rank sends 1.5 MiB at 4 ranks and 1.75 at 8, the tree's root 2 and 3, the one rank 3 and 7; TCP equal to the channels; a ring of 1 MB messages over TCP that must not deadlock; `TCP_NODELAY` and both timeouts on every link; and a partner that stays connected and sends nothing, which must be a timeout and not a hang.
 
 Afterwards you can count what each algorithm sends and say why the ring is chosen for a large gradient. This is *All-reduce and the network under it*.",
         ),
         milestone(
             "m5_ddp",
             "Ranks that train together",
-            "Write `Rank` and `train` in `src/ddp.rs`. Each rank is a thread with its replica, its sampler's share and its transport. A step takes its batch from its share, sums its gradient, all-reduces the sum, divides by the global count and updates. Every rank ends every step with the same bits.
+            "Write `Rank` and `train` in `src/ddp.rs`. Each rank is a thread with its replica, its sampler's share and its transport. A step takes its batch from its share, sums its gradient, all-reduces the sum with a plain `all_reduce` in f32, divides by the global count and updates. Every rank ends every step with the same bits. The module's documentation lists the step as it ends up: its loss scale and its skipped steps (`exchange` and `update_scale`) are milestone 7's, and until then the plain all-reduce stands in their place. `train` returns every rank's end, or the error of the lowest rank that failed: never a shorter run.
 
-The tests run 4 ranks through one rank and require exactly milestone 3's one process; 250 tickets on 4 ranks, padded to 63 each, with short batches of 7, against replicas fed the same shares; all algorithms equal at 2 ranks and within rounding at 4; TCP equal to the channels; and one gradient a step, on a ring of 4 six messages of 2 338 values.
+The tests run 4 ranks through one rank and require exactly milestone 3's one process; 250 tickets on 4 ranks, padded to 63 each, with short batches of 7, against replicas fed the same shares; all algorithms equal at 2 ranks and within rounding at 4; TCP equal to the channels; one gradient a step, on a ring of 4 six messages of 2 338 values; and a rank whose link breaks, which `train` must report.
 
 Afterwards you have DDP's step, written out. This is *Data parallelism: averaging gradients*, on the all-reduce of *All-reduce and the network under it*.",
         ),
@@ -191,16 +193,16 @@ Afterwards you have DDP's step, written out. This is *Data parallelism: averagin
             "Checkpoints and an exact resume",
             "Write `encode`, `decode`, `save`, `load` and `train_resumable` in `src/checkpoint.rs`. A checkpoint holds everything the next step needs: the weights, the **momentum**, the epoch and the batch the data stands at, the step, and the loss scale. Its layout is fixed: the magic `GAVG`, a version, the payload's length, the payload, an FNV-1a checksum; 74 880 bytes for this model. A save writes a temporary file, syncs it and renames it over the old one, so a kill leaves the old checkpoint or the new one, never half of one.
 
-The tests check the layout byte by byte, refuse every kind of damage with its own error in a stated order, read a replaced file through a handle opened before, and stop a run after any of nine steps out of 30, then resume it: it must end with the bits and the losses of the run that was not stopped, on one rank and on three.
+The tests check the layout byte by byte, refuse every kind of damage with its own error in a stated order (a length error carries the whole file's length that the header promises, 74 880, not the payload's), read a replaced file through a handle opened before, and stop a run after any of nine steps out of 30, then resume it: it must end with the bits and the losses of the run that was not stopped, on one rank and on three.
 
 Afterwards a killed run costs the steps since the last save and nothing else. This is *Checkpoints, restarts and preemption*.",
         ),
         milestone(
             "m7_precision",
             "Mixed precision and accumulation",
-            "Write `exchange` and `update_scale` in `src/precision.rs`, and accumulation in `take_batches`, `Trainer` and `Rank`. The exchange multiplies by the loss scale in f32, all-reduces in half precision, and divides by it; if any value is not finite on any rank, every rank skips the step and keeps its weights and momentum. The scale follows GradScaler's rule: halved after an overflow, doubled after so many good steps. Accumulation sums k micro-batches and divides once by all their tickets.
+            "Write `exchange` and `update_scale` in `src/precision.rs`, then put them in `Rank::step` in place of milestone 5's plain all-reduce. The exchange multiplies by the loss scale in f32, all-reduces in half precision, and divides by it; if any value is not finite on any rank, every rank skips the step and keeps its weights and momentum. The scale follows GradScaler's rule: halved after an overflow, doubled after so many good steps. Accumulation needs no new code: `take_batches` has taken k micro-batches a step since milestone 1, their gradients go into one running sum, and the sum is divided once by all their tickets; here the tests check what that makes.
 
-The tests send gradients from 10⁻³ down to 2 × 10⁻⁸, which in half precision lose their digits or vanish to zero and come back, within 0.1%, with a scale of 65 536 applied before the conversion; half the bytes; an overflow on one rank skipped by all; a scale of 2³⁰ halved three times to 134 217 728; four micro-batches of 8 equal to one batch of 32, bit for bit; one exchange a step; the scale saved and resumed; and the program run once with every flag it documents.
+The tests send gradients from 10⁻³ down to 2 × 10⁻⁸, which in half precision lose their digits or vanish to zero and come back, within 0.1%, with a scale of 65 536 applied before the conversion; half the bytes; an overflow on one rank skipped by all, and +∞ and −∞ from two ranks that sum to NaN; a scale of 2³⁰ halved three times to 134 217 728; four micro-batches of 8 equal to one batch of 32, bit for bit; one exchange a step; the scaler's state saved and resumed, also from a save with good steps counted; and the program run once with every flag it documents.
 
 Afterwards you can say what the loss scale guards against, and why k micro-batches cost one exchange and not k. This is *Mixed precision and gradient accumulation*.",
         ),
@@ -354,8 +356,12 @@ mod tests {
             assert!(!measure.label.is_empty());
             assert_eq!(measure.unit, "×");
             assert!(measure.entries.is_empty());
-            // Only the tree's bytes over the ring's are better lower.
-            assert_eq!(measure.lower_is_better, measure.id == "tree");
+            // The tree's bytes over the ring's, and the link's added time
+            // over bytes × delay, are better lower.
+            assert_eq!(
+                measure.lower_is_better,
+                measure.id == "tree" || measure.id == "link"
+            );
         }
         // The commands the README runs, for what the labels say.
         let readme = read(&starter(), "README.md");
@@ -376,7 +382,12 @@ mod tests {
             );
         }
         assert!(build.measures[0].label.contains("9 352 values on 8 ranks"));
-        assert!(build.measures[1].label.contains("8 ms a million bytes"));
+        assert!(build.measures[1].label.contains("80 ms a million bytes"));
+        assert!(
+            build.measures[1]
+                .label
+                .contains("what the delay adds to a step, over bytes × delay")
+        );
         assert!(
             build.measures[1]
                 .label
@@ -396,7 +407,8 @@ mod tests {
         // The Python script trains the same model with the same settings.
         let script = read(&reference(), "train_ddp.py");
         for needed in [
-            "lr=0.05, momentum=0.9",
+            "lr=a.lr, momentum=0.9",
+            "\"--lr\", type=float, default=0.05",
             "nn.Linear(64, a.hidden), nn.ReLU(), nn.Linear(a.hidden, 8)",
             "default=128",
             "DistributedSampler(data, num_replicas=world, rank=rank, shuffle=True, seed=0)",
@@ -601,6 +613,20 @@ mod tests {
         assert_eq!(lab / params, 452);
         assert!(build.brief.contains("4.2 million parameters"));
         assert!(build.brief.contains("about 450 times fewer bytes"));
+        // --hidden 4096: 299 016 parameters, 1.2 MB, 32 times this model's,
+        // 14 times fewer than the lab's.
+        let wide = 64 * 4096 + 4096 + 4096 * 8 + 8;
+        assert_eq!(wide, 299_016);
+        assert_eq!(format!("{:.1}", wide as f64 * 4.0 / 1e6), "1.2");
+        assert_eq!((wide as f64 / params as f64).round(), 32.0);
+        assert_eq!(lab / wide, 14);
+        let readme = read(&starter(), "README.md");
+        assert!(readme.contains("`--hidden 4096` makes it 299 016 (1.2 MB a step, 32 times this model's,\nstill 14 times fewer than the lab's)"));
+        assert!(readme.contains("uv pip install torch==2.15.0 numpy"));
+        for ignored in [".venv/", "run/", "__pycache__/"] {
+            assert!(read(&starter(), ".gitignore").lines().any(|l| l == ignored));
+        }
+        assert!(build.brief.contains("about 600 lines of Rust"));
 
         // Milestone 2: 10 tickets on 4 ranks, ⌈10/4⌉ = 3 each.
         assert_eq!(10_usize.div_ceil(4) * 4, 12);
@@ -677,19 +703,42 @@ mod tests {
                 .brief
                 .contains("the tree's busiest rank sends 1.71 times as much")
         );
+        // The link: bytes × delay, the break-even delay and the speed-ups
+        // of the quoted run (the program divides unrounded times, so only
+        // where the rounded ones agree); the ranges of the ten runs.
         assert_eq!(format!("{:.3}", 8.0 * 37_408.0 / 1e6), "0.299");
-        assert_eq!(format!("{:.2}", 13.97 / 11.42), "1.22");
-        assert_eq!(format!("{:.2}", 13.97 / 9.83), "1.42");
-        assert_eq!(format!("{:.1}", 11.42 - 9.83), "1.6");
-        assert!(build.brief.contains("speed-up over 1 rank 1.22"));
-        assert!(
-            build
-                .brief
-                .contains("the step took 1.6 ms longer than with none")
+        assert_eq!(format!("{:.3}", 80.0 * 37_408.0 / 1e6), "2.993");
+        assert_eq!(format!("{:.1}", (3.71 - 1.65) / 0.037_408), "55.1");
+        assert_eq!(format!("{:.2}", 3.71 / 3.95), "0.94");
+        assert_eq!(format!("{:.2}", 7.07 - 3.95), "3.12");
+        // The step at 80 minus the step at 0, of every run, over 2.993 ms.
+        // In hundredths of a millisecond, as printed.
+        let added = [314, 377, 323, 419, 346, 312, 315, 330, 435, 299];
+        let ratio = |a: u32| f64::from(a) / 100.0 / (80.0 * 37_408.0 / 1e6);
+        let (low, high) = (*added.iter().min().unwrap(), *added.iter().max().unwrap());
+        assert_eq!((low, high), (299, 435));
+        assert_eq!(
+            format!("{:.2} to {:.2}", ratio(low), ratio(high)),
+            "1.00 to 1.45"
         );
         let readme = read(&starter(), "README.md");
         assert!(readme.contains("the tree's busiest rank sends 1.71 times as much"));
-        assert!(readme.contains("speed-up over 1 rank 1.22"));
+        for text in [&build.brief, &readme] {
+            for needed in [
+                "rank 0 sent 37408 bytes a step, bytes x delay 2.993 ms",
+                "+3.12 ms against delay 0; speed-up over 1 rank 0.53",
+                "= 55.1 ms a million bytes",
+                "The step at 80 was 2.99 to 4.35 ms longer than at 0",
+                "That ratio, 1.00 to 1.45 here, is the measure.",
+                "0.84 to 1.29 with no delay, 0.52 to 1.13 at 8, 0.45 to 0.60 at 80",
+                "may be slower than one rank at any delay",
+            ] {
+                assert!(
+                    text.contains(needed),
+                    "the link's text leaves out {needed:?}"
+                );
+            }
+        }
         assert!(
             readme.contains("rank 0: weights be7a9ced029f06ab, sent 600 messages, 5611200 bytes")
         );

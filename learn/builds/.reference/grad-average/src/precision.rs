@@ -30,8 +30,14 @@
 //! reaches the interval, the scale is doubled (unless that would make it
 //! infinite) and the count set to 0.
 //!
-//! **Accumulation** is `config.accumulate` = k micro-batches a step
-//! (`train::take_batches`): their gradients go into the same running sum,
+//! **What milestone 7 writes:** [`exchange`] and [`update_scale`], and
+//! then `ddp::Rank::step` calls them in place of its plain all-reduce, as
+//! that module's steps 3 to 5 say.
+//!
+//! **Accumulation** is already written: `train::take_batches` has taken
+//! `config.accumulate` = k micro-batches a step since milestone 1, and
+//! `Trainer` and `Rank` sum whatever it gives them. Milestone 7's tests
+//! check what that makes: their gradients go into the same running sum,
 //! one micro-batch after another, and the sum is divided once by the count
 //! of all of them; on R ranks the sum is exchanged once a step, not once a
 //! micro-batch (`no_sync`). PyTorch divides each micro-batch's loss by k

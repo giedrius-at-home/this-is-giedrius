@@ -22,12 +22,15 @@
 //! gradient, by default) by every algorithm at every number of ranks and
 //! prints what the ranks sent beside the formulas. `link` times one rank
 //! on the whole batch against `--ranks` ranks on equal shares over TCP
-//! slowed by `--delay-per-mb` ms a million bytes: the second measurement.
+//! slowed by `--delay-per-mb` ms a million bytes, and prints for rank 0
+//! the bytes it counted a step, the sleep they ask for (bytes x delay),
+//! the time its sends (sleeps included) and receives took, its step
+//! against the first delay's, and the speed-up: the second measurement.
 //! `tickets` prints the data set's classes, to compare with `tickets.py`.
 
 use std::process::ExitCode;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use grad_average::model::{CLASSES, evaluate};
 use grad_average::{
@@ -287,6 +290,46 @@ fn mean_ms(times: &[f64], skip: usize) -> f64 {
     kept.iter().sum::<f64>() / kept.len() as f64
 }
 
+/// A transport that adds up the time its sends and its receives take,
+/// for `link`: around a `Slowed`, the sends' time holds their sleeps.
+struct Timed<T> {
+    inner: T,
+    sending: Duration,
+    receiving: Duration,
+}
+
+impl<T: Transport> Transport for Timed<T> {
+    fn rank(&self) -> usize {
+        self.inner.rank()
+    }
+    fn size(&self) -> usize {
+        self.inner.size()
+    }
+    fn send(&mut self, to: usize, bytes: &[u8]) -> std::io::Result<()> {
+        let t = Instant::now();
+        let sent = self.inner.send(to, bytes);
+        self.sending += t.elapsed();
+        sent
+    }
+    fn recv(&mut self, from: usize) -> std::io::Result<Vec<u8>> {
+        let t = Instant::now();
+        let got = self.inner.recv(from);
+        self.receiving += t.elapsed();
+        got
+    }
+    fn counters(&self) -> Counters {
+        self.inner.counters()
+    }
+}
+
+/// What rank 0 of `link` measured a step, over the steps it kept.
+struct LinkRun {
+    step_ms: f64,
+    sending_ms: f64,
+    receiving_ms: f64,
+    bytes: u64,
+}
+
 fn link(args: &[String]) -> Result<(), String> {
     let ranks: usize = flag(args, "--ranks", 2)?;
     let tickets: usize = flag(args, "--tickets", 8192)?;
@@ -321,53 +364,90 @@ fn link(args: &[String]) -> Result<(), String> {
     }
     let compute_ms = mean_ms(&times, skip);
     let sent = 2 * (ranks - 1) * PARAMS * 4 / ranks;
+    let mb = sent as f64 / 1e6;
     println!(
-        "{PARAMS} parameters, {} bytes of f32 gradient; a global batch of {global}; {ranks} ranks over TCP with the ring, {sent} bytes a rank a step",
+        "{PARAMS} parameters, {} bytes of f32 gradient; a global batch of {global}; {ranks} ranks over TCP with the ring, {sent} bytes a rank a step by the formula",
         PARAMS * 4
     );
+    let spare = alone_ms - compute_ms;
     println!(
-        "1 rank, batch {global}: {alone_ms:.2} ms a step; a batch of {share} computed alone: {compute_ms:.2} ms"
+        "1 rank, batch {global}: {alone_ms:.2} ms a step; a batch of {share} computed alone: {compute_ms:.2} ms; {}",
+        if spare > 0.0 {
+            format!(
+                "counting only the delay, {ranks} ranks are slower than 1 from ({alone_ms:.2} - {compute_ms:.2}) / {mb} = {:.1} ms a million bytes",
+                spare / mb
+            )
+        } else {
+            format!("{ranks} ranks are slower than 1 at any delay")
+        }
     );
     let config = Config {
         batch: share,
         algorithm: Algorithm::Ring,
         ..Config::DEFAULT
     };
+    let mut first: Option<(f64, f64)> = None;
     for delay in delays {
         let mesh = tcp_mesh(ranks).map_err(|e| format!("tcp: {e}"))?;
-        let rank0: Result<Vec<f64>, String> = thread::scope(|s| {
+        let rank0: Result<LinkRun, String> = thread::scope(|s| {
             let handles: Vec<_> = mesh
                 .into_iter()
                 .map(|t| {
                     let data = &data;
                     s.spawn(move || {
-                        let slowed = Slowed {
-                            inner: t,
-                            delay_per_mb: delay,
+                        let timed = Timed {
+                            inner: Slowed {
+                                inner: t,
+                                delay_per_mb: delay,
+                            },
+                            sending: Duration::ZERO,
+                            receiving: Duration::ZERO,
                         };
-                        let mut rank = Rank::new(slowed, data.len(), config, State::new(&config));
+                        let mut rank = Rank::new(timed, data.len(), config, State::new(&config));
                         let mut times = Vec::new();
-                        for _ in 0..steps {
+                        let mut kept_from = (Duration::ZERO, Duration::ZERO, 0);
+                        for k in 0..steps {
+                            if k == skip {
+                                let t = &rank.transport;
+                                kept_from = (t.sending, t.receiving, t.counters().sent_bytes);
+                            }
                             let t = Instant::now();
                             rank.step(data).map_err(|e| e.to_string())?;
                             times.push(t.elapsed().as_secs_f64() * 1e3);
                         }
-                        Ok(times)
+                        let kept = (steps - skip) as f64;
+                        let t = &rank.transport;
+                        Ok(LinkRun {
+                            step_ms: mean_ms(&times, skip),
+                            sending_ms: (t.sending - kept_from.0).as_secs_f64() * 1e3 / kept,
+                            receiving_ms: (t.receiving - kept_from.1).as_secs_f64() * 1e3 / kept,
+                            bytes: (t.counters().sent_bytes - kept_from.2) / (steps - skip) as u64,
+                        })
                     })
                 })
                 .collect();
-            let mut all: Vec<Result<Vec<f64>, String>> = handles
+            let mut all: Vec<Result<LinkRun, String>> = handles
                 .into_iter()
                 .map(|h| h.join().expect("a rank panicked"))
                 .collect();
             all.swap_remove(0)
         });
-        let step_ms = mean_ms(&rank0?, skip);
+        let run = rank0?;
+        let asked = delay * run.bytes as f64 / 1e6;
+        let added = match first {
+            None => {
+                first = Some((delay, run.step_ms));
+                String::new()
+            }
+            Some((d0, step0)) => format!(", {:+.2} ms against delay {d0}", run.step_ms - step0),
+        };
         println!(
-            "delay {delay} ms a million bytes: {ranks} ranks {step_ms:.2} ms a step, of which all but the compute {:.0}%; the delay alone {:.3} ms; speed-up over 1 rank {:.2}",
-            100.0 * (1.0 - compute_ms / step_ms).max(0.0),
-            delay * sent as f64 / 1e6,
-            alone_ms / step_ms
+            "delay {delay} ms a million bytes: rank 0 sent {} bytes a step, bytes x delay {asked:.3} ms; its sends took {:.3} ms, sleeps included, its receives {:.3} ms; {ranks} ranks {:.2} ms a step{added}; speed-up over 1 rank {:.2}",
+            run.bytes,
+            run.sending_ms,
+            run.receiving_ms,
+            run.step_ms,
+            alone_ms / run.step_ms
         );
     }
     Ok(())
