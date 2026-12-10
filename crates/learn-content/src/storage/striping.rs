@@ -182,7 +182,7 @@ So a read's parallelism is the number of objects it touches. Stripe count 1, the
             r#"
 **How many stripes, how big.** A file's bandwidth is at most the sum of the OSTs it is on. Lesson 4 made LUMI-P's average 7.5 GB/s an OST: a file with count 1 reads at 7.5 GB/s at best, shared with every other job on that OST. The manual (section 19.2) puts the other side: "A good rule of thumb is to stripe over as few objects as will meet those needs and no more", since every object is one more server to lock, glimpse and wait for. On size (section 19.2.1): "The smallest recommended stripe size is 512 KB", "A good stripe size for sequential I/O using high-speed networks is between 1 MB and 4 MB", "The maximum stripe size is 4 GB", and "Writes that cross an object boundary are slightly less efficient than writes that go entirely to one server."
 
-The built-in default is one stripe of 4 MiB in the 2.17 source (lesson 4, where the manual's `lfs setstripe` section says 1 MB), but what counts is the default the site set on your directory: `lfs getstripe -d` on it shows that. You change it for new files with `lfs setstripe -c count -S size`, on a directory (files created in it inherit it) or on a file not yet written.
+The built-in default is one stripe of 4 MiB in the 2.17 source (lesson 4: the manual says 1 MB in two places and 4 MB in a third), but what counts is the default the site set on your directory: `lfs getstripe -d` on it shows that. You set a layout with `lfs setstripe -c count -S size`, on a directory (files created in it inherit it), or on a file name that does not exist yet, which `lfs setstripe` creates empty with that layout; an existing file, even an empty one, keeps its layout (only `lfs migrate` rewrites it).
 
 A **progressive file layout** (PFL) gives one file several components by offset, each with its own count. The manual's example (section 19.5.1.1; not run, there is no Lustre here):
 
@@ -223,12 +223,14 @@ The course's checkpoint written as one file per rank, 244 MB each, stays under 2
 
 What a client asks for is whole pages: `osc_index2policy()` in `lustre/osc/osc_page.c` sets `l_extent.start = start << PAGE_SHIFT` and `l_extent.end = ((end + 1) << PAGE_SHIFT) - 1` from the first and last page index. So two writes that share a 4 KiB page conflict even if they share no byte.
 
-What the server grants can be much more than asked. `ldlm_extent_policy()` in `lustre/ldlm/ldlm_extent.c` grows a granted extent to "the maximum extent that: contains the requested extent; does not overlap existing conflicting extents outside the requested one". In detail: with no other lock on the object, the first writer gets the whole object, 0 to end of file. With other granted locks, the new lock starts where it was asked and grows upwards to just before the next lock. Requests already waiting stop the growth at their edge, and with more than 4 of them waiting the lock does not grow downwards; with more than 32 conflicting locks it grows at most to 32 MiB. Growing saves requests for one writer going forward; it is why two writers in the same object, even far apart, take the object's lock from each other.
+What the server grants can be much more than asked. `ldlm_extent_policy()` in `lustre/ldlm/ldlm_extent.c` grows a granted extent; the doc comment of its granted pass, `ldlm_extent_internal_policy_granted()`, says it returns "the maximum extent that: contains the requested extent; does not overlap existing conflicting extents outside the requested one". In detail: with no other lock on the object, the first writer gets the whole object, 0 to end of file. With other granted locks, the new lock starts where it was asked and grows upwards to just before the next lock. Requests already waiting stop the growth at their edge, and with more than 4 of them waiting the lock does not grow downwards; with more than 32 conflicting locks a write lock grows at most 32 MiB beyond where it was asked. Growing saves requests for one writer going forward; it is why two writers in the same object, even far apart, take the object's lock from each other.
+
+Left out: the fixup also trims a grown lock to the request's alignment (it changes no number here); group locks, which the members of a group never call back from each other ("Locks with the same group ID are compatible with each other", `lustre_dlm.h`); lockahead, where a library asks for exact locks in advance and the server does not grow them (`LDLM_FL_NO_EXPANSION`); and lockless I/O under contention, which 2.17 leaves switched off by default (`NS_DEFAULT_MAX_NOLOCK_BYTES 0`). MPI-IO libraries on Lustre systems can use the first two.
 "#,
         )
         .figure(
             fig("stripe-shared"),
-            "Sixteen processes write 16 blocks each, twice over (a checkpoint rewritten in place), into one file of stripe count 8, or a file each. Pick the pattern, the block size and the stripe size, and whether a 1-byte header comes before the data. The model applies the two rules above to every write: page-aligned requests, a lock kept until called back, and the server's growth rule with its granted, waiting and 32-lock passes. Its order is the model's choice: in each round the 16 writes arrive in rank order; a write that conflicts waits until the holders give their locks back at the end of the round, then the waiting ones are granted in order; a lock being called back cannot be used. A file each has stripe count 1, LUMI's advice: one lock on the whole file per process, never called back. The rows are the locks held at the end, per object, labelled by rank (→ marks one to end of file); the bars, the callbacks in each of the 32 rounds.",
+            "Sixteen processes write 16 blocks each, twice over (a checkpoint rewritten in place), into one file of stripe count 8, or a file each. Pick the pattern, the block size and the stripe size, and whether a 1-byte header comes before the data. The model applies the two rules above to every write: page-aligned requests, a lock kept until called back, and the server's growth rule with its granted, waiting and 32-lock passes (the alignment trim is left out). Its order is the model's choice: in each round the 16 writes arrive in rank order; a write that conflicts waits until the holders give their locks back at the end of the round, then the waiting ones are granted in order; a lock being called back cannot be used; and a writer's own overlapping lock is called back and counted like anyone else's. A file each has stripe count 1, LUMI's advice: one lock on the whole file per process, never called back. The rows are the locks held at the end, per object, labelled by rank (→ marks one to end of file); the bars, the callbacks in each of the 32 rounds.",
         )
         .goal(
             "lockfree",
@@ -262,7 +264,7 @@ What the server grants can be much more than asked. `ldlm_extent_policy()` in `l
         .hint("Look at the boundary between two neighbouring segments: which page do both write?")
         .text(
             r#"
-**Collective I/O.** MPI-IO lets every rank describe what it writes and then write it together. With `MPI_File_set_view` a rank sees the file through a type (here: 4 KiB, then skip the other ranks' blocks); `MPI_File_write` writes independently, `MPI_File_write_all` collectively, all ranks calling it. A collective call can do **two-phase I/O**: first the ranks exchange data so that a few aggregators each hold one contiguous region, then the aggregators write those regions in large requests. Open MPI 5.0.10 has two implementations, as `ompi_info` on the laptops lists: `MCA io: ompio` and `MCA io: romio341`.
+**Collective I/O.** MPI-IO lets every rank describe what it writes and then write it together. With `MPI_File_set_view` a rank sees the file through a type (here: 4 KiB, then skip the other ranks' blocks); `MPI_File_write` writes independently, `MPI_File_write_all` collectively, all ranks calling it. A collective call can do **two-phase I/O**: first the ranks exchange data so that a few aggregators each hold one contiguous region, then the aggregators write those regions in large requests. Open MPI 5.0.10 has two implementations, as `ompi_info` on `laptopthree` lists: `MCA io: ompio` and `MCA io: romio341`.
 
 On `laptopthree`, 4 ranks, each writing 256 blocks of 4 KiB strided into a 4 MiB file, counting write and read system calls from `/proc/self/io` around the call (reading that file itself costs 8 read calls and about 404 bytes, measured with no write). With `mpirun -np 4 --mca btl self,sm --mca io romio341 ./coll indep`, then `coll`:
 
@@ -277,7 +279,7 @@ coll rank 2: 0 write calls, 0 bytes written, 8 read calls, 404 bytes read, 2.6 m
 coll rank 3: 0 write calls, 0 bytes written, 8 read calls, 404 bytes read, 2.6 ms
 ```
 
-With OMPIO, independent: each rank `256 write calls, 1048576 bytes written`; collective, the same as ROMIO's: rank 0 one write of 4 194 304 bytes, the others none. ROMIO's independent write did something else: each rank read the whole span its blocks lie in (rank 0, first, found the file still empty) and wrote all 4 182 016 bytes of it back, other ranks' blocks included, in 8 pieces of about 512 KiB. That is a read-modify-write of the whole range to avoid 256 small writes (ROMIO calls it data sieving), and it is only safe if the range is locked while it happens. (Rank 0's 16 read calls with no data are my reading of "found the file empty": its reads came back with nothing.) This is a local ext4 on one laptop: it shows what the API does, not what a parallel filesystem would make of it.
+With OMPIO, independent: each rank `256 write calls, 1048576 bytes written`; collective, the same as ROMIO's: rank 0 one write of 4 194 304 bytes, the others none. ROMIO's independent write did something else: each rank read the whole span its blocks lie in (rank 0, first, found the file still empty) and wrote all 4 182 016 bytes of it back, other ranks' blocks included, in 8 writes of at most `ind_wr_buffer_size`, 524 288 bytes by default. That is a read-modify-write of the whole range to avoid 256 small writes (ROMIO calls it data sieving), and it is only safe if the range is locked while it happens: `ADIOI_GEN_WriteStrided` in ROMIO's `ad_write_str.c` (MPICH 3.4.1's copy, which I read, not Open MPI's own) takes `ADIOI_WRITE_LOCK` over each buffer's range around its read and write, or over the whole span at once when atomic mode is on. (Rank 0's 16 read calls with no data are my reading of "found the file empty": its reads came back with nothing.) This is a local ext4 on one laptop: it shows what the API does, not what a parallel filesystem would make of it.
 "#,
         )
         .choice(
@@ -290,7 +292,7 @@ With OMPIO, independent: each rank `256 write calls, 1048576 bytes written`; col
                 "It removes the need for locks, since MPI-IO bypasses the filesystem's client",
             ],
             0,
-            "Two-phase I/O turns the strided pattern into the segments of the last figure: an aggregator owns a contiguous region, writes it in large requests, and other clients never ask for its pages. Strided 4 KiB blocks from 4 clients put 4 writers in every 1 MiB stripe, which the figure showed costs callbacks each pass. Real collective implementations go further on Lustre and give aggregators stripe-aligned regions; that detail is from memory, not checked here.\n\nLocks are per extent of an object, not per file (lesson 4: \"Each OST has its own LDLM for locks on file stripes\"). The aggregator locks its own region, not each block. And MPI-IO's POSIX path calls `pwrite` on the mounted filesystem like any program: the locks are still there.",
+            "Two-phase I/O turns the strided pattern into the segments of the last figure: an aggregator owns a contiguous region, writes it in large requests, and other clients never ask for its pages. Strided 4 KiB blocks from 4 clients put 4 writers in every 1 MiB stripe, which costs callbacks, as the figure showed for its first pass. ROMIO's Lustre driver (`ad_lustre`) goes further: in `ad_lustre_aggregate.c` (MPICH 3.4.1) the number of aggregators is a multiple or a divisor of the stripe count, and stripes go to aggregators round-robin, \"the stripe-contiguous pattern for Lustre\", so each aggregator writes whole stripes.\n\nLocks are per extent of an object, not per file (lesson 4: \"Each OST has its own LDLM for locks on file stripes\"). The aggregator locks its own region, not each block. And MPI-IO's POSIX path calls `pwrite` on the mounted filesystem like any program: the locks are still there.",
         )
         .text(
             r#"
@@ -307,7 +309,7 @@ With OMPIO, independent: each rank `256 write calls, 1048576 bytes written`; col
             fig("stripe-count"),
             "slowed=1&busy=1&clients=16",
             &format!(
-                "Count 8. Up to 7 the read gets faster with every stripe, 7.5 GB/s each: {} GB/s at 7. The 8th object lands on the busy OST 7, which gives this job 1.875 GB/s, and every object holds an eighth of the file, so the read waits for that one: 8 × 1.875 = {} GB/s, under a third of what 7 stripes gave.\n\nFrom there every stripe is worth only the busy OST's rate: it takes {} stripes to beat 7 again. With one client the busy OST never shows: its link, 12.5 GB/s, limits from 2 stripes on. With four busy OSTs and all 32 stripes the file reads at {} GB/s, against 200 GB/s with none busy. This is why the manual and LUMI say stripe over as few OSTs as you need: a wide stripe is as slow as its slowest server.",
+                "Count 8. Up to 7 the read gets faster with every stripe, 7.5 GB/s each: {} GB/s at 7. The 8th object lands on the busy OST 7, which gives this job 1.875 GB/s, and every object holds an eighth of the file, so the read waits for that one: 8 × 1.875 = {} GB/s, under a third of what 7 stripes gave.\n\nFrom there every stripe is worth only the busy OST's rate: it takes {} stripes to beat 7 again. With one client the busy OST never shows: its link, 12.5 GB/s, limits from 2 stripes on. With four busy OSTs and all 32 stripes the file reads at {} GB/s, against 200 GB/s with none busy. This is one reason to stripe over as few OSTs as you need: a wide stripe is as slow as its slowest server. The manual's and LUMI's own reasons are overhead and contention: \"Increased overhead also results from server contention\" (manual, 19.2), and \"large stripe counts can cause overhead and impede the performance\" (LUMI).",
                 tidy(Count::rate_of(7, 16, 1), 1),
                 tidy(Count::rate_of(8, 16, 1), 1),
                 Count::beats_seven(),
@@ -373,13 +375,13 @@ Last, one shared file against a file each, 4 jobs writing 4 KiB sequentially in 
             "unaligned",
             "Why did shifting the random 4 KiB buffered writes by one byte make the drive do 156 173 reads during a write-only job?",
             &[
-                "Each write now covered parts of two pages that were not in memory, and the kernel had to read each page before changing part of it",
+                "Each write now covered parts of two pages, which the kernel had to have in memory before changing part of either",
                 "fio read back each write to check it, because `--offset` turns verification on",
                 "O_DIRECT requires aligned writes, so the kernel fell back to reading the file",
                 "The drive's 512-byte sectors forced a read before every write that was not a multiple of 512",
             ],
             0,
-            "A page is the cache's unit. Writing a whole page replaces it; writing part of it needs the rest, and since fio had dropped the file's pages before the run, the rest had to come from the drive: about one 4 KiB read per write, 156 173 reads against about 146 000 writes. The aligned run read nothing.\n\nThese runs were buffered: no `--direct`, so no O_DIRECT rule was in play. fio verifies only when asked (`--verify`). And the drive was never asked to write part of a sector: the kernel writes back whole pages, so the cost was the read the page cache needed first, not the drive's sectors. Lustre's client has the same rule one level up: a lock is a run of whole pages.",
+            "A page is the cache's unit. Writing a whole page replaces it; writing part of it needs the rest. Each 4 KiB write now covered parts of two pages, and a page not in the cache had to be read from the drive before the kernel could change part of it. Once read, a page stayed in the cache, so the drive read each of the region's 131 073 pages about once. fio then wrapped round after 131 072 writes and, being time-based, dropped the cache again (`loop_cache_invalidate` in fio 3.41's `io_u.c`), and the last 14 592 writes read about 26 000 pages back: about 157 000 expected, 156 173 measured. That the wrap explains the rest is my reading of the count and the source, not something the run proves. The aligned run read nothing.\n\nThese runs were buffered: no `--direct`, so no O_DIRECT rule was in play. fio verifies only when asked (`--verify`). And the drive was never asked to write part of a sector: the kernel writes back whole pages, so the cost was the read the page cache needed first, not the drive's sectors. Lustre's client has the same rule one level up: a lock is a run of whole pages.",
         )
         .text(
             r#"
@@ -1485,8 +1487,16 @@ mod tests {
         assert!((217_710.0_f64 / 27_500.0 - 7.9).abs() < 0.05);
         // The misaligned writes: 17 times slower.
         assert!((1002.0_f64 / 56.9 - 17.6).abs() < 0.05);
-        // About one read per write: 569 MiB in 4 KiB writes.
+        // The misaligned run: 569 MiB in 4 KiB writes, one pass of the
+        // 512 MiB region (131 072 writes over 131 073 pages), then 14 592
+        // writes after the wrap, touching about 26 000 pages.
         assert_eq!(569 * 256, 145_664);
+        assert_eq!(512 * 256 + 1, 131_073);
+        assert_eq!(145_664 - 131_072, 14_592);
+        let n = 131_073.0_f64;
+        let after = n * (1.0 - (-2.0 * 14_592.0 / n).exp());
+        assert!((after - 26_163.0).abs() < 1.0);
+        assert!((n + after - 157_236.0).abs() < 1.0);
         // The buffered shared file reached 91% of a file each.
         assert!((2477.0_f64 / 2711.0 - 0.914).abs() < 0.001);
         assert_eq!(prose(12_582_919), "12 582 919");
