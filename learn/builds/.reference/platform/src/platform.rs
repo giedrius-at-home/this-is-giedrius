@@ -196,7 +196,8 @@ impl<L: EventLog, T: Table, R: ModelRegistry> Platform<L, T, R> {
         result
     }
 
-    /// Step the writer until the log is read to its end, at most
+    /// Step the writer until the log is read to its end (the end is a step
+    /// that reads nothing; no other call checks it), at most
     /// `max_steps` steps, each through [`Platform::ingest`]. A failed step
     /// is counted and the next starts a new writer; this returns the number
     /// of failures, or the last error if the log was not caught up within

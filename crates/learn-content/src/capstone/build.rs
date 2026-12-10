@@ -101,7 +101,7 @@ Stages three and four of the app, and the build of *Lakehouse tables*, are not w
 
 **The tests say right, not fast**
 
-No test looks at a clock or sleeps: time is a number the test moves, so every crash is the same on every run. The writer is run once to count its calls, then once for every call and both kinds of failure, before its effect and after it, and every check-in must be in the table once. The model of every split of a snapshot must equal the model of one part with `assert_eq!`, which compares to the last bit. The hour of the week is checked against Python's `zoneinfo` at every change of the clock from 2020 to 2030. The exposition must be the text format byte for byte. The drill sends a month of made-up check-ins, six hours at a time, and breaks the log, the table, the trainer, the registry and the server in turn. The whole suite takes seconds, and every folder a test makes is removed after it.
+No test looks at a clock or sleeps: time is a number the test moves, so every crash is the same on every run. The writer is run once to count its calls, then once for every call and both kinds of failure, before its effect and after it, and every check-in must be in the table once. The model of every split of a snapshot must equal the model of one part with `assert_eq!`, which compares to the last bit. The hour of the week is checked against Python's `zoneinfo` at every change of the clock from 2020 to 2030. The exposition must be the text format byte for byte. The drill sends a month of made-up check-ins, six hours at a time, and breaks the log, the table, the trainer, the registry and the server in turn. The whole suite takes under half a minute, and every folder a test makes is removed after it.
 
 **What to measure**
 
@@ -147,7 +147,7 @@ Afterwards you can say where a crash between two commits leaves a pipeline and w
         tested(
             "m4_training",
             "Training in parts that merge",
-            "Write `hour_of_week` and `hours_of_week` first: Amsterdam's hour, Monday 00:00 as 0, with summer time from 01:00 UTC on the last Sunday of March to the last Sunday of October. Then `Average`, which counts check-ins of kind `in` by station and hour of the week; `Merge`, which keeps one partial for each set of files, so that a part sent twice replaces itself and an overlap is refused; `split`; and `train`, which retries a failed part and writes the lineage.
+            "Write `hour_of_week` and `hours_of_week` first: Amsterdam's hour, Monday 00:00 as 0, with summer time from 01:00 UTC on the last Sunday of March to 01:00 UTC on the last Sunday of October. Then `Average`, which counts check-ins of kind `in` by station and hour of the week; `Merge`, which keeps one partial for each set of files, so that a part sent twice replaces itself and an overlap is refused; `split`; and `train`, which retries a failed part and writes the lineage.
 
 The tests pin the clock's changes: on 29 March 2026 hour 146 does not happen, on 25 October it happens twice, and the hours of a range count it so. Every split of a month of files must give the model of one part, compared with `assert_eq!`. Each part in turn does its work and loses its answer, and the model must not change. The lineage must name the version, its time, the range, the files and the rows read, and the same version must give the same model after more commits.
 
@@ -199,7 +199,7 @@ No test marks it. The starter's README has its rubric, five lines, each missing,
         rubric(
             "r2_adapters",
             "Adapters around two of your own builds",
-            "Wrap at least two of your earlier builds in this crate's traits, \"A log like Kafka's, and a stream processor on it\" as the event log, say, and \"A transaction log with time travel\" as the table, and run the same contract tests on them through the same macros. What an adapter cannot promise is written beside it, with the test that shows it.
+            "Wrap at least two of your earlier builds in this crate's traits, \"A log like Kafka's, and a stream processor on it\" as the event log, say, and \"A mini map-reduce with a real shuffle\" as the trainer (or \"A transaction log with time travel\" as the table, once that build is written), and run the same contract tests on them through the same macros. What an adapter cannot promise is written beside it, with the test that shows it.
 
 No test of this crate marks it: your own crate runs the contract tests, and the README's rubric marks the rest. This is *The data path* and *The training path* with your own parts.",
         ),

@@ -56,8 +56,10 @@ pub struct Step {
 /// The writer between the log and the table.
 ///
 /// It holds, for each partition, the next offset to read, and the keys of
-/// the check-ins committed within [`WINDOW_S`] of that partition's newest
-/// event time. Both are rebuilt from the table by [`Ingest::start`], so a
+/// the check-ins committed at event times of at least that partition's
+/// newest event time less [`WINDOW_S`] (the edge included): the window is
+/// measured from the newest committed event time, not from the incoming
+/// record's. Both are rebuilt from the table by [`Ingest::start`], so a
 /// crashed writer is replaced by starting a new one.
 #[derive(Debug)]
 pub struct Ingest {
@@ -91,6 +93,9 @@ impl Ingest {
 
     /// One batch: the first partition with records to read, looking from
     /// the one after the partition of the last step, round the partitions.
+    /// Find it with `read` alone: a running writer's step makes no other
+    /// call to the log or the table before its commit (milestone 8's drill
+    /// counts on it).
     /// Read at most `batch` records from its position; quarantine those
     /// that fail [`CheckIn::decode`]; drop and count a check-in whose
     /// [`CheckIn::key`] was committed, or comes earlier in this batch,

@@ -277,6 +277,8 @@ pub enum Verdict {
 /// The gate, on mean absolute errors over one held-out week: publish only a
 /// model whose error `new` is below the baseline's (strictly), and, if a
 /// model is in service, not above its error by more than `tolerance`.
+/// Compare as `new <= in_service + tolerance`: in floating point,
+/// `new - in_service <= tolerance` refuses 7.8 against 7.6 and 0.2.
 /// With the training lesson's numbers, a baseline of 9.8, a model in
 /// service at 7.6 and a tolerance of 0.2 (this build's choice), 7.4 is
 /// published and 8.3 is refused, though it beats the baseline.
@@ -312,7 +314,8 @@ pub enum Release {
 /// of the registry's newest model if there is one. Record them in the
 /// lineage, then publish if [`gate`] says so. An error from the registry,
 /// reading the newest or publishing, is returned, and the model in service
-/// stays as it was.
+/// stays as it was. Call the registry twice: [`ModelRegistry::newest`]
+/// once, then [`ModelRegistry::publish`].
 pub fn release<R: ModelRegistry + ?Sized>(
     registry: &mut R,
     candidate: &Model,

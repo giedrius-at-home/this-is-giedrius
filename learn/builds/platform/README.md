@@ -48,6 +48,15 @@ engine" (`learn/builds/query-engine`), "A columnar file reader"
 (`learn/builds/parquet-reader`) and "A mini map-reduce with a real shuffle"
 (`learn/builds/mini-mapreduce`).
 
+Until the others are written, the second milestone without tests can wrap
+"A log like Kafka's, and a stream processor on it" as the event log and "A
+mini map-reduce with a real shuffle" as the trainer, in a crate of your own
+that depends on this one by its path (`platform = { path = "..." }`) to use
+the contract tests' macros. For the third, this crate has no network in it:
+put HTTP in front of the server core and the log yourself, and keep the
+folders of the table and the registry on one machine, since their commit is
+a hard link, which not every network filesystem makes atomically.
+
 ## The milestones
 
 Eight with tests, in the order they are built. Each is done when its command
@@ -129,8 +138,8 @@ No test sleeps or reads the wall clock: time is a number the test moves.
 No test opens a network port. Every folder a test makes is under the
 system's temporary folder, has a name no other test uses, and is removed
 when the test ends, also when it fails. The data are drawn from a fixed
-generator, so every run sees the same check-ins. The whole suite takes a
-few seconds.
+generator, so every run sees the same check-ins. The whole suite takes
+under half a minute in a debug build, most of it milestone 8's drill.
 
 **The contract tests** are in `src/contract/`, one function for each clause
 of a trait, generic over the implementation, and a macro that makes a test
