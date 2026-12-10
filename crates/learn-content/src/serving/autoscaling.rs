@@ -607,7 +607,7 @@ An **autoscaler** is a control loop: measure a metric, compare it with a target,
 desiredReplicas = ⌈currentReplicas × currentMetricValue ÷ desiredMetricValue⌉
 ```
 
-where the current value is the mean over the pods. "The control plane skips any scaling action if the ratio is sufficiently close to 1.0 (within a configurable tolerance, 0.1 by default)." In the source (`replica_calculator.go`) the test is `(1.0-t.scaleDown) <= usageRatio && usageRatio <= (1.0+t.scaleUp)`: both ends count as inside, so a ratio of exactly 1.1 changes nothing. The default of 0.1 is the controller's flag `--horizontal-pod-autoscaler-tolerance`; since 1.37 (feature gate `HPAConfigurableTolerance`, alpha in 1.33, beta in 1.35, GA in 1.37) each HPA may set its own `tolerance` for scaling up and for scaling down. Two details of the source matter below. The count the ratio multiplies is the number of **ready** pods with a metric, not the number asked for. And with several metrics, the HPA computes a count for each and takes the largest.
+where the current value is the mean over the pods. "The control plane skips any scaling action if the ratio is sufficiently close to 1.0 (within a configurable tolerance, 0.1 by default)." In the source (`replica_calculator.go`) the test is `(1.0-t.scaleDown) <= usageRatio && usageRatio <= (1.0+t.scaleUp)`: both ends count as inside, so a ratio of exactly 1.1 changes nothing. The default of 0.1 is the controller's flag `--horizontal-pod-autoscaler-tolerance`; each HPA may set its own `tolerance` for scaling up and for scaling down (feature gate `HPAConfigurableTolerance`: alpha in 1.33, beta and on by default in 1.35, GA and locked on in 1.37). Two details of the source matter below. The count the ratio multiplies is the number of pods that are running and report the metric (for CPU, also ready), not the number asked for. And with several metrics, the HPA computes a count for each and takes the largest.
 "#,
     )
     .figure(
@@ -683,7 +683,7 @@ Up: no window, and per 15 s at most double or 4 more, whichever is larger (`sele
         r#"
 **What to scale on.** The HPA's classic metric is CPU utilisation, "a percentage of the equivalent resource request" of the pod's containers. For a model server it says little: the CPU tokenises, schedules and copies, and the work is on the GPU. GPU utilisation is not much better. NVML, which `nvidia-smi` reads, defines it as the "Percent of time over the past sample period during which one or more kernels was executing on the GPU" (`nvmlUtilization_t`): a server running one small decode step after another is at 100% with a batch of 1 and with a batch of 60, so the number cannot tell a quiet server from a full one.
 
-Scale on what the engine knows about its own load. vLLM v0.34.0 exports (`vllm/v1/metrics/loggers.py`) the gauges `vllm:num_requests_running` ("Number of requests in model execution batches"), `vllm:num_requests_waiting` ("Number of requests waiting to be processed") and `vllm:kv_cache_usage_perc` ("KV-cache usage. 1 means 100 percent usage."), the counter `vllm:generation_tokens` and the histograms `vllm:time_to_first_token_seconds` and `vllm:request_queue_time_seconds`. Requests in flight per replica, running plus waiting, is the simulation's metric below: it rises with the load before the latency does, and its target says directly how many answers a replica should carry. The waiting gauge alone, or the TTFT's p95, are honest alarms but late ones.
+Scale on what the engine knows about its own load. vLLM v0.34.0 exports (`vllm/v1/metrics/loggers.py`) the gauges `vllm:num_requests_running` ("Number of requests in model execution batches"), `vllm:num_requests_waiting` ("Number of requests waiting to be processed") and `vllm:kv_cache_usage_perc` ("KV-cache usage. 1 means 100 percent usage."), the counter `vllm:generation_tokens` (a Prometheus client counter, so scraped as `vllm:generation_tokens_total`) and the histograms `vllm:time_to_first_token_seconds` and `vllm:request_queue_time_seconds`. Requests in flight per replica, running plus waiting, is the simulation's metric below: it rises with the load before the latency does, and its target says directly how many answers a replica should carry. The waiting gauge alone, or the TTFT's p95, are honest alarms but late ones.
 
 The HPA reads such a number through the custom or external metrics API, from an adapter, or through **KEDA**, which creates the HPA for you. A `ScaledObject` for the help desk with KEDA 2.21's Prometheus scaler (NOT RUN: there is no cluster here or on the laptops yet):
 
@@ -742,7 +742,7 @@ A new replica is paid for from the moment it is asked for and serves after the c
 {RUN}
 ```
 
-Read it by rows. With a window of 0 the steady load, which never changes, made the fleet turn round {} times in 90 minutes; with 300 s, {}. The 15-minute spike from 1 to 2 a second left {} of its requests unmet with a 30 s cold start and {} with 300 s: the same loop, the same target, and the arrival of capacity alone decided it. Even the steady load leaves more unmet as the cold start grows: in its quiet minutes the fleet shrinks from 4 replicas to 3, which are 80% busy, and when a burst comes the replica asked back arrives a cold start later.
+Read it by rows. With a window of 0 the steady load, which never changes, made the fleet turn round {} times in 90 minutes; with 300 s, {}. The run with the 15-minute spike from 1 to 2 a second left {} of its 90 minutes' requests unmet with a 30 s cold start and {} with 300 s: the same loop, the same target, and the arrival of capacity alone decided it. Even the steady load leaves more unmet as the cold start grows: in its quiet minutes the fleet shrinks from 4 replicas to 3, which are 80% busy, and when a burst comes the replica asked back arrives a cold start later.
 "#,
         steady0.flaps,
         steady300.flaps,
@@ -836,7 +836,7 @@ That is the second reason for headroom: not only the queue's knee, but the growt
     .about(
         "headroom",
         &format!(
-            "At 08:30 the help desk gets {} questions a second, rising by {} a second every minute. From the rise to a new replica serving takes {} s (the metric's window, a sync, and a cold start of 135 s). What is the highest target utilisation, in percent, that still covers the growth until help arrives?",
+            "Take a morning on which, at 08:30, the help desk gets {} questions a second, rising by {} a second every minute (the example's numbers, steeper than the ramp of the figures). From the rise to a new replica serving takes {} s (the metric's window, a sync, and a cold start of 135 s). What is the highest target utilisation, in percent, that still covers the growth until help arrives?",
             tidy(HEAD_RATE, 1),
             tidy(HEAD_GROWTH * 60.0, 2),
             tidy(HEAD_DELAY, 0),
@@ -870,9 +870,9 @@ In the help desk's terms, a replica full at 6 answers should target {} in flight
         fig("auto-loop").set("shape", "ramp").set("cold", 150),
         "shape=ramp&cold=150&unmet=0&cheap=1",
         &format!(
-            "A target of 4 with the default window of 300 s: no request unmet, for {} replica-minutes. At the default target of 4.5 the ramp outruns the cold start and {} are unmet; at 3 none are, but the run pays {} replica-minutes, {} more for capacity that idles.
+            "In this run, a target of 4 with the default window of 300 s: no request unmet, for {} replica-minutes. At the default target of 4.5 the ramp outruns the cold start and {} are unmet; at 3 none are, but the run pays {} replica-minutes, {} more for capacity that idles.
 
-The target is the headroom of the last question, made concrete: 4 of 6 is u = 0.67. The window matters too: at 4 with a window of 120 s, {} are unmet, because the fleet shrinks in the noise between the ramp's rises and the next rise finds it short by a cold start.",
+The target is the headroom of the last question, made concrete: 4 of 6 is u = 0.67. The window matters too: at 4 with a window of 120 s, {} are unmet, because the fleet shrinks in the noise between the ramp's rises and the next rise finds it short by a cold start. Another seed moves these counts by tens of requests, so read them as this run's and not as a law; what holds across seeds is the direction: a lower target and a longer window leave fewer unmet and cost more.",
             tidy(ramp_good.replica_minutes(), 0),
             requests(ramp_start.unmet()),
             tidy(ramp_rich.replica_minutes(), 0),
@@ -883,7 +883,7 @@ The target is the headroom of the last question, made concrete: 4 of 6 is u = 0.
     .hint("Lower the target in steps of 0.5 until nothing is unmet, then check the window.")
     .text(
         r#"
-**Scale to zero, and keeping warm.** At night one replica serves a handful of questions an hour. KEDA 2.21 can remove it: `minReplicaCount` defaults to 0, and KEDA itself handles the step between 0 and 1 (its "activation phase"), leaving 1 to N to the HPA. It checks the trigger every `pollingInterval` (default 30 s) and scales to zero after `cooldownPeriod` (default 300 s) without activity. KEDA moves replicas; it does not hold a request while none runs. Knative Serving 1.24 does: its **activator** "is responsible to queue incoming requests (if a Knative Service is scaled-to-zero). It communicates with the autoscaler to bring scaled-to-zero Services back up and forward the queued requests." Knative removes the last replica only "after there has not been any traffic to the Revision for the entire duration of the stable window" (default 60 s). Either way the first question of the morning waits a whole cold start, minutes, for an answer promised in a second. Kubernetes 1.37 also lets an HPA itself go to `minReplicas: 0` for object or external metrics (`HPAScaleToZero`, beta and on by default since 1.37).
+**Scale to zero, and keeping warm.** At night one replica serves a handful of questions an hour. KEDA 2.21 can remove it: `minReplicaCount` defaults to 0, and KEDA itself handles the step between 0 and 1 (its "activation phase"), leaving 1 to N to the HPA. It checks the trigger every `pollingInterval` (default 30 s) and scales to zero after `cooldownPeriod` (default 300 s) without activity. KEDA moves replicas; core KEDA does not hold a request while none runs. Knative Serving 1.24 does: its **activator** "is responsible to queue incoming requests (if a Knative Service is scaled-to-zero). It communicates with the autoscaler to bring scaled-to-zero Services back up and forward the queued requests." Knative removes the last replica only "after there has not been any traffic to the Revision for the entire duration of the stable window" (default 60 s). Either way the first question of the morning waits a whole cold start, minutes, for an answer promised in a second. Kubernetes 1.37 also lets an HPA itself go to `minReplicas: 0` for object or external metrics (`HPAScaleToZero`, beta and on by default since 1.37).
 
 What saves the cold start instead:
 
@@ -902,7 +902,7 @@ What saves the cold start instead:
         fig("auto-cost"),
         "cold=300&night=1&target=4.5&under=1&fewest=1",
         &format!(
-            "A floor of 4: {} unmet, for {} GPU-hours in the day. With 3 the opening at 08:30 still needs more replicas than are warm, and {} are unmet; with no floor at all, {}.
+            "A floor of 4: {} unmet, for {} GPU-hours in the day. With 3 the opening at 08:30 still needs more replicas than are warm, and {} are unmet; with no floor at all, {}. (In this run; with other seeds the line falls between 4 and 5, because the unmet requests come from the few minutes after 08:30.)
 
 The floor costs little because the HPA would have run about that many in office hours anyway; what it changes is when they start: at 08:00, half an hour before they are needed, instead of after the queue has filled. Scaling to zero at night as well saves {} GPU-hours and makes the night's few questions wait a cold start each: {} unmet. The fixed fleet of {} replicas meets everything for {} GPU-hours.",
             pct(day_floor.share()),
@@ -951,7 +951,7 @@ python3 -c "import time; print(round(time.time() - $start, 1), 's to the first a
 kill $pid; wait $pid
 ```
 
-Run it three times: cold, warm (without the `drop_caches` line), and warm with `--enforce-eager` added to `vllm serve`. Read `serve.log` for the lines that report the loading of the weights and the compiling and capturing of CUDA graphs, with their seconds, and write down which stage dominates each run. Then compute what that cold start would need as headroom at the help desk's 08:30.
+Run it three times: cold, warm (without the `drop_caches` line), and warm with `--enforce-eager` added to `vllm serve`. vLLM keeps its compiled graphs in `~/.cache/vllm/torch_compile_cache` (its design page on `torch.compile`), which `drop_caches` does not empty, so the compile stage shows only if you move that folder aside. Read `serve.log` for the lines that report the loading of the weights and the compiling and capturing of CUDA graphs, with their seconds, and write down which stage dominates each run. Then compute what that cold start would need as headroom at the help desk's 08:30.
 "#,
     )
     .text(
@@ -959,7 +959,7 @@ Run it three times: cold, warm (without the `drop_caches` line), and warm with `
 **What you can do now**
 
 - Size a fleet from the load, the capacity of a replica and a target utilisation, ⌈λ ÷ (μ × u)⌉.
-- Compute what Kubernetes' HPA does: ⌈current × metric ÷ target⌉ over the ready pods, nothing inside the tolerance (both ends included), starting pods as zero on a scale-up, the 300 s scale-down window and the default policies.
+- Compute what Kubernetes' HPA does: ⌈current × metric ÷ target⌉ over the pods that report the metric, nothing inside the tolerance (both ends included), starting pods as zero on a scale-up, the 300 s scale-down window and the default policies.
 - Choose a metric for a GPU model server (requests in flight, the queue, the cache) and say why CPU and GPU utilisation mislead; wire it through custom metrics or KEDA.
 - Add up a cold start from its stages, bytes over the slowest bandwidth for each, and find the one to change.
 - Set the headroom that covers the growth during one cold start, u ≤ λ ÷ (λ + g × T), and stop an autoscaler from oscillating with a window and a slow scale-down.
