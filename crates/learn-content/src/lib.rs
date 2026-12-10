@@ -17,6 +17,7 @@ pub mod query;
 pub mod rust;
 pub mod serving;
 pub mod streaming;
+pub mod training;
 
 use learn_types::{Build, FigureSpec, Lesson};
 
@@ -34,6 +35,7 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         lakehouse::figure,
         parallel::figure,
         serving::figure,
+        training::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))
