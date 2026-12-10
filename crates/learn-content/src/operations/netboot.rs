@@ -229,15 +229,15 @@ fn netboot() -> Lesson {
             r#"
 *Slurm from the inside: daemons and their state* ended with nodes that reboot and come back. Before slurmd can register, something has to put a kernel and a root file system on the node. A cluster of a thousand nodes does not install a thousand disks: each node asks the network for its operating system at every boot, and every node gets the same one. This lesson follows that conversation from power-on to a running kernel, message by message, as *Frames, packets, segments* followed the bytes of one TCP segment.
 
-Your laptops already carry the machinery. `efibootmgr` lists the firmware's boot entries. On `laptopone` (Acer, Insyde firmware), run on 9 December 2026 (the MAC address shortened here, the disk's GUID cut):
+Your laptops already carry the machinery. `efibootmgr` lists the firmware's boot entries. On `laptopone` (Acer, Insyde firmware), run on 9 December 2026 (UTC) (the MAC address and the disk's GUID removed here):
 
 ```
 $ efibootmgr
 BootCurrent: 0004
 Timeout: 0 seconds
 BootOrder: 0004,2001,2002,2003
-Boot0002* Network Boot-IPV4: 08-8F-C3-xx-xx-xx	PciRoot(0x0)/Pci(0x2,0x1)/Pci(0x0,0x0)/MAC(088fc3xxxxxx,0)/IPv4(0.0.0.0,0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)RC
-Boot0003* Network Boot-IPV6: 08-8F-C3-xx-xx-xx	PciRoot(0x0)/Pci(0x2,0x1)/Pci(0x0,0x0)/MAC(088fc3xxxxxx,0)/IPv6([::],0,Static,[::],[::],64)RC
+Boot0002* Network Boot-IPV4: xx-xx-xx-xx-xx-xx	PciRoot(0x0)/Pci(0x2,0x1)/Pci(0x0,0x0)/MAC(xxxxxxxxxxxx,0)/IPv4(0.0.0.0,0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)RC
+Boot0003* Network Boot-IPV6: xx-xx-xx-xx-xx-xx	PciRoot(0x0)/Pci(0x2,0x1)/Pci(0x0,0x0)/MAC(xxxxxxxxxxxx,0)/IPv6([::],0,Static,[::],[::],64)RC
 Boot0004* ubuntu	HD(1,GPT,…)/\EFI\ubuntu\shimx64.efi
 Boot2001* EFI USB Device	RC
 Boot2002* EFI DVD/CDROM	RC
@@ -249,14 +249,14 @@ Each entry is a **device path**: Boot0002 says "the network card at this PCI add
         )
         .text(
             r#"
-**Two kinds of firmware.** A BIOS PC network-boots through a **PXE ROM** on the network card, by Intel's *Preboot Execution Environment (PXE) Specification* 2.1 (20 September 1999): it gets an address by DHCP, downloads a **network bootstrap program** (NBP) by TFTP to address `0:7C00h` and jumps to it; "The initial Network Bootstrap Program (NBP) size should not exceed 32KB." A UEFI machine has the network stack in the firmware itself (EDK II, the open implementation most vendors build on, has it in `NetworkPkg`): the card's driver, IPv4 and IPv6, DHCP, TFTP and an HTTP client. On these laptops `ethtool -i` shows an empty `expansion-rom-version` on all three wired ports, which I read as the boot code living in the firmware, not on the card.
+**Two kinds of firmware.** A BIOS PC network-boots through a **PXE ROM** on the network card, by Intel's *Preboot Execution Environment (PXE) Specification* 2.1 (20 September 1999): it gets an address by DHCP, downloads a **network bootstrap program** (NBP) by TFTP to address `0:7C00h` and jumps to it; "The initial Network Bootstrap Program (NBP) size should not exceed 32KB." A UEFI machine has the network stack in the firmware itself (EDK II, the open implementation most vendors build on, has it in `NetworkPkg`): the card's driver, IPv4 and IPv6, DHCP, TFTP and an HTTP client. On these laptops `ethtool -i` leaves `expansion-rom-version` empty on all three wired ports, but that field is the driver's to fill and proves nothing: neither `r8169` nor `e1000e` sets it in Linux v7.0. On laptops with on-board ports the network boot code is normally part of the system firmware.
 
 Every DHCP message a PXE client sends names what it is, in two options:
 
 - **option 60**, the vendor class, `PXEClient:Arch:xxxxx:UNDI:yyyzzz`: "PXEClient", the architecture in five digits and the version of the card's UNDI driver interface (PXE 2.1, table 2-1);
 - **option 93**, the client system architecture (RFC 4578), a 16-bit number, so a server can hand a BIOS PC and a UEFI one different files. IANA's registry: 0 "x86 BIOS", 6 "x86 UEFI", 7 "x64 UEFI", 10 and 11 the ARM UEFIs, 16 "x64 uefi boot from http".
 
-The laptops' own clocks show what the firmware costs before any network boot. `systemd-analyze`, run on 9 December 2026:
+The laptops' own clocks show what the firmware costs before any network boot. `systemd-analyze`, run on 9 December 2026 (UTC):
 
 ```
 laptopone:   Startup finished in 5.116s (firmware) + 2.527s (loader) + 1.473s (kernel) + 7.909s (userspace) = 17.027s
@@ -290,7 +290,7 @@ A client that hears nothing sends again after 4 s, then 8, doubling "up to a max
         )
         .text(
             r#"
-**Two servers on one segment.** Your home router is a DHCP server. Start dnsmasq on a laptop on the same network, and there are two. dnsmasq 2.92 (Ubuntu 26.04's `2.92-1ubuntu0.5`) can be a full DHCP server, handing out addresses and a boot file, written here for the isolated cable between `laptoptwo` (10.42.0.1) and `laptopone`, where no other DHCP server exists (**not run**):
+**Two servers on one segment.** Your home router is a DHCP server. Start dnsmasq on a laptop on the same network, and there are two. dnsmasq 2.92 (Ubuntu 26.04's `2.92-1ubuntu0.5`) can be a full DHCP server, handing out addresses and a boot file, written here for the isolated cable between `laptoptwo` (10.42.0.1) and `laptopone`, where no other DHCP server may run (the end of the lesson says how to check) (**not run**):
 
 ```
 # /etc/dnsmasq.d/netboot.conf on laptoptwo (not run)
@@ -305,11 +305,16 @@ dhcp-boot=tag:efi64,ipxe.efi
 dhcp-boot=tag:!efi64,undionly.kpxe
 ```
 
-`dhcp-boot` puts the file name in option 67 if the client asked for it, in the `file` field otherwise, and `siaddr` is dnsmasq's own address (`src/rfc2131.c`); by default dnsmasq also gives itself as router (option 3) and DNS server (option 6). `dhcp-match` sets a tag when "the number 7 appears in the list of architectures sent by the client in option 93" (the man page's own example is 6).
+`dhcp-boot` puts the file name in option 67 if the client asked for it, in the `file` field otherwise, and `siaddr` is dnsmasq's own address (`src/rfc2131.c`); by default dnsmasq also gives itself as router (option 3), and as DNS server (option 6) only while its own DNS runs on port 53; with `port=0`, as here, it sends no DNS server at all. `dhcp-match` with `option:client-arch,7` sets the tag when 7 is in the list of architectures the client sends in option 93 (the man page's own example matches 6, 32-bit UEFI).
+
+This configuration, and the proxy one below, hand out a plain `ipxe.efi`. That suits `laptopone`, where Secure Boot is off; with Secure Boot on, as on `laptoptwo`, the firmware must be given a signed shim first, and a plain `ipxe.efi` is refused.
 
 Or it can be a **proxy DHCP** server, which PXE 2.1 defines: it answers only "messages that include DHCP Option #60 with the value of PXEClient", and in its answer "the client IP address field of the message must be null (0.0.0.0)". The man page: "another DHCP server on the network is responsible for allocating IP addresses, and dnsmasq simply provides the information given in --pxe-prompt and --pxe-service". On a home network of 192.168.1.0/24 (**not run**, and see the end of the lesson before you ever run it):
 
 ```
+port=0                      # no DNS
+interface=<house-if>        # the interface on the house network
+bind-interfaces
 dhcp-range=192.168.1.0,proxy
 enable-tftp
 tftp-root=/srv/tftp
@@ -317,7 +322,7 @@ pxe-service=x86PC,"Network boot",undionly.kpxe
 pxe-service=x86-64_EFI,"Network boot",ipxe.efi
 ```
 
-In the source, a proxy OFFER to a UEFI client (architecture 6 or more) carries `siaddr` set to dnsmasq, option 60 `PXEClient` and option 54, and no file: "Redirect EFI clients to port 4011". The client takes its address from the router, then asks dnsmasq again on UDP port **4011**, and the answer there names `ipxe.efi`. A BIOS client's proxy OFFER carries the PXE menu in option 43 instead.
+In the source, a proxy OFFER to a UEFI client (architecture 6 or more) carries `siaddr` set to dnsmasq, option 60 `PXEClient` and option 54, and no file: "Redirect EFI clients to port 4011". The client takes its address from the router, then asks dnsmasq again on UDP port **4011**, and the answer there names `ipxe.efi`. A BIOS client's proxy OFFER carries the PXE menu in option 43 instead. In proxy mode dnsmasq never hands out an address: it answers only a request with option 60 `PXEClient`, zeroes `yiaddr` and adds no lease, netmask, router or DNS server. The first three lines matter as much as the rest: without them dnsmasq would also start a DNS server, and offer TFTP, on every interface, a VPN's included.
 "#,
         )
         .figure(
@@ -329,7 +334,7 @@ In the source, a proxy OFFER to a UEFI client (architecture 6 or more) carries `
             "Make the phone take its address from `laptopthree` instead of the router.",
             fig("pxe-dora"),
             "phone=laptop",
-            "dnsmasq in either full mode, with the router answering after dnsmasq, then play the exchange to its end. The phone takes the first OFFER it hears, so it requests 192.168.1.202 from `laptopthree`, and its gateway and DNS server (options 3 and 6) are 192.168.1.10. Ubuntu does not forward packets by default (`net.ipv4.ip_forward` is 0), so the phone has Wi-Fi and no internet; a TV, a laptop or a visitor's phone that renews its lease while dnsmasq runs gets the same. That is how the house would notice, and why a full DHCP server belongs only on a network of its own.
+            "dnsmasq in either full mode, with the router answering after dnsmasq, then play the exchange to its end. The phone takes the first OFFER it hears, so it requests 192.168.1.202 from `laptopthree`, and its gateway (option 3) is 192.168.1.10, and it gets no DNS server: the figure's dnsmasq runs with `port=0`. Ubuntu does not forward packets by default (`net.ipv4.ip_forward` is 0), so the phone has Wi-Fi and no internet; a TV, a laptop or a visitor's phone that renews its lease while dnsmasq runs gets the same. That is how the house would notice, and why a full DHCP server belongs only on a network of its own.
 \nThe PXE client is not affected by the order: whichever OFFER comes first, it waits and takes the one with a boot file. With the router first, the phone is lucky this time, not safe: which server answers first depends on load and on nothing you control.",
         )
         .hint("dnsmasq must answer the phone at all, and its answer must arrive first.")
@@ -338,7 +343,7 @@ In the source, a proxy OFFER to a UEFI client (architecture 6 or more) carries `
             "Boot the client with its right file, with a dnsmasq configuration under which the phone gets the router's address however late the router answers.",
             fig("pxe-dora"),
             "boots=1&safe=1",
-            "Proxy mode, with either firmware and either timing. dnsmasq answers only the DISCOVER that carries option 60 `PXEClient`, so the phone never hears from it. The client gets two OFFERs: the router's, with an address (192.168.1.101) and no boot information, and dnsmasq's, with `yiaddr` 0.0.0.0, option 60 `PXEClient` and option 54. It requests its address from the router, then asks dnsmasq on port 4011, and the ACK there names `ipxe.efi` (or `undionly.kpxe` for BIOS) with `siaddr` 192.168.1.10.
+            "Proxy mode, with either firmware and either timing. dnsmasq answers only the DISCOVER that carries option 60 `PXEClient`, so the phone never hears from it. The client gets two OFFERs: the router's, with an address (192.168.1.101) and no boot information, and dnsmasq's, with `yiaddr` 0.0.0.0, option 60 `PXEClient` and option 54. It requests its address from the router, then asks dnsmasq on port 4011, and the ACK there names `ipxe.efi` with `siaddr` 192.168.1.10 and `yiaddr` again 0.0.0.0. A BIOS client instead asks for the boot item it chose from the option 43 menu, and that boot-server reply names `undionly.kpxe` and copies the client's own address (192.168.1.101) into `yiaddr`.
 \nWhat a proxy sets and leaves zero: it sets `op` 2, option 53, option 54, option 60 `PXEClient` and, for UEFI, `siaddr`; it leaves `yiaddr` 0.0.0.0 and sends no lease time, netmask, router or DNS server. Full mode with the file chosen by option 93 also boots both firmwares, but a full server answers the phone too, so it is not safe.",
         )
         .hint("Which mode never answers a client that does not say PXEClient?")
@@ -346,7 +351,7 @@ In the source, a proxy OFFER to a UEFI client (architecture 6 or more) carries `
             r#"
 **TFTP** (RFC 1350) moves the boot file. The client sends a read request to UDP port 69; the server answers from a new port of its own (a "transfer identifier"), and the rest of the transfer uses that pair. The file comes in **DATA** packets, opcode 3, each a 2-byte block number and up to 512 bytes, and the client answers each with an **ACK**, opcode 4, naming the block: "the lock step acknowledgment guarantees that all older packets have been received." Block numbers "begin with one". "A data packet of less than 512 bytes signals termination of a transfer", so a file that is a whole number of blocks needs a last DATA packet with no data in it.
 
-Extensions are options after the mode (RFC 2347): **blksize** (RFC 2348; "between "8" and "65464" octets", and the server's acknowledgement, OACK, may lower it but not raise it), **tsize** (the file's size) and **windowsize** (RFC 7440: several blocks before an ACK). EDK II's PXE asks for a block size computed from the link's MTU and for a window of 4 (`PcdPxeTftpWindowSize`). The read request for `ipxe.efi` with a block size of 1 468 and a window of 4, as the model builds it:
+Extensions are options after the mode (RFC 2347): **blksize** (RFC 2348; "between "8" and "65464" octets", and the server's acknowledgement, OACK, may lower it but not raise it), **tsize** (RFC 2349: the file's size) and **windowsize** (RFC 7440: several blocks before an ACK). EDK II's PXE asks for a block size computed from the link's MTU and for a window of 4 (`PcdPxeTftpWindowSize`). The read request for `ipxe.efi` with a block size of 1 468 and a window of 4, as the model builds it:
 
 ```
 {dump}
@@ -421,9 +426,9 @@ initrd http://10.42.0.1/initrd.img
 boot
 ```
 
-`dhcp` configures the card again, this time in iPXE; `kernel` (the same command as `imgselect` and `imgload`) downloads an image and passes it the rest of the line as arguments; `initrd` adds the initramfs; `boot` runs it. `chain <url>` loads an image and boots it at once. iPXE v2.0.0 (6 March 2026) added "support for UEFI Secure Boot via a dedicated iPXE shim": `laptoptwo` has Secure Boot on (`mokutil --sb-state` printed `SecureBoot enabled`; the other two, `SecureBoot disabled`), and its firmware runs only signed programs, as Ubuntu's own `shimx64.efi` in the boot list is.
+`dhcp` configures the card again, this time in iPXE; `kernel` (the same command as `imgselect` and `imgload`) downloads an image and passes it the rest of the line as arguments; `initrd` adds the initramfs; `boot` runs it. `chain <url>` loads an image and boots it at once. iPXE v2.0.0 (6 March 2026) added "support for UEFI Secure Boot via a dedicated iPXE shim": `laptoptwo` has Secure Boot on (`mokutil --sb-state` printed `SecureBoot enabled`; the other two, `SecureBoot disabled`), and its firmware runs only signed programs, as Ubuntu's own `shimx64.efi` in the boot list is. With Secure Boot on, the firmware must be given the signed shim first; a plain `ipxe.efi` is refused.
 
-**UEFI HTTP Boot** goes further: the firmware itself fetches a URL. Its DHCP says `HTTPClient` instead of `PXEClient` (EDK II's `HttpBootDhcp4.h`) and architecture 16; the answer must carry "the string HTTPClient as the vendor class identifier" and "an HTTP URI as the boot filename" (ipxe.org's UEFI HTTP note). That is `laptopthree`'s `LENOVO CLOUD` entry, with its URL already written in. The UEFI specification's own text was not reachable from here (uefi.org refused this machine), so this paragraph rests on EDK II's source and iPXE's note.
+**UEFI HTTP Boot** goes further: the firmware itself fetches a URL. "Version 2.5 of the UEFI specification introduces the UEFI HTTP Boot feature" (ipxe.org); in UEFI 2.10 it sits in chapter 24, whose title names network protocols, SNP, PXE, BIS and HTTP Boot (a title I saw only in a search result). Its DHCP says `HTTPClient` instead of `PXEClient` (EDK II's `HttpBootDhcp4.h`) and architecture 16; the answer must carry "the string HTTPClient as the vendor class identifier" and "an HTTP URI as the boot filename" (ipxe.org's UEFI HTTP note). That is `laptopthree`'s `LENOVO CLOUD` entry, with its URL already written in. The UEFI specification's own text was not reachable from here (uefi.org refused this machine), so this paragraph rests on EDK II's source and iPXE's note.
 "#,
         )
         .text(
@@ -439,7 +444,7 @@ dhcp-boot=tag:ipxe,http://10.42.0.1/boot.ipxe
 
 The firmware gets iPXE; iPXE gets the script.
 
-**The initramfs and root.** The kernel unpacks the initramfs into memory and runs its `/init`, whose one job is to find the real root file system and switch to it. Where root is comes from the kernel's command line: a disk (`root=UUID=…`, as the laptops' `/proc/cmdline` shows, `root=UUID=9ee0697a-…` on `laptopone`), NFS (`root=/dev/nfs nfsroot=[<server-ip>:]<root-dir>`, Linux v7.0's `nfsroot.rst`, with `ip=` to configure the network first), or no separate root at all: an image already in memory, which is what Warewulf does and the next lesson builds. A diskless node told `root=UUID=…` waits for a disk that will never appear and drops to a shell.
+**The initramfs and root.** The kernel unpacks the initramfs into memory and runs its `/init`, whose one job is to find the real root file system and switch to it. Where root is comes from the kernel's command line: a disk (`root=UUID=…`, as the laptops' `/proc/cmdline` shows), NFS (`root=/dev/nfs nfsroot=[<server-ip>:]<root-dir>`, Linux v7.0's `nfsroot.rst`, with `ip=` to configure the network first), or no separate root at all: an image already in memory, which is what Warewulf does and the next lesson builds. A diskless node told `root=UUID=…` waits for a disk that will never appear and drops to a shell.
 "#,
         )
         .figure(
@@ -461,9 +466,11 @@ The firmware gets iPXE; iPXE gets the script.
             &[
                 "dhcp-match=set:ipxe,175",
                 "--dhcp-match=set:ipxe,175",
-                "dhcp-match=set:ipxe,option:175",
+                "dhcp-userclass=set:ipxe,iPXE",
+                "--dhcp-userclass=set:ipxe,iPXE",
             ],
-            "`dhcp-match=set:ipxe,175`. \"Without <value>, set <tag> if the client sends a DHCP option of the given number or name\" (dnsmasq's man page): iPXE sends option 175 and PXE firmware does not, so the tag marks exactly the second request. Then `dhcp-boot=tag:!ipxe,…` gives firmware the iPXE binary and `dhcp-boot=tag:ipxe,http://…/boot.ipxe` gives iPXE its script.
+            "`dhcp-match=set:ipxe,175`. \"Without <value>, set <tag> if the client sends a DHCP option of the given number or name\" (dnsmasq's man page): iPXE sends option 175 and PXE firmware does not, so the tag marks exactly the second request. Then `dhcp-boot=tag:!ipxe,…` gives firmware the iPXE binary and `dhcp-boot=tag:ipxe,http://…/boot.ipxe` gives iPXE its script. `dhcp-userclass=set:ipxe,iPXE` is also accepted: it maps the user class iPXE sends, \"iPXE\", to the tag.
+\nWrite the number bare: `option:175` is refused (\"bad dhcp-option\"), because after `option:` dnsmasq accepts only an option's name, and 175 has none in its table (`src/option.c`, `src/dhcp-common.c`).
 \nMatching on option 60 cannot do it: iPXE also says `PXEClient` there, so both requests look the same. ISC dhcpd sites test `option user-class = \"iPXE\"` (ipxe.org's dhcpd page) for the same reason. Matching on option 93 tells BIOS from UEFI, not firmware from iPXE.",
         )
         .hint("Which option does iPXE send that firmware never does?")
@@ -476,15 +483,17 @@ The firmware gets iPXE; iPXE gets the script.
 - **A file for the wrong architecture**: the third figure's `undionly.kpxe` to a UEFI node, or a server matching option 93 against 9.
 - **A stale image**: the node boots whatever the server holds, so a server that was not updated boots yesterday's kernel everywhere, silently. The next lesson keeps images under version control for that reason.
 
-**What sites run.** Warewulf v4.7.2, by its provisioning and bootloader pages: the firmware's DHCP names a next server, the node fetches a bootloader (iPXE, the default, or GRUB) by TFTP, then kernel, image and overlays over HTTP from the Warewulf server; GRUB with shim, for Secure Boot, is switched on with `grubboot: true` and is a technology preview. OpenCHAMI's boot script service (`bss`, v1.32.4) hands each node its kernel, initrd and kernel arguments: the iPXE script made into a web service. xCAT's newest release is 2.20.0 (13 November 2026).
+**What sites run.** Warewulf v4.7.2, by its provisioning and bootloader pages: the firmware's DHCP names a next server, the node fetches a bootloader (iPXE, the default, or GRUB) by TFTP, then kernel, image and overlays over HTTP from the Warewulf server; GRUB with shim, for Secure Boot, is switched on with `grubboot: true` and is a technology preview. OpenCHAMI's boot script service (`bss`, v1.32.4) hands each node its kernel, initrd and kernel arguments: the iPXE script made into a web service. xCAT's newest release is 2.20.0 (13 November 2026); its README says "xCAT is no longer sunsetted" and will be updated "while there is community and user demand", with Confluent recommended "as the long-term successor".
 "#,
         )
         .text(
             r#"
-**A thousand at once.** Rebooting nodes is a Slurm operation: `scontrol reboot` uses `RebootProgram`, and "A node will be marked DOWN if it doesn't reboot within ResumeTimeout". Power saving resumes nodes the same way, through `ResumeProgram`, and 26.11's `slurm.conf` defines both limits you need:
+**A thousand at once.** Rebooting nodes is a Slurm operation: `scontrol reboot` uses `RebootProgram`, and "A node will be marked DOWN if it doesn't reboot within ResumeTimeout". Power saving wakes powered-down nodes through `ResumeProgram`, and 26.11's `slurm.conf` defines two limits:
 
 - `ResumeTimeout`: "Maximum time permitted (in seconds) between when a node resume request is issued and when the node is actually available for use. Nodes which fail to respond in this time frame will be marked DOWN". "The default value is 60 seconds."
 - `ResumeRate`: "The rate at which nodes in power save mode are returned to normal operation by ResumeProgram", "to prevent power surges if a large number of nodes in power save mode are assigned work at the same time (e.g. a large job starts)." "The default value is 300 nodes per minute."
+
+`ResumeRate` paces only power-saving resumes (in `src/slurmctld/power_save.c` its token bucket gates `ResumeProgram`, and the reboot path checks no rate). `scontrol reboot` of a thousand nodes issues them all at once, still timed against `ResumeTimeout`, so a site staggers reboots itself, in batches.
 
 The second example of this course, a site of 1 000 GPU nodes (the model's, not a real one), runs nodes from an image held in memory, so every boot pulls the whole image from the image server. Whatever the order, that server has to send every byte: its link sets a floor under the time, and pacing decides who waits.
 "#,
@@ -505,11 +514,11 @@ The second example of this course, a site of 1 000 GPU nodes (the model's, not a
         .hint("Bytes to bits, then divide by the link's bits a second.")
         .figure(
             fig("pxe-scale"),
-            "1 000 powered-down nodes resumed by Slurm for one large job, as a model. Slurm sends resume requests at `ResumeRate` nodes a minute, spread evenly (the model's reading). Each node then spends 64.7 s before its image (60 s of firmware start, the model's; EDK II's 4 s of DHCP; 0.72 s for iPXE by TFTP, from the previous figure), downloads the image over HTTP with an equal share of the server's link (at most 10 Gb/s per node, and 1 448 of every 1 538 bytes are data), and 30 s later (the model's) slurmd registers. A node that takes longer than `ResumeTimeout` from its request is marked DOWN. The curves: requests sent, and nodes up; the dashed line is ten minutes.",
+            "1 000 powered-down nodes resumed by Slurm for one large job, as a model. Slurm sends resume requests at `ResumeRate` nodes a minute, spread evenly (the model's reading). Each node then spends 64.7 s before its image (60 s of firmware start, the model's; EDK II's 4 s of DHCP; 0.72 s for iPXE by TFTP at 1 468 bytes a block in lock step, the model's choice, from the previous figure; with the window of 4 that EDK II asks for and dnsmasq grants it would be 0.19 s), downloads the image over HTTP with an equal share of the server's link (at most 10 Gb/s per node, and 1 448 of every 1 538 bytes are data), and 30 s later (the model's) slurmd registers. A node that takes longer than `ResumeTimeout` from its request is marked DOWN. The curves: requests sent, and nodes up; the dashed line is ten minutes.",
         )
         .goal(
             "stagger",
-            "With a 10 Gb/s image server, a 500 MB image and `ResumeTimeout=300`, find a `ResumeRate` at which all 1 000 nodes come up, none marked DOWN, within ten minutes of the first request.",
+            "1 000 powered-down nodes are woken by Slurm's power saving for one large job. With a 10 Gb/s image server, a 500 MB image and `ResumeTimeout=300`, find a `ResumeRate` at which all 1 000 nodes come up, none marked DOWN, within ten minutes of the first request.",
             fig("pxe-scale"),
             "ok=1&link=10&image=500&timeout=300",
             &format!(
@@ -527,7 +536,7 @@ The second example of this course, a site of 1 000 GPU nodes (the model's, not a
 **The safe order for your own lab.** Never start with the house network.
 
 1. **A virtual machine.** QEMU's user-mode network has its own DHCP and TFTP server, so nothing leaves the process and nothing needs root. QEMU 11.1.4's `qemu-options.hx`: `tftp=dir` will "activate a built-in TFTP server", `bootfile=file` will "broadcast file as the BOOTP filename", and its example (**not run**; no QEMU here) is `qemu-system-x86_64 -hda linux.img -boot n -device e1000,netdev=n1 -netdev user,id=n1,tftp=/path/to/tftp/files,bootfile=/pxelinux.0`. QEMU's own network-card ROMs (`pc-bios/pxe-e1000.rom`, `efi-e1000.rom`) come with iPXE's source in its tree, so the VM's firmware already is iPXE.
-2. **The isolated cable.** `laptoptwo` as server with the full-mode configuration above on `enp2s0f1` only, `laptopone` as client: no other DHCP server exists on 10.42.0.0/24. Both ports report `Supports Wake-on: pumbg` and `Wake-on: g` (`sudo ethtool`, 9 December 2026), so the server can wake the client with a magic packet. Booting `laptopone` from the network means changing its boot order, which nothing in this lesson did.
+2. **The isolated cable.** `laptoptwo` as server with the full-mode configuration above on `enp2s0f1` only, `laptopone` as client. Check `nmcli connection show` first: if the cable is a shared connection ("Shared to other computers", whose default is 10.42.0.1/24), NetworkManager already runs a DHCP server on it, and dnsmasq would be the second. Both ports report `Supports Wake-on: pumbg` and `Wake-on: g` (`sudo ethtool`, 9 December 2026 (UTC)); `g` is wake on a magic packet, so the server can wake the client if the firmware's Wake-on-LAN setting is on. The configuration hands out a plain `ipxe.efi`, which suits `laptopone` (Secure Boot off), not `laptoptwo`. Booting `laptopone` from the network means changing its boot order, which nothing in this lesson did.
 3. **Proxy mode** on the house network, only once the first two work, and never full mode there.
 "#,
         )
@@ -539,7 +548,7 @@ The second example of this course, a site of 1 000 GPU nodes (the model's, not a
 - Configure dnsmasq for full or proxy DHCP, files by architecture, and iPXE without the endless chain-load.
 - Count TFTP's packets and round trips, and say when TFTP takes minutes where HTTP takes seconds.
 - Say where the initramfs finds root, and what a diskless node does with `root=UUID=…`.
-- Pace a thousand nodes with `ResumeRate` and `ResumeTimeout` against one image server.
+- Pace a thousand power-saving resumes with `ResumeRate` and `ResumeTimeout` against one image server, and batch reboots yourself.
 
 Next: what the node boots into.",
         )
@@ -762,11 +771,10 @@ fn exchange(mode: Mode, uefi: bool, late: bool) -> (Vec<Packet>, Outcome) {
                 yiaddr: [192, 168, 1, last],
                 siaddr: LAPTOP,
                 file: full_file(mode, a).to_owned(),
-                options: vec![
-                    (54, dotted(LAPTOP)),
-                    (3, dotted(LAPTOP)),
-                    (6, dotted(LAPTOP)),
-                ],
+                // Router, but no DNS server: the figure's dnsmasq has
+                // `port=0`, and rfc2131.c adds option 6 only while its
+                // DNS listens on port 53.
+                options: vec![(54, dotted(LAPTOP)), (3, dotted(LAPTOP))],
             });
         }
     }
@@ -811,6 +819,12 @@ fn exchange(mode: Mode, uefi: bool, late: bool) -> (Vec<Packet>, Outcome) {
     }
     let (file, file_from) = if mode == Mode::Proxy {
         let file = runnable(uefi).to_owned();
+        // A BIOS ROM asks for the boot item it chose from the option 43
+        // menu; a UEFI client simply asks again.
+        let mut options = vec![(60, class_id(uefi)), (93, arch_v.to_string())];
+        if !uefi {
+            options.push((43, "item".to_owned()));
+        }
         out.push(Packet {
             from: Who::Client,
             to: Some(Who::Laptop),
@@ -819,14 +833,16 @@ fn exchange(mode: Mode, uefi: bool, late: bool) -> (Vec<Packet>, Outcome) {
             yiaddr: NONE,
             siaddr: NONE,
             file: String::new(),
-            options: vec![(60, class_id(uefi)), (93, arch_v.to_string())],
+            options,
         });
         out.push(Packet {
             from: Who::Laptop,
             to: Some(Who::Client),
             kind: 5,
             port4011: true,
-            yiaddr: client_offer.yiaddr,
+            // dnsmasq's proxy reply zeroes yiaddr; only its boot-server
+            // reply to a boot item copies the client's own address back.
+            yiaddr: if uefi { NONE } else { client_offer.yiaddr },
             siaddr: LAPTOP,
             file: file.clone(),
             options: vec![(54, dotted(LAPTOP)), (60, "PXEClient".to_owned())],
@@ -937,7 +953,7 @@ impl Dora {
         [first, second, third]
     }
 
-    /// The phone's gateway and DNS server: whoever gave it its address.
+    /// The phone's gateway: whoever gave it its address.
     fn phone_gateway(o: &Outcome) -> [u8; 4] {
         if o.phone_server == Who::Laptop {
             LAPTOP
@@ -1146,7 +1162,7 @@ impl Figure for Dora {
         if self.done() {
             let (_, o) = self.run();
             format!(
-                "{now}, the last: the client has {} from {} after waiting {} s and boot file {} from {}, which its {} firmware {}, and the phone has {} from {} with gateway and DNS server {} ({setting}).",
+                "{now}, the last: the client has {} from {} after waiting {} s and boot file {} from {}, which its {} firmware {}, and the phone has {} from {} with gateway {} and {} ({setting}).",
                 dotted(o.client_addr),
                 o.client_server.name(),
                 o.waited,
@@ -1156,7 +1172,12 @@ impl Figure for Dora {
                 self.runs(&o),
                 dotted(o.phone_addr),
                 o.phone_server.name(),
-                dotted(Self::phone_gateway(&o))
+                dotted(Self::phone_gateway(&o)),
+                if o.phone_server == Who::Laptop {
+                    "no DNS server"
+                } else {
+                    "the router as DNS server"
+                }
             )
         } else {
             format!("{now}; {setting}.")
@@ -2132,6 +2153,9 @@ mod tests {
         assert!(tftp_time(IPXE, 1428, ms, 0.0, 1) < 1.0);
         let t1468 = tftp_time(IPXE, 1468, ms, 0.0, 1);
         assert!((t1468 - 0.7238).abs() < 0.001, "{t1468}");
+        // The scale figure's caption: 0.19 s with a window of 4.
+        let w4 = tftp_time(IPXE, 1468, ms, 0.0, 4);
+        assert!((w4 - 0.19).abs() < 0.005, "{w4}");
         let k = tftp_time(KERNEL, 1468, ms, 0.0, 1);
         assert!((k - 68.958).abs() < 0.01, "{k}");
         let lossy = tftp_time(KERNEL, 1468, ms, 0.01, 1);
@@ -2252,7 +2276,20 @@ mod tests {
         );
         assert_eq!(o.client_addr, [192, 168, 1, 101]);
         assert_eq!(o.file, "ipxe.efi");
-        // BIOS: no siaddr in the offer, and the PXE menu.
+        // The UEFI client's ACK on port 4011 leaves yiaddr zero too.
+        let ack = packets
+            .iter()
+            .find(|p| p.port4011 && p.kind == 5)
+            .expect("an ACK on 4011");
+        assert_eq!(ack.yiaddr, NONE);
+        // No proxy packet carries a lease, netmask, router or DNS server.
+        for p in packets.iter().filter(|p| p.from == Who::Laptop) {
+            for n in [51, 1, 3, 6] {
+                assert!(p.option(n).is_none(), "option {n}");
+            }
+        }
+        // BIOS: no siaddr in the offer, and the PXE menu; the boot-server
+        // reply to the chosen item echoes the client's address.
         let (packets, o) = exchange(Mode::Proxy, false, true);
         let proxy = packets
             .iter()
@@ -2260,8 +2297,46 @@ mod tests {
             .expect("a proxy offer");
         assert_eq!(proxy.siaddr, NONE);
         assert!(proxy.option(43).is_some());
+        let ask = packets
+            .iter()
+            .find(|p| p.port4011 && p.kind == 3)
+            .expect("a boot-server request");
+        assert_eq!(ask.option(43), Some("item"));
+        let ack = packets
+            .iter()
+            .find(|p| p.port4011 && p.kind == 5)
+            .expect("a boot-server ACK");
+        assert_eq!(ack.yiaddr, [192, 168, 1, 101]);
         assert_eq!(o.file, "undionly.kpxe");
         assert_eq!(o.waited, 4);
+    }
+
+    #[test]
+    fn port_0_means_no_dns_server_from_laptopthree() {
+        for mode in [Mode::OneFile, Mode::ByArch] {
+            let (packets, o) = exchange(mode, true, true);
+            for p in packets.iter().filter(|p| p.from == Who::Laptop) {
+                assert!(p.option(6).is_none());
+                assert_eq!(p.option(3), Some("192.168.1.10"));
+            }
+            assert_eq!(o.phone_server, Who::Laptop);
+        }
+        let mut f = Dora::new(&fig("pxe-dora").set("mode", "arch").set("late", 1));
+        play(&mut f, "next");
+        assert!(
+            f.readout()
+                .contains("gateway 192.168.1.10 and no DNS server")
+        );
+    }
+
+    #[test]
+    fn option_175_is_written_bare() {
+        let lesson = netboot();
+        let Asked::Word { accepted } = &question(&lesson, "fixline").answer else {
+            panic!("fixline is a word");
+        };
+        assert!(accepted.iter().all(|a| !a.contains("option:")));
+        assert!(accepted.iter().any(|a| a == "dhcp-userclass=set:ipxe,iPXE"));
     }
 
     #[test]
