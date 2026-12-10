@@ -5,8 +5,12 @@
 //! its bytes in blocks of [`BLOCK`] bytes, block `b` holding the object's
 //! bytes `b × BLOCK` to `(b + 1) × BLOCK`. A block is stored as a **blob**,
 //! a byte string the storage server chose (milestone 4 says what yours
-//! holds: the block's bytes and their CRC-32). A block never written is
-//! absent: the hole of a sparse file.
+//! holds: the block's bytes and their CRC-32), and beside it its
+//! **version**, a `u64` the server gives with every write (milestone 5
+//! says what it means). A block never written is absent, version 0: the
+//! hole of a sparse file. The versions are also kept in the server's
+//! memory, as a real server keeps an index: [`Disk::version`] and
+//! [`Disk::versions`] cost no I/O.
 //!
 //! Every call is one I/O. It takes the disk's per-operation cost plus its
 //! bytes at the disk's bandwidth, after the I/Os before it: one queue,
@@ -19,7 +23,10 @@
 //! an acknowledgement sent before a write was done can be a lie. The
 //! driver and the tests also damage blocks ([`Disk::damage`]: a bit flips
 //! where it lies, as on a real disk, and nothing reports it) and replace a
-//! disk by an empty one ([`Disk::wipe`]).
+//! disk by an empty one ([`Disk::wipe`]). A replaced disk is **blank**
+//! until the driver marks it whole again ([`Disk::label`]): a server that
+//! starts on a blank disk knows that the absence of a block there proves
+//! nothing.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -69,21 +76,25 @@ pub struct DiskStats {
     pub busy: Duration,
 }
 
+/// A block as the disk holds it: its blob and its version.
+pub type Stored = (Vec<u8>, u64);
+
 /// A write not yet durable: what each block held before it.
 #[derive(Clone, Debug)]
 struct Pending {
     done: Time,
-    before: Vec<(BlockKey, Option<Vec<u8>>)>,
+    before: Vec<(BlockKey, Option<Stored>)>,
 }
 
 /// One simulated disk.
 #[derive(Clone, Debug)]
 pub struct Disk {
     config: DiskConfig,
-    blocks: BTreeMap<BlockKey, Vec<u8>>,
+    blocks: BTreeMap<BlockKey, Stored>,
     free: Time,
     pending: Vec<Pending>,
     stats: DiskStats,
+    blank: bool,
 }
 
 impl Disk {
@@ -94,6 +105,7 @@ impl Disk {
             free: Time::ZERO,
             pending: Vec::new(),
             stats: DiskStats::default(),
+            blank: false,
         }
     }
 
@@ -111,8 +123,8 @@ impl Disk {
     }
 
     /// One read of `count` consecutive blocks of an object, from block
-    /// `first`: the blob of each, or `None` for a block never written, and
-    /// the time the read is done.
+    /// `first`: the blob and version of each, or `None` for a block never
+    /// written, and the time the read is done.
     pub fn read(
         &mut self,
         inode: u64,
@@ -120,8 +132,8 @@ impl Disk {
         first: u64,
         count: u64,
         now: Time,
-    ) -> (Vec<Option<Vec<u8>>>, Time) {
-        let blobs: Vec<Option<Vec<u8>>> = (first..first.saturating_add(count))
+    ) -> (Vec<Option<Stored>>, Time) {
+        let blobs: Vec<Option<Stored>> = (first..first.saturating_add(count))
             .map(|block| {
                 self.blocks
                     .get(&BlockKey {
@@ -132,24 +144,24 @@ impl Disk {
                     .cloned()
             })
             .collect();
-        let bytes: u64 = blobs.iter().flatten().map(|b| b.len() as u64).sum();
+        let bytes: u64 = blobs.iter().flatten().map(|b| b.0.len() as u64).sum();
         self.stats.reads += 1;
         self.stats.bytes_read += bytes;
         (blobs, self.io(bytes, now))
     }
 
     /// One write of consecutive blocks of an object, from block `first`,
-    /// each replaced by its blob; gives the time the write is done and
-    /// durable.
+    /// each replaced by its blob and version; gives the time the write is
+    /// done and durable.
     pub fn write(
         &mut self,
         inode: u64,
         object: u16,
         first: u64,
-        blobs: Vec<Vec<u8>>,
+        blobs: Vec<Stored>,
         now: Time,
     ) -> Time {
-        let bytes: u64 = blobs.iter().map(|b| b.len() as u64).sum();
+        let bytes: u64 = blobs.iter().map(|b| b.0.len() as u64).sum();
         self.stats.writes += 1;
         self.stats.bytes_written += bytes;
         let done = self.io(bytes, now);
@@ -188,7 +200,7 @@ impl Disk {
             .blocks
             .range(from..=to)
             .next_back()
-            .map(|(key, blob)| (key.block, blob.clone()));
+            .map(|(key, blob)| (key.block, blob.0.clone()));
         let bytes = last.as_ref().map_or(0, |(_, blob)| blob.len() as u64);
         self.stats.reads += 1;
         self.stats.bytes_read += bytes;
@@ -212,17 +224,55 @@ impl Disk {
         self.free = self.free.min(now);
     }
 
-    /// The disk replaced by a new, empty one of the same speed.
+    /// The disk replaced by a new, empty one of the same speed: blank.
     pub fn wipe(&mut self) {
         self.blocks.clear();
         self.pending.clear();
+        self.blank = true;
+    }
+
+    /// Whether the disk was replaced and not yet marked whole again.
+    pub fn blank(&self) -> bool {
+        self.blank
+    }
+
+    /// Marks a replaced disk whole again: the driver does it once a
+    /// rebuild has put back everything the target should hold.
+    pub fn label(&mut self) {
+        self.blank = false;
+    }
+
+    /// A block's version as it stands: 0 for a block never written.
+    pub fn version(&self, key: BlockKey) -> u64 {
+        self.blocks.get(&key).map_or(0, |b| b.1)
+    }
+
+    /// The version of every block of an object, from block 0 to its last
+    /// (0 for a hole); empty for an object with no block.
+    pub fn versions(&self, inode: u64, object: u16) -> Vec<u64> {
+        let from = BlockKey {
+            inode,
+            object,
+            block: 0,
+        };
+        let to = BlockKey {
+            inode,
+            object,
+            block: u64::MAX,
+        };
+        let mut out = Vec::new();
+        for (key, (_, version)) in self.blocks.range(from..=to) {
+            out.resize(key.block as usize, 0);
+            out.push(*version);
+        }
+        out
     }
 
     /// Flips bit `bit` of a block's blob (counted from the first byte's
     /// lowest bit, modulo the blob's length in bits), silently. False if
     /// there is no such block.
     pub fn damage(&mut self, key: BlockKey, bit: u64) -> bool {
-        match self.blocks.get_mut(&key) {
+        match self.blocks.get_mut(&key).map(|b| &mut b.0) {
             Some(blob) if !blob.is_empty() => {
                 let bit = bit % (blob.len() as u64 * 8);
                 blob[(bit / 8) as usize] ^= 1 << (bit % 8);
@@ -232,9 +282,24 @@ impl Disk {
         }
     }
 
+    /// Each pair of neighbouring blocks of an object (0 and 1, 2 and 3, …
+    /// of the blocks it has) trade places, each keeping its blob and
+    /// version, silently: writes that landed at the wrong address.
+    pub fn misdirect(&mut self) {
+        for pair in self.keys().chunks(2) {
+            if let [a, b] = pair
+                && (a.inode, a.object) == (b.inode, b.object)
+                && let (Some(x), Some(y)) = (self.blocks.remove(a), self.blocks.remove(b))
+            {
+                self.blocks.insert(*a, y);
+                self.blocks.insert(*b, x);
+            }
+        }
+    }
+
     /// A block's blob as it stands, if it has one, whether durable or not.
     pub fn peek(&self, key: BlockKey) -> Option<&[u8]> {
-        self.blocks.get(&key).map(Vec::as_slice)
+        self.blocks.get(&key).map(|b| b.0.as_slice())
     }
 
     /// A block's blob if it would survive a power cut at `now`: there is
@@ -254,7 +319,7 @@ impl Disk {
 
     /// The bytes of every blob together.
     pub fn used(&self) -> u64 {
-        self.blocks.values().map(|b| b.len() as u64).sum()
+        self.blocks.values().map(|b| b.0.len() as u64).sum()
     }
 
     pub fn stats(&self) -> DiskStats {
@@ -282,7 +347,7 @@ mod tests {
             7,
             1,
             0,
-            vec![vec![1; 500_000], vec![2; 500_000]],
+            vec![(vec![1; 500_000], 1), (vec![2; 500_000], 1)],
             Time::ZERO,
         );
         assert_eq!(done, Time::from_micros(2_100));
@@ -290,7 +355,7 @@ mod tests {
         // block 2 was never written and costs nothing but the I/O.
         let (blobs, done) = disk.read(7, 1, 1, 2, Time::ZERO);
         assert_eq!(done, Time::from_micros(3_200));
-        assert_eq!(blobs[0].as_deref(), Some(&[2u8; 500_000][..]));
+        assert_eq!(blobs[0], Some((vec![2u8; 500_000], 1)));
         assert_eq!(blobs[1], None);
         let stats = disk.stats();
         assert_eq!((stats.reads, stats.writes), (1, 1));
@@ -301,14 +366,15 @@ mod tests {
     #[test]
     fn a_crash_undoes_what_was_not_done() {
         let mut disk = Disk::new(DiskConfig::default());
-        let first = disk.write(7, 1, 0, vec![b"old".to_vec()], Time::ZERO);
-        let second = disk.write(7, 1, 0, vec![b"new".to_vec()], first);
-        disk.write(7, 1, 1, vec![b"more".to_vec()], first);
+        let first = disk.write(7, 1, 0, vec![(b"old".to_vec(), 1)], Time::ZERO);
+        let second = disk.write(7, 1, 0, vec![(b"new".to_vec(), 2)], first);
+        disk.write(7, 1, 1, vec![(b"more".to_vec(), 3)], first);
         assert_eq!(disk.peek(key(0)), Some(&b"new"[..]));
         assert_eq!(disk.durable(key(0), first), None);
         assert_eq!(disk.durable(key(0), second), Some(&b"new"[..]));
         disk.crash(first);
         assert_eq!(disk.peek(key(0)), Some(&b"old"[..]));
+        assert_eq!(disk.version(key(0)), 1);
         assert_eq!(disk.peek(key(1)), None);
         assert_eq!(disk.keys(), [key(0)]);
     }
@@ -317,16 +383,22 @@ mod tests {
     fn the_last_block_and_damage() {
         let mut disk = Disk::new(DiskConfig::default());
         assert_eq!(disk.last_block(7, 1, Time::ZERO).0, None);
-        disk.write(7, 1, 3, vec![vec![0; 10]], Time::ZERO);
-        disk.write(7, 1, 1, vec![vec![0; 20]], Time::ZERO);
-        disk.write(7, 2, 9, vec![vec![0; 30]], Time::ZERO);
+        disk.write(7, 1, 3, vec![(vec![0; 10], 4)], Time::ZERO);
+        disk.write(7, 1, 1, vec![(vec![0; 20], 5)], Time::ZERO);
+        disk.write(7, 2, 9, vec![(vec![0; 30], 6)], Time::ZERO);
+        assert_eq!(disk.versions(7, 1), [0, 5, 0, 4]);
+        assert_eq!(disk.versions(7, 3), [0u64; 0]);
         let (last, _) = disk.last_block(7, 1, Time::ZERO);
         assert_eq!(last, Some((3, vec![0; 10])));
         assert!(disk.damage(key(3), 8 * 4 + 2));
         assert_eq!(disk.peek(key(3)).unwrap()[4], 4);
         assert!(!disk.damage(key(5), 0));
         assert_eq!(disk.used(), 60);
+        assert!(!disk.blank());
         disk.wipe();
         assert_eq!(disk.used(), 0);
+        assert!(disk.blank());
+        disk.label();
+        assert!(!disk.blank());
     }
 }

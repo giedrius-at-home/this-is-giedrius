@@ -46,10 +46,6 @@
 //!
 //! The crate forbids it (`Cargo.toml`).
 
-// Until you write them, the bodies are `todo!()` and leave their arguments
-// and imports unused.
-#![allow(unused_variables, unused_imports, unused_mut, dead_code)]
-
 pub mod bench;
 pub mod client;
 pub mod cluster;
@@ -66,7 +62,7 @@ pub mod tcp;
 pub mod time;
 pub mod wire;
 
-pub use client::{Answer, Client, Op, Rebuilt, Reply, Request, Step, TargetState};
+pub use client::{Answer, Client, Op, Rebuilt, Reply, Request, Step, TargetState, version_of};
 pub use cluster::{Cluster, ClusterConfig, Fault, Finished, OpId, Stats};
 pub use crc::crc32;
 pub use disk::{BLOCK, BlockKey, Disk, DiskConfig};

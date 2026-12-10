@@ -2,7 +2,8 @@
 #![allow(dead_code)]
 
 use mini_pfs::{
-    Answer, Attr, BLOCK, BlockKey, Cluster, ClusterConfig, FsError, LayoutSpec, Op, Rng, crc32,
+    Answer, Attr, BLOCK, BlockKey, Cluster, ClusterConfig, FsError, LayoutSpec, Op, Rng,
+    TargetState, crc32,
 };
 
 pub const KIB: u64 = 1 << 10;
@@ -137,6 +138,96 @@ pub fn assert_holds(cluster: &Cluster, target: u16, inode: u64, object: u16, wan
             ),
         }
     }
+}
+
+// ---- Faults, and what a read may give (milestones 5 and 6) ---------------
+
+/// A cluster for the fault tests: `targets` targets, two clients, and a
+/// limit of two million events, so that an operation that never ends
+/// fails the test.
+pub fn fault_cluster(targets: u16) -> Cluster {
+    Cluster::new(ClusterConfig {
+        targets,
+        clients: 2,
+        max_events: 2_000_000,
+        ..ClusterConfig::default()
+    })
+}
+
+/// What is wrong with a read: `None` if it gave `want`, or failed (a
+/// failure is always allowed); otherwise what it gave instead: one of the
+/// `olds`, zeros, or a mix.
+pub fn judge(got: &Result<Vec<u8>, FsError>, want: &[u8], olds: &[&[u8]]) -> Option<String> {
+    match got {
+        Err(_) => None,
+        Ok(b) if b.as_slice() == want => None,
+        Ok(b) => {
+            let at = first_difference(b, want);
+            let which = olds
+                .iter()
+                .position(|o| *o == b.as_slice())
+                .map(|i| format!("an OLDER version #{i}"))
+                .unwrap_or_else(|| {
+                    if b.iter().all(|&x| x == 0) {
+                        "all zeros".into()
+                    } else {
+                        "a mix".into()
+                    }
+                });
+            Some(format!(
+                "read gave {which} (first difference at {at:?}, {} bytes)",
+                b.len()
+            ))
+        }
+    }
+}
+
+/// Like [`judge`], but a failure is wrong too: for a read made when a
+/// whole copy of the newest version is in reach.
+pub fn judge_ok(got: &Result<Vec<u8>, FsError>, want: &[u8], olds: &[&[u8]]) -> Option<String> {
+    match got {
+        Err(e) => Some(format!(
+            "read failed with {e:?} though the newest version is in reach"
+        )),
+        ok => judge(ok, want, olds),
+    }
+}
+
+/// Every target's state.
+pub fn states(c: &Cluster) -> Vec<TargetState> {
+    (0..c.config().targets).map(|t| c.state(t)).collect()
+}
+
+/// What every rebuild answered, in order.
+pub fn rebuilds(c: &Cluster) -> Vec<String> {
+    c.log()
+        .iter()
+        .filter(|f| f.op == "rebuild")
+        .map(|f| format!("{:?}", f.result))
+        .collect()
+}
+
+/// Runs a race at every offset `k` = 0, 1, … (events after the fault)
+/// until the race's window has been passed four times in a row (`f` gives
+/// whether its target was still being rebuilt, and what went wrong);
+/// panics at the first offset that goes wrong. Gives the offsets inside
+/// the window.
+pub fn sweep(name: &str, f: impl Fn(u64) -> (bool, Option<String>)) -> u64 {
+    let (mut k, mut after, mut inside) = (0, 0, 0);
+    while after < 4 {
+        let (still, wrong) = f(k);
+        if let Some(e) = wrong {
+            panic!("{name}, {k} events after the fault: {e}");
+        }
+        if still {
+            inside += 1;
+        } else {
+            after += 1;
+        }
+        k += 1;
+        assert!(k < 5000, "{name}: the window never closes");
+    }
+    inside
 }
 
 /// The first index where two byte strings differ, for messages.

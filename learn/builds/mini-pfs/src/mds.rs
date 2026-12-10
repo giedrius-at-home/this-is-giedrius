@@ -16,15 +16,30 @@
 //! | `Unlink { path }`      | `Ok`                                   |
 //! | `SetSize { inode, size }` | `Ok`                                |
 //! | `FilesOn { target }`   | `Files`, in inode order                |
+//! | `Witness { .. }`       | `Ok`, or `Stale`                       |
+//! | `Witnessed { inode, object }` | `Held`                          |
+//!
+//! **The witness** (milestone 5, given). A client reports to the metadata
+//! server every write that not every copy took: acknowledged with a copy
+//! missing, or failed after it was sent. For each block of each object the
+//! server keeps the newest version reported **acknowledged**, below which
+//! no copy can be current (`Witnessed` gives them, from block 0), and the
+//! newest version reported at all. A report whose version is not newer
+//! than the newest reported for any of its blocks is `Stale` with that
+//! version: the client numbers the write again, above it, so a write
+//! never takes a version below one already tried. For an erasure-coded
+//! file the blocks are those of the rows, as object 0.
 //!
 //! Any failure is `Error` with the namespace's [`FsError`]; any other
 //! message (a storage request, a reply) is `Error(Invalid)`. A `Create`
 //! chooses the layout with [`Layout::choose`] from the cursor and moves
 //! the cursor on by the layout's width, only if the file is created.
 //!
-//! Given, marked GIVEN: the fields and the dispatch of each request to the
-//! namespace. Yours: the server's creation and the `Create`, with its
-//! cursor.
+//! Given, marked GIVEN: the fields, the dispatch of each request to the
+//! namespace, and the witness. Yours: the server's creation and the
+//! `Create`, with its cursor.
+
+use std::collections::BTreeMap;
 
 use crate::layout::{Layout, LayoutSpec};
 use crate::namespace::Namespace;
@@ -37,6 +52,9 @@ pub struct Mds {
     namespace: Namespace,
     targets: u16,
     cursor: u16,
+    /// For each object, each block's newest version acknowledged and
+    /// newest version reported.
+    witness: BTreeMap<(u64, u16), BTreeMap<u64, (u64, u64)>>,
 }
 
 impl Mds {
@@ -104,6 +122,41 @@ impl Mds {
                 Msg::Ok
             }
             Msg::FilesOn { target } => Msg::Files(ns.files_on(target)),
+            Msg::Witness {
+                inode,
+                object,
+                first,
+                count,
+                version,
+                acked,
+            } => {
+                let blocks = self.witness.entry((inode, object)).or_default();
+                let end = first.saturating_add(count);
+                let newest = blocks.range(first..end).map(|(_, w)| w.1).max();
+                match newest {
+                    Some(newest) if newest >= version => Msg::Stale(newest),
+                    _ => {
+                        for block in first..end {
+                            let w = blocks.entry(block).or_default();
+                            w.1 = version;
+                            if acked {
+                                w.0 = version;
+                            }
+                        }
+                        Msg::Ok
+                    }
+                }
+            }
+            Msg::Witnessed { inode, object } => {
+                let mut list = Vec::new();
+                if let Some(blocks) = self.witness.get(&(inode, object)) {
+                    for (&block, w) in blocks {
+                        list.resize(block as usize, 0);
+                        list.push(w.0);
+                    }
+                }
+                Msg::Held(Some(list))
+            }
             _ => return Err(FsError::Invalid),
         })
     }

@@ -24,7 +24,9 @@
 //!   count and a `u16` each;
 //! - **attr** (an [`Attr`]): `inode` `u64`, kind `u8` (`1` file, `2`
 //!   directory), `size` `u64`, then `0`, or `1` followed by a layout;
-//! - **error** (an [`FsError`]): one byte, [`FsError::code`].
+//! - **error** (an [`FsError`]): one byte, [`FsError::code`];
+//! - **option of T**: `0`, or `1` followed by a T; a **bool** is one byte,
+//!   `0` or `1`.
 //!
 //! # Decoding
 //!
@@ -43,9 +45,11 @@
 //! Given, marked GIVEN: `Out` and `In`, a body being written and being
 //! read, field by field, with every refusal of a field (a field past the
 //! end, a count larger than the bytes left, an enumerated byte out of its
-//! values, a str that is not UTF-8). Yours: the frame around the body,
-//! the checks of [`decode`] in their order, and the fields of each
-//! message.
+//! values, a str that is not UTF-8), and the fields of the resync's
+//! messages, kinds 19 to 27 (milestone 5), which `encode` and `decode`
+//! hand to `resync_fields` and `resync_msg`. Yours: the frame around the
+//! body, the checks of [`decode`] in their order, and the fields of
+//! messages 1 to 18.
 
 use std::fmt;
 
@@ -154,12 +158,15 @@ pub enum Msg {
     FilesOn { target: u16 },
 
     // Requests to a storage server.
-    /// 9, `u64`, `u16`, `u64`, bytes. Writes `data` into the object at
-    /// `offset`. Answered by `Ok` once it is durable.
+    /// 9, `u64`, `u16`, `u64`, `u64`, bytes. Writes `data` into the object
+    /// at `offset`, as version `version`. Answered by `Ok` once it is
+    /// durable; by `Stale` if a block it covers holds that version or a
+    /// newer one; by `Error(Unavailable)` if the server cannot take it yet.
     Write {
         inode: u64,
         object: u16,
         offset: u64,
+        version: u64,
         data: Vec<u8>,
     },
     /// 10, `u64`, `u16`, `u64`, `u32`. Answered by `Data` of exactly
@@ -188,10 +195,64 @@ pub enum Msg {
     Files(Vec<Attr>),
     /// 18, error.
     Error(FsError),
+
+    // The resync's messages (milestone 5); their fields are given.
+    /// 19, `u64`: a reply. The version that beats the one sent.
+    Stale(u64),
+    /// 20, `u64`, `u16`, `u64`, `u32`: to a storage server. Blocks `first`
+    /// to `first + count` of an object as they stand, whether the server
+    /// is current or not. Answered by `Got`.
+    Get {
+        inode: u64,
+        object: u16,
+        first: u64,
+        count: u32,
+    },
+    /// 21, list of (`u64`, bytes): each block's version and bytes, `(0,
+    /// [])` for a block never written.
+    Got(Vec<(u64, Vec<u8>)>),
+    /// 22, `u64`, `u16`, `u64`, list of (`u64`, bytes): a rebuild's
+    /// blocks from `first` on, each written only if its version is newer
+    /// than the block's. Answered by `Ok`.
+    Put {
+        inode: u64,
+        object: u16,
+        first: u64,
+        blocks: Vec<(u64, Vec<u8>)>,
+    },
+    /// 23, `u64`, `u16`: to a storage server, the version of every block of
+    /// an object. Answered by `Held`.
+    Versions { inode: u64, object: u16 },
+    /// 24, option of list of `u64`: versions from block 0, or none if the
+    /// server cannot vouch for them (its disk was replaced).
+    Held(Option<Vec<u64>>),
+    /// 25, `u64`, `u16`, list of `u64`: to a storage server, the end of an
+    /// object's rebuild: these are the newest versions of its blocks.
+    /// Answered by `Ok` (the object is current) or `Stale`.
+    Confirm {
+        inode: u64,
+        object: u16,
+        versions: Vec<u64>,
+    },
+    /// 26, `u64`, `u16`, `u64`, `u64`, `u64`, bool: to the metadata
+    /// server, a write of blocks `first` to `first + count` at `version`
+    /// that not every copy took: acknowledged, or failed. Answered by `Ok`,
+    /// or `Stale` with the newest version it knows there.
+    Witness {
+        inode: u64,
+        object: u16,
+        first: u64,
+        count: u64,
+        version: u64,
+        acked: bool,
+    },
+    /// 27, `u64`, `u16`: to the metadata server, the newest acknowledged
+    /// version it knows of each block of an object. Answered by `Held`.
+    Witnessed { inode: u64, object: u16 },
 }
 
 impl Msg {
-    /// The message's kind byte, 1 to 18.
+    /// The message's kind byte, 1 to 27.
     pub fn kind(&self) -> u8 {
         match self {
             Msg::Mkdir { .. } => 1,
@@ -212,6 +273,15 @@ impl Msg {
             Msg::Size(_) => 16,
             Msg::Files(_) => 17,
             Msg::Error(_) => 18,
+            Msg::Stale(_) => 19,
+            Msg::Get { .. } => 20,
+            Msg::Got(_) => 21,
+            Msg::Put { .. } => 22,
+            Msg::Versions { .. } => 23,
+            Msg::Held(_) => 24,
+            Msg::Confirm { .. } => 25,
+            Msg::Witness { .. } => 26,
+            Msg::Witnessed { .. } => 27,
         }
     }
 
@@ -236,6 +306,15 @@ impl Msg {
             Msg::Size(_) => "size",
             Msg::Files(_) => "files",
             Msg::Error(_) => "error",
+            Msg::Stale(_) => "stale",
+            Msg::Get { .. } => "get",
+            Msg::Got(_) => "got",
+            Msg::Put { .. } => "put",
+            Msg::Versions { .. } => "versions",
+            Msg::Held(_) => "held",
+            Msg::Confirm { .. } => "confirm",
+            Msg::Witness { .. } => "witness",
+            Msg::Witnessed { .. } => "witnessed",
         }
     }
 }
@@ -251,7 +330,7 @@ pub enum DecodeError {
     Length { declared: u32, actual: usize },
     /// The CRC in the frame is not the CRC of its body.
     Checksum { stored: u32, computed: u32 },
-    /// The body is empty, or its kind byte is none of the 18.
+    /// The body is empty, or its kind byte is none of the 27.
     UnknownKind(u8),
     /// A field runs past the end of the body.
     Truncated,
@@ -280,6 +359,125 @@ pub fn encode(msg: &Msg) -> Vec<u8> {
 /// The message in a frame, or why there is none.
 pub fn decode(frame: &[u8]) -> Result<Msg, DecodeError> {
     todo!()
+}
+
+// GIVEN
+/// The fields of the resync's messages, kinds 19 to 27.
+fn resync_fields(msg: &Msg, body: &mut Out) {
+    match msg {
+        Msg::Stale(version) => body.u64(*version),
+        Msg::Get {
+            inode,
+            object,
+            first,
+            count,
+        } => {
+            body.u64(*inode);
+            body.u16(*object);
+            body.u64(*first);
+            body.u32(*count);
+        }
+        Msg::Got(blocks) => body.blocks(blocks),
+        Msg::Put {
+            inode,
+            object,
+            first,
+            blocks,
+        } => {
+            body.u64(*inode);
+            body.u16(*object);
+            body.u64(*first);
+            body.blocks(blocks);
+        }
+        Msg::Versions { inode, object } | Msg::Witnessed { inode, object } => {
+            body.u64(*inode);
+            body.u16(*object);
+        }
+        Msg::Held(versions) => match versions {
+            None => body.u8(0),
+            Some(list) => {
+                body.u8(1);
+                body.versions(list);
+            }
+        },
+        Msg::Confirm {
+            inode,
+            object,
+            versions,
+        } => {
+            body.u64(*inode);
+            body.u16(*object);
+            body.versions(versions);
+        }
+        Msg::Witness {
+            inode,
+            object,
+            first,
+            count,
+            version,
+            acked,
+        } => {
+            body.u64(*inode);
+            body.u16(*object);
+            body.u64(*first);
+            body.u64(*count);
+            body.u64(*version);
+            body.u8(u8::from(*acked));
+        }
+        other => unreachable!("kind {} is not a resync message", other.kind()),
+    }
+}
+
+// GIVEN
+/// A resync message, kind 19 to 27, from its fields.
+fn resync_msg(kind: u8, r: &mut In) -> Result<Msg, DecodeError> {
+    Ok(match kind {
+        19 => Msg::Stale(r.u64()?),
+        20 => Msg::Get {
+            inode: r.u64()?,
+            object: r.u16()?,
+            first: r.u64()?,
+            count: r.u32()?,
+        },
+        21 => Msg::Got(r.blocks()?),
+        22 => Msg::Put {
+            inode: r.u64()?,
+            object: r.u16()?,
+            first: r.u64()?,
+            blocks: r.blocks()?,
+        },
+        23 => Msg::Versions {
+            inode: r.u64()?,
+            object: r.u16()?,
+        },
+        24 => Msg::Held(match r.u8()? {
+            0 => None,
+            1 => Some(r.versions()?),
+            other => return Err(DecodeError::BadValue(other)),
+        }),
+        25 => Msg::Confirm {
+            inode: r.u64()?,
+            object: r.u16()?,
+            versions: r.versions()?,
+        },
+        26 => Msg::Witness {
+            inode: r.u64()?,
+            object: r.u16()?,
+            first: r.u64()?,
+            count: r.u64()?,
+            version: r.u64()?,
+            acked: match r.u8()? {
+                0 => false,
+                1 => true,
+                other => return Err(DecodeError::BadValue(other)),
+            },
+        },
+        27 => Msg::Witnessed {
+            inode: r.u64()?,
+            object: r.u16()?,
+        },
+        other => return Err(DecodeError::UnknownKind(other)),
+    })
 }
 
 // GIVEN
@@ -329,6 +527,21 @@ impl Out {
                 self.u8(k);
                 self.u8(m);
             }
+        }
+    }
+
+    fn versions(&mut self, list: &[u64]) {
+        self.count(list.len());
+        for &v in list {
+            self.u64(v);
+        }
+    }
+
+    fn blocks(&mut self, blocks: &[(u64, Vec<u8>)]) {
+        self.count(blocks.len());
+        for (version, bytes) in blocks {
+            self.u64(*version);
+            self.bytes(bytes);
         }
     }
 
@@ -407,6 +620,24 @@ impl In<'_> {
     fn bytes(&mut self) -> Result<Vec<u8>, DecodeError> {
         let n = self.u32()? as usize;
         Ok(self.take(n)?.to_vec())
+    }
+
+    fn versions(&mut self) -> Result<Vec<u64>, DecodeError> {
+        let n = self.count()?;
+        let mut list = Vec::new();
+        for _ in 0..n {
+            list.push(self.u64()?);
+        }
+        Ok(list)
+    }
+
+    fn blocks(&mut self) -> Result<Vec<(u64, Vec<u8>)>, DecodeError> {
+        let n = self.count()?;
+        let mut blocks = Vec::new();
+        for _ in 0..n {
+            blocks.push((self.u64()?, self.bytes()?));
+        }
+        Ok(blocks)
     }
 
     fn spec(&mut self) -> Result<LayoutSpec, DecodeError> {

@@ -130,12 +130,14 @@ fn every_message() -> Vec<Msg> {
             inode: 3,
             object: 2,
             offset: 12_582_919,
+            version: u64::MAX,
             data: (0..=255).collect(),
         },
         Msg::Write {
             inode: 3,
             object: 0,
             offset: 0,
+            version: 0,
             data: Vec::new(),
         },
         Msg::Read {
@@ -157,6 +159,53 @@ fn every_message() -> Vec<Msg> {
         Msg::Data(vec![0; 70_000]),
         Msg::Size(0),
         Msg::Files(vec![file, dir]),
+        Msg::Stale(0x0102_0304_0506_0708),
+        Msg::Get {
+            inode: 4,
+            object: 5,
+            first: 6,
+            count: 7,
+        },
+        Msg::Got(vec![(1, vec![1, 2, 3]), (0, Vec::new())]),
+        Msg::Got(Vec::new()),
+        Msg::Put {
+            inode: 4,
+            object: 1,
+            first: 2,
+            blocks: vec![(9, vec![0; 70_000])],
+        },
+        Msg::Versions {
+            inode: 1,
+            object: 2,
+        },
+        Msg::Held(None),
+        Msg::Held(Some(Vec::new())),
+        Msg::Held(Some(vec![0, 1, u64::MAX])),
+        Msg::Confirm {
+            inode: 1,
+            object: 2,
+            versions: vec![3, 4],
+        },
+        Msg::Witness {
+            inode: 1,
+            object: 2,
+            first: 3,
+            count: 4,
+            version: 5,
+            acked: true,
+        },
+        Msg::Witness {
+            inode: 1,
+            object: 2,
+            first: 3,
+            count: 4,
+            version: 5,
+            acked: false,
+        },
+        Msg::Witnessed {
+            inode: 8,
+            object: 9,
+        },
     ];
     msgs.extend(FsError::ALL.iter().map(|&e| Msg::Error(e)));
     msgs
@@ -165,7 +214,7 @@ fn every_message() -> Vec<Msg> {
 #[test]
 fn every_message_comes_back_as_it_went() {
     let msgs = every_message();
-    for kind in 1..=18 {
+    for kind in 1..=27 {
         assert!(
             msgs.iter().any(|m| m.kind() == kind),
             "the test misses kind {kind}"
@@ -210,15 +259,17 @@ fn the_header_is_the_length_then_the_crc_big_endian() {
     ];
     assert_eq!(encode(&read), seal(&body), "the frame of {read:?}");
 
-    // Write: its data as bytes, a u32 length first.
+    // Write: its version, then its data as bytes, a u32 length first.
     let write = Msg::Write {
         inode: 1,
         object: 2,
         offset: 3,
+        version: 0x0405,
         data: vec![0xAA, 0xBB],
     };
     let body = [
-        9, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0xAA, 0xBB,
+        9, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 4, 5, 0, 0, 0,
+        2, 0xAA, 0xBB,
     ];
     assert_eq!(encode(&write), seal(&body), "the frame of {write:?}");
 
@@ -329,6 +380,7 @@ fn random_message(rng: &mut Rng) -> Msg {
             inode: rng.next_u64(),
             object: rng.next_u64() as u16,
             offset: rng.next_u64(),
+            version: rng.next_u64(),
             data: {
                 let n = rng.below(300) as usize;
                 rng.bytes(n)
@@ -372,6 +424,7 @@ fn every_flipped_bit_is_refused_for_the_right_reason() {
         inode: 77,
         object: 3,
         offset: 4096,
+        version: 9,
         data: common::data(100, 5),
     };
     let frame = encode(&msg);
@@ -434,7 +487,7 @@ fn a_good_crc_does_not_make_a_bad_body_good() {
     let cases: Vec<(Vec<u8>, DecodeError)> = vec![
         (vec![], DecodeError::UnknownKind(0)),
         (vec![0], DecodeError::UnknownKind(0)),
-        (vec![19], DecodeError::UnknownKind(19)),
+        (vec![28], DecodeError::UnknownKind(28)),
         (vec![255, 1, 2], DecodeError::UnknownKind(255)),
         // A str whose length runs past the end.
         (vec![1, 0, 5, b'/', b'a'], DecodeError::Truncated),

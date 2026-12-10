@@ -62,7 +62,7 @@ pub mod tcp;
 pub mod time;
 pub mod wire;
 
-pub use client::{Answer, Client, Op, Rebuilt, Reply, Request, Step, TargetState};
+pub use client::{Answer, Client, Op, Rebuilt, Reply, Request, Step, TargetState, version_of};
 pub use cluster::{Cluster, ClusterConfig, Fault, Finished, OpId, Stats};
 pub use crc::crc32;
 pub use disk::{BLOCK, BlockKey, Disk, DiskConfig};

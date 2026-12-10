@@ -62,9 +62,9 @@ It was built and tested with Rust 1.99.1; let chains need 1.88 or later
 Near the top of `src/lib.rs` an `#![allow(…)]` line is there because the
 parameters and imports of a `todo!()` body are unused. Delete it when the
 last `todo!` is gone. The structures whose fields are yours to choose
-(`Storage` and `Code`, and the client's `WriteState`, `ReadState` and
-`RebuildState`) come with no fields: a comment says what they need to
-hold. Private helpers, private types and constants are yours to add.
+(`Code`, and the client's `WriteState` and `ReadState`) come with no
+fields: a comment says what they need to hold. Private helpers, private
+types and constants are yours to add.
 
 Six parts come finished, marked GIVEN at their top: `time` (virtual
 time), `rng` (a seeded generator), `network` (the simulated network),
@@ -76,15 +76,21 @@ the wire's field-by-field reader and writer (`Out` and `In`); the
 namespace's fields, its path check and its two listings; the metadata
 server's dispatch of each request; `LayoutSpec::check`; the client's
 fields, its dispatch of each operation, the namespace operations and
-`Close`, and `Gather`, which reads the same range of k shards; and the
-benchmark's running of a phase. Each module's documentation says what is
+`Close`, the numbering of versions, `Gather`, which reads the same range
+of k shards, and a rebuild's walk through its files and objects; a
+storage server's fields and what it keeps after a fault (the parts of
+writes it cannot apply yet, and their replay), and its raw `Get`; the
+metadata server's record of the versions written; and the benchmark's
+running of a phase. The decisions are yours: when a write or a `Put`
+applies, which copies a write goes to, which copy a rebuild copies from,
+when an object is served, and which shards a decode may use. Each module's documentation says what is
 given in it. So are a few small things: the `Msg::kind` and `Msg::name`
 tables, the `Display` texts, `LayoutSpec`'s constructors and `width`,
 `Op::name` and the benchmark's `pattern`.
 
-You write about 1 300 lines of Rust, not counting blank lines, comments
+You write about 1 400 lines of Rust, not counting blank lines, comments
 and documentation, and about 60 more for part two's sockets: the client
-is the largest part, about 470.
+is the largest part, about 420.
 
 ## The rules
 
@@ -149,20 +155,37 @@ one client queue at its card: incast, as on a real network.
 - **Unlinked objects stay.** An unlink removes the name and the inode,
   not the storage servers' blocks: a real system's garbage collector is
   left out.
-- **A resync is a full rebuild.** A target that comes back is rebuilt
-  whole from the other copies or the code, each object as long as its
-  source holds it, so a file not yet closed is copied too. A rebuild that
-  runs while a client writes the same file can race with it. Real systems
-  log what changed while a target was away and copy only that (BeeGFS's
-  primary keeps the time it last reached its secondary, and resyncs the
-  files changed since).
-- **A stale copy waits.** A target whose rebuild lost a file (its other
-  copy was down too) is marked as needing a resync, as BeeGFS marks a
-  buddy mirror target: not read, not written, not a source. When a newer
-  copy comes back the resync runs from it; a target's own copy is kept
-  only where the driver knows the other copy is no newer. That rule is
-  the mirror's: an erasure-coded file with more than m shards behind
-  stays lost until enough of them are back online.
+- **Versions decide which copy is newest.** Every write carries a
+  version, the client's counter and its id (so two clients' writes are
+  ordered the same way on every copy), stored beside each block. A
+  storage server refuses a write or a rebuild's `Put` that is not newer
+  than the block it holds, so a late or older copy never overwrites a
+  newer one. A target that comes back serves no object until its rebuild
+  has compared the versions every reachable copy holds, copied the blocks
+  it is behind on, and confirmed the object; so a target down while
+  nothing was written comes straight back, copying nothing. A write that
+  not every copy took is reported to the metadata server, which keeps the
+  newest version acknowledged for each block, so a rebuild never takes a
+  copy as newest when a newer acknowledged write is out of reach: the
+  object stays unconfirmed, its reads fail, and it is rebuilt again when
+  another target comes back. Real systems do it differently: BeeGFS's
+  buddy mirror has a primary that forwards writes to its secondary, and
+  "the primary target saves the time of the last successful communication
+  with the secondary target. Only files which where modified after this
+  timestamp will be resynchronized by default" (BeeGFS 8.4, *Resynchronization
+  of mirrored targets*); Lustre's FLR mirrors are resynced by a tool. Neither
+  mechanism is modelled here.
+- **What is not promised.** A read returns the bytes of the newest
+  acknowledged write, or fails; it never returns older bytes
+  (`a_random_model_never_reads_older_bytes` in m6, and the races in m5).
+  It may fail for good: a write acknowledged by one copy whose disk is
+  then replaced is gone, and its block reads as unavailable, not as the
+  older bytes of the other copy, until it is written again. An
+  erasure-coded write that fails after it was sent may leave the new rows
+  on fewer than k shards and the old on fewer than k too (the write
+  hole): those rows read as unavailable until they are written again. A
+  failed write may have left its bytes on some copies and not others; a
+  read of them gives either.
 - **Erasure-coded files take whole rows only.** A write must start on a
   row (S × k bytes) and is padded with zeros to whole rows, so it also
   overwrites the rest of its last row: ten bytes written at offset 0 of
@@ -172,8 +195,8 @@ one client queue at its card: incast, as on a real network.
   writes and appends" (Ceph's documentation, Tentacle, *Erasure code*).
   The parity is not rotated among the targets, and a glimpse of an
   erasure-coded file is rounded up to whole rows. A file without
-  redundancy on a replaced target is gone (its bytes read as zeros), and
-  the rebuild counts it as unprotected.
+  redundancy on a replaced target is gone (its reads are unavailable,
+  never zeros), and the rebuild counts it as unprotected and lost.
 
 ## The milestones
 
@@ -181,7 +204,7 @@ Each has one test file. A milestone is done when its file passes and all
 the earlier ones still do.
 
 **1. The wire.** `cargo test --test m1_wire`. `crc32`, then `encode` and
-`decode` for the 18 messages, with the frame and the field encodings that
+`decode` for the 27 messages, with the frame and the field encodings that
 `src/wire.rs` lays out (the field-by-field reader and writer are given).
 The tests check the CRC's check value `cbf43926` and five values from
 Python's `zlib.crc32`, that every burst of up to 32 flipped bits in 64
@@ -221,16 +244,29 @@ damaged on the network caught and sent again; a write that fails when a
 piece lands nowhere; and requests at offsets near 2⁶⁴, or reads too large
 for a frame, refused and never a panic.
 
-**5. Mirrors.** `cargo test --test m5_mirror`. Both copies written;
-reads failing over while a target drops; nothing sent to a target known
-to be down; a returning target not read until it is resynced; a replaced
-disk filled again; a resync before close that copies what the servers
-hold; a write during a resync reaching the syncing copy; both copies
-dropped in turn, after which the stale one is never read and is resynced
-from the newer one when it returns; and one scripted write with a target
-dropped at every event of it, each copy in turn, after which the write
-must have succeeded, the resync must complete and the resynced copy alone
-must hold every byte.
+**5. Mirrors.** `cargo test --test m5_mirror`. Both copies written, and
+a write that one copy missed reported to the metadata server; reads
+failing over while a target drops; nothing sent to a target known to be
+down; a storage server that refuses a write or a `Put` not newer than
+its block, and that, back from a fault, serves only what its rebuild
+confirmed; a returning target not read until it is resynced, and one down
+while nothing was written back with nothing copied; a replaced disk
+filled again; a resync before close that copies what the servers hold;
+both copies dropped in turn, in every order and with either disk
+replaced, after which the stale copy is never read and is resynced from
+the newer one when it returns; a write held by one copy whose disk is
+then replaced read as unavailable, never as the older copy; one scripted
+write with a target dropped at every event of it; and five races swept
+event by event (a write during a resync, during a resync started again,
+taken by the syncing copy alone, a target dropped during its own resync,
+its source dropped), after each of which every read gives the newest
+bytes.
+
+Your decisions here, each stated in `client.rs` and `storage.rs`: when a
+write or a `Put` applies (only if newer), which copies a write goes to
+(every one not offline), which copy a rebuild copies from (the one
+holding the newest version, whatever its state), and when an object is
+served (once its rebuild confirms it, object by object).
 
 **6. Erasure coding.** `cargo test --test m6_erasure`. GF(2⁸) on 0x11D
 checked against multiplication done the slow way for all 65 536 pairs;
@@ -241,7 +277,16 @@ any two lost targets of six, and a write with three down refused; a
 rebuild of each of the six shards reading exactly 4 units for each unit
 written; a corrupt survivor costing exactly one read more, and never
 used, and a read that is `Corrupt` when too few others are left; a
-syncing shard never read.
+syncing shard never read; a write racing a shard's rebuild; a decode
+that never mixes two versions of a row (`row_version`: the newest that k
+shards hold); three shards down with nothing written all back; one lost
+file not keeping the others on its targets from being read; and a
+random model, a mirror and a 4 + 2 file under drops, restores and
+replacements at three fault rates, whose every read is checked against
+what was acknowledged. The test runs 4 seeds of 400 steps, with and
+without replacements, to stay quick; `PFS_STEPS=5000 PFS_SEEDS=24 cargo
+test --release --test m6_erasure random` runs the course's longer check
+(240 000 steps, about five minutes), which the reference passes.
 
 **7. The benchmark.** `cargo test --test m7_bench`. `ior` and `mdtest`.
 Phases timed from their operations; the pattern where IOR puts it; read
@@ -347,16 +392,22 @@ mini-pfs measure rebuild
 
 ```text
 layout        on target 0   network bytes   network MiB   storage to client   seconds
-mirror, 4x2      16777216        33555883         32.00            16777585   0.1035
-4 + 2            16777216        83889641         80.00            67109857   0.1438
+mirror, 4x2      16777216        33566214         32.01            16782721   0.1035
+4 + 2            16777216        83917512         80.03            67132457   0.1438
 ```
 
 `network MiB` is the network bytes divided by 1 048 576, to set beside
 the prediction's 32 and 80 MiB. `storage to client` counts every byte the
 storage servers send the rebuilding client: the data it reads, and the
-replies to its writes and its size requests too. The bytes above 32 and
-80 MiB are the frames' headers, the size requests and the metadata
-server's list of files.
+replies to its writes and its version requests too. The bytes above 32
+and 80 MiB are the frames' headers, the metadata server's list of files,
+and the versions: each copy's `Versions` reply lists 8 bytes for each of
+the object's 256 blocks, a `Get` reply carries each block's version and
+length (12 bytes a block), and the `Confirm` carries the versions back.
+A disk replaced is blank, so everything on it is copied; a target that
+was down while nothing was written holds the newest version of every
+block already, and its rebuild copies nothing: only the versions cross
+the network.
 
 **4. A file each against one shared file, aligned and misaligned.** 8
 clients, 16 MiB each in 1 MiB transfers, 1 MiB stripes over 4 objects,

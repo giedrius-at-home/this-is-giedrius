@@ -10,6 +10,9 @@ use mini_pfs::{
 
 // ---- One storage server and its disk -------------------------------------
 
+/// Each write a version above the last.
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn put(
     server: &mut Storage,
     disk: &mut Disk,
@@ -22,6 +25,7 @@ fn put(
         inode: 9,
         object,
         offset,
+        version: VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         data: bytes.to_vec(),
     };
     server.handle(msg, at, disk)
@@ -532,6 +536,7 @@ fn a_hostile_range_is_refused_not_a_panic() {
             inode: 1,
             object: 0,
             offset,
+            version: 1,
             data: vec![7; len],
         };
         assert_eq!(

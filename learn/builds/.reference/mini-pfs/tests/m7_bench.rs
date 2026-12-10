@@ -185,9 +185,10 @@ fn creates_climb_to_the_metadata_servers_limit() {
 #[test]
 fn ior_checks_every_byte_it_reads() {
     let mut c = common::cluster(8, 1);
-    // mkdir, create, 4 writes and the close: then target 1's disk is
-    // replaced, and its stripes, with no redundancy, read back as zeros.
-    c.fault_after_ops(7, Fault::Replace(1));
+    // mkdir, create, 4 writes and the close: then target 1's disk swaps
+    // its blocks in pairs, each with a CRC that still matches, so its
+    // stripes read back as the wrong bytes and only IOR's check sees it.
+    c.fault_after_ops(7, Fault::Misdirect(1));
     let result = ior(&mut c, &shared(1, 4, 4 * MIB, MIB, 0));
     let ops: Vec<&str> = c.log().iter().map(|f| f.op).collect();
     assert_eq!(
@@ -196,10 +197,7 @@ fn ior_checks_every_byte_it_reads() {
             "mkdir", "create", "write", "write", "write", "write", "close"
         ]
     );
-    assert!(
-        ops.contains(&"rebuild"),
-        "the disk was replaced during the run"
-    );
+    assert!(ops.contains(&"read"), "the read phase ran");
     assert_eq!(result, Err(FsError::Corrupt), "a read of the wrong bytes");
 }
 
