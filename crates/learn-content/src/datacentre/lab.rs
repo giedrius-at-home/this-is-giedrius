@@ -487,7 +487,7 @@ The record IDs print in hex (11h is 17). The reading's 40 degrees comes from the
 
 Three things a server has that these laptops do not, checked on all three: no BMC (Run 28: no `/dev/ipmi*`, no IPMI class, nothing in SMBIOS type 38), one power supply (an adapter and a battery, not two supplies that can each carry the load), and no ECC (Run 29: `Error Correction Type: None` from `sudo dmidecode -t 16` on all three, and `/sys/devices/system/edac/mc` holding only `power`, `subsystem` and `uevent`, no memory controller). That is what these two Acers and this ThinkPad said. Check yours with the same two reads before you assume either way.
 
-Rules for every load in part two: on AC power, on a hard surface with the vents clear, one load at a time, temperatures watched, a limit chosen before you start and below what your machine reports as its own, and the load stopped at once past it. No load at all on a laptop whose fan does not report or does not turn: laptopthree's fan read `0 RPM` at idle in `sensors` (Run 34), which may be a fan the firmware stops while the machine is cool; the lab did not load it to find out, and ran read-only commands only there. The packages part two uses are in the README, with what three of them change at boot (`openipmi` loads the IPMI drivers at every start, `fwupd` adds an hourly catalogue download and a module): read it before you install anything, and note what you already have so that you can remove only what you added. The lab's run unpacked them into its own folder instead, and installed nothing. Do not run `sensors-detect` for this lab: its manual says it scans buses and chips for sensors and that two of its steps "can cause trouble on some systems"; `sensors` reads what the kernel already loaded."#,
+Rules for every load in part two: on AC power, on a hard surface with the vents clear, one load at a time, temperatures watched, a limit chosen before you start and below what your machine reports as its own, and the load stopped at once past it. No load at all on a laptop whose fan does not report or does not turn: laptopthree's fan read `0 RPM` at idle in `sensors` (Run 34), which may be a fan the firmware stops while the machine is cool; the lab did not load it to find out, and ran read-only commands only there. The packages part two uses are in the README, with what three of them change at boot (`openipmi` loads the IPMI drivers at every start, `fwupd` downloads the firmware catalogue as soon as it is installed and then about hourly, and adds a module): read it before you install anything, and note what you already have so that you can remove only what you added. The lab's run unpacked them into its own folder instead, and installed nothing. Do not run `sensors-detect` for this lab: its manual says it scans buses and chips for sensors and that two of its steps "can cause trouble on some systems"; `sensors` reads what the kernel already loaded."#,
     )
     .choice(
         "trained",
@@ -505,7 +505,7 @@ Rules for every load in part two: on AC power, on a hard surface with the vents 
         r##"**Inventory.** First, before you install anything for part two, note which of its packages each laptop already has, so that at the end you remove only what you added (the README lists them and what three of them change at boot):
 
 ```bash
-dpkg -l lm-sensors lshw usbutils pciutils smartmontools nvme-cli stress-ng memtester fio ipmitool openipmi python3-venv linux-tools-common fwupd 2>/dev/null | grep ^ii
+dpkg -l lm-sensors lshw usbutils pciutils smartmontools nvme-cli stress-ng memtester fio ipmitool openipmi python3-venv linux-tools-common linux-tools-$(uname -r) fwupd 2>/dev/null | grep ^ii
 ```
 
 Then, on each laptop, as root, what it is made of. The firmware's tables (types 0, 1, 4 and 17: firmware, system, processor, memory devices):
@@ -735,7 +735,7 @@ stress-ng: info:  [318723] failed: 0
 
 k10temp's `Tctl` reached 84.2 C within 5 s of the load's start (15.0 s on the watcher's clock), peaked at 84.9 C, then settled near 75 C while still fully busy. `Tctl` is AMD's control temperature, the value the platform steers its cooling by; the kernel's k10temp documentation quotes AMD that it "does _not_ represent an actual physical temperature", and on some AMD processors it is offset from the die's. turbostat, run 70 s into the load from a second terminal with the same command as the idle reading, read 100% busy at 3201 MHz and 24.94 W for the package, where Run 18's 10-second load read 32.90 W. My reading, not from documentation: the firmware let the package run hot and high for about a minute, then held it to a lower sustained power.
 
-Memory: one pass over 256 MB, as root so that memtester can lock the memory it tests (its manual: "Run memtester as root so that it can mlock the memory it tests"). Keep it well under what `free -m` shows as available:
+Memory: one pass over 256 MB, as root so that memtester can lock the memory it tests (its manual: "Run memtester as root so that it can mlock the memory it tests"). Keep it well under what `free -m` shows as available. This step runs unwatched: memtester runs as root, and `temps.py` as you may not signal a root process (it would say so and leave the load running). It is bounded by `timeout 600`; watch `sensors` in a second terminal and stop it with Ctrl-C if anything passes its limit:
 
 ```bash
 sudo timeout 600 memtester 256M 1
@@ -761,7 +761,7 @@ timeout 300 fio --name=burn --filename=fio.dat --size=1G --rw=write --bs=1M --di
 ```
 
 ```bash
-python3 -I temps.py 120 --every 5 --stop $!
+python3 -I temps.py 120 --every 5 --limit k10temp=95 --stop $!
 ```
 
 laptopone's fio (cut at `...`):
@@ -842,7 +842,7 @@ fwupdmgr refresh
 fwupdmgr get-updates
 ```
 
-"Gets the list of updates for all specified devices, or all devices if unspecified": it lists, does not install. A laptop whose maker does not publish there gets nothing here; its updates come from the maker's own site, by the maker's own method. Installing is `fwupdmgr update` ("Updates all specified devices to latest firmware version, or all devices if unspecified"): read the text step above again before you type it, and name the one device you mean: `fwupdmgr update <DEVICE-ID>`. Installing fwupd also enables its hourly catalogue download and loads `i2c_dev` at every start (see the README); `sudo apt purge fwupd` when you are done, if you installed it for this lab. Without fwupd, the versions are still readable: laptopone's `dmidecode -t 0` said `Version: V1.08`, `Release Date: 09/15/2021`; the drive's firmware is in `sudo nvme id-ctrl /dev/nvme0` as `fr`, the GPU's VBIOS in `nvidia-smi -q` (Run 27)."##,
+"Gets the list of updates for all specified devices, or all devices if unspecified": it lists, does not install. A laptop whose maker does not publish there gets nothing here; its updates come from the maker's own site, by the maker's own method. Installing is `fwupdmgr update` ("Updates all specified devices to latest firmware version, or all devices if unspecified"): read the text step above again before you type it, and name the one device you mean: `fwupdmgr update <DEVICE-ID>`. Installing fwupd also downloads the catalogue at once (its install script starts `fwupd-refresh.service`), enables an hourly download, and loads `i2c_dev` at every start (see the README); `sudo apt purge fwupd` when you are done, if you installed it for this lab. Without fwupd, the versions are still readable: laptopone's `dmidecode -t 0` said `Version: V1.08`, `Release Date: 09/15/2021`; the drive's firmware is in `sudo nvme id-ctrl /dev/nvme0` as `fr`, the GPU's VBIOS in `nvidia-smi -q` (Run 27)."##,
     )
     .choice(
         "cipher0",
@@ -917,7 +917,7 @@ mkdir state
 ipmi_sim -c lan.conf -f ipmisim1.emu -s state
 ```
 
-It takes the terminal as its console (`IPMI Simulator version 1.0.13`, `Opened UDP port 9001`). (Ubuntu's openipmi is 2.0.37; `ipmi_sim` prints the simulator's own version, 1.0.13, set in `lanserv/Makefile.am` and unchanged in 2.0.39.) In a second terminal, the user and password are the example's own:
+It takes the terminal as its console (`IPMI Simulator version 1.0.13`, `Opened UDP port 9001`). (Ubuntu's openipmi is 2.0.37; `ipmi_sim` prints the simulator's own version, 1.0.13, set in `lanserv/Makefile.am` and unchanged in 2.0.39: `PVERSION="1.0.13"` in that file at both tags v2.0.37 and v2.0.39 of OpenIPMI's repository, `cminyard/openipmi` on GitHub, read through its API.) In a second terminal, the user and password are the example's own:
 
 ```bash
 ipmitool -I lanplus -U ipmiusr -P test -p 9001 -H localhost mc info

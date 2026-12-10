@@ -16,11 +16,15 @@ that is lower. A device that states neither has no limit unless you give
 one with --limit NAME=C (NAME as printed, for example k10temp=90); where
 the device states one too, the lower is used. The limits are printed at
 the start. With --stop, when any sensor reaches its limit it sends SIGTERM
-to PID (a load you started) and says so. The GPU's temperature is shown,
-not checked: watch it against `nvidia-smi -q`'s slowdown temperature.
+to PID (a load you started) and says so. A crit or max outside 20 to 150 C
+is printed as implausible and ignored. A sensor that read at the start and
+stops reading is named on each line it is missing. The GPU's temperature
+is shown, not checked: watch it against `nvidia-smi -q`'s slowdown
+temperature.
 """
 import argparse
 import glob
+import math
 import os
 import signal
 import subprocess
@@ -51,6 +55,13 @@ def devices(root):
     return out
 
 
+PLAUSIBLE = (20.0, 150.0)
+
+
+def plausible(c):
+    return c is not None and math.isfinite(c) and PLAUSIBLE[0] <= c <= PLAUSIBLE[1]
+
+
 def limits(devs, margin, given):
     """{(device path, sensor): (name, label, limit or None, why)}."""
     out = {}
@@ -58,15 +69,18 @@ def limits(devs, margin, given):
         for s in sensors:
             label = read(s + "_label") or os.path.basename(s)
             crit, high = milli(s + "_crit"), milli(s + "_max")
-            found = []
-            if crit is not None:
+            found, notes = [], []
+            for value, kind in ((crit, "crit"), (high, "high")):
+                if value is not None and not plausible(value):
+                    notes.append(f"{kind} {value:g} implausible, ignored")
+            if plausible(crit):
                 found.append((crit - margin, f"crit {crit:g} - {margin:g}"))
-            if high is not None:
+            if plausible(high):
                 found.append((high, f"high {high:g}"))
             if name in given:
                 found.append((given[name], "--limit"))
             limit, why = min(found) if found else (None, "no limit known")
-            out[(dev, s)] = (name, label, limit, why)
+            out[(dev, s)] = (name, label, limit, "; ".join([why] + notes))
     return out
 
 
@@ -91,6 +105,8 @@ def main():
                     help="a limit for a device that states none")
     ap.add_argument("--hwmon", default="/sys/class/hwmon", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    if a.stop is not None and a.stop <= 1:
+        ap.error("--stop needs the load's process ID, above 1")
     given = {}
     for item in a.limit:
         name, _, value = item.partition("=")
@@ -98,6 +114,8 @@ def main():
             given[name] = float(value)
         except ValueError:
             ap.error(f"--limit {item}: give NAME=DEGREES, for example k10temp=90")
+        if not plausible(given[name]):
+            ap.error(f"--limit {item}: give a limit from 20 to 150 degrees")
     devs = devices(a.hwmon)
     table = limits(devs, a.margin, given)
     print("# limits, degrees C:")
@@ -108,15 +126,18 @@ def main():
             print(f"# --limit {name}: no such device")
     end = time.monotonic() + min(a.seconds, 600)
     start = time.monotonic()
+    seen = {(dev, s) for _, dev, sensors in devs for s in sensors if milli(s + "_input") is not None}
     print("# degrees C, the hottest reading of each hwmon device")
     while True:
         now = time.monotonic()
-        parts, over = [], []
+        parts, over, lost = [], [], []
         for name, dev, sensors in devs:
             temps = []
             for s in sensors:
                 t = milli(s + "_input")
                 if t is None:
+                    if (dev, s) in seen:
+                        lost.append(f"# {name} {table[(dev, s)][1]}: no reading")
                     continue
                 temps.append(t)
                 limit = table[(dev, s)][2]
@@ -128,6 +149,8 @@ def main():
             parts += [f"{name}-fan{i} {v} rpm" for i, v in enumerate(fans, 1) if v and v.isdigit()]
         parts += [gpu()] if a.gpu else []
         print(f"{now - start:6.1f} s  " + ("  ".join(parts) or "(no hwmon reading)"), flush=True)
+        for line in lost:
+            print(line, flush=True)
         if over:
             print("# limit reached: " + "; ".join(over), flush=True)
             if a.stop:
@@ -136,6 +159,8 @@ def main():
                     print(f"# sent SIGTERM to {a.stop}", flush=True)
                 except ProcessLookupError:
                     print(f"# {a.stop} had already ended", flush=True)
+                except PermissionError:
+                    print(f"# not allowed to signal {a.stop}: stop the load yourself now", flush=True)
                 a.stop = None
         if now + a.every > end:
             break

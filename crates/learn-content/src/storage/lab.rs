@@ -368,7 +368,7 @@ Five stripes touched, four objects, object 2 twice: its range runs from stripe 1
     .text(
         r#"**Part two: one laptop, root, and nothing but files.** Everything from here on runs on a Linux laptop where you have root; the outputs are laptopone's, from 10 December 2026 (Ubuntu 26.04, kernel 7.0). fio 3.41 and nvme-cli 2.16 were already installed there. The rest is Ubuntu 26.04's `mdadm` 4.5, `sysstat` 12.7.7 (for `iostat`) and `blktrace` 1.2.0. macOS has neither `mdadm` nor `blktrace`; on a Mac, part two stops after the drive's counters.
 
-You can get those three in two ways, and the choice is yours. **Installing** them is the usual way, and it does more than add commands. On laptopone the install of `mdadm` wrote `/etc/mdadm/mdadm.conf`, with only `HOMEHOST <system>` and `MAILADDR root` in it and no array line. It also regenerated the boot configuration (`update-grub`) and the initramfs, and enabled `mdmonitor` timers; `sysstat` enabled its collection service. On a laptop without arrays this changes nothing at boot, but it does rewrite boot files, so check that `/boot` has room first; and purging the packages at the end regenerates the initramfs again. Never add array lines to `mdadm.conf`: an array listed there is assembled at the next boot. **Unpacking** them without installing changes no boot file: `apt-get download` fetches the three packages into the lab folder, `dpkg-deb -x` unpacks them there, and you run the programs by their path. No maintainer script runs, so there is no initramfs, no `update-grub`, no timer and no `/etc/mdadm`, and removing the folder removes them. That is how the outputs below were made. Its one difference: without `mdadm`'s udev rules nothing creates `/dev/md/NAME`, so the unpacked `mdadm` runs with `MDADM_NO_UDEV=1`, which makes it create the device nodes itself (mdadm(8), *ENVIRONMENT*). The folder `/dev/md` it makes can be read only by root and the `disk` group, and stopping the array leaves the links behind, so the last task removes them.
+You can get those three in two ways, and the choice is yours. **Installing** them is the usual way, and it does more than add commands. On laptopone the install of `mdadm` wrote `/etc/mdadm/mdadm.conf`, with only `HOMEHOST <system>` and `MAILADDR root` in it and no array line. It also regenerated the boot configuration (`update-grub`) and the initramfs, and enabled `mdmonitor` timers; `sysstat` enabled its collection service. On a laptop without arrays this changes nothing at boot, but it does rewrite boot files, so check that `/boot` has room first; and purging the packages at the end regenerates the initramfs again. Never add array lines to `mdadm.conf`: an array listed there is assembled at the next boot. **Unpacking** them without installing changes no boot file: `apt-get download` fetches the three packages into the lab folder, `dpkg-deb -x` unpacks them there, and you run the programs by their path. No maintainer script runs, so there is no initramfs, no `update-grub`, no timer and no `/etc/mdadm`, and removing the folder removes them. That is how the outputs below were made. Its one difference: without `mdadm`'s udev rules nothing creates `/dev/md/NAME`, so the unpacked `mdadm` runs with `MDADM_NO_UDEV=1`. mdadm(8), *ENVIRONMENT*: "Normally, mdadm does not create any device nodes in /dev, but leaves that task to udev. If udev appears not to be configured, or if this environment variable is set to '1', the mdadm will create and devices that are needed." (sic). On the install route udev's rules make `/dev/md/lab5`; that route's link was not tried by the course's author, so the task checks for it before anything is written. The folder `/dev/md` it makes can be read only by root and the `disk` group, and stopping the array leaves the links behind, so the last task removes them.
 
 The rules this part keeps: never a raw disk or partition, and no array on a machine that already has one. The arrays are loop devices over 256 MiB files in `~/storage-lab/disks` (on laptopone, `~/learn-infra/stlab/disks`). fio runs only on files of at most 1 GiB, smaller than your free memory. No device that a command writes to is typed by hand: each one is read from a file the lab wrote, or is the lab's own `/dev/md/lab5` or `/dev/md/lab6`, and you `echo` it and look before any command that erases. Every step ends by removing what it made."#,
     )
@@ -380,9 +380,12 @@ dpkg -l mdadm sysstat blktrace fio nvme-cli | grep ^ii
 ```
 
 ```
+...
 ii  fio            3.41-2       amd64        flexible I/O tester
 ii  nvme-cli       2.16-1       amd64        NVMe management tool
 ```
+
+(cut at `...`: one `dpkg-query: no packages found matching` line for each package not installed.)
 
 ```bash
 cat /proc/mdstat
@@ -652,11 +655,19 @@ cd ~/storage-lab/disks
 for i in 0 1 2 3 4; do truncate -s 256M d$i; done
 ```
 
-Before creating anything, `cat /proc/mdstat` must list no array; if it lists one, stop. Attach each file to a loop device once, and keep the names the kernel chose in a file, `loops`:
+Before creating anything, `cat /proc/mdstat` must list no array; if it lists one, stop. No file may be attached yet; this must print nothing (if it prints a line, the attach below would attach that file a second time):
+
+```bash
+for i in 0 1 2 3 4; do losetup -j d$i; done
+```
+
+Attach each file to a loop device once, and keep the names the kernel chose in a file, `loops`:
 
 ```bash
 for i in 0 1 2 3 4; do sudo losetup --find --show d$i; done | tee loops
 ```
+
+The file is good only while the attachments last: after a reboot or a logout and a new login, delete `loops`, check again that nothing is attached, and attach again. Each command that erases asks `losetup` for the name again rather than trusting the file.
 
 ```bash
 L0=$(sed -n 1p loops); L1=$(sed -n 2p loops); L2=$(sed -n 3p loops); L3=$(sed -n 4p loops); L4=$(sed -n 5p loops)
@@ -673,22 +684,28 @@ losetup -l -O NAME,BACK-FILE | grep "$PWD/d"
 ```
 
 ```
-/dev/loop1 /home/bobby/learn-infra/stlab/disks/d1
-/dev/loop4 /home/bobby/learn-infra/stlab/disks/d4
-/dev/loop2 /home/bobby/learn-infra/stlab/disks/d2
-/dev/loop0 /home/bobby/learn-infra/stlab/disks/d0
-/dev/loop3 /home/bobby/learn-infra/stlab/disks/d3
+/dev/loop1 /home/you/storage-lab/disks/d1
+/dev/loop4 /home/you/storage-lab/disks/d4
+/dev/loop2 /home/you/storage-lab/disks/d2
+/dev/loop0 /home/you/storage-lab/disks/d0
+/dev/loop3 /home/you/storage-lab/disks/d3
 ```
 
-On laptopone they were `/dev/loop0` to `/dev/loop4`; on a desktop with snaps they are higher numbers. Create a RAID 5 of the first four, named `lab5` (`--bitmap=none` answers mdadm 4.5's question about a write-intent bitmap in advance), and find its kernel name:
+(laptopone's home folder and work folder are replaced by `/home/you/storage-lab`.) On laptopone they were `/dev/loop0` to `/dev/loop4`; on a desktop with snaps they are higher numbers. Create a RAID 5 of the first four, named `lab5` (`--bitmap=none` answers mdadm 4.5's question about a write-intent bitmap in advance), and find its kernel name:
 
 ```bash
-sudo $MDADM --create /dev/md/lab5 --name=lab5 --level=5 --raid-devices=4 --bitmap=none $L0 $L1 $L2 $L3
+sudo ${MDADM:?} --create /dev/md/lab5 --name=lab5 --level=5 --raid-devices=4 --bitmap=none "${L0:?}" "${L1:?}" "${L2:?}" "${L3:?}"
 ```
 
 ```bash
 MD=$(basename "$(sudo readlink -f /dev/md/lab5)")
 ```
+
+```bash
+sudo test -b /dev/md/lab5 && echo "$MD"
+```
+
+It must print md and a number (md127 here); if it prints nothing, stop: stop the array that `/proc/mdstat` shows and start the task again.
 
 ```bash
 cat /proc/mdstat
@@ -709,11 +726,11 @@ md127 : active raid5 loop3[4] loop2[2] loop1[1] loop0[0]
 The fourth member starts as a spare and the array as degraded, `[UUU_]`: mdadm(8) says a new RAID 5 is made "degraded ... with an extra spare drive" because building the spare in "is in general faster than resyncing the parity". The kernel named it `md127` here. 780 288 KiB is three members' worth of data: each member gives 260 096 KiB, its 256 MiB less 2 MiB at the front for md's metadata (`Data Offset : 4096 sectors`, below). Wait for the build, then look:
 
 ```bash
-sudo $MDADM --wait /dev/md/lab5
+sudo ${MDADM:?} --wait /dev/md/lab5
 ```
 
 ```bash
-sudo $MDADM --detail /dev/md/lab5
+sudo ${MDADM:?} --detail /dev/md/lab5
 ```
 
 ```
@@ -728,7 +745,7 @@ sudo $MDADM --detail /dev/md/lab5
 ...
 ```
 
-Creating it loaded the RAID modules, none of which were loaded before on laptopone:
+Creating it loaded the RAID modules, none of which were loaded before the lab's first run on laptopone (Run 33; in the second run they were still there from its false starts):
 
 ```bash
 lsmod | grep -E '^(raid456|raid6_pq|xor|async_tx|async_pq|async_xor|async_memcpy|async_raid6_recov) '
@@ -748,7 +765,7 @@ raid6_pq              126976  3 async_pq,raid456,async_raid6_recov
 Put a filesystem on it and a 200 MiB file:
 
 ```bash
-sudo mkfs.ext4 -q /dev/md/lab5
+sudo test -b /dev/md/lab5 && sudo mkfs.ext4 -q /dev/md/lab5
 ```
 
 ```bash
@@ -756,7 +773,7 @@ mkdir -p mnt
 ```
 
 ```bash
-sudo mount /dev/md/lab5 mnt
+sudo test -b /dev/md/lab5 && sudo mount /dev/md/lab5 mnt
 ```
 
 ```bash
@@ -782,7 +799,7 @@ sha256sum mnt/f
 Fail a member:
 
 ```bash
-sudo $MDADM /dev/md/lab5 --fail $L1
+sudo ${MDADM:?} /dev/md/lab5 --fail "${L1:?}"
 ```
 
 ```
@@ -797,7 +814,7 @@ sudo umount mnt
 ```
 
 ```bash
-sudo mount /dev/md/lab5 mnt
+sudo test -b /dev/md/lab5 && sudo mount /dev/md/lab5 mnt
 ```
 
 ```bash
@@ -807,11 +824,11 @@ sha256sum mnt/f
 The same sum: every block of the failed member was computed from the other three. Remove it, add the fifth file, and watch the rebuild:
 
 ```bash
-sudo $MDADM /dev/md/lab5 --remove $L1
+sudo ${MDADM:?} /dev/md/lab5 --remove "${L1:?}"
 ```
 
 ```bash
-sudo $MDADM /dev/md/lab5 --add $L4
+sudo ${MDADM:?} /dev/md/lab5 --add "${L4:?}"
 ```
 
 ```bash
@@ -838,7 +855,7 @@ cat /sys/block/$MD/md/sync_speed_max /proc/sys/dev/raid/speed_limit_max
 md's ceiling is `speed_limit_max`, 200 000 KiB/s (lesson 3). The first build above read 201 600K/sec a second in, at or just above it; this rebuild read 132 404K/sec half a second in, and the kernel log (`sudo dmesg`) put its start and end 1.43 s apart: 254 MiB, read from three files and written to one, all on one SSD. On real disks the same arithmetic gives hours, during which a second failure loses the array. Wait for `[UUUU]`, then unmount, mount and check the sum again (it was the same), and unmount:
 
 ```bash
-sudo $MDADM --wait /dev/md/lab5
+sudo ${MDADM:?} --wait /dev/md/lab5
 ```
 
 ```bash
@@ -848,15 +865,15 @@ sudo umount mnt
 Now trace one small write. Stop the array, assemble it again from its four members, and see which member holds which role:
 
 ```bash
-sudo $MDADM --stop /dev/md/lab5
+sudo ${MDADM:?} --stop /dev/md/lab5
 ```
 
 ```bash
-sudo $MDADM --assemble /dev/md/lab5 $L0 $L2 $L3 $L4
+sudo ${MDADM:?} --assemble /dev/md/lab5 "${L0:?}" "${L2:?}" "${L3:?}" "${L4:?}"
 ```
 
 ```bash
-for l in $L0 $L2 $L3 $L4; do echo $l; sudo $MDADM --examine $l | grep -E 'Device Role|Data Offset|Super Offset'; done
+for l in "${L0:?}" "${L2:?}" "${L3:?}" "${L4:?}"; do echo $l; sudo ${MDADM:?} --examine "$l" | grep -E 'Device Role|Data Offset|Super Offset'; done
 ```
 
 On laptopone, loop0 was role 0, loop4 role 1, loop2 role 2 and loop3 role 3; the data starts 4 096 sectors into each member, and md's superblock is at sector 8 (`Super Offset : 8 sectors`). Trace the four members for 4 seconds in the background, and a second later write 4 KiB at the start of the array, bypassing the cache. The `dd` overwrites the first 4 KiB of the device it names, so it names only the lab's own array, `/dev/md/lab5`. A `sudo` in the background must not stop to ask for a password, so renew it first:
@@ -870,11 +887,15 @@ mkdir -p tr
 ```
 
 ```bash
-sudo timeout 20 $BLKTRACE -d $L0 -d $L2 -d $L3 -d $L4 -D tr -w 4 &
+sudo timeout 20 ${BLKTRACE:?} -d "${L0:?}" -d "${L2:?}" -d "${L3:?}" -d "${L4:?}" -D tr -w 4 &
 ```
 
 ```bash
-sudo dd if=/dev/urandom of=/dev/md/lab5 bs=4k count=1 seek=0 oflag=direct
+sleep 1
+```
+
+```bash
+sudo test -b /dev/md/lab5 && sudo dd if=/dev/urandom of=/dev/md/lab5 bs=4k count=1 seek=0 oflag=direct
 ```
 
 ```bash
@@ -882,7 +903,7 @@ wait
 ```
 
 ```bash
-sudo $BLKPARSE -D tr -i ${L0#/dev/} -i ${L2#/dev/} -i ${L3#/dev/} -i ${L4#/dev/} > trace.txt
+sudo ${BLKPARSE:?} -D tr -i ${L0#/dev/} -i ${L2#/dev/} -i ${L3#/dev/} -i ${L4#/dev/} > trace.txt
 ```
 
 ```bash
@@ -932,24 +953,26 @@ sudo rm -rf tr trace.txt
     )
     .hint("Count the times one data block is written in each mode.")
     .task(
-        r##"**RAID 6 loses two, then ext4's data modes.** Stop the RAID 5. Then look at the five names once more, and wipe the md superblocks from those loop devices:
+        r##"**RAID 6 loses two, then ext4's data modes.** Stop the RAID 5. Then look once more at the five files' loop devices, and wipe the md superblocks from them:
 
 ```bash
-sudo $MDADM --stop /dev/md/lab5
+sudo ${MDADM:?} --stop /dev/md/lab5
 ```
 
 ```bash
-echo $L0 $L1 $L2 $L3 $L4
+for i in 0 1 2 3 4; do losetup -j d$i; done
 ```
 
 ```bash
-for l in $L0 $L1 $L2 $L3 $L4; do sudo $MDADM --zero-superblock $l; done
+for i in 0 1 2 3 4; do l=$(losetup -n -O NAME -j d$i); [ -n "$l" ] && sudo ${MDADM:?} --zero-superblock "$l"; done
 ```
+
+The names come from `losetup` at that moment, by file, not from `loops`.
 
 `cat /proc/mdstat` must again list no array. A RAID 6 of four, named `lab6`:
 
 ```bash
-sudo $MDADM --create /dev/md/lab6 --name=lab6 --level=6 --raid-devices=4 --bitmap=none $L0 $L1 $L2 $L3
+sudo ${MDADM:?} --create /dev/md/lab6 --name=lab6 --level=6 --raid-devices=4 --bitmap=none "${L0:?}" "${L1:?}" "${L2:?}" "${L3:?}"
 ```
 
 ```
@@ -961,17 +984,21 @@ md127 : active raid6 loop3[3] loop2[2] loop1[1] loop0[0]
 A new RAID 6 is not built degraded: it resyncs. Fail no member until that is done, and `/proc/mdstat` shows no `resync` line:
 
 ```bash
-sudo $MDADM --wait /dev/md/lab6
-```
-
-Two members' worth of data now, 2 × 260 096 KiB. As before: `sudo mkfs.ext4 -q /dev/md/lab6`, mount it on `mnt`, `chown` it, write 200 MiB of random data to `mnt/f`, `sync`, and `sha256sum mnt/f` (laptopone: `eac813f8...`). Then fail two members:
-
-```bash
-sudo $MDADM /dev/md/lab6 --fail $L1
+sudo ${MDADM:?} --wait /dev/md/lab6
 ```
 
 ```bash
-sudo $MDADM /dev/md/lab6 --fail $L2
+sudo test -b /dev/md/lab6 && basename "$(sudo readlink -f /dev/md/lab6)"
+```
+
+As before, it must print md and a number; if it prints nothing, stop the array and start again. Two members' worth of data now, 2 × 260 096 KiB. As before, each with the same guard in front: `sudo test -b /dev/md/lab6 && sudo mkfs.ext4 -q /dev/md/lab6`, then `sudo test -b /dev/md/lab6 && sudo mount /dev/md/lab6 mnt`, `chown` it, write 200 MiB of random data to `mnt/f`, `sync`, and `sha256sum mnt/f` (laptopone: `eac813f8...`). Then fail two members:
+
+```bash
+sudo ${MDADM:?} /dev/md/lab6 --fail "${L1:?}"
+```
+
+```bash
+sudo ${MDADM:?} /dev/md/lab6 --fail "${L2:?}"
 ```
 
 ```
@@ -979,50 +1006,50 @@ md127 : active raid6 loop3[3] loop2[2](F) loop1[1](F) loop0[0]
       520192 blocks super 1.2 level 6, 512k chunk, algorithm 2 [4/2] [U__U]
 ```
 
-After an unmount and a mount the sum was the same. With two of four members gone, each stripe still had two of its four blocks, data, P or Q, and any two are enough to recompute the other two (lesson 3). Unmount, stop the array, look at the names, and wipe its members:
+After an unmount and a mount the sum was the same. With two of four members gone, each stripe still had two of its four blocks, data, P or Q, and any two are enough to recompute the other two (lesson 3). Unmount, stop the array, look at its members' loop devices, and wipe them:
 
 ```bash
 sudo umount mnt
 ```
 
 ```bash
-sudo $MDADM --stop /dev/md/lab6
+sudo ${MDADM:?} --stop /dev/md/lab6
 ```
 
 ```bash
-echo $L0 $L1 $L2 $L3
+for i in 0 1 2 3; do losetup -j d$i; done
 ```
 
 ```bash
-for l in $L0 $L1 $L2 $L3; do sudo $MDADM --zero-superblock $l; done
+for i in 0 1 2 3; do l=$(losetup -n -O NAME -j d$i); [ -n "$l" ] && sudo ${MDADM:?} --zero-superblock "$l"; done
 ```
 
 ```bash
-sudo $MDADM --examine $L0
+sudo ${MDADM:?} --examine "$(losetup -n -O NAME -j d0)"
 ```
 
 ```
 mdadm: No md superblock detected on /dev/loop0.
 ```
 
-Without `--zero-superblock`, the metadata would stay on the files and a later scan could assemble the array again. Now the data modes, on `$L4` alone. It was a member of the RAID 5, so clear it first; `wipefs -a` and `mkfs` erase the device they name, so look at it:
+Without `--zero-superblock`, the metadata would stay on the files and a later scan could assemble the array again. Now the data modes, on `$L4` alone. It was a member of the RAID 5, so clear it first; `wipefs -a` and `mkfs` erase the device they name, so ask `losetup` for it again and look at it (the command stops with "d4 is not attached" if it is not):
 
 ```bash
-echo $L4
+L4=$(losetup -n -O NAME -j d4); echo "${L4:?d4 is not attached}"
 ```
 
 ```bash
-sudo wipefs -a $L4
+sudo wipefs -a "${L4:?}"
 ```
 
 ```bash
-sudo mkfs.ext4 -q $L4
+sudo mkfs.ext4 -q "${L4:?}"
 ```
 
 For each of `ordered`, `journal` and `writeback`: mount with that mode, give yourself the folder, look at the options, run the same fsync-heavy job, delete its file, unmount. For `ordered`:
 
 ```bash
-sudo mount -o data=ordered $L4 mnt
+sudo mount -o data=ordered "${L4:?}" mnt
 ```
 
 ```bash
@@ -1101,7 +1128,7 @@ cd ~/storage-lab
 rm -rf disks tools mdadm_*.deb blktrace_*.deb sysstat_*.deb
 ```
 
-If you installed them, purge only the packages the first `dpkg -l` did not list (on laptopone, in the lab's first run, that was all three; the purge regenerated the initramfs again and removed `/etc/mdadm` and the timers):
+If you installed them, purge only the packages the first `dpkg -l` did not list: name yours (the line below names all three, as on laptopone in the lab's first run, where the purge regenerated the initramfs again and removed `/etc/mdadm` and the timers):
 
 ```bash
 sudo apt-get purge mdadm sysstat blktrace
@@ -1458,7 +1485,10 @@ mod tests {
                 }
             }
             if block.contains("--create") {
-                assert!(block.contains(" $L0 $L1 $L2 $L3"), "{block}");
+                assert!(
+                    block.contains(r#" "${L0:?}" "${L1:?}" "${L2:?}" "${L3:?}""#),
+                    "{block}"
+                );
                 assert!(block.contains("/dev/md/lab"), "{block}");
             }
             for erase in [
@@ -1469,9 +1499,38 @@ mod tests {
             ] {
                 if block.contains(erase) {
                     assert!(
-                        block.contains("$L") || block.contains("/dev/md/lab"),
+                        block.contains("${L")
+                            || block.contains("losetup -n -O NAME -j d$i")
+                            || block.contains("/dev/md/lab"),
                         "{block}"
                     );
+                }
+            }
+            // Writing to or mounting the lab's array checks that it is
+            // there first.
+            for array in ["/dev/md/lab5", "/dev/md/lab6"] {
+                for write in ["mkfs.ext4 -q ", "mount ", "of="] {
+                    if block.contains(&format!("{write}{array}")) {
+                        let guard = format!("sudo test -b {array} && ");
+                        assert!(block.starts_with(&guard), "{block}");
+                    }
+                }
+            }
+            // A command run with sudo never takes a bare, possibly empty,
+            // variable: each stops with ${VAR:?} if it is unset.
+            if block.contains("sudo") {
+                for bare in [
+                    "$L0",
+                    "$L1",
+                    "$L2",
+                    "$L3",
+                    "$L4",
+                    "$MD ",
+                    "$MDADM",
+                    "$BLKTRACE",
+                    "$BLKPARSE",
+                ] {
+                    assert!(!block.contains(bare), "{bare} in {block}");
                 }
             }
             if block.contains("fio --") {
@@ -1490,26 +1549,40 @@ mod tests {
             all.contains("for i in 0 1 2 3 4; do sudo losetup --find --show d$i; done | tee loops")
         );
         assert!(all.contains("L0=$(sed -n 1p loops);"));
-        // Each wipe is preceded by a look at the names it will use.
+        // Nothing is attached before the attach, and a stale file is
+        // named as such.
+        let unattached = all
+            .find("for i in 0 1 2 3 4; do losetup -j d$i; done\n")
+            .unwrap();
+        assert!(unattached < all.find("| tee loops").unwrap());
+        assert!(all.contains("after a reboot or a logout and a new login, delete `loops`"));
+        // The array's name is checked before anything is written to it.
+        assert!(all.contains("sudo test -b /dev/md/lab5 && echo \"$MD\"\n"));
+        assert!(all.contains("sudo test -b /dev/md/lab6 && basename"));
+        // Each wipe asks losetup for its devices at that moment, and is
+        // preceded by a look at them.
         for (wipe, look) in [
             (
-                "for l in $L0 $L1 $L2 $L3 $L4; do sudo $MDADM --zero-superblock",
-                "echo $L0 $L1 $L2 $L3 $L4\n",
+                "for i in 0 1 2 3 4; do l=$(losetup -n -O NAME -j d$i); [ -n \"$l\" ] && sudo ${MDADM:?} --zero-superblock \"$l\"; done",
+                "for i in 0 1 2 3 4; do losetup -j d$i; done\n",
             ),
             (
-                "for l in $L0 $L1 $L2 $L3; do sudo $MDADM --zero-superblock",
-                "echo $L0 $L1 $L2 $L3\n",
+                "for i in 0 1 2 3; do l=$(losetup -n -O NAME -j d$i); [ -n \"$l\" ] && sudo ${MDADM:?} --zero-superblock \"$l\"; done",
+                "for i in 0 1 2 3; do losetup -j d$i; done\n",
             ),
-            ("sudo wipefs -a $L4", "echo $L4\n"),
+            (
+                "sudo wipefs -a \"${L4:?}\"",
+                "L4=$(losetup -n -O NAME -j d4); echo \"${L4:?d4 is not attached}\"\n",
+            ),
         ] {
             let at = all.find(wipe).unwrap_or_else(|| panic!("{wipe}"));
             let seen = all[..at].rfind(look).unwrap_or_else(|| panic!("{look}"));
             assert!(at - seen < 200, "{look} is not just before {wipe}");
         }
         // Every array is stopped and wiped; the loops and the tools go.
-        assert!(all.contains("sudo $MDADM --stop /dev/md/lab5"));
-        assert!(all.contains("sudo $MDADM --stop /dev/md/lab6"));
-        assert_eq!(all.matches("$MDADM --zero-superblock").count(), 2);
+        assert!(all.contains("sudo ${MDADM:?} --stop /dev/md/lab5"));
+        assert!(all.contains("sudo ${MDADM:?} --stop /dev/md/lab6"));
+        assert_eq!(all.matches("${MDADM:?} --zero-superblock").count(), 2);
         assert!(all.contains(
             "for f in d0 d1 d2 d3 d4; do sudo losetup -d \"$(losetup -n -O NAME -j \"$f\")\"; done"
         ));
@@ -1523,6 +1596,8 @@ mod tests {
         let last = all.rsplit("```bash\n").next().unwrap();
         assert!(last.starts_with("rm -rf ~/storage-lab\n"));
         assert!(!everything().contains('\u{2014}'));
+        // No path from the laptop's own home folder is quoted.
+        assert!(!everything().contains("/home/b"));
     }
 
     #[test]

@@ -16,10 +16,15 @@ UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
 
 
 def size(text):
+    if text.startswith("-"):
+        sys.exit(f"{text}: sizes and the offset must not be negative")
     total = 0
     for part in text.split("+"):
-        unit = UNITS.get(part[-1].upper(), 1)
-        total += int(part.rstrip("KMGkmg")) * unit
+        unit = UNITS.get(part[-1:].upper(), 1)
+        number = part[:-1] if part[-1:].upper() in UNITS else part
+        if not (number.isascii() and number.isdecimal()):
+            sys.exit(f"{text}: a size is whole bytes, or a number with K, M or G, joined by +")
+        total += int(number) * unit
     return total
 
 
