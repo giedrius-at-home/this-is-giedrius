@@ -91,7 +91,7 @@ Lesson 3 made many disks look like one inside one machine. A cluster needs the o
 
 That machine is the limit. Give it a 100 Gb/s network link, {} GB/s (the model's choice, a fast link for one server). Spread over 1 000 nodes that is {} MB/s each, less than one laptop's SSD. And take the course's big checkpoint: a 70-billion-parameter model with fp32 weights and Adam's two moments, 12 bytes a parameter, 840 GB. Through one 12.5 GB/s server it takes {} s before a single disk is considered. One LUMI-P filesystem, described below, is rated at 240 GB/s: {} s, if the job had it to itself, which it never does.
 
-Bigger servers do not change the shape: whatever one machine can do, a thousand clients can ask for more. NFS has a parallel extension, **pNFS**, whose layouts (the Linux kernel's `Documentation/filesystems/nfs/pnfs.rst`) "can reference multiple devices, each of which can reference multiple data servers". That idea, a layout that sends the client to many servers, is the whole of this lesson.
+Bigger servers do not change the shape: whatever one machine can do, a thousand clients can ask for more. NFS has a parallel extension, **pNFS** (NFS version 4.1, RFC 8881, section 12), in which the server hands the client a layout that sends its reads and writes straight to data servers. That idea, a layout that sends the client to many servers, is the whole of this lesson.
 "#,
             tidy(nfs_link, 1),
             tidy(per_node, 1),
@@ -111,7 +111,7 @@ Bigger servers do not change the shape: whatever one machine can do, a thousand 
             r#"
 **Names here, bytes there.** A parallel filesystem splits the file server in two. **Metadata servers** keep the namespace: names, directories, permissions, and for each file its **layout**, the list of places its bytes are. **Storage servers** keep the bytes, each file cut into pieces spread over many of them. A client asks a metadata server once, gets the layout, and then reads and writes the storage servers directly and in parallel. Bandwidth grows with the number of storage servers; the metadata servers see only the questions about names.
 
-**Lustre** is the most common of these on the largest machines, and LUMI's four main filesystems are Lustre. Its parts, in the words of the Operations Manual (chapter 1, "Understanding Lustre Architecture"):
+**Lustre** is one of them: LUMI-P is four Lustre filesystems and LUMI-F a fifth. Its parts, in the words of the Operations Manual (chapter 1, "Understanding Lustre Architecture"):
 
 - The **MGS**, management server, "stores configuration information for all the Lustre file systems in a cluster and provides this information to other Lustre components."
 - An **MDS**, metadata server, "makes metadata stored in one or more MDTs available to Lustre clients"; an **MDT**, metadata target, "stores metadata (such as filenames, directories, permissions and file layout) on storage attached to an MDS". The manual's table gives "1-4 MDTs per MDS".
@@ -140,12 +140,14 @@ lmm_stripe_offset:  0
   2        835487   m0xcbf9f   0
 ```
 
-One object, object 835487 on OST index 2 (the stray `m` is in the manual). The default count is 1: a file lives on one OST unless you ask for more. The default stripe size is where the manual and the source disagree. The manual says "The default stripe_size is 1 MB". At tag 2.17.0 the MGS writes the filesystem's default as `ld_default_stripe_size = LOV_DESC_STRIPE_SIZE_DEFAULT` with `ld_default_stripe_count = 1` (`mgs_write_log_lov`), and `lustre_idl.h` defines `LOV_DESC_STRIPE_SIZE_DEFAULT (4 << LNET_MTU_BITS)`, with `LNET_MTU_BITS 20`: 4 MiB. The source wins, and the figures use 4 MiB; a site can set its own (the manual's example above has 1 MiB). Which byte lands on which OST is arithmetic, the subject of the next lesson; here what matters is how many servers each operation has to ask.
+One object, object 835487 on OST index 2 (the stray `m` is in the manual). The default count is 1: a file lives on one OST unless you ask for more. On LUMI, projects since May 2026 get a progressive layout instead (LUMI's Lustre page, read on 9 December 2026: "For projects starting from May 2026 onwards, default striping layout uses a Progressive File Layout (PFL)"): on LUMI-P "1 stripe up to 256 MB, 256M to 16G striped over 4 OSTs, 16G and larger striped over 8 OSTs", and "Projects created before May 2026 have no default striping applied". A file has OST objects only in the components its size has reached, so a small file there is glimpsed on one OST.
+
+The default stripe size is where the manual contradicts itself and the source settles it. The manual says both: "The default stripe_size is 1 MB" in its setstripe section (19.3) and lfs reference (40.1), and "The default Lustre stripe size is 4MB" in its llapi_file_create reference (42.1). At tag 2.17.0 the MGS writes the filesystem's default as `ld_default_stripe_size = LOV_DESC_STRIPE_SIZE_DEFAULT` with `ld_default_stripe_count = 1` (`mgs_write_log_lov`), and `lustre_idl.h` defines `LOV_DESC_STRIPE_SIZE_DEFAULT (4 << LNET_MTU_BITS)`, with `LNET_MTU_BITS 20`: 4 MiB. So the built-in default in 2.17 is one stripe of 4 MiB, and the figures use it; but what counts is the default your site set on the directory, which `lfs getstripe -d` on the directory shows (the manual's example above has 1 MiB). Which byte lands on which OST is arithmetic, the subject of the next lesson; here what matters is how many servers each operation has to ask.
 "#,
         )
         .figure(
             fig("pfs-layout"),
-            "One Lustre file on one MDS and eight OSTs. Set its stripe count, its size, and whether its first 1 MiB is kept on the MDT (Data-on-MDT, below); stripes are 4 MiB, the source's default. Pick an operation, or press a stripe of the file to read it. The arrows go to every server the operation asks, with the number of requests each gets. The model's counts: an open is one request to the MDS, whose reply carries the layout; a read of one stripe is a lock request and a read to the server holding it; a stat is a getattr to the MDS and a glimpse to every OST object of the file; `ls -l` is a stat for each of 10 000 such files, with the readdir requests that fetch the names left out. Objects are placed from OST 0 (the model's choice; Lustre picks the starting OST itself). Caches are cold: no lock or attribute is held from before.",
+            "One Lustre file on one MDS and eight OSTs. Set its stripe count, its size, and whether its first 1 MiB is kept on the MDT (Data-on-MDT, below); stripes are 4 MiB, the source's default. Pick an operation, or press a stripe of the file to read it. The arrows go to every server the operation asks, with the number of requests each gets. The counts are the model's: an open is one request to the MDS, whose reply carries the layout; a read of one stripe is a lock request and a read to the server holding it (for data on the MDT, Lustre by default tries the lock with the open and can return a small file's data in the open reply, so in practice this can cost nothing more); a stat is a getattr to the MDS and a glimpse to every OST object of the file; `ls -l` is a stat for each of 10 000 such files, counted as operations (the MDS may receive its getattrs batched), with the readdir requests that fetch the names left out. Objects are placed from OST 0 (the model's choice; Lustre picks the starting OST itself). Caches are cold: no lock or attribute is held from before.",
         )
         .goal(
             "allost",
@@ -159,9 +161,9 @@ One object, object 835487 on OST index 2 (the stray `m` is in the manual). The d
             r#"
 **Why a stat asks the OSTs.** The manual's chapter on Lazy Size on MDT (section 21.1) says it plainly: "The OSSs store the size and number of blocks used for each file. To obtain the correct file size, the client must contact each OST that the file is stored across, which means multiple RPCs to get the size and blocks for a file when a file is striped over multiple OSTs." Those size requests are **glimpses**: a lock request that only asks for the size (the manual's statahead tuning speaks of the "asynchronous glimpse lock (AGL)").
 
-**LSoM**, Lazy Size on MDT (Lustre 2.12 on), keeps a copy of the size on the MDT, but "Lazy means there is no guarantee of the accuracy of the attributes stored on the MDS", and the manual names its users as "Lustre policy engines that scan the backend MDT storage" and `lfs getsom`, not a client's `stat`. A plain `stat` still goes to the OSTs.
+**LSoM**, Lazy Size on MDT (Lustre 2.12 on), keeps a copy of the size on the MDT, but "Lazy means there is no guarantee of the accuracy of the attributes stored on the MDS", and the manual names its users as "Lustre policy engines that scan the backend MDT storage" and `lfs getsom`, not a client's `stat`. A plain stat of an ordinary file still goes to the OSTs.
 
-So a listing is many round trips. `ls -l` reads the directory, then stats every name: one getattr to the MDS and one glimpse per object. Lustre hides some of the waiting: "Many system commands, such as ls -l, du, and find, traverse a directory sequentially", so the client's **statahead** thread fetches attributes ahead of the program ("By default, statahead is enabled and statahead_max is 128 files"), and "will also prefetch the file size/block attributes from the OSTs". That overlaps the requests; it does not remove one.
+So a listing is many round trips. `ls -l` reads the directory, then stats every name: one getattr to the MDS and one glimpse per object. Lustre hides some of the waiting: "Many system commands, such as ls -l, du, and find, traverse a directory sequentially", so the client's **statahead** thread fetches attributes ahead of the program ("By default, statahead is enabled and statahead_max is 128 files"), and "will also prefetch the file size/block attributes from the OSTs". That overlaps the requests. In the 2.17 source it also packs up to 64 getattrs into one RPC when the MDS supports batched RPCs (`LL_SA_BATCH_DEF 64` in `llite_internal.h`, tunable as `statahead_batch_max`), but the glimpses stay one per OST object.
 "#,
         )
         .choice(
@@ -178,11 +180,11 @@ So a listing is many round trips. `ls -l` reads the directory, then stats every 
         )
         .number(
             "lsrpc",
-            "A directory holds a million files, each created with stripe count 4 and no Data-on-MDT. Counting a getattr and the glimpses for each file, and leaving out the readdir requests, how many requests does `ls -l` on it send?",
+            "A directory holds a million files, each created with stripe count 4 and no Data-on-MDT. Counting, as the model does, a getattr and the glimpses for each file as operations, and leaving out the readdir requests, how many operations does `ls -l` on it send?",
             u64_f(ls_million),
             "requests",
             &format!(
-                "{}. Each file costs one getattr at the MDS and a glimpse to each of its 4 objects: 5 requests, times 1 000 000. The MDS gets a million of them; the other four million go to the OSTs, a million to each OST holding one of a file's objects.\n\nThe tempting 1 000 000 counts only the MDS, as on a local filesystem, where an inode holds its size. With count 1 it would be {}, and with the files on the MDT through Data-on-MDT {}: the stripe count you set for throughput is paid again by every listing.",
+                "{}. Each file costs one getattr at the MDS and a glimpse to each of its 4 objects: 5 operations, times 1 000 000. The MDS gets a million getattrs (statahead may pack up to 64 into one RPC); the other four million are glimpses to the OSTs, spread over whichever hold the objects, one RPC each.\n\nThe tempting 1 000 000 counts only the MDS, as on a local filesystem, where an inode holds its size. With count 1 it would be {}, and with the files on the MDT through Data-on-MDT {}: the stripe count you set for throughput is paid again by every listing.",
                 prose(ls_million),
                 prose(ls_one),
                 prose(ls_dom),
@@ -198,7 +200,7 @@ So a listing is many round trips. `ls -l` reads the directory, then stats every 
 client$ lfs setstripe -E 1M -L mdt -E -1 -S 4M -c -1 /mnt/lustre/domfile
 ```
 
-reads: bytes 0 to 1 MiB on the MDT; from 1 MiB to the end (`-E -1`), 4 MiB stripes over every OST (`-c -1`). The MDT limits the first component with its `dom_stripesize`: "The default value of the parameter is 1MB". And "The OST components are not instantiated until a client writes or truncates the file beyond the size of the MDT component": a file that stays under 1 MiB never has an OST object, so its stat, its open and its read all go to the MDS alone. The price is the MDT's own space and bandwidth: it now serves data too, which is why the limit is small.
+reads: bytes 0 to 1 MiB on the MDT; from 1 MiB to the end (`-E -1`), 4 MiB stripes over every OST (`-c -1`). The MDT limits the first component with its `dom_stripesize`: "The default value of the parameter is 1MB". And "The OST components are not instantiated until a client writes or truncates the file beyond the size of the MDT component": a file of 1 MiB or less never has an OST object (unless it is opened for append: "When files are opened for append, they instantiate all uninitialized components", so a log file written with `O_APPEND` gets them), so its stat, its open and its read all go to the MDS alone. The price is the MDT's own space and bandwidth: it now serves data too, which is why the limit is small.
 "#,
         )
         .goal(
@@ -213,7 +215,7 @@ reads: bytes 0 to 1 MiB on the MDT; from 1 MiB to the end (`-E -1`), 4 MiB strip
             r#"
 **Locks: the price of one file seen by many machines.** A local filesystem promises that a `read` sees every `write` that returned before it. Lustre keeps that promise across machines with a lock manager (manual, section 1.1.1): "The Lustre distributed lock manager (LDLM) ensures that files are coherent between all clients and servers in the file system. The MDT LDLM manages locks on inode permissions and pathnames. Each OST has its own LDLM for locks on file stripes stored thereon". A client must hold a lock on a range of bytes of an object, an **extent**, before it caches them; that is the lock request before each read in the figure.
 
-When another client asks for a conflicting lock, the OST asks the holder to give its lock back; the manual's timeout table speaks of "an initial AST (lock cancellation request)". My reading of what follows, as the LDLM's design: the holder writes its dirty pages for that extent to the OST, drops them from its cache and cancels, and only then is the new lock granted. So a write by one node and a read by another of the same bytes is two network round trips and a flush, where on one machine it was a page in shared memory. Clients that touch different objects, or ranges far apart, never meet: which is why the layout of a shared file and the alignment of what each process writes matter, the subject of the next lesson.
+When another client asks for a conflicting lock, the OST asks the holder to give its lock back; the manual's timeout table (section 39.5) speaks of "an initial AST (lock cancellation request)", and "If the client replies to the AST, the server will give it a normal timeout ... to flush any dirty data and release the lock." Only then is the new lock granted. So a write by one node and a read by another of the same bytes costs a lock request, a callback, the writer's flush and cancel, and the grant, several round trips, where on one machine it was a page in shared memory. Clients that touch different objects, or ranges far apart, never meet: which is why the layout of a shared file and the alignment of what each process writes matter, the subject of the next lesson.
 "#,
         )
         .text(
@@ -225,12 +227,12 @@ client$ lfs mkdir -i mdt_index /mount_point/remote_dir
 client$ lfs mkdir -c mdt_count /mount_point/new_directory
 ```
 
-The first puts a directory on another MDT: "This command will allocate the sub-directory remote_dir onto the MDT with index mdt_index", and what is created under it stays there. The second, a **striped directory** (Lustre 2.8 on), "enables files in a single large directory to be distributed across multiple MDTs", each name going to one of them by a hash of the name. Without either, "all files in a directory must be created on a single MDT". Since 2.15, new directories are spread over the MDTs by default, round-robin while the MDTs' free space differs by less than 5% (section 13.10.2). The rule to carry: **a directory's entries live on one MDT unless the directory is striped**. A thousand clients creating in one plain directory use one MDT, however many there are.
+The first puts a directory on another MDT: "This command will allocate the sub-directory remote_dir onto the MDT with index mdt_index", and what is created under it stays there. The second, a **striped directory** (Lustre 2.8 on), "enables files in a single large directory to be distributed across multiple MDTs", each name going to one of them by a hash of the name. Without either, "all files in a directory must be created on a single MDT". Since 2.15, the directories in the top three levels below the root are spread over the MDTs (round-robin while their free space differs by less than 5%, section 13.10.2). Deeper down, a new directory normally stays on its parent's MDT unless that MDT is fuller than the rest. To spread a job's directories yourself, use `lfs mkdir -c 1 -i -1` or a default `lfs setdirstripe -D -c 1 -i -1` on the parent. The rule to carry: **a directory's entries live on one MDT unless the directory is striped**. A thousand clients creating in one plain directory use one MDT, however many there are.
 "#,
         )
         .figure(
             fig("pfs-md"),
-            "Clients creating files, each with one create in flight at a time. The model's choices: an MDT completes 50 000 creates a second; a create takes 0.2 ms when nothing waits, so one client alone makes 5 000 a second. Pick one MDT or four, and where the files go: one shared plain directory (on MDT 0), a directory per client (placed round-robin over the MDTs), or one directory striped over all of them (each client's creates spread evenly). Each MDT completes the smaller of what its clients ask and its rate; what it cannot take waits (Little's law gives the queue). The curve is creates a second against the number of clients, the dot is now.",
+            "Clients creating files, each with one create in flight at a time. The model's choices: an MDT completes 50 000 creates a second; a create takes 0.2 ms when nothing waits, so one client alone makes 5 000 a second. Pick one MDT or four, and where the files go: one shared plain directory (on MDT 0), a directory per client (placed over the MDTs as `lfs mkdir -i -1` would place them, round-robin while they are equally full), or one directory striped over all of them (each client's creates spread evenly). Each MDT completes the smaller of what its clients ask and its rate; what it cannot take waits (Little's law gives the queue). The curve is creates a second against the number of clients, the dot is now.",
         )
         .goal(
             "knee",
@@ -238,7 +240,7 @@ The first puts a directory on another MDT: "This command will allocate the sub-d
             fig("pfs-md"),
             "knee=1",
             &format!(
-                "{knee1} clients with one MDT. Each client asks 5 000 creates a second, so {knee1} ask 50 000, all the MDT can do; the {}th only makes the queue longer and every create slower. Past the wall, the creates a second stay put and the time per create grows with the clients: at 20 clients, 10 wait at any moment and a create takes 0.4 ms.\n\nThe wall is the MDT's rate over one client's rate, 50 000 / 5 000. With four MDTs and a directory per client it is at {knee4}: each MDT gets every fourth client and fills at 10 of them.",
+                "{knee1} clients with one MDT. Each client asks 5 000 creates a second, so {knee1} ask 50 000, all the MDT can do; the {}th only makes the queue longer and every create slower. Past the wall, the creates a second stay put and the time per create grows with the clients: at 20 clients, 10 wait at any moment and a create takes 0.4 ms.\n\nThe wall is the MDT's rate over one client's rate, 50 000 / 5 000. With four MDTs and a directory per client, spread with `lfs mkdir -i -1`, it is at {knee4}: each MDT gets every fourth client and fills at 10 of them. Left to the defaults, deep in a job's tree, those directories would all stay on their parent's MDT, and the wall would stay at {knee1}.",
                 knee1 + 1,
             ),
         )
@@ -248,13 +250,13 @@ The first puts a directory on another MDT: "This command will allocate the sub-d
             "Which changes raise the height of the flat part, the most creates a second the filesystem completes?",
             &[
                 "Four MDTs, all clients still creating in one shared plain directory",
-                "Four MDTs, a directory per client",
+                "Four MDTs, a directory per client, made with `lfs mkdir -i -1`",
                 "Four MDTs, one directory striped over the four",
                 "Twice as many clients",
                 "A faster network, so that a create takes 0.1 ms when nothing waits",
             ],
             &[1, 2],
-            "A directory per client and a striped directory: both spread the creates over the four MDTs, and the plateau goes from 50 000 to 200 000 creates a second.\n\nThe tempting one is the first: four MDTs bought, and nothing gained, because a plain directory's entries are all on one MDT, so every create still queues at MDT 0. More clients only lengthen that queue. A faster network moves the wall to fewer clients (each client asks 10 000 a second, so 5 reach one MDT's 50 000), but the MDT's rate, the height, is unchanged.",
+            "A directory per client, placed over the MDTs as the figure places them (`lfs mkdir -i -1`; below the top three levels a new directory otherwise stays on its parent's MDT), and a striped directory: both spread the creates over the four MDTs, and the plateau goes from 50 000 to 200 000 creates a second.\n\nThe tempting one is the first: four MDTs bought, and nothing gained, because a plain directory's entries are all on one MDT, so every create still queues at MDT 0. More clients only lengthen that queue. A faster network moves the wall to fewer clients (each client asks 10 000 a second, so 5 reach one MDT's 50 000), but the MDT's rate, the height, is unchanged.",
         )
         .with(fig("pfs-md").set("clients", 64))
         .hint("Which of them put the creates on more than one MDT?")
@@ -262,7 +264,7 @@ The first puts a directory on another MDT: "This command will allocate the sub-d
             r#"
 **BeeGFS** makes the same split with different names (BeeGFS 8.4 documentation, "Architecture"): "The management service, which serves as registry and watchdog for clients and servers"; "metadata servers do the coordination of file placement and striping among the storage servers"; "storage servers are responsible for storing stripes of the actual contents of user files", on **storage targets**; and "The BeeGFS client is implemented as a Linux kernel module which provides a normal mount-point". Its metadata is spread by directory: "Metadata is distributed across the metadata nodes on a per directory basis. The content of a directory is always stored on one metadata node", and "A metadata node is chosen at random for each directory" (not round-robin, as in the figure). The same rule as Lustre's, then: one busy directory is one busy server.
 
-Redundancy is by **buddy groups**: "a buddy group is a pair of two targets that internally manage data replication between each other", and "File contents and metadata are mirrored synchronously". A pair of copies, where lesson 3's codes would store less. Licensing matters if you try it at home: the licensing page says "Enterprise features are disabled unless the system has a valid enterprise or temporary license installed", "Additional enterprise functionality such as storage pools and quotas will be available", and from 8.4: "When no license is installed, up to five clients may mount the filesystem". Striping is set per directory or file with the `beegfs` tool of the `beegfs-tools` package; the documentation's example (not run):
+Redundancy is by **buddy groups**: "a buddy group is a pair of two targets that internally manage data replication between each other", and "File contents and metadata are mirrored synchronously". A pair of copies, where lesson 3's codes would store less. Licensing matters if you try it at home: the licensing page says "Enterprise features are disabled unless the system has a valid enterprise or temporary license installed", "Additional enterprise functionality such as storage pools and quotas will be available", and from 8.4: "When no license is installed, up to five clients may mount the filesystem". The licence agreement still asks for a (free) community licence, which has a capacity limit (from 8.3: "A system must have an enterprise license, a temporary license, or a community license installed to comply with the BeeGFS License Agreement"); the five-client limit is only what the software enforces without one. Striping is set on a directory, for the files made in it later ("Stripe settings will be applied to new files, not to existing files"), with the `beegfs` tool of the `beegfs-tools` package; the documentation's example (not run):
 
 ```
 $ beegfs entry set --num-targets=4 --chunk-size=4MiB /mnt/beegfs/
@@ -275,7 +277,7 @@ which it shows printing `Configuration Updates: Chunksize (4194304), DefaultNumT
             r#"
 **Others, in a sentence each.** **IBM Storage Scale**, once GPFS, runs JUPITER's ExaFLASH tier; its metadata design is its own (IBM's documentation has topics on a "metanode" and a "file system manager", which could not be read from this server, so this lesson says no more). **CephFS** (Umbrella documentation): "file metadata is stored in a RADOS pool separate from file data and is served via a resizable cluster of Metadata Servers, or MDSes", and "Clients of the file system have direct access to RADOS for reading and writing file data blocks": the same split over the object store of lesson 6. **DAOS** (2.8 documentation) drops the kernel filesystem: "an open-source software-defined scale-out object store" that "stores data on both storage-class memory (SCM) and NVMe storage" and "operates End-to-End (E2E) in user space with full OS bypass", with files and directories as a layer on top (`libdfs`, and `dfuse` for ordinary programs).
 
-**European machines**, from their operators, read on 9 December 2026. LUMI, in Kajaani: "The LUMI-P hardware partition provides 4 independent Lustre file systems", each of "20 PB with an aggregate bandwidth of 240 GB/s", "composed of 1 MDS (metadata server) and 32 Object Storage Targets (OSTs)", on hard disks; LUMI-F, "a Lustre file system with a storage capacity of 8 PB and an aggregate bandwidth of 1 740 GB/s", "composed of 2 MDSs (metadata servers) and 58 Object Storage Targets (OSTs)", on SSDs. JUPITER, in Jülich: ExaFLASH, "a 29 Petabyte Flash Module ... based on the IBM Storage Scale software", "around 20 Petabyte" usable, aiming at "more than 2 TB/s write and 3TB/s read", beside ExaSTORE's 308 PB of disks. Snellius, SURF's national machine in Amsterdam, documents its filesystems on a wiki page that needs a login from here, and BSC's MareNostrum 5 pages refused this server: neither is described here.
+**European machines**, from their operators, read on 9 December 2026. LUMI, in Kajaani: "The LUMI-P hardware partition provides 4 independent Lustre file systems", each of "20 PB with an aggregate bandwidth of 240 GB/s", "composed of 1 MDS (metadata server) and 32 Object Storage Targets (OSTs)", on hard disks; LUMI-F, "a Lustre file system with a storage capacity of 8 PB and an aggregate bandwidth of 1 740 GB/s", "composed of 2 MDSs (metadata servers) and 58 Object Storage Targets (OSTs)", on SSDs. JUPITER, in Jülich: ExaFLASH, "a 29 Petabyte Flash Module ... based on the IBM Storage Scale software", "around 20 Petabyte" usable, aiming at "more than 2 TB/s write and 3TB/s read", beside ExaSTORE, of spinning disks, with a "raw capacity of 308 Petabyte". Snellius, SURF's national machine in Amsterdam, documents its filesystems on a wiki page that needs a login from here, and BSC's MareNostrum 5 pages refused this server: neither is described here.
 "#,
         )
         .number(
@@ -341,7 +343,7 @@ Not run in this lesson: any Lustre, BeeGFS, Storage Scale or CephFS. The `lfs`, 
 
 - Say why one file server limits a cluster, and what moving metadata and data apart buys.
 - Name Lustre's MGS, MDS and MDT, OSS and OST, client and LNet, and BeeGFS's management, metadata and storage services, and say what each holds.
-- Read a layout from `lfs getstripe`, and know the defaults: one stripe, 4 MiB in the 2.17 source, 1 MB in the manual.
+- Read a layout from `lfs getstripe`, and know the defaults: one stripe of 4 MiB in the 2.17 source (the manual says 1 MB in two places and 4 MB in one), unless your site set its own on the directory, as LUMI does with a progressive layout.
 - Count the requests an open, a read, a stat and an `ls -l` send to which servers, and say why a stat asks every OST object (glimpses) and what LSoM and Data-on-MDT change.
 - Predict the client count at which creates stop scaling, and say why more MDTs help only when directories are spread or striped.
 - Price a training set's metadata in operations and seconds, and say why LUMI counts files.
@@ -497,12 +499,12 @@ impl Layout {
     }
 
     /// The file's stripes: with DoM, its first 1 MiB on the MDT, then 4 MiB
-    /// stripes from OST 0 round the objects.
+    /// stripes from OST 0 round the objects, numbered from the absolute
+    /// offset, so that the OST component's first stripe is 1 to 4 MiB.
     fn pieces(&self) -> Vec<Piece> {
         let size = self.file_size();
         let mut out = Vec::new();
         let mut at = 0;
-        let base = if self.dom { DOM_END } else { 0 };
         if self.dom {
             let len = size.min(DOM_END);
             out.push(Piece {
@@ -513,8 +515,10 @@ impl Layout {
             at = len;
         }
         while at < size {
-            let i = (at - base) / STRIPE;
-            let end = (base + (i + 1) * STRIPE).min(size);
+            // lov_stripe_number(): the absolute file offset modulo the
+            // stripe width, as in lov/lov_offset.c.
+            let i = at / STRIPE;
+            let end = ((i + 1) * STRIPE).min(size);
             out.push(Piece {
                 start: at,
                 len: end - at,
@@ -1431,7 +1435,15 @@ mod tests {
         assert_eq!(p[0].len, MIB);
         assert_eq!(p[1].start, MIB);
         assert_eq!(p[1].place, Place::Ost(0));
-        assert_eq!(p[16].len, 3 * MIB);
+        assert_eq!(p[1].len, 3 * MIB);
+        // Stripe numbers count from the absolute offset, as
+        // lov_stripe_number() does: 4.5 MiB of a DoM file is stripe 1.
+        let at = 4 * MIB + MIB / 2;
+        let hold = p.iter().find(|q| q.start <= at && at < q.start + q.len);
+        assert_eq!(hold.map(|q| q.place), Some(Place::Ost(1)));
+        assert_eq!(p[2].start, 4 * MIB);
+        assert_eq!(p[16].len, 4 * MIB);
+        assert_eq!(p[16].place, Place::Ost(3));
         assert_eq!(f.objects(), vec![0, 1, 2, 3]);
         f.act(&set("size", 1.0));
         assert!(f.objects().is_empty());
