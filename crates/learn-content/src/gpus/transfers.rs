@@ -500,7 +500,7 @@ cudaError_t cudaMemcpy(void* dst, const void* src, size_t count, cudaMemcpyKind 
  64 GT/s 64000 × 1/1
 ```
 
-in Mb/s a lane. Multiply by the lanes and divide by 8 for bytes: PCIe 3.0 ×16 is 15.75 GB/s, the "16 GB/s on the PCIe x16 Gen3" of the Best Practices Guide (10.1), against "898 GB/s on the NVIDIA Tesla V100" between that GPU and its own memory. Each direction has its own lanes, so a copy in and a copy out can run at once.
+in Mb/s a lane. Multiply by the lanes and divide by 8 for bytes: PCIe 3.0 ×16 is 15.75 GB/s, the "16 GB/s on the PCIe x16 Gen3" of the Best Practices Guide (10.1), against "898 GB/s on the NVIDIA Tesla V100" between that GPU and its own memory. Each lane carries both directions at once, so a copy in and a copy out can run together; the two-stream run below shows it on laptopone.
 
 Laptopone's link, read without root on 10 December 2026:
 
@@ -560,7 +560,7 @@ Linux's own form of the promise is `mlock`, which by mlock(2) (man-pages 6.19) l
 {LOCK_RUN}
 ```
 
-The 4 MiB locked as 4 100 kB: `mlock` rounds the range out to whole pages, and a buffer from `malloc` does not start on a page boundary. The 64 MiB was refused with `ENOMEM`, which the page gives for "tried to lock more memory than the limit permitted". The driver pins by its own path, not by this limit. On laptopone:
+The 4 MiB locked as 4 100 kB: `mlock` rounds the range out to whole pages, and a buffer from `malloc` does not start on a page boundary. The 64 MiB was refused with `ENOMEM`, which the page gives for "tried to lock more memory than the limit permitted". CUDA's pinned memory is not held to this limit, at least on laptopone, and the pages read do not say how the driver pins it. On laptopone:
 
 ```python
 {PINLCK_PY}
@@ -628,7 +628,7 @@ And from PyTorch 2.15.0, a `uint8` tensor from ordinary and from pinned memory, 
 {COPY_RUN}
 ```
 
-Three things to read. The best copy, {LAPTOP_MEASURED} GB/s, is {} of the link's ceiling of {} GB/s: packets carry headers, which the ceiling ignores. Small copies are slower: 1 MiB reached 5.77 GB/s pinned, because a fixed cost a copy weighs more. And on this machine pinning gained little for large copies, between 1 and 3%, against 21% at 1 MiB (5.77 against 4.78 GB/s). One explanation fits, though the host's own copying was not measured: the CPU fills the staging buffer faster than an 8-lane PCIe 3.0 link drains it, so the staging hides behind the link, as in the figure's model. A 16-lane PCIe 4.0 or 5.0 link drains it four to eight times faster; the run says nothing about such a machine, so measure there before you count on either result. The large spread of one pageable run (131 ms at most against a 40 ms median) is that run's: a disturbance, which is why these are medians.
+Three things to read. The best copy, {LAPTOP_MEASURED} GB/s, is {} of the link's ceiling of {} GB/s: the ceiling counts only the line code, not the packets' own overhead. Small copies are slower: 1 MiB reached 5.77 GB/s pinned, because a fixed cost a copy weighs more. And on this machine pinning gained less as copies grew: 21% at 1 MiB (5.77 against 4.78 GB/s), 9% at 16 MiB, and 1 to 2% at 64 and 256 MiB. One explanation fits, though the host's own copying was not measured: the CPU fills the staging buffer faster than an 8-lane PCIe 3.0 link drains it, so the staging hides behind the link, as in the figure's model. A 16-lane PCIe 4.0 or 5.0 link drains it four to eight times faster; the run says nothing about such a machine, so measure there before you count on either result. The large spread of one pageable run (131 ms at most against a 40 ms median) is that run's: a disturbance, which is why these are medians.
 "#,
         pct(LAPTOP_MEASURED / ceiling),
         tidy(ceiling, 2),
@@ -676,7 +676,7 @@ cudaError_t cudaMemcpyAsync(void* dst, const void* src, size_t count, cudaMemcpy
 
 which is "asynchronous with respect to the host, so the call may return before the copy is complete", and "If kind is cudaMemcpyHostToDevice or cudaMemcpyDeviceToHost and the stream is non-zero", "the copy may overlap with operations in other streams." "The `cudaStreamSynchronize()` function will block until all the work in the stream has completed" (2.3.2.4); `cudaStreamQuery` asks without waiting.
 
-Three rules decide what overlaps. The host memory must be pinned ("the asynchronous transfer version requires pinned host memory", Best Practices 10.1.2). The device needs copy engines: "Whether a device has this capability is indicated by the asyncEngineCount field of the cudaDeviceProp structure", and laptopone's is 2, one for each direction. And not the **default stream**: the **legacy default stream** (stream 0) "is a blocking stream" that synchronises with all other blocking streams (Programming Guide 2.3.6.1), and so "kernel calls that use the default stream begin only after all preceding calls on the device (in any stream) have completed" (Best Practices 10.1.2). The nvcc option `--default-stream per-thread` gives each host thread its own default stream instead (2.3.6.2).
+Three rules decide what overlaps. The host memory must be pinned ("the asynchronous transfer version requires pinned host memory", Best Practices 10.1.2). The device needs copy engines: "Whether a device has this capability is indicated by the asyncEngineCount field of the cudaDeviceProp structure", and laptopone's is 2: two copy engines, and the two-stream run shows a copy in and a copy out running at once. And not the **default stream**: the **legacy default stream** (stream 0) "is a blocking stream" that synchronises with all other blocking streams (Programming Guide 2.3.6.1), and so "kernel calls that use the default stream begin only after all preceding calls on the device (in any stream) have completed" (Best Practices 10.1.2). The nvcc option `--default-stream per-thread` gives each host thread its own default stream instead (2.3.6.2).
 
 The program above ran two batches of 32 MiB, each copied in, processed by a kernel and copied out, on one stream and on two: {} ms against {} ms, medians on laptopone. The next figure is that schedule as a model.
 "#,
@@ -693,7 +693,7 @@ The program above ran two batches of 32 MiB, each copied in, processed by a kern
         fig("xfer-streams").set("mode", 1),
         "mode=two&pinned=1&kernel=5&saved=10",
         &format!(
-            "5 ms. While batch 1's kernel runs, batch 2's copy in runs on the other engine; while batch 2's kernel runs, batch 1's copy out does. Each hides at most a kernel's length, so the saving is 5 + k ms until the kernel is as long as a copy, and 10 ms from there on: two batches in 20 ms instead of 30.\n\nWith a 1 ms kernel the saving is {} ms, which is what laptopone measured with its 0.86 ms kernel: {} ms on one stream against {} on two, where the model gives {} and {}. The model's 0.6 ms less on two streams is its assumption that each direction keeps its full rate while the other runs.\n\nPut batch 2 on the default stream and the saving is 0: its copy waits for everything before it. Untick pinned memory and it is 0 again: the host is held by each copy and queues the next batch only when the first is done.",
+            "5 ms. While batch 1's kernel runs, batch 2's copy in runs on the other engine; while batch 2's kernel runs, batch 1's copy out does. Each hides at most a kernel's length, so the saving is 5 + k ms until the kernel is as long as a copy, and 10 ms from there on: two batches in 20 ms instead of 30.\n\nWith a 1 ms kernel the saving is {} ms, which is what laptopone measured with its 0.86 ms kernel: {} ms on one stream against {} on two, where the model gives {} and {}. The model's 0.6 ms less on two streams probably comes from its assumption that each direction keeps its full rate while the other runs; the run does not show which.\n\nPut batch 2 on the default stream and the saving is 0: its copy waits for everything before it. Untick pinned memory and it is 0 again: the host is held by each copy and queues the next batch only when the first is done.",
             tidy(two.saved(), 2),
             "21.76",
             "16.44",
@@ -728,7 +728,7 @@ The program above ran two batches of 32 MiB, each copied in, processed by a kern
         r#"
 **What the host sees, from PyTorch.** Kernel launches are "asynchronous with respect to the host" (Runtime API, synchronisation behaviour). *Where the time goes in a training step* met the consequence, from PyTorch's note "CUDA semantics": GPU work is queued, "PyTorch automatically performs necessary synchronization when copying data between CPU and GPU", and so "time measurements without synchronizations are not accurate." Here is the mechanism under that note.
 
-`x.to("cuda", non_blocking=True)`: the `Tensor.to` page (2.15) says "the function attempts to perform the conversion asynchronously with respect to the host, if possible", and "This asynchronous behavior applies to both pinned and pageable memory." Under it, `Copy.cu` at v2.15.0 calls `cudaMemcpyAsync(dst, src, nbytes, kind, stream)` either way; with `non_blocking` it then records an event with PyTorch's host allocator for the pinned block, and without it calls `at::cuda::memcpy_and_sync`. Whether the host waits is then CUDA's rule above: from pageable memory the copy "might be synchronous". On laptopone, 256 MiB:
+`x.to("cuda", non_blocking=True)`: the `Tensor.to` page (2.15) says "the function attempts to perform the conversion asynchronously with respect to the host, if possible", and "This asynchronous behavior applies to both pinned and pageable memory." Under it, `Copy.cu` at v2.15.0 calls `cudaMemcpyAsync(dst, src, nbytes, kind, stream)` when `non_blocking` is set, and then records an event for the host buffer with PyTorch's host allocator. Without it, it calls `at::cuda::memcpy_and_sync` (`c10/cuda/CUDAFunctions.h`), which is the same `cudaMemcpyAsync` followed by `cudaStreamSynchronize`. Whether the host waits is then CUDA's rule above: from pageable memory the copy "might be synchronous". On laptopone, 256 MiB:
 
 ```python
 {NB_PY}
@@ -789,7 +789,7 @@ The other way, device to host, needs care: by the two rules above, a `non_blocki
     )
     .text(&format!(
         r#"
-**Keep the data on the device.** The Best Practices Guide's rules for the link (10.1): transfers "should be minimized"; "Intermediate data structures should be created in device memory, operated on by the device", and never copied to the host; and "batching many small transfers into one larger transfer performs significantly better than making each transfer separately". On laptopone, from the run above: 1 024 pinned copies of 4 KiB took 8.68 ms, about 8.5 µs each, where one copy of the same 4 MiB took 0.645 ms, thirteen times less. Each copy pays a fixed cost before its first byte moves.
+**Keep the data on the device.** The Best Practices Guide's rules for the link (10.1): "it is important to minimize data transfer between the host and the device"; "Intermediate data structures should be created in device memory, operated on by the device", and never copied to the host; and "batching many small transfers into one larger transfer performs significantly better than making each transfer separately". On laptopone, from the run above: 1 024 pinned copies of 4 KiB took 8.68 ms, about 8.5 µs each, where one copy of the same 4 MiB took 0.645 ms, thirteen times less. Each call pays a fixed cost (Python's, PyTorch's and CUDA's together; this run does not split them) before its first byte moves.
 
 In a training loop this means: copy each batch in once, keep the model, the optimiser's state and the metrics on the device, and bring back one number now and then. A running loss summed with `total += loss.detach()` and read once an epoch costs nothing a step; `total += loss.item()` costs a synchronisation a step, and an accuracy computed on the host costs a second one in the middle of the step.
 
