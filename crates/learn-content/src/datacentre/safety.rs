@@ -205,7 +205,7 @@ Lesson 8 closed with "Next: the hall itself." Here it is, and this lesson is abo
     .text(r##"
 **Isolating, as a shape.** Once more: this is what an induction will show you, not a licence to do it. On a site only someone appointed for that installation isolates it, by a written procedure.
 
-The sequence usually taught as lock-out/tag-out: **notify** the people affected; **shut down** the equipment in an orderly way; **isolate**, opening the right isolator for every source; **lock** each isolator open, each person with their own lock; **tag** it with who and why; **release stored energy**; **verify** that voltage is absent; **work**; **restore**: check that the work is finished, tools are out and everyone is clear; tell the people affected; each person takes off their own lock and tag; then the appointed person switches back on. That wording is the general one, in the style of the American rule 29 CFR 1910.147 (read in Cornell's Legal Information Institute copy; OSHA's site refused this machine), whose paragraph (d) sets the order: preparation, an orderly shutdown, isolation, lockout or tagout devices, then stored energy "relieved, disconnected, restrained, and otherwise rendered safe", then verification of isolation. Its paragraph (e) covers the release: the work area inspected, "all employees have been safely positioned or removed", the affected employees notified, and each device removed by the employee who applied it. That rule is for machines: it leaves electrical hazards in utilisation installations to its subpart S, and in the US electrical work itself falls under 1910.333(b)(2), not 1910.147 (read in the eCFR), where a qualified person verifies with test equipment that the parts are de-energised.
+The sequence usually taught as lock-out/tag-out: **notify** the people affected; **shut down** the equipment in an orderly way; **isolate**, opening the right isolator for every source; **lock** each isolator open, each person with their own lock; **tag** it with who and why; **release stored energy**; **verify** that voltage is absent; **work**; **restore**: check that the work is finished, tools are out and everyone is clear; warn the people affected; each person takes off their own lock and tag; tell the people affected that the locks are off; then the appointed person switches back on. That wording is the general one, in the style of the American rule 29 CFR 1910.147 (read in Cornell's Legal Information Institute copy; OSHA's site refused this machine), whose paragraph (d) sets the order: preparation, an orderly shutdown, isolation, lockout or tagout devices, then stored energy "relieved, disconnected, restrained, and otherwise rendered safe", then verification of isolation. Its paragraph (e) covers the release: the work area inspected, "all employees have been safely positioned or removed", each device removed by the employee who applied it, and the affected employees told that the devices are off before the equipment is started. That rule is for machines: in the US, electrical work falls under subpart S, whose lockout rule is 1910.333(b)(2) (read in the eCFR). There a qualified person verifies with test equipment that the parts are de-energised, and before re-energising, in the order given, the area is checked for tools and earths left behind, the people exposed are warned to stay clear, the locks and tags come off, and everyone is seen to be clear.
 
 Europe's norm words it as five safety rules. An ISSA flyer (the electricity section of the International Social Security Association, in German) gives them as: disconnect (Freischalten); secure against reconnection; verify that voltage is absent; earth and short-circuit; cover or fence off neighbouring live parts. Only then is work released, and restoring runs in reverse; once any of the measures is lifted, the parts count as live again. That these are EN 50110-1's rules (DIN VDE 0105-100 in Germany) comes from secondary sources: the norm itself was not read. The two lists stress different things: the five rules add earthing and short-circuiting and covering what stays live nearby; the general list names telling people, shutting down and releasing stored energy as steps of their own.
 
@@ -213,14 +213,14 @@ Europe's norm words it as five safety rules. An ISSA flyer (the electricity sect
 "##)
     .figure(
         fig("hall-loto"),
-        "One rack fed twice, as in lesson 3: feed A from UPS 1 through breaker A, feed B from UPS 2 through breaker B. Press the steps in the order an appointed person would take them; the figure plays them on its model. The model's rules: people are told and the servers shut down before the first isolator opens; opening UPS 1's mains input leaves feed A live, because the UPS carries on from its batteries; Lock locks and Tag tags every isolator open at that moment; a check counts only if it comes after the last isolator was opened, locked or tagged, and passes only if both feeds are dead; every Work is judged at the moment it is pressed, and one unsafe Work fails the whole sequence, whatever follows; Clear area checks the work finished, tools out and everyone clear, and only a Notify after it, then Restore, counts as a restore in the right order. The model has no stored energy in the rack: the power supplies' capacitors, which the vendor's procedure covers, are left out. A model of one rack for awareness, not a site's procedure.",
+        "One rack fed twice, as in lesson 3: feed A from UPS 1 through breaker A, feed B from UPS 2 through breaker B. Press the steps in the order an appointed person would take them; the figure plays them on its model. The model's rules: people are told and the servers shut down before the first isolator opens; opening UPS 1's mains input leaves feed A live, because the UPS carries on from its batteries; Lock locks and Tag tags every isolator open at that moment; a check counts only if it comes after the last isolator was opened, locked or tagged, and passes only if both feeds are dead; every Work is judged at the moment it is pressed, and one unsafe Work fails the whole sequence, whatever follows; Clear area checks the work finished, tools out and everyone clear, and only a Notify after it, then Restore, counts as a restore in the right order; any Restore out of order fails the sequence, whatever follows, while a Restore with nothing open does nothing. The model's Restore takes the locks off and switches on in one step, so its second Notify stands for both the warning before the locks come off and the notice before switching on. Opening UPS 1's input fails the sequence too: it is an action on equipment outside the work, and it puts feed A on batteries. The model has no stored energy in the rack: the power supplies' capacitors, which the vendor's procedure covers, are left out. Nor has it the five rules' fourth and fifth, earthing and short-circuiting and covering what stays live nearby: in the model Work follows Verify directly, which the five rules allow only once those are done or not needed. A model of one rack for awareness, not a site's procedure.",
     )
     .goal(
         "isolate",
         "Build a sequence that starts work with the rack dead, the servers shut down and the people told before the first isolation, every open breaker locked and tagged and a passing check after the last lock and tag, and then restores in the right order.",
         fig("hall-loto"),
         "worked=1&safe=1&restored=1",
-        "Notify, Shut down, Open A, Open B, Lock, Tag, Verify, Work, Clear area, Notify, Restore. Leave any one out and the figure says why: without the first Notify nobody was told; without Shut down the servers lost power running; without Open B the rack is live through feed B; without Lock or Tag an open breaker is not secured; without Verify nothing proved the rack dead; without Clear area or the second Notify the power came back before the area was checked or the people told. Order matters where the rules say it does: a check counts only after the locks and tags, as the five rules put verifying after securing against reconnection and 1910.147 puts verification after the devices are applied: what is proved is the secured state you will work in. A Work pressed too early fails the sequence even if a safe Work follows. UPS 1's input is not a step of this isolation at all: opening it changes nothing at the rack.",
+        "Notify, Shut down, Open A, Open B, Lock, Tag, Verify, Work, Clear area, Notify, Restore. Leave any one out and the figure says why: without the first Notify nobody was told; without Shut down the servers lost power running; without Open B the rack is live through feed B; without Lock or Tag an open breaker is not secured; without Verify nothing proved the rack dead; without Clear area or the second Notify the power came back before the area was checked or the people told. Order matters where the rules say it does: a check counts only after the locks and tags, as the five rules put verifying after securing against reconnection and 1910.147 puts verification after the devices are applied: what is proved is the secured state you will work in. A Work pressed too early fails the sequence even if a safe Work follows, and so does a Restore pressed out of order. UPS 1's input is not a step of this isolation at all: opening it changes nothing at the rack, puts feed A on batteries, and fails the sequence.",
     )
     .hint("Two breakers feed the rack; a check counts only after the last lock and tag; clear the area and tell people before switching back on.")
     .goal(
@@ -232,7 +232,7 @@ Europe's norm words it as five safety rules. An ISSA flyer (the electricity sect
     )
     .hint("Isolate one feed only, then press Work.")
     .text(r##"
-**Hot-swap: only what the vendor allows.** Some parts are made to be changed with the system running. Lenovo's guide for its GB300 NVL72: "You do not have to turn off the rack solution to remove or install hot-swap power supplies, hot-swap fans, or hot-plug USB devices", minding the redundancy rules for those parts. NVIDIA's DGX B300 guide: "When replacing a hot-plug power supply, unplug the power cord to the power supply being replaced before removing it from the server." What the guide does not name as hot-swap is changed with the system off and its cords out. Before working inside a running rack, Lenovo asks for no loose sleeves, no tie, scarf or badge rope that can dangle in, no jewellery, and nothing in a shirt pocket that can fall.
+**Hot-swap: only what the vendor allows.** Some parts are made to be changed with the system running. Lenovo's guide for its GB300 NVL72: "You do not have to turn off the rack solution to remove or install hot-swap power supplies, hot-swap fans, or hot-plug USB devices", minding the redundancy rules for those parts. NVIDIA's DGX B300 guide: "When replacing a hot-plug power supply, unplug the power cord to the power supply being replaced before removing it from the server." What the guide does not name as hot-swap is changed with the system off and its cords out. Before working inside a running rack, Lenovo asks for no loose sleeves, no tie, scarf or badge rope that can dangle in, no jewellery, and nothing in a shirt pocket that can fall. Whether you work inside a running rack at all is the site's decision and appointment, not the vendor guide's.
 
 **Static.** It harms parts more than people. NVIDIA recommends an ESD workstation, or else "an antistatic wrist strap attached to chassis ground (any unpainted metal surface)". Lenovo: keep a part in its static-protective package until it goes in, touch the package to unpainted metal on the outside of the rack for at least two seconds first, and take more care in cold weather, when heating dries the air.
 
@@ -389,11 +389,11 @@ The agents are changing. The F-gas Regulation, (EU) 2024/573, lists HFC-227ea in
         whole(3220.0),
     ))
     .text(r##"
-**Oxygen-reduced rooms.** Some halls prevent fire rather than fight it: the air is kept low in oxygen so that things burn badly. People can go in, under rules. The guidance read for this lesson is Germany's DGUV Information 205-006, "Arbeiten in sauerstoffreduzierter Atmosphäre" (June 2013, updated January 2019). In the Netherlands the Arbobesluit itself, article 3.5g, counts any atmosphere below 18% oxygen as a danger of asphyxiation ("gevaar voor verstikking"), where a worker may only be present with effective measures taken ("doeltreffende maatregelen"); Dutch guidance specific to oxygen-reduced rooms was not found, and the German bands below are German. A design standard for such systems, NEN-EN 16750:2017+A1:2020, exists and was not read. The German document's facts, in my words, sort the room by its oxygen share by volume. Below 20.9% and down to 17.0%: class 0, entry for instructed persons. Below 17.0 and down to 15.0: class 1, which also needs a medical examination (the document's G 28) and, after 4 hours, a 30-minute break outside. Below 15.0 and down to 13.0: class 2, the same examination and a break of at least 30 minutes after 2 hours. Below 13.0: class 3, outside the document, with no entry unless specific further measures are taken, as a rule breathing apparatus independent of the room's air (DGUV G 26). The values hold up to 700 m altitude. Oxygen that falls too low must raise an alarm that can be recognised from every point in the room; the document calls the lower alarm value the evacuation alarm. Who may enter is set in writing, nobody's workplace is in such a room for good, the oxygen is measured at least every 10 minutes and the record kept a year, and the door says "Bei Alarm betreten verboten!", no entry on an alarm. On an alarm, a person inside leaves the room at once. Anyone who feels unwell leaves too, and sees a doctor if it does not pass within 30 minutes.
+**Oxygen-reduced rooms.** Some halls prevent fire rather than fight it: the air is kept low in oxygen so that things burn badly. People can go in, under rules. The guidance read for this lesson is Germany's DGUV Information 205-006, "Arbeiten in sauerstoffreduzierter Atmosphäre" (June 2013, updated January 2019). In the Netherlands the Arbobesluit itself, article 3.5g, third paragraph, counts any atmosphere with less than 18% oxygen by volume as a danger of asphyxiation ("gevaar voor verstikking"). There a worker may be present only once effective measures ("doeltreffende maatregelen") let them be there without danger. Where that cannot be done and entry is necessary, they are permanently observed, protected, and helped at once in direct danger (fourth paragraph). In the Netherlands every oxygen-reduced room below 18% falls under article 3.5g, whatever its German class, so the part of German class 0 below 18%, down to 17.0%, is no ordinary entry there. Dutch guidance specific to oxygen-reduced rooms was not found, and the German bands below are German. A design standard for such systems, NEN-EN 16750:2017+A1:2020, exists and was not read. The German document's facts, in my words, sort the room by its oxygen share by volume. Below 20.9% and down to 17.0%: class 0, entry for instructed persons. Below 17.0 and down to 15.0: class 1, which also needs a medical examination (the document's G 28) and, after 4 hours, a 30-minute break outside. Below 15.0 and down to 13.0: class 2, the same examination and a break of at least 30 minutes after 2 hours. Below 13.0: class 3, outside the document, with no entry unless specific further measures are taken, as a rule breathing apparatus independent of the room's air (the document points to DGUV Grundsatz G 26, on breathing apparatus). The values hold up to 700 m altitude. Oxygen that falls too low must raise an alarm that can be recognised from every point in the room; the document calls the lower alarm value the evacuation alarm. Who may enter is set in writing, nobody's workplace is in such a room for good, the oxygen is measured at least every 10 minutes and the record kept a year, and the door says "Bei Alarm betreten verboten!", no entry on an alarm. On an alarm, a person inside leaves the room at once. Anyone who feels unwell leaves too, and sees a doctor if it does not pass within 30 minutes.
 "##)
     .figure(
         fig("hall-gas"),
-        "An oxygen-reduced room under DGUV Information 205-006's table, as summarised above; the figure adds no band of its own. Set the room's oxygen, the hours a person has been inside, whether they have had the examination the document asks for in classes 1 and 2, and whether the alarm sounds. The verdict is the document's: its class, its conditions and breaks, and its rule for an alarm. One rule is the figure's model: it sounds its low-oxygen evacuation alarm below 13.0%, where the document's table ends, so that a person inside always reads leave there; a real room's lower alarm value is set from its own design level. The dashed line at 18% is the Dutch Arbobesluit's article 3.5g: below it, a danger of asphyxiation, where a worker may only be present with effective measures taken; the German bands are German. The values hold up to 700 m; a site's own rules decide.",
+        "An oxygen-reduced room under DGUV Information 205-006's table, as summarised above; the figure adds no band of its own. Set the room's oxygen, the hours a person has been inside, whether they have had the examination the document asks for in classes 1 and 2, and whether the alarm sounds. The verdict is the document's: its class, its conditions and breaks, and its rule for an alarm. One rule is the figure's model: it sounds its low-oxygen evacuation alarm below 13.0%, where the document's table ends, so that a person inside always reads leave there; a real room's evacuation alarm is set by its operator from the room's design level and may lie well above 13%; never read 13% as the level at which rooms alarm. The dashed line at 18% is the Dutch Arbobesluit's article 3.5g: below it, a danger of asphyxiation, where a worker may be present only once effective measures let them be there without danger, or, where entry is necessary and that cannot be done, under permanent observation; below it the figure says so, and calls the German conditions German. The values hold up to 700 m; a site's own rules decide.",
     )
     .goal(
         "leave",
@@ -408,7 +408,7 @@ The agents are changing. The F-gas Regulation, (EU) 2024/573, lists HFC-227ea in
 
 - Say what a site induction covers and why, and that this lesson qualifies you for none of it.
 - Tell the rules for products (the Low Voltage Directive) from the rules for work (the Arbobesluit, EN 50110-1, NEN 3140), and name NEN 3140's roles.
-- Put an isolation in order, set the general lock-out/tag-out list beside the five safety rules, and find the feed or stored energy that keeps a rack live.
+- Put the steps of an isolation in the order an appointed person takes them, set the general lock-out/tag-out list beside the five safety rules, and find the feed or stored energy that keeps a rack live.
 - Work moments about a rack's front edge, and say why feet, loading order and one device out at a time matter, and what the statics leave out.
 - Turn hours and levels into L_EX,8h, and say which of 80, 85 and 87 dB(A) hearing protectors count for.
 - Say what an alarm means in a room with gas suppression or reduced oxygen, and what the F-gas rules and 3M's exit change about the agents.
@@ -456,6 +456,8 @@ struct Judged {
     secured: bool,
     notified: bool,
     shut: bool,
+    /// Whether any isolator had been opened.
+    isolated: bool,
 }
 
 impl Judged {
@@ -491,14 +493,18 @@ struct Run {
     found: Option<[bool; 2]>,
     /// The last Work, as judged.
     work: Option<Judged>,
-    /// Whether any Work was unsafe.
-    unsafe_work: bool,
+    /// The first unsafe Work, as judged; one fails the sequence for good.
+    first_bad: Option<Judged>,
+    /// Whether UPS 1's input was ever opened; it fails the sequence for good.
+    ups_opened: bool,
     /// The area checked clear since the last Work, and people told since.
     cleared: bool,
     told: bool,
-    /// Power back after work, and whether in the right order.
-    restored: bool,
+    /// Power back in the right order after the last Work.
     restored_ok: bool,
+    /// Whether any Restore of something isolated came out of order; it
+    /// fails the sequence for good, whatever follows.
+    restored_early: bool,
 }
 
 impl Run {
@@ -523,6 +529,9 @@ impl Run {
                 SHUT => r.shut = true,
                 2..=4 => {
                     let i = step - 2;
+                    if i == 0 {
+                        r.ups_opened = true;
+                    }
                     if !r.open[i] {
                         r.open[i] = true;
                         if r.first.is_none() {
@@ -570,10 +579,12 @@ impl Run {
                         secured,
                         notified,
                         shut,
+                        isolated: r.first.is_some(),
                     };
-                    r.unsafe_work |= !judged.safe();
+                    if !judged.safe() && r.first_bad.is_none() {
+                        r.first_bad = Some(judged);
+                    }
                     r.work = Some(judged);
-                    r.restored = false;
                     r.restored_ok = false;
                     r.cleared = false;
                     r.told = false;
@@ -584,9 +595,11 @@ impl Run {
                         r.told = false;
                     }
                 }
-                RESTORE => {
-                    r.restored = r.work.is_some();
-                    r.restored_ok = r.restored && r.cleared && r.told;
+                // A Restore with nothing open does nothing.
+                RESTORE if r.open.iter().any(|&open| open) => {
+                    let in_order = r.work.is_some() && r.cleared && r.told;
+                    r.restored_early |= !in_order;
+                    r.restored_ok = in_order && !r.restored_early;
                     r.open = [false; 3];
                     r.locked = [false; 3];
                     r.tagged = [false; 3];
@@ -601,9 +614,15 @@ impl Run {
         r
     }
 
-    /// Whether every Work was safe, and there was one.
+    /// Whether there was Work, every Work was safe, and UPS 1's input
+    /// stayed closed.
     fn safe(&self) -> bool {
-        self.work.is_some() && !self.unsafe_work
+        self.work.is_some() && self.first_bad.is_none() && !self.ups_opened
+    }
+
+    /// Power back in the right order, and never out of it.
+    fn restored(&self) -> bool {
+        self.restored_ok && !self.restored_early
     }
 
     /// What happened, in a few words.
@@ -611,7 +630,10 @@ impl Run {
         match self.work {
             None => "work has not started".to_owned(),
             Some(_) if self.safe() => "work started on a dead, secured and proved rack".to_owned(),
-            Some(j) if j.safe() => "work was done unsafely earlier in the sequence".to_owned(),
+            Some(j) if j.safe() && self.first_bad.is_some() => {
+                "work was done unsafely earlier in the sequence".to_owned()
+            }
+            Some(j) if j.safe() => "work started safely, but UPS 1's input was opened".to_owned(),
             Some(j) => match j.live() {
                 "ab" => "work started with the rack live on both feeds".to_owned(),
                 "a" => "work started with the rack live on feed A".to_owned(),
@@ -632,31 +654,39 @@ impl Run {
                 [true, true] => "Last check: voltage on both feeds.".to_owned(),
             });
         }
-        if let Some(j) = self.work
-            && !j.safe()
-        {
+        // The last Work if it was unsafe, else the first unsafe one.
+        let bad = self.work.filter(|j| !j.safe()).or(self.first_bad);
+        if let Some(j) = bad {
             if !j.verified {
                 out.push("No passing check after the last isolator change.".to_owned());
             }
             if !j.secured {
                 out.push("An open breaker was not both locked and tagged.".to_owned());
             }
-            if !j.notified {
-                out.push("Nobody was told before the first isolation.".to_owned());
-            }
-            if !j.shut {
-                out.push("The servers were not shut down before isolating.".to_owned());
+            if !j.isolated {
+                out.push("No isolator was opened.".to_owned());
+            } else {
+                if !j.notified {
+                    out.push("Nobody was told before the first isolation.".to_owned());
+                }
+                if !j.shut {
+                    out.push("The servers were not shut down before isolating.".to_owned());
+                }
             }
         }
-        if self.open[0] {
-            out.push("UPS 1's input is open: its batteries carry feed A.".to_owned());
+        if self.ups_opened {
+            out.push(
+                "UPS 1's input was opened: outside this work, feed A on batteries.".to_owned(),
+            );
         }
-        if self.restored_ok {
+        if self.restored_early {
+            out.push(
+                "Power came back once before the area was checked and people told.".to_owned(),
+            );
+        } else if self.restored_ok {
             out.push(
                 "Restored: area checked, people told, locks and tags off, power back.".to_owned(),
             );
-        } else if self.restored {
-            out.push("Power came back before the area was checked and people told.".to_owned());
         }
         out.truncate(REASONS);
         out
@@ -827,7 +857,7 @@ impl Figure for Loto {
         all_wanted(goal, |key, want| match key {
             "worked" => flag(want, run.work.is_some()),
             "safe" => flag(want, run.safe()),
-            "restored" => flag(want, run.restored_ok),
+            "restored" => flag(want, run.restored()),
             "live" => run.work.is_some_and(|j| j.live() == want),
             _ => false,
         })
@@ -1490,6 +1520,8 @@ impl Gas {
             "No entry: this class needs the examination."
         } else if self.break_due() {
             "Break due: 30 minutes or more outside."
+        } else if self.o2 < DUTCH_LINE {
+            "The German document's conditions are met."
         } else {
             "The document's conditions are met."
         }
@@ -1512,7 +1544,7 @@ impl Gas {
             ],
             _ => [
                 "Below 13.0%: outside the document; entry only with breathing",
-                "apparatus independent of the room's air (DGUV G 26).",
+                "apparatus independent of the room's air (see DGUV G 26).",
             ],
         }
     }
@@ -1589,6 +1621,8 @@ impl Figure for Gas {
             (8.0, 172.0),
             if bad {
                 "lf-small lf-bold lf-bad"
+            } else if self.o2 < DUTCH_LINE {
+                "lf-small lf-bold"
             } else {
                 "lf-small lf-bold lf-good"
             },
@@ -1605,8 +1639,15 @@ impl Figure for Gas {
         svg.text(
             (8.0, 234.0),
             "lf-tiny",
-            "The figure's model sounds its evacuation alarm below 13.0%.",
+            "The model alarms below 13.0%; a real room's level is its operator's.",
         );
+        if self.o2 < DUTCH_LINE {
+            svg.text(
+                (8.0, 248.0),
+                "lf-tiny lf-bold",
+                "Below 18%: in the NL, Arbobesluit 3.5g applies.",
+            );
+        }
         svg.text(
             (8.0, 270.0),
             "lf-tiny lf-muted",
@@ -1862,7 +1903,44 @@ mod tests {
             NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, NOTIFY, CLEAR, RESTORE,
         ]);
         assert!(!early.reached(goal) && early.reached("worked=1&safe=1"));
-        assert!(early.draw().contains("Power came back before"));
+        assert!(early.draw().contains("Power came back once before"));
+        // A Restore out of order fails for good, whatever follows: the
+        // second check's two, one after Work and one before any.
+        for seq in [
+            vec![
+                NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, RESTORE, CLEAR, NOTIFY, RESTORE,
+            ],
+            vec![
+                NOTIFY, SHUT, a, LOCK, RESTORE, a, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY,
+                RESTORE,
+            ],
+        ] {
+            let f = play(&seq);
+            assert!(
+                !f.reached("restored=1") && f.reached("worked=1&safe=1"),
+                "{seq:?}"
+            );
+            assert!(f.draw().contains("Power came back once before"), "{seq:?}");
+        }
+        // A Restore with nothing open does nothing, first or last.
+        let mut seq = vec![RESTORE];
+        seq.extend(good);
+        assert!(play(&seq).reached(goal));
+        let mut seq = good.to_vec();
+        seq.push(RESTORE);
+        assert!(play(&seq).reached(goal));
+        // Opening UPS 1's input fails the sequence, and says why.
+        let f = play(&[
+            NOTIFY, SHUT, ups, a, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE,
+        ]);
+        assert!(!f.reached(goal) && !f.reached("safe=1") && f.reached("restored=1"));
+        let drawn = f.draw();
+        assert!(drawn.contains("input was opened: outside this work"));
+        assert!(drawn.contains("safely, but UPS 1"));
+        // Work with nothing opened says so, and nothing about the order.
+        let drawn = play(&[NOTIFY, SHUT, WORK]).draw();
+        assert!(drawn.contains("No isolator was opened."));
+        assert!(!drawn.contains("Nobody was told") && !drawn.contains("not shut down"));
         // Live work anywhere fails the sequence: the fact-check's two.
         for seq in [
             vec![WORK, NOTIFY, a, b, LOCK, TAG, VERIFY, WORK, RESTORE],
@@ -1880,7 +1958,60 @@ mod tests {
         let f = play(&[
             WORK, NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE,
         ]);
-        assert!(f.draw().contains("Work was done unsafely earlier"));
+        let drawn = f.draw();
+        assert!(drawn.contains("Work was done unsafely earlier"));
+        assert!(drawn.contains("No passing check") && drawn.contains("No isolator was opened."));
+        // One or two steps inserted anywhere into the answer: no sequence
+        // that reaches the goal holds a Restore of something open other
+        // than the final one in order (Work, then Clear area, then
+        // Notify). The counts are the Python port's.
+        let bad_restore = |seq: &[usize]| {
+            let mut opened = false;
+            let mut last_work = None;
+            for (i, &s) in seq.iter().enumerate() {
+                opened |= (2..=4).contains(&s);
+                if s == WORK {
+                    last_work = Some(i);
+                }
+                if s == RESTORE && opened {
+                    let in_order = last_work.is_some_and(|w| {
+                        let after = &seq[w + 1..i];
+                        !after.contains(&RESTORE)
+                            && after
+                                .iter()
+                                .position(|&x| x == CLEAR)
+                                .is_some_and(|c| after[c + 1..].contains(&NOTIFY))
+                    });
+                    if !in_order {
+                        return true;
+                    }
+                    opened = false;
+                }
+            }
+            false
+        };
+        let mut level = std::collections::BTreeSet::from([good.to_vec()]);
+        for (extra, (count, reaching)) in [(121, 87), (7931, 4105)].into_iter().enumerate() {
+            let mut next = std::collections::BTreeSet::new();
+            for seq in &level {
+                for pos in 0..=seq.len() {
+                    for s in 0..STEPS.len() {
+                        let mut longer = seq.clone();
+                        longer.insert(pos, s);
+                        next.insert(longer);
+                    }
+                }
+            }
+            let mut reached = 0;
+            for seq in &next {
+                if (Loto { seq: seq.clone() }).reached(goal) {
+                    reached += 1;
+                    assert!(!bad_restore(seq), "{seq:?}");
+                }
+            }
+            assert_eq!((next.len(), reached), (count, reaching), "{extra}");
+            level = next;
+        }
         // The UPS's input changes nothing at the rack.
         let run = play(&[NOTIFY, SHUT, ups, b, LOCK, TAG, VERIFY, WORK]).run();
         assert_eq!(run.work.map(Judged::live), Some("a"));
@@ -1894,7 +2025,7 @@ mod tests {
             let run = Run::play(seq);
             let f = Loto { seq: seq.clone() };
             assert!(!f.reached(goal), "{seq:?}");
-            if run.unsafe_work {
+            if run.first_bad.is_some() || run.ups_opened {
                 assert!(!f.reached("safe=1"), "{seq:?}");
             }
             let b_only = run.work.is_some_and(|j| !j.a_live && j.b_live);
@@ -2067,6 +2198,22 @@ mod tests {
                         assert_eq!(f.reached("leave=1"), alarm || o2 < 130);
                         if alarm || o2 < 130 {
                             assert!(f.headline().contains("leave the room at once"));
+                        }
+                        // Below 18% no unqualified green "met": the Dutch
+                        // line shows, and any "met" is the German document's.
+                        let drawn = f.draw();
+                        let green = drawn.contains("lf-bold lf-good");
+                        assert_eq!(green, !alarm && may && o2 >= 180, "{o2} {inside}");
+                        assert_eq!(drawn.contains("Below 18%: in the NL"), o2 < 180);
+                        if !alarm && may {
+                            assert_eq!(
+                                f.headline(),
+                                if o2 < 180 {
+                                    "The German document's conditions are met."
+                                } else {
+                                    "The document's conditions are met."
+                                }
+                            );
                         }
                     }
                 }
