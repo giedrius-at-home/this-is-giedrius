@@ -7,7 +7,8 @@
 //! of a cluster against copper, AOC, multimode and single-mode.
 //!
 //! Sources, read on 10 December 2026: the OCP Open Rack V3 Base
-//! Specification, revision 1.0 (24 August 2022), and the OCP wiki page
+//! Specification, revision 1.0 (22 September 2022; its pages dated 24
+//! August 2022), and the OCP wiki page
 //! "Open Rack/SpecsAndDesigns" (through WebFetch); Rittal's product page
 //! for the VX IT 5309166; Equinix's pages for AM3 and AM4; Lenovo Press
 //! LP1611 (SR675 V3, updated 8 December 2026); NVIDIA's pages for the
@@ -18,12 +19,15 @@
 //! S-QSFP-400G-SR8 datasheet; FS's 400G QSFP-DD SR8 datasheet (through
 //! WebFetch); Cisco's 400G QSFP Transceiver Modules Data Sheet (updated 15
 //! September 2026, through WebFetch's summary); IEEE's 802.3cm and 802.3bs
-//! project pages and adopted objectives; clause 86.10 of IEEE P802.3ba
-//! Draft 3.0 as a January 2010 presentation quotes it (an unapproved
-//! draft); Prysmian's BendBright XS datasheet (November 2023); the OSFP
+//! project pages and adopted objectives; Cisco's white paper "Best
+//! Practices for Deploying Multimode Bidirectional Pluggable Transceivers"
+//! (updated 17 November 2026, through WebFetch); NVIDIA's DGX SuperPOD
+//! Cabling Data Centers Design Guide, "Cable Latency" (last updated 19
+//! November 2025); Linux v7.0's net/ethtool/netlink.c; Prysmian's BendBright XS datasheet (November 2023); the OSFP
 //! MSA specification, revision 5.22 (9 August 2025), and its home page;
 //! the QSFP-DD MSA hardware specification, revision 7.1 (25 June 2024);
-//! ethtool v6.19's source (netlink/module-eeprom.c, cmis.c, sff-common.c)
+//! ethtool v6.19's source (ethtool.c, netlink/module-eeprom.c, cmis.c,
+//! sff-common.c)
 //! and its ethtool.8.in; Leviton's application notes on MPO and duplex
 //! polarity (2020). Not readable here: Supermicro's and HPE's NVL72 pages,
 //! Corning's, Belden's and L-com's polarity pages, OFS's 802.3cm paper,
@@ -183,9 +187,9 @@ fn racks() -> Lesson {
     .text(&format!(r##"
 Lesson 4 carried the heat away. Next: putting it in racks.
 
-**The 19-inch rack.** A rack is a steel frame with two pairs of vertical **mounting angles**, front and rear, drilled in a repeating pattern; equipment is screwed or slid between them. The opening between the angles takes equipment 19 inches wide, 482.6 mm, which is why it is a **19-inch rack**. Height is counted in **rack units**, U: 44.45 mm (1.75 in) each, the figure OCP's Open Rack V3 specification gives for "44.45mm EIA310-D rack units (RU)". A 1U server is one unit tall; lesson 2's DGX B300 is 10 RU.
+**The 19-inch rack.** A rack is a steel frame with two pairs of vertical **mounting angles**, front and rear, drilled in a repeating pattern; equipment is screwed or slid between them. Equipment for it has a front panel 19 inches wide, 482.6 mm, across the ears screwed to the angles; its body fits the narrower opening between them (Lenovo gives its SR675 V3 "Width: 448 mm", LP1611). That is why it is a **19-inch rack**. Height is counted in **rack units**, U: 44.45 mm (1.75 in) each, the figure OCP's Open Rack V3 specification gives for "44.45mm EIA310-D rack units (RU)". A 1U server is one unit tall; lesson 2's DGX B300 is 10 RU.
 
-A real one: Rittal's VX IT 5309166, a "Network/server rack VX IT with vented doors, pre-configured, with 482.6 mm (19") mounting angles": "Width: 800 mm", "Height: 2,000 mm", "Depth: 1,000 mm", 42 U, its angles with a "pitch pattern in accordance with the standard EIA 310 E" and "depth-variable". The two documents name different editions of EIA-310 (D and E); neither edition was read here. The depth a server needs sets where the rear angles go: Lenovo's 3U SR675 V3, the model node's original, is "depth: 892 mm" (LP1611). The **rails** a server slides on are its vendor's, fitted between the angles. The rack is 800 mm wide, {} mm more than the 482.6 mm of its 19-inch mounting level; my reading is that the room beside it is for cables and lesson 3's vertical PDUs.
+A real one: Rittal's VX IT 5309166, a "Network/server rack VX IT with vented doors, pre-configured, with 482.6 mm (19") mounting angles": "Width: 800 mm", "Height: 2,000 mm", "Depth: 1,000 mm", 42 U, its angles with a "pitch pattern in accordance with the standard EIA 310 E" and "depth-variable". The two documents name different editions of EIA-310 (D and E); neither edition was read here. The depth a server needs sets where the rear angles go: Lenovo's 3U SR675 V3, the model node's original, is "depth: 892 mm" (LP1611). The **rails** a server slides on are its vendor's, fitted between the angles. The rack is 800 mm wide, {} mm more than the 482.6 mm of a 19-inch front panel; my reading is that the room beside it is for cables and lesson 3's vertical PDUs.
 "##,
         whole(800.0 - 482.6),
     ))
@@ -203,7 +207,7 @@ A real one: Rittal's VX IT 5309166, a "Network/server rack VX IT with vented doo
     )
     .hint("A rack unit is 44.45 mm.")
     .text(&format!(r##"
-**Open Rack.** The Open Compute Project's own racks are wider inside. Its wiki lists both kinds, "(19-inch EIA compatible and 21-inch Open Rack)", and the Open Rack V3 Base Specification (revision 1.0, 24 August 2022) says "The rack supports IT Gear spacing for both 48mm vertical OpenU systems or 44.45mm EIA310-D rack units (RU)": an **OpenU**, OU, is 48 mm, so the {} mm of 42 U would hold {} OU, {} whole ones. The same specification sets "no formal requirements for external dimensions such as depth, height, & width of the frame". What it fixes is the power: lesson 3's **busbar** up the back, with a connector rated "100A continuous" at 51 V or 54 V, fed from shared power shelves. The NVL72 of lesson 2 is built this way, its 1RU trays on a 50 to 51 V DC busbar fed by eight power shelves.
+**Open Rack.** The Open Compute Project's own racks are wider inside. Its wiki lists both kinds, "(19-inch EIA compatible and 21-inch Open Rack)", and the Open Rack V3 Base Specification (revision 1.0, 22 September 2022; its pages dated 24 August 2022) says "The rack supports IT Gear spacing for both 48mm vertical OpenU systems or 44.45mm EIA310-D rack units (RU)": an **OpenU**, OU, is 48 mm, so the {} mm of 42 U would hold {} OU, {} whole ones. The same specification sets "no formal requirements for external dimensions such as depth, height, & width of the frame". What it fixes is the power: lesson 3's **busbar** up the back, headed "48V Busbar" with 51 V or 54 V as its nominal options, fed from shared power shelves; each piece of IT gear takes power through an input connector whose power and ground contacts are rated at least "100A continuous". The NVL72 of lesson 2 is built this way, its 1RU trays on a 50 to 51 V DC busbar fed by eight power shelves.
 
 Why the largest operators chose it is not argued in anything read here. My reading: one shelf of large PSUs shared by a rack replaces two small ones in every server, so the conversion is done once a rack, at the shelf's efficiency; a tray slides onto the busbar with no cord to plug; and the wider bay leaves room for more boards side by side.
 "##,
@@ -216,7 +220,7 @@ Why the largest operators chose it is not argued in anything read here. My readi
 
 - **Power.** The hall gives each rack the course's 20 kW; lesson 3's feed of 3 × 32 A at 400 V carries {} kW at a power factor of 0.95, so the hall's limit is the lower.
 - **Cooling.** Every watt becomes heat (lesson 4), and air carries about 20 kW a rack in that lesson's model.
-- **Weight.** Rittal rates the VX IT at "Load capacity 15,000 N" (both mounting levels together), "Max. load capacity (static) per enclosure to UL 2416 12,000 N" and "Dynamic load capacity (moving on transport module) up to 10,000 N". Under standard gravity, 9.806 65 m/s², those are {}, {} and {} kg. The floor has its own limit: Equinix gives AM3, in Amsterdam, "Floor Load Capacity Raised: 251 psf (12 kN/m 2 )" and AM4 "313 psf (15 kN/m 2 )". Spread over the Rittal's own 0.8 m × 1.0 m, 12 kN/m² is {} kN, {} kg for the rack and all in it; at AM4's rating, {} kg. Spreading it over the footprint alone is my simplification: how a hall shares its rating among tiles and aisles is its operator's rule, not read here. The course takes 1 000 kg a rack, rack included, as the model's limit.
+- **Weight.** Rittal rates the VX IT at "Load capacity 15,000 N" (both mounting levels together), "Max. load capacity (static) per enclosure to UL 2416 12,000 N" and "Dynamic load capacity (moving on transport module) up to 10,000 N". Under standard gravity, 9.806 65 m/s², those are {}, {} and {} kg. The floor has its own limit: Equinix gives AM3, in Amsterdam, "Floor Load Capacity Raised: 251 psf (12 kN/m 2 )" and AM4 "313 psf (15 kN/m 2 )". Spread over the Rittal's own 0.8 m × 1.0 m, 12 kN/m² is {} kN, {} kg for the rack and all in it; at AM4's rating, {} kg. Spreading it over the footprint alone is my simplification: how a hall shares its rating among tiles and aisles is its operator's rule, not read here; and a floor is also rated for point loads, the weight on each foot, castor or raised-floor pedestal, which a spread load hides. The course takes 1 000 kg a rack, rack included, as the model's limit.
 - **Space.** 42 U, last. So a GPU rack in this hall is half empty on purpose: lesson 2's four nodes and two switches fill 14 of its 42 U, and the rest gets the blanking panels of lesson 4.
 "##,
         tidy(feed_kw(), 1),
@@ -286,9 +290,9 @@ GPU servers run out of power long before space or weight. Now predict before you
 **Copper or light.** NVIDIA's passive **DAC** (direct-attach copper) for its twin-port 2 × 400G OSFP, the MCP4Y10, comes in lengths from 0.5 to 2 m, carries eight lanes of 100G PAM4, and NVIDIA calls DAC "the lowest-cost, lowest-latency, near zero power consuming" choice. Its **active copper** cable, the MCA4J80, adds an equalising chip to reach 5 m at 1.5 W an end. Past that: an **AOC** (active optical cable, transceivers and fibre sealed in one piece; NVIDIA's MFS1S00 for 200G runs up to 100 m at 4.35 W an end, typical), or separate transceivers and fibre. The networks course's *topologies* lesson gave the reason in cost: optical cables "have a higher fixed cost (y-intercept) but a lower cost per unit distance (slope)", with Kim, Dally, Scott and Abts' crossover "at 10m"; and its *fabrics* lesson gave the lane rates, HDR 50, NDR 100 and XDR 200 Gb/s. My reading: the faster the lane, the shorter the copper.
 "##)
     .text(r##"
-**Fibre.** **Multimode** fibre carries light from cheap 850 nm lasers (the VCSELs of Stordis' SR8 below) over tens of metres; its grades are OM3, OM4 and OM5. **Single-mode** fibre (OS2 is its cabling grade) uses 1310 nm and longer, and reaches kilometres. Which grade does what is from memory here: no cabling standard was read. What a link reaches is set by its **PMD** (physical medium dependent sublayer) in IEEE 802.3. The 802.3cm project (approved 30 January 2020) had as its objective "400 Gb/s operation over 8 pairs of MMF with lengths up to at least 100m": 400GBASE-SR8. FS gives its SR8 module "up to 70m using OM3 multimode fiber or 100m using OM4". 802.3bs (approved 6 December 2017) set objectives of "At least 500 m of SMF" and "At least 2 km of SMF", among others; Cisco gives its QSFP-400G-DR4 500 m with a maximum insertion loss of 3 dB, and its FR4 2 km at 4 dB.
+**Fibre.** **Multimode** fibre carries light from cheap 850 nm lasers (the VCSELs of Stordis' SR8 below) over tens of metres; its grades are OM3, OM4 and OM5. **Single-mode** fibre (OS2 is its cabling grade) uses 1310 nm and longer, and reaches kilometres. Which grade does what is from memory here: no cabling standard was read. What a link reaches is set by its **PMD** (physical medium dependent sublayer) in IEEE 802.3. The 802.3cm project (approved 30 January 2020) had as its objective "400 Gb/s operation over 8 pairs of MMF with lengths up to at least 100m": 400GBASE-SR8. FS gives its SR8 module "up to 70m using OM3 multimode fiber or 100m using OM4". 802.3bs (approved 6 December 2017) set objectives of "At least 500 m of SMF" and "At least 2 km of SMF", among others; Cisco gives its QSFP-400G-DR4 500 m with a maximum insertion loss of 3 dB, and FR4 (a later IEEE PMD) 2 km at 4 dB.
 
-**The optical budget.** A transmitter sends at least some power, a receiver needs at least some, and everything between may lose no more than the difference. Powers are in **dBm**, decibels above a milliwatt, so the difference is in dB and losses simply add. Stordis' 400G SR8: "Transmit min / max -6 dBm / 4 dBm", "Receiver min / max -7.9 dBm / 4 dBm (over-load)", "Power Budget 1.9 dB": −6 − (−7.9). The losses: fibre by its length (IEEE's 40G work, Draft 3.0 of P802.3ba, used "3.5 dB/km at 850 nm" for multimode; Prysmian gives its BendBright XS single-mode at most 0.35 dB/km at 1310 nm); and every **connection**, a mated pair of connectors or a splice (the same draft allowed 1.5 dB for "two connections, each with an insertion loss of 0.75 dB"). What is left over is the **margin**, kept for dirt, ageing and repairs. 100 m of multimode at 3.5 dB/km is 0.35 dB, which leaves 1.55 dB of Stordis' 1.9 dB for connections: my arithmetic, not a split any document here states.
+**The optical budget.** A transmitter sends at least some power, a receiver needs at least some, and everything between may lose no more than the difference, less what is set aside for penalties such as dispersion. Powers are in **dBm**, decibels above a milliwatt, so the difference is in dB and losses simply add. Stordis' 400G SR8: "Transmit min / max -6 dBm / 4 dBm", "Receiver min / max -7.9 dBm / 4 dBm (over-load)", "Power Budget 1.9 dB". That 1.9 dB equals −6 − (−7.9) is how Stordis chose its figures, not how IEEE builds a budget, which also sets power aside for penalties (Stordis lists a separate "Transmit and Dispersion Penalty"). IEEE's budget for these PMDs is 1.9 dB of **channel insertion loss** over 100 m of OM4: 3.5 dB/km of fibre and 1.5 dB for all connections together. Cisco's white paper "Best Practices for Deploying Multimode Bidirectional Pluggable Transceivers" (updated 17 November 2026, read through WebFetch) puts it "in line with IEEE (1.5 dB connection allocation plus 3.5 dB/km fiber attenuation at 850 nm)", citing IEEE 802.3 Clause 150's cabling model, with 0.35 dB of fibre and about 1.55 dB for connectors at 100 m; TIA-568 allows up to 0.75 dB a mated pair. That paper's figures are for 802.3cm's bidirectional PMD; the SR8 table of 802.3cm itself was not read. Each **connection** is a mated pair of connectors or a splice; single-mode fibre loses far less (Prysmian gives its BendBright XS fibre at most 0.35 dB/km at 1310 nm, for the fibre; cabled values are higher). What is left over is the **margin**, kept for dirt, ageing and repairs.
 "##)
     .about(
         "margin",
@@ -307,7 +311,7 @@ GPU servers run out of power long before space or weight. Now predict before you
     .hint("Fibre loss is dB/km × km; add 0.4 dB a connection; subtract from 1.9.")
     .figure(
         fig("rack-optic"),
-        "One link as a model. Pick the module and the fibre, and set the length and the number of connections, each the model's 0.4 dB (IEEE's 40G draft allowed up to 0.75 dB a connection). Budgets: SR8 1.9 dB (Stordis), DR4 3 dB (Cisco's maximum insertion loss). Reaches: SR8 100 m on OM4 and 70 m on OM3 (FS), DR4 500 m on single-mode (Cisco). Fibre loss: 3.5 dB/km for OM3 and OM4 (P802.3ba Draft 3.0), 0.35 dB/km for single-mode (Prysmian). The model's rules: SR8 runs only on multimode and DR4 only on single-mode; a link works when its loss is within the budget and its length within the reach. OM3 and OM4 differ here only in reach.",
+        "One link as a model. Pick the module and the fibre, and set the length and the number of connections, each the model's 0.4 dB (TIA-568 allows up to 0.75 dB a mated pair); four of them, 1.6 dB, already exceed IEEE's 1.5 dB allocation for all connections. Budgets: SR8 1.9 dB (IEEE's channel insertion loss, as Cisco's white paper gives it, and Stordis' power budget), DR4 3 dB (Cisco's maximum insertion loss). Reaches: SR8 100 m on OM4 and 70 m on OM3 (FS), DR4 500 m on single-mode (Cisco). Fibre loss: 3.5 dB/km for OM3 and OM4 (IEEE's, as Cisco gives it), 0.35 dB/km for single-mode (Prysmian's fibre). The model's rules: SR8 runs only on multimode and DR4 only on single-mode; a link works when its loss is within the budget and its length within the reach. OM3 and OM4 differ here only in reach.",
     )
     .goal(
         "longest",
@@ -315,7 +319,7 @@ GPU servers run out of power long before space or weight. Now predict before you
         fig("rack-optic"),
         "module=sr8&fibre=om4&conns=4&longest=1",
         &format!(
-            "{longest} m: {} dB of fibre and 1.6 dB of connections, {} dB, within 1.9; {} m would be {} dB. Four connections take 1.6 dB of the 1.9, and the 0.3 dB left is {} m of fibre at 3.5 dB/km: with four of them, the connections, not the fibre, set how far this link reaches.\n\nThe tempting 100 m is SR8's reach on OM4. Reach is what the module can do with the budget to spare; four connections at 0.4 dB spend more of it than the standard's allowance of 1.5 dB does, and the run must shrink.",
+            "{longest} m: {} dB of fibre and 1.6 dB of connections, {} dB, within 1.9; {} m would be {} dB. Four connections take 1.6 dB of the 1.9, and the 0.3 dB left is {} m of fibre at 3.5 dB/km: with four of them, the connections, not the fibre, set how far this link reaches.\n\nThe tempting 100 m is SR8's reach on OM4. Reach is what the module can do with the budget to spare; four connections at 0.4 dB spend more of it than IEEE's connection allocation of 1.5 dB does, and the run must shrink.",
             tidy(f64::from(Optic::loss(OM4, longest, 0)) / 1e6, 4),
             tidy(f64::from(Optic::loss(OM4, longest, 4)) / 1e6, 4),
             longest + 5,
@@ -347,7 +351,7 @@ GPU servers run out of power long before space or weight. Now predict before you
     .text(&format!(r##"
 **Form factors.** A transceiver is a module in a cage on the switch or NIC, shaped by a **multi-source agreement** (MSA) among vendors. QSFP-DD and OSFP have eight electrical lanes; SFP28 and QSFP28, older and smaller, have one and four (from memory: their MSAs were not read). The OSFP MSA's site: "8x high speed electrical lanes that support up to 400 Gbps (8x50G), 800 Gbps (8x100G), or 1.6 Tbps (8x200G)", and "Up to 36 OSFP ports are supported in 1 U front panel". The QSFP-DD hardware specification (revision 7.1, 25 June 2024) runs its lanes at 50 Gb/s (QSFP-DD), 100 (QSFP-DD800) and 200 (QSFP-DD1600).
 
-Both define **power classes**, read from the module's own memory: QSFP-DD's Table 12 has classes of 1.5, 3.5, 7, 8, 10, 12, 14 and more than 14 W, and the OSFP specification (revision 5.22, 9 August 2025) the same steps, with up to 33.0 W for an OSFP or OSFP800 module and 42.9 W for an OSFP1600 (its Table 15-9). Why OSFP is the larger: "The standard OSFP form factor has an integrated heatsink for improved thermal performance". NVIDIA's twin-port 800G 2 × DR4 OSFP, the MMS4X00-NM, draws up to 17 W: 36 of them in 1U are {} W of optics alone, and a DGX B300's eight OSFP ports for ConnectX-8 at 800 Gb/s would hold {} W.
+Both define **power classes**, read from the module's own memory: QSFP-DD's Table 12 has classes of 1.5, 3.5, 7, 8, 10, 12, 14 and more than 14 W, and the OSFP specification (revision 5.22, 9 August 2025) the same steps, with up to 33.0 W for an OSFP or OSFP800 module and 42.9 W for an OSFP1600 (its Table 15-9). Why OSFP is the larger: "The standard OSFP form factor has an integrated heatsink for improved thermal performance". NVIDIA's twin-port 800G 2 × DR4 OSFP, the MMS4X00-NM, draws up to 17 W: 36 of them in 1U are {} W of optics alone, and a DGX B300's eight OSFP ports for ConnectX-8 at 800 Gb/s would draw {} W if each held a 17 W module; this twin-port part is a switch module, and a ConnectX-8 port takes a different one, not read here.
 "##,
         whole(OSFP_PER_U * NM_W),
         whole(DGX_OSFP * NM_W),
@@ -355,7 +359,9 @@ Both define **power classes**, read from the module's own memory: QSFP-DD's Tabl
     .text(r##"
 **MPO.** Parallel modules give each lane its own fibre each way: SR8 has eight pairs, so Stordis' has an "MTP/MPO-16" connector; NVIDIA's 400G DR4 has four pairs on an "MPO-12/APC", eight of its twelve fibres used. An **MPO** connector holds a row of fibres; MPO trunks between patch panels, broken out at the panels into duplex ports, carry ordinary two-fibre links too.
 
-**Polarity.** Every fibre must run from a transmitter to a receiver. A duplex link has two fibres that must cross on the way, once; cross them twice, or not at all, and transmitter meets transmitter and nothing lights. ANSI/TIA 568-D.3 names three methods for it, as Leviton's application notes describe them: a **type A** trunk runs straight, position 1 to 1; **type B** reverses, so the fibre "from position 12 arrives in position 1"; **type C** swaps each pair. Patch cords are **A-to-B** (crossed) or **A-to-A** (straight): "Method A and Polarity A/A channels - will commonly require an A/A patch cord on one end and an A/B cords on the other. Method B, Method C and Polarity A/B channels - will commonly require A/B cords on both ends of the channel", and Method B "does require management by the installing contractor of cassettes in pre-determined pairs". The same care shows in NVIDIA's guide for its single-mode modules: "NVIDIA supplies crossover, single mode fiber cables up to 100-meters. For length from 100-to-500-meters, a crossover fiber segment must be implemented in the link".
+**Polarity.** Every fibre must run from a transmitter to a receiver. A duplex link has two fibres that must cross on the way, once; cross them twice, or not at all, and transmitter meets transmitter and nothing lights. ANSI/TIA-568.3-D names three methods for it, as Leviton's application notes describe them: a **type A** trunk runs straight, position 1 to 1; **type B** reverses, so the fibre "from position 12 arrives in position 1"; **type C** swaps each pair. Patch cords are **A-to-B** (crossed) or **A-to-A** (straight): "Method A and Polarity A/A channels - will commonly require an A/A patch cord on one end and an A/B cords on the other. Method B, Method C and Polarity A/B channels - will commonly require A/B cords on both ends of the channel", and Method B "does require management by the installing contractor of cassettes in pre-determined pairs". The same care shows in NVIDIA's guide for its single-mode modules: "NVIDIA supplies crossover, single mode fiber cables up to 100-meters. For length from 100-to-500-meters, a crossover fiber segment must be implemented in the link".
+
+The figure below covers duplex breakouts only. Parallel modules such as SR8 and DR4 plug an MPO straight in, and there the trunk's flips must bring each transmitter position onto a receiver position; and a key-up to key-up mating, Method B's, cannot take angled (APC) connectors such as the DR4's (the fact-checker's source, Doug Coleman of Corning; not read here). TIA-568.3-D itself was not read, so nothing is said here of what it prescribes for parallel links.
 "##)
     .figure(
         fig("rack-mpo"),
@@ -366,7 +372,7 @@ Both define **power classes**, read from the module's own memory: QSFP-DD's Tabl
         "Wire a working duplex link by Method B.",
         fig("rack-mpo"),
         "method=b&up=1",
-        "A type B trunk, A-to-B cords at both ends, and the far transceiver at port 6. Your transmitter's cord crosses it to position 2; the trunk takes 2 to 11, port 6's A side; the far cord crosses it to the far receiver; the far transmitter comes back the same way. Port 1 meets port 6 because a type B trunk reverses the row: with the far transceiver at port 1 the light lands on a port with nothing in it.\n\nThe rule beneath all three methods: a duplex link lights when the light crosses the pair an odd number of times. An A-to-B cord crosses once, an A-to-A cord not at all, a type A trunk not at all, a type B or C trunk once. Method A is 1 + 0 + 0, Methods B and C are 1 + 1 + 1. The tempting wiring is where the figure starts: a type A trunk with A-to-B cords at both ends crosses twice, and each transmitter meets the other.",
+        "A type B trunk, A-to-B cords at both ends, and the far transceiver at port 6. Your transmitter's cord crosses it to position 2; the trunk takes 2 to 11, port 6's A side; the far cord crosses it to the far receiver; the far transmitter comes back the same way. Port 1 meets port 6 because a type B trunk reverses the row: with the far transceiver at port 1 the light lands on a port with nothing in it. In the model both panels are alike, so port 1 meets port 6; a real Method B channel uses a matched pair of cassettes so that port 1 meets port 1.\n\nThe rule beneath all three methods: a duplex link lights when the light crosses the pair an odd number of times. An A-to-B cord crosses once, an A-to-A cord not at all, a type A trunk not at all, a type B or C trunk once. Method A is 1 + 0 + 0, Methods B and C are 1 + 1 + 1. The tempting wiring is where the figure starts: a type A trunk with A-to-B cords at both ends crosses twice, and each transmitter meets the other.",
     )
     .hint("Pick the type B trunk and A-to-B cords, then find the far port where your light lands.")
     .goal(
@@ -396,9 +402,9 @@ $ ethtool -m enp0s6
 netlink error: Operation not permitted
 ```
 
-As an ordinary user the request is refused; the driver says it has no module memory to read anyway (`supports-eeprom-access: no`).
+As an ordinary user the request is refused: the kernel reads module memory only for an administrator (Linux's net/ethtool/netlink.c marks the module-EEPROM request `GENL_UNS_ADMIN_PERM`). `supports-eeprom-access: no` in `-i` is about something else: the NIC's own EEPROM, which `ethtool -e` dumps (ethtool prints it from the driver's `eedump_len`), not a plugged module's.
 "##)
-    .text(r##"
+    .text(&format!(r##"
 The two laptops joined by a 1 Gb/s cable (Run 23) show the copper side. `ethtool -m` with sudo gives `netlink error: Operation not supported` at both ends: an RJ45 port has no module. What the link agreed, on laptopone:
 
 ```
@@ -415,10 +421,12 @@ Settings for enp3s0:
 ...
 ```
 
-and laptoptwo says `master-slave status: master`. Every error counter of `ethtool -S` is 0 at both ends. laptopone's `tx_packets: 6240691` and laptoptwo's `rx_packets: 6240348` are 343 apart, but they count since each driver started, not since this cable, and no error or `rx_missed` counter moved: not a loss. The networks course's *measuring* lesson compared these counters with `ip -s link`. A cable test (`ethtool --cable-test`) would report each pair of the cable, but it takes the link down, so it was not run.
+and laptoptwo says `master-slave status: master`. Every error counter of `ethtool -S` is 0 at both ends. laptopone's `tx_packets: 6240691` and laptoptwo's `rx_packets: 6240348` are 343 apart; the other way, laptopone received 321 more than laptoptwo counts as sent, which no loss can explain: the two counters did not start together (laptoptwo was up 7:18 to laptopone's 7:44, so booted 26 minutes later). The numbers cannot show a loss; no error or `rx_missed` counter moved, though laptopone's `ip -s link` shows one TX packet dropped. The networks course's *measuring* lesson compared these counters with `ip -s link`. A cable test (`ethtool --cable-test`) would report each pair of the cable, but it takes the link down, so it was not run.
 
-**Light in glass is slower.** Light crosses a vacuum at 299 792 458 m/s; a pulse in fibre at that speed divided by the fibre's **group index**. Prysmian gives BendBright XS an "Effective group index" of 1.467 at 1310 nm and 1.468 at 1550 nm. NVIDIA's guide for its 800G single-mode modules uses a rounder number: both fibres of a link "should be the approximately same length to avoid inducing different latency delays in the fibers (4.5ns/meter)"; it does not say where its 4.5 comes from.
-"##)
+**Light in glass is slower.** Light crosses a vacuum at 299 792 458 m/s; a pulse in fibre at that speed divided by the fibre's **group index**. Prysmian gives BendBright XS an "Effective group index" of 1.467 at 1310 nm and 1.468 at 1550 nm. NVIDIA's guide for its twin-port 800G single-mode module says of its two fibre cables: "Both fibers should be the approximately same length to avoid inducing different latency delays in the fibers (4.5ns/meter)". That figure would mean a group index of {}, too low for silica; NVIDIA's DGX SuperPOD cabling guide (last updated 19 November 2025) says instead that "latency due to cable length is roughly 5 ns per meter, for both InfiniBand and Ethernet cables".
+"##,
+        tidy(LIGHT * 4.5e-9, 2),
+    ))
     .about(
         "latency",
         "How many nanoseconds does light take through 100 m of BendBright XS at 1310 nm, one way, with its group index of 1.467?",
@@ -426,7 +434,7 @@ and laptoptwo says `master-slave status: master`. Every error counter of `ethtoo
         1.0,
         "ns",
         &format!(
-            "About {} ns: 100 m × 1.467 / 299 792 458 m/s, {} ns a metre. NVIDIA's 4.5 ns a metre would give {} ns.\n\nThe tempting {} ns forgets the index: that is light in a vacuum. Half a microsecond is what a 100 m run across a hall costs each way, on top of every switch, and no faster part buys it back; only a shorter cable does.",
+            "About {} ns: 100 m × 1.467 / 299 792 458 m/s, {} ns a metre, in line with NVIDIA's \"roughly 5 ns per meter\"; the 4.5 ns a metre of NVIDIA's module guide would give {} ns, too little for glass.\n\nThe tempting {} ns forgets the index: that is light in a vacuum. Half a microsecond is what a 100 m run across a hall costs each way, on top of every switch, and no faster part buys it back; only a shorter cable does.",
             whole(fibre_ns(100.0, GROUP_INDEX)),
             tidy(fibre_ns(1.0, GROUP_INDEX), 2),
             whole(100.0 * 4.5),
@@ -436,7 +444,7 @@ and laptoptwo says `master-slave status: master`. Every error counter of `ethtoo
     .hint("Time = length × index / c.")
     .figure(
         fig("rack-reach"),
-        "Three links of one cluster as a model: inside a rack (2 m), across a row (30 m) and to the next hall (300 m). Pick a medium for each. Reaches: passive DAC 2 m and active copper 5 m (NVIDIA's MCP4Y10 and MCA4J80), AOC 100 m (NVIDIA's MFS1S00, a 200G cable), SR8 on OM4 100 m (FS), DR4 on single-mode 500 m (Cisco). Power for a link, both ends: 0; 3 W (1.5 W an end, NVIDIA); 8.7 W (4.35 W an end, NVIDIA); 20 W (FS's \"<10W\" an end, taken as 10); 18 W (NVIDIA's 400G DR4, 9 W an end at most). Prices are the model's, in units a link: 1, 2, 4, 7 and 9. The model's rules: a medium works if it reaches; the hall link always runs through patch panels, the row link when you switch it so; only separate transceivers and fibre can pass a patch panel, because a DAC or AOC is one piece. Each reach is of its product at its own rate: the model ignores rate.",
+        "Three links of one cluster as a model: inside a rack (2 m), across a row (30 m) and to the next hall (300 m). Pick a medium for each. Reaches: passive DAC 2 m and active copper 5 m (NVIDIA's MCP4Y10 and MCA4J80), AOC 100 m (NVIDIA's MFS1S00, a 200GbE QSFP56 cable), SR8 on OM4 100 m (FS), DR4 on single-mode 500 m (Cisco). Power for a link, both ends: 0; 3 W (1.5 W an end, NVIDIA); 8.7 W (4.35 W an end, NVIDIA); 20 W (FS's \"<10W\" an end, taken as 10); 18 W (NVIDIA's 400G DR4, 9 W an end at most). Prices are the model's, in units a link: 1, 2, 4, 7 and 9. The model's rules: a medium works if it reaches; the hall link always runs through patch panels, the row link when you switch it so; only separate transceivers and fibre can pass a patch panel, because a DAC or AOC is one piece. Each reach is of its product at its own rate: the model ignores rate.",
     )
     .goal(
         "cheapest",
@@ -1990,6 +1998,7 @@ mod tests {
         assert_eq!(whole(fibre_ns(100.0, GROUP_INDEX)), "489");
         assert_eq!(tidy(fibre_ns(1.0, GROUP_INDEX), 2), "4.89");
         assert_eq!(whole(fibre_ns(100.0, 1.0)), "334");
+        assert_eq!(tidy(LIGHT * 4.5e-9, 2), "1.35");
         // The laptops (Run 23).
         assert_eq!(6_240_691 - 6_240_348, 343);
         assert_eq!(2_313_116 - 2_312_795, 321);
