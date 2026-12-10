@@ -624,7 +624,7 @@ Then the environment: `nvcc` and the runtime, cuBLAS, and the two profilers of *
 {CREATE_RUN}
 ```
 
-On weak Wi-Fi the download of 915 MB took about 30 minutes; the environment is 2.4 GB on disk. Three things the record found. `-c nvidia/label/cuda-13.2.2` alone fails: the packages need conda-forge for `libgcc` and `libstdcxx`. `cuda-nvcc-impl` is `nvcc` without a compiler of its own, so it uses the system's `g++` 15.2, inside the "6.x - 15.x" the Installation Guide's Table 3 allows for 13.2; the plain `cuda-nvcc` package would pull in a conda `gcc`. And the metapackage `cuda-toolkit` would bring everything, the debugger and Compute Sanitizer included, which this slim set leaves out. To remove it all: `rm -rf ~/cuda`.
+On weak Wi-Fi the download of 915 MB took about 30 minutes; the environment was 2.4 GB on disk before the Nsight Systems CLI; after it and the clean-up, `~/cuda` is 3.9 GB. Three things the record found. `-c nvidia/label/cuda-13.2.2` alone fails: the packages need conda-forge for `libgcc` and `libstdcxx`. `cuda-nvcc-impl` is `nvcc` without a compiler of its own, so it uses the system's `g++` 15.2, inside the "6.x - 15.x" the Installation Guide's Table 3 allows for 13.2; the plain `cuda-nvcc` package would pull in a conda `gcc`. And the metapackage `cuda-toolkit` would bring everything, the debugger and Compute Sanitizer included, which this slim set leaves out. To remove it all: `rm -rf ~/cuda`.
 
 On laptoptwo the MX150 is compute capability 6.1, which CUDA 13 does not compile for (the first lesson); laptopthree and the Mac have no Nvidia GPU.
 "#
@@ -644,7 +644,7 @@ On laptoptwo the MX150 is compute capability 6.1, which CUDA 13 does not compile
     .hint("Ask what part of this route touches the driver, and what the release notes say about 13.x programs on a 580 driver.")
     .text(&format!(
         r#"
-**SAXPY, the whole program.** The Programming Guide v13.2 builds its first complete program, `vecAdd` with explicit memory management (sections 2.1.3.2 and 2.1.5), in eleven steps: allocate on the host; fill the inputs; `cudaMalloc` on the device; `cudaMemcpy` the inputs over; work out the grid with `cuda::ceil_div`; launch; `cudaDeviceSynchronize`; copy the result back; compute the same thing on the CPU; compare "against an epsilon"; free both sides. Here is the same program for this course's first kernel, SAXPY (y = a·x + y), with every call checked. It was compiled and run on laptopone:
+**SAXPY, the whole program.** The Programming Guide v13.2 builds its first complete program, `vecAdd` with explicit memory management (sections 2.1.3.2 and 2.1.5), in eleven steps: allocate on the host; fill the inputs; `cudaMalloc` on the device; `cudaMemcpy` the inputs over; work out the grid with `cuda::ceil_div`; launch; `cudaDeviceSynchronize`; copy the result back; compute the same thing on the CPU; compare within a tolerance (its `vectorApproximatelyEqual`, epsilon 0.00001); free both sides. Here is the same program for this course's first kernel, SAXPY (y = a·x + y), with every call checked. It was compiled and run on laptopone:
 
 ```cpp
 {SAXPY_CU}
@@ -662,7 +662,7 @@ Line by line, what is new:
     ))
     .text(&format!(
         r#"
-**What `nvcc` does with it.** A `.cu` file holds code for two processors. The guide's section 2.5.2: `nvcc` "separates the device code from the host code" and sends each to its compiler. The host part goes to the system's C++ compiler (`g++` here), with each `<<<...>>>` replaced by calls into the runtime. The device part becomes **PTX**, NVIDIA's virtual instruction set, and `ptxas` turns PTX into a **cubin** for a real GPU, "identified by their SM version". Both are packed into a **fatbin** inside the program, which "can embed multiple PTX and Cubin targets". Without `-arch`, `nvcc` targets "the earliest GPU architecture" the toolkit supports (2.5.3.1), which `nvcc --dryrun` showed to be `sm_75` for 13.2 on laptopone; `-arch=sm_86` gives "PTX and Cubin" for laptopone's GPU. By default the runtime is linked statically (2.5.3.2), so the program needs no library path to run.
+**What `nvcc` does with it.** A `.cu` file holds code for two processors. The guide's section 2.5.2: `nvcc` "separates the device code from the host code" and sends each to its compiler. The host part goes to the system's C++ compiler (`g++` here), with each `<<<...>>>` replaced by calls into the runtime. The device part becomes **PTX**, NVIDIA's virtual instruction set, and `ptxas` turns PTX into a **cubin** for a real GPU, whose instruction set "is identified by its SM version". Both are packed into a **fatbin** inside the program, which "can embed multiple PTX and Cubin targets". Without `-arch`, `nvcc` targets "the earliest GPU architecture" the toolkit supports (2.5.3.1), which `nvcc --dryrun` showed to be `sm_75` for 13.2 on laptopone; `-arch=sm_86` gives "PTX and Cubin" for laptopone's GPU. By default the runtime is linked statically (2.5.3.2), so the program needs no library path to run.
 
 On laptopone, CUDA 13.2 Update 2, RTX 3050 Ti Laptop GPU:
 
@@ -690,7 +690,7 @@ The two programs the earlier lessons left you ran here too. `devq.cu`, built as 
 {DEVQ_RUN}
 ```
 
-Each line is the compute capability 8.6 of the guide's Table 30, and laptopone has 20 SMs. And `nvcc -arch=sm_86 --resource-usage -c tile.cu` on the `matmulTiled` of *GPU memory: global, shared, registers*:
+Each limit is the compute capability 8.6 of the guide's Table 30, and laptopone has 20 SMs. And `nvcc -arch=sm_86 --resource-usage -c tile.cu` on the `matmulTiled` of *GPU memory: global, shared, registers*:
 
 ```
 {RES_RUN}
@@ -708,12 +708,12 @@ Each line is the compute capability 8.6 of the guide's Table 30, and laptopone h
         "Make a launch that is right for n = 1 000: every element written, nothing written outside `y`, with as few blocks as your block size allows.",
         fig("kern-launch").set("grid", 1),
         "n=1000&right=1&fewest=1",
-        "⌈1 000 ÷ block⌉ blocks with the guard on: 4 blocks of 256, 8 of 128, 2 of 512, 1 of 1 024, 16 of 64 or 32 of 32. Every one launches 1 024 threads, and the guard sends the last 24 home.\n\nNow turn the guard off and keep 4 blocks of 256: the 24 extra threads write past `y` into the rest of its allocation, and nothing reports it. One more block writes 256 more floats, and those land in `z`. Both were run on laptopone (`./errors overrun` and `./errors overrun5`, below): no error at any call, and in the second, 256 elements of the other array changed. On the CPU the same bug stops the program; on the GPU it stops only when an address belongs to nothing.",
+        "⌈1 000 ÷ block⌉ blocks with the guard on: 4 blocks of 256, 8 of 128, 2 of 512, 1 of 1 024, 16 of 64 or 32 of 32. Every one launches 1 024 threads, and the guard sends the last 24 home.\n\nNow turn the guard off and keep 4 blocks of 256: the 24 extra threads write past `y` into the rest of its allocation, and nothing reports it. One more block writes 256 more floats, and those land in `z`. Both were run on laptopone (`./errors overrun` and `./errors overrun5`, below): no error at any call, and in the second, 256 elements of the other array changed. In Rust on the CPU the same bug stops the program at the slice; in C on the CPU it is as silent as here; on the GPU it stops only when an address belongs to nothing.",
     )
     .hint("Choose the block size first, then divide 1 000 by it and round up. Keep the guard on.")
     .text(&format!(
         r#"
-**When something goes wrong.** The guide's section 2.1.7: "Every CUDA API returns a value of an enumerated type, `cudaError_t`", and "In production applications, it is best practice to always check and manage the return value of every CUDA API call." A launch is not a call that returns a value. The runtime keeps an **error state** for each host thread (2.1.7.1): "`cudaGetLastError` returns current error state and then resets it to `cudaSuccess`", and `cudaPeekAtLastError` (the guide prints it once as `cudaPeekLastError`; the Runtime API's name has the "At") returns it "without resetting it". So after a launch you ask the state.
+**When something goes wrong.** The guide's section 2.1.7: "Every CUDA API returns a value of an enumerated type, `cudaError_t`", and "In production applications, it is best practice to always check and manage the return value of every CUDA API call." A launch is not a call that returns a value. The runtime keeps an **error state** for each host thread (2.1.7.1): "`cudaGetLastError` returns current error state and then resets it to `cudaSuccess`", and `cudaPeekAtLastError` (the guide's 2.1.7.1 and 2.1.7.2 spell it `cudaPeekLastError`; the Runtime API's name, and the guide's own Note, have the "At") returns it "without resetting it". So after a launch you ask the state.
 
 What the answer means is narrow: "A value of `cudaSuccess` when checking the error state immediately after a kernel launch does not mean the kernel has executed successfully or even started execution." It means the launch was accepted. An error *during* the kernel comes later (2.1.7.2): "CUDA kernel launches and many runtime APIs are asynchronous", and "error code from an asynchronous error, such as an invalid memory access by a kernel, will be returned by every CUDA runtime API until the error state has been cleared by calling `cudaGetLastError`."
 
@@ -723,7 +723,7 @@ The program `errors.cu` (in the task below) has two bugs to show both kinds. Fir
 {CONFIG_RUN}
 ```
 
-A refused launch is reported at once, as `cudaErrorInvalidValue` ("invalid argument", as in the guide's own example of 2.1.7.3), and once read it is gone. Second, a kernel that writes 1.2 GB past its array, then a good kernel, then the calls the guide names, without and with `CUDA_LAUNCH_BLOCKING=1`:
+A refused launch is reported at once, as `cudaErrorInvalidValue` ("invalid argument", as in the guide's own example of 2.1.7.3), and once read it is gone. (The Runtime API's description of error 9, `cudaErrorInvalidConfiguration`, still names "too many threads or blocks"; the 13.2 runtime on laptopone, like the guide's example, returned 1.) Second, a kernel that writes 1.2 GB past its array, then a good kernel, then the calls the guide names, without and with `CUDA_LAUNCH_BLOCKING=1`:
 
 ```
 {WILD_RUN}
@@ -774,15 +774,15 @@ First, `==` is the wrong test for floats. 603 369 of 1 000 003 elements equalled
 {NOFMA_RUN}
 ```
 
-The guide (5.5.6): with `-fmad=true`, the default, the compiler "enables contraction of floating-point multiplies and adds/subtracts into floating-point multiply-add operations", so `a * x + y` becomes one fused multiply-add with one rounding, where the CPU's build (x86-64 baseline, as in *Floating-point error and when it grows*) rounds twice. NVIDIA's white paper *Floating Point and IEEE 754 Compliance for NVIDIA GPUs* (v13.2, 5.4): "Differences are not automatically evidence that the result computed by the GPU is wrong." The fused result is the more accurate one. And order: "(A+B)+C is not guaranteed to equal A+(B+C)" (Best Practices 7.3.2), so a parallel sum, which adds in another order than a loop, differs too. Compare with a tolerance, as that lesson taught, and keep `-fmad=false` as a tool for finding out whether a difference is contraction.
+The guide (5.5.6): with `-fmad=true`, the default (nvcc's documentation), the compiler "enables contraction of floating-point multiplies and adds/subtracts into floating-point multiply-add operations", so `a * x + y` becomes one fused multiply-add with one rounding, where the CPU's build (x86-64 baseline, as in *Floating-point error and when it grows*) rounds twice. NVIDIA's white paper *Floating Point and IEEE 754 Compliance for NVIDIA GPUs* (v13.2, 5.4): "Differences are not automatically evidence that the result computed by the GPU is wrong." The fused result is the more accurate one. And order: "(A+B)+C is not guaranteed to equal A+(B+C)" (Best Practices 7.3.2), so a parallel sum, which adds in another order than a loop, differs too. Compare with a tolerance, as that lesson taught, and keep `-fmad=false` as a tool for finding out whether a difference is contraction.
 
-Second, a write out of bounds does not fail as it does on the CPU. On laptopone, an unguarded kernel wrote 24 floats past an array of 1 000, and then 280:
+Second, a write out of bounds does not fail as a Rust slice does on the CPU. On laptopone, an unguarded kernel wrote 24 floats past an array of 1 000, and then 280:
 
 ```
 {OVERRUN_RUN}
 ```
 
-No call reported anything. The first overrun landed in unused bytes of `y`'s allocation; the second overwrote 256 elements of another array. Only an address outside every allocation faults (the 1.2 GB of `wild`). The tool that finds these is **Compute Sanitizer**: "The memcheck tool is capable of precisely detecting and attributing out of bounds and misaligned memory access errors" (its documentation, v2026.4.0), run as `compute-sanitizer --tool memcheck ./errors overrun5`, with line numbers if you compile with `-lineinfo`. It replaced CUDA-MEMCHECK, which "is removed from CUDA 12.0" (12.0 release notes); 13.2 ships it (release notes, component table), but the slim install above leaves it out, so it was not run for this lesson. It is a package of NVIDIA's channel: find its name with `micromamba search -c nvidia/label/cuda-13.2.2 --override-channels "*sanitizer*"` before you add it to the environment.
+No call reported anything. The first overrun landed in unused bytes of `y`'s allocation; the second overwrote 256 elements of another array. Only an address that is not mapped at all faults (the 1.2 GB of `wild`); an address between allocations may not. The tool that finds these is **Compute Sanitizer**: "The memcheck tool is capable of precisely detecting and attributing out of bounds and misaligned memory access errors" (its documentation, v2026.4.0), run as `compute-sanitizer --tool memcheck ./errors overrun5`, with line numbers if you compile with `-lineinfo`. It replaced CUDA-MEMCHECK, which "is removed from CUDA 12.0" (12.0 release notes); 13.2 ships it (release notes, component table), but the slim install above leaves it out, so it was not run for this lesson. It is a package of NVIDIA's channel: find its name with `micromamba search -c nvidia/label/cuda-13.2.2 --override-channels "*sanitizer*"` before you add it to the environment.
 "#
     ))
     .about(
@@ -792,7 +792,7 @@ No call reported anything. The first overrun landed in unused bytes of `y`'s all
         0.05,
         "× 10⁻⁴",
         &format!(
-            "Each result may be off the true sum by its own bound, in opposite directions, so the test allows their sum: (4 095 + 12) × 2⁻²⁴ = 4 107 ÷ 16 777 216 ≈ {} × 10⁻⁴. For positive values the error relative to the sum of the absolute values is the error relative to the sum.\n\nThat is the worst case; real differences are far smaller (the matrix product below differs by under 10⁻⁶). A tolerance of 10⁻⁵ chosen by habit would be too tight for a worst case of this size, and one of 10⁻² would hide a real bug, such as one lost element of 4 096 (2.4 × 10⁻⁴ of the sum if the values are alike). The bound tells you where between the two to stand.",
+            "Each result may be off the true sum by its own bound, in opposite directions, so the test allows their sum: (4 095 + 12) × 2⁻²⁴ = 4 107 ÷ 16 777 216 ≈ {} × 10⁻⁴. For positive values the error relative to the sum of the absolute values is the error relative to the sum.\n\nThat is the worst case; real differences are far smaller (the matrix product below differs by under 10⁻⁶). A tolerance of 10⁻⁵ chosen by habit would be too tight for a worst case of this size, and one of 10⁻² would hide a real bug. Notice, though, that one lost element of 4 096 alike values (2.44 × 10⁻⁴ of the sum) sits just under this worst case: a bound guarantees no false alarms, not that it catches every bug. To catch a lost element, test with data whose sum is exact (small integers in `f32`) as well as with a tolerance.",
             tidy(tol * 1e4, 2)
         ),
     )
@@ -825,7 +825,7 @@ On laptopone, 2²⁰ elements in 64 blocks of 256 threads:
 {HIST_RUN}
 ```
 
-The plain kernel counted under 1% of the elements, and differently each run (9 649 here, 9 338 the next). One explanation fits, though nothing here measured it: the 32 threads of a warp run each instruction together, so a warp's threads with the same bin all read one count and all write it plus one. The atomic and private versions are right on both data sets. On the skewed data three in four elements go to bin 0, so with plain atomics most increments queue on one word; the private version sends 64 × 64 = 4 096 atomic adds to global memory instead of 1 048 576.
+The plain kernel counted under 1% of the elements, and differently each run (9 649 here, 9 338 the next). One explanation fits, though nothing here measured it: thousands of threads in many warps across the 20 SMs read the same 64 counts at once, and each write puts back a count that others had already read, so nearly every increment is overwritten. (Collisions inside one warp alone would lose only about a fifth.) The atomic and private versions are right on both data sets. On the skewed data three in four elements go to bin 0, so with plain atomics most increments queue on one word; the private version sends 64 × 64 = 4 096 atomic adds to global memory instead of 1 048 576.
 
 The same race on the CPU, in the second part of `launch.rs`: two blocks, each on its own OS thread, the plain case as an atomic load and then an atomic store (two operations, so no undefined behaviour in Rust, and a real gap for the other thread):
 
@@ -952,7 +952,7 @@ With the barrier, right every time. Without it, every block wrong and a differen
 - **cuDNN** for convolutions, the library PyTorch's wheels carry (the first lesson read 9.26.0.51 for PyTorch 2.15). Not installed here, and its documentation was not read for this lesson.
 - **Thrust** and **CUB** for reductions, scans and sorts: the CCCL README calls Thrust "the C++ parallel algorithms library" and CUB "a lower-level, CUDA-specific library" with block-wide primitives such as `cub::BlockReduce`; the toolkit "includes the CCCL headers" (CCCL 3.2 for CUDA 13.2), and `nvcc` finds them. `thrust::reduce(thrust::device, dx, dx + n, 0)` gave 6 000 000 above, in one line.
 
-From Python, the shortest road to a kernel you wrote is **CuPy**'s `RawKernel` ("you can define kernels from raw CUDA source"; launched as `add_kernel((5,), (5,), (x1, x2, y))`, "grid, block and arguments"; CuPy's documentation, newest release 14.2.0) or **Numba-CUDA**'s `@cuda.jit`, which writes the kernel in Python and launches it as `increment_by_one[blockspergrid, threadsperblock](an_array)`, with `cuda.grid(1)` for the index (numba-cuda 0.30.4, whose PyPI page says it "is in maintenance mode" and points new work to Numba-CUDA-MLIR). For PyTorch, a kernel becomes an operator by the tutorial *Custom C++ and CUDA Operators* (2.15): registered with the `TORCH_LIBRARY` macro, its example a `muladd_kernel`. None of these is installed for the course, and none was run.
+From Python, the shortest road to a kernel you wrote is **CuPy**'s `RawKernel` ("you can define kernels from raw CUDA source"; launched as `add_kernel((5,), (5,), (x1, x2, y))`, "grid, block and arguments"; CuPy's documentation, newest release 14.2.0) or **Numba-CUDA**'s `@cuda.jit`, which writes the kernel in Python and launches it as `increment_by_one[blockspergrid, threadsperblock](an_array)`, with `cuda.grid(1)` for the index (numba-cuda 0.30.4, whose PyPI page says it "is in maintenance mode" and points new work to Numba-CUDA-MLIR). For PyTorch, a kernel becomes an operator by the tutorial *Custom C++ and CUDA Operators* (2.15): registered with `TORCH_LIBRARY` (or `STABLE_TORCH_LIBRARY` for the stable ABI, which the tutorial shows first), its example a `muladd_kernel`. None of these is installed for the course, and none was run.
 
 **And from Rust.** Read on 10 December 2026, each from its own repository. **cudarc** (crate 0.19.10, 24 September 2026), "Safe rust wrapper around CUDA toolkit", supports CUDA 11.4 to 13.4 and drives the GPU from Rust: its README compiles a kernel written in CUDA C++, held in a Rust string, with NVRTC at run time (`cudarc::nvrtc::compile_ptx`), loads it, and launches it with a launch builder inside `unsafe`. **Rust-CUDA**, which compiles Rust itself to PTX, says that it "is being rebooted" and is "still in early development", "Expect bugs, safety issues, and things that don't work." **rust-gpu** compiles Rust to SPIR-V for Vulkan's shaders and is "not yet production-ready"; it is not a CUDA route. So in practice you drive the GPU from Rust with cudarc and write the kernel in CUDA C++, as this lesson did. Nothing here was installed or run.
 "#,
