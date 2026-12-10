@@ -22,6 +22,18 @@ pub enum Classifier {
     TypeSafe,
 }
 
+/// Which model Learn's tutor asks: a shared AI setting, kept here with the
+/// keys and not in Learn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TutorModel {
+    /// Mistral, with the key and the model above.
+    #[default]
+    Mistral,
+    /// A place kept for Gemini: it has no key and no client yet.
+    Gemini,
+}
+
 pub const DEFAULT_MISTRAL_MODEL: &str = "mistral-small-latest";
 pub const MISTRAL_EMBED_MODEL: &str = "mistral-embed";
 pub const DEFAULT_TYPESAFE_MODEL: &str = "jev-latest";
@@ -51,6 +63,9 @@ pub struct AiSettings {
     pub auto_apply: bool,
     #[serde(default = "AiSettings::default_batch")]
     pub batch_size: u32,
+    /// The model Learn's tutor asks.
+    #[serde(default)]
+    pub tutor: TutorModel,
 }
 
 impl AiSettings {

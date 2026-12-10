@@ -18,6 +18,8 @@ use learn_types::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod tutor;
+
 type Res<T> = Result<T, String>;
 
 fn db<T>(result: rusqlite::Result<T>) -> Res<T> {
@@ -109,6 +111,8 @@ impl Service {
         if version < 1 {
             db(conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")))?;
         }
+        // The tutor's tables: made when missing, whatever the version.
+        db(conn.execute_batch(tutor::SCHEMA))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

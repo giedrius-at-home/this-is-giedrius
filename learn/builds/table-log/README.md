@@ -44,8 +44,8 @@ bytes from the standard library are enough, and the crate forbids
    git commit -m "The starter"
    ```
 
-2. Run the first milestone's tests. They all fail, each at the `todo!`
-   of a function you have yet to write.
+2. Run the first milestone's tests. The milestone tests all fail, each
+   at the `todo!` of a function you have yet to write.
 
    ```bash
    cargo test --test m1_store
@@ -58,7 +58,8 @@ bytes from the standard library are enough, and the crate forbids
    cargo doc --open
    ```
 
-It needs Rust 1.87 or later (`rustup update`).
+It needs Rust 1.87 or later (`rustup update`). Expect 40 to 60 hours;
+milestones 2, 4 and 5 are the steepest.
 
 Near the top of `src/lib.rs` an `#![allow(…)]` line is there because the
 parameters and imports of a `todo!()` body are unused. Delete it when
@@ -117,11 +118,17 @@ paragraphs for the write-up.
 - **A toy conflict rule.** The six checks are Delta's, in Delta's order,
   at its `Serializable` level, judged by partition and by file, but
   without deletion vectors, row tracking or `WriteSerializable`, and
-  a metadata change conflicts with every writer.
+  a metadata change conflicts with every writer, and so does any
+  protocol change. Delta's `OPTIMIZE` command, unlike this build's,
+  then starts a new transaction and commits, since its files are still
+  there.
 - **Every commit holds a `commitInfo`**, and time travel by timestamp
   goes by its `timestamp`, kept growing by the writers as Delta's
   in-commit timestamps are; Delta's older rule uses the files'
   modification times.
+- **No time-travel horizon.** Delta 4.4.1 refuses `VERSION AS OF` a
+  version older than `delta.deletedFileRetentionDuration`; here any
+  version whose files are still there loads.
 - **No log cleanup.** Delta deletes commits older than
   `delta.logRetentionDuration`, 30 days by default, when it writes a
   checkpoint. Here the log is kept whole, and vacuum never touches it.
@@ -184,7 +191,9 @@ retention readable.
 makes to the store, before it and after it, and started again; every
 batch is in the table once.
 
-Run everything at any time with `cargo test`. Before you commit:
+Run everything at any time with `cargo test`. The 11 unit tests of the
+given modules, and two doc tests, pass from the start. Before you
+commit:
 
 ```bash
 cargo fmt
@@ -292,7 +301,9 @@ tl vacuum --dir ~/tl-data/trips
 
 Then look at `~/tl-data/trips/_delta_log/` with `cat`: it is the log of
 the lesson *The transaction log*, written by you. `vacuum` keeps a week
-unless it is given `--retention-hours` and `--force`.
+unless it is given `--retention-hours` and `--force`. In Delta 4.4.1 the
+retention is the table's `delta.deletedFileRetentionDuration`, not
+`VACUUM … RETAIN n HOURS`, which is ignored unless n is 0.
 
 ## What to measure
 
@@ -358,8 +369,10 @@ few bytes.
 **Storage held by history after a day of hourly rewrites, at two
 retentions.** A table of 10 files of about 1 MiB; every hour for 24
 hours an update rewrites one of them; then a vacuum with a retention of
-168 hours (the default) and of 6 hours (forced). The clock is simulated:
-it runs in seconds.
+168 hours (the default) and of 6 hours (forced). In Delta 4.4.1 the 6
+hours would be the table's `delta.deletedFileRetentionDuration` lowered
+to `interval 6 hours`, not `VACUUM … RETAIN 6 HOURS`, which is ignored.
+The clock is simulated: it runs in seconds.
 
 ```bash
 for r in 168 6; do tl bench-history --dir ~/tl-data --retention-hours $r; done

@@ -53,13 +53,13 @@ A **transaction log** in Rust, with nothing but the standard library. A table is
 
 Before each measurement you predict what it will show. At the end you have a table format you wrote, a log you can read with `cat`, and a table of what concurrency, history and a one-row delete cost.
 
-It is about 1 300 lines of Rust for you, in one crate with no dependencies.
+It is about 1 300 lines of Rust for you, in one crate with no dependencies. Expect 40 to 60 hours; milestones 2, 4 and 5 are the steepest.
 
 **Why it is worth building**
 
-Delta, Iceberg and Hudi are each a log of this kind, and the settings you meet as a data engineer, `delta.checkpointInterval`, `delta.deletedFileRetentionDuration`, `VERSION AS OF`, `OPTIMIZE`, `VACUUM ... RETAIN 168 HOURS`, a `ConcurrentAppendException`, are its parts. After this build each is a line of code you wrote and a cost you measured.
+Delta, Iceberg and Hudi are each a log of this kind, and the settings you meet as a data engineer, `delta.checkpointInterval`, `delta.deletedFileRetentionDuration`, `VERSION AS OF`, `OPTIMIZE`, `VACUUM` with `delta.deletedFileRetentionDuration`, a `ConcurrentAppendException`, are its parts. After this build each is a line of code you wrote and a cost you measured.
 
-Every lesson of the course has its place in it. *The problem: files are not a table* is milestone 1, the five requests of an object store. *The transaction log* is milestones 2, 3 and 5, down to the names of the files. *Optimistic concurrency and conflicts* is milestone 4, and its matrix of which operations conflict is a test. *Snapshots and time travel* is milestones 3 and 7. *Updates and deletes: rewrite the file or mark the row* is milestone 6, and *Compaction, clustering and data skipping* is milestones 3 and 7. *Exactly once*, from the course on streaming, is milestone 8. *Schema evolution* and *Delta against Iceberg: the same idea, two designs* are what the build leaves out, and good paragraphs for the write-up.
+Every lesson of the course has its place in it. *The problem: files are not a table* is milestone 1, the five requests of an object store. *The transaction log* is milestones 2, 3 and 5, down to the names of the files. *Optimistic concurrency and conflicts* is milestone 4, and its matrix of which operations conflict is a test. *Snapshots and time travel* is milestones 3 and 7. *Updates and deletes: rewrite the file or mark the row* is milestone 6, and *Compaction, clustering and data skipping* is milestones 3 and 7. *Exactly once: what it means and what it costs*, from the course on streaming, is milestone 8. *Schema evolution* and *Delta against Iceberg: the same idea, two designs* are what the build leaves out, and good paragraphs for the write-up.
 
 It is also systems work a stranger can read: a file format written down to the byte, races played out at the exact request where they hurt, and a writer stopped at every request it makes.
 
@@ -133,7 +133,7 @@ fn milestones() -> Vec<Milestone> {
 
 The tests race 8 threads for 40 names each and ask that exactly one wins each name, check that no temporary file ever shows or stays, and set your `Local` beside the starter's `Memory` over 400 random requests.
 
-Afterwards you have the one atomic step a table needs, and you know why S3's conditional put made Delta's log safe there without a separate lock service. This is *The problem: files are not a table*: a folder of files offers no atomic change of many files, but it does offer the creation of one.",
+Afterwards you have the one atomic step a table needs, and you know why S3's conditional put, added in August 2024, lets Databricks commit a Delta table on S3 without a separate service, while open-source Delta 4.4.1 still takes its put-if-absent from DynamoDB there. This is *The problem: files are not a table*: a folder of files offers no atomic change of many files, but it does offer the creation of one.",
         ),
         milestone(
             "m2_actions",
@@ -158,7 +158,7 @@ Afterwards `VERSION AS OF` and `TIMESTAMP AS OF` are two functions you wrote, an
             "Transactions",
             "Write `Transaction`. It reads one version, records the predicates and files it read, writes its data files at once, and at the end creates the next version's commit only if it is absent. When that fails, another writer won: the loser reads each commit it missed and runs Delta's six checks in order, a protocol change, a metadata change, a `txn` of an app it looked up, an `add` a read predicate may match by partition (at `Serializable`, a blind append's `add` counts too), a `remove` of a file it read, a `remove` of a file it removes. A conflict fails it; no conflict means it tries again at the next version, with the same data files.
 
-The tests play every pair of the lesson's matrix, append, delete, compaction and a change of schema, in the same day and in another, 32 races, and ask for the outcome Delta gives: two appends both commit, a delete fails on an append into a day it read, a change of metadata fails everyone. The lesson's own delete commits on its retry while its merge fails. Then 8 threads append at once and lose nothing.
+The tests play every pair of the lesson's matrix, append, delete, compaction and a change of schema, in the same day and in another, 32 races, and ask for the outcome Delta gives: two appends both commit, a delete fails on an append into a day it read, a change of metadata fails everyone. Delta's `OPTIMIZE` command, unlike this build's, then starts a new transaction and commits, since its files are still there. The lesson's own delete commits on its retry while its merge fails. Then 8 threads append at once and lose nothing.
 
 Afterwards you know why a stream and a nightly job can share a table and when they cannot. This is *Optimistic concurrency and conflicts*: no lock, a race for the next version, and a loser that retries unless what it read has changed.",
         ),
@@ -183,7 +183,7 @@ Afterwards you can say what one deleted row costs, and why a table that takes ma
         milestone(
             "m7_maintenance",
             "Compaction and vacuum",
-            "Write `Table::optimize` and `Table::vacuum`. Compaction takes the small files of each partition in order of path, packs them into bins up to a target size, and commits each bin of two files or more as one new file, with `dataChange` false: no row changes, so a stream appending meanwhile does not stop it. Vacuum deletes the files the newest version does not hold: a tombstone whose `deletionTimestamp` is strictly before the horizon, the time less the retention, and a file the log never named, by its age. A retention under a week, Delta's `delta.deletedFileRetentionDuration`, is refused unless forced, and the log itself is never touched.
+            "Write `Table::optimize` and `Table::vacuum`. Compaction takes the small files of each partition in order of path, packs them into bins up to a target size, and commits each bin of two files or more as one new file, with `dataChange` false: no row changes, so a stream appending meanwhile does not stop it. Vacuum deletes the files the newest version does not hold: a tombstone whose `deletionTimestamp` is strictly before the horizon, the time less the retention, and a file the log never named, by its age. The retention is the vacuum's argument, standing for the table's `delta.deletedFileRetentionDuration` (Delta 4.4.1 ignores a `RETAIN` other than 0 and uses that property); under a week it is refused unless forced, the build's own guard, and the log itself is never touched.
 
 The tests pack five equal files with a target of two and a half, and ask for two bins and the fifth left alone. A stream appends while compaction runs and both commit; a delete of a file being packed fails it. Then a vacuum ten days on deletes exactly the old tombstones and an abandoned file, keeps a file being written now, and leaves every version inside the retention readable, file by file.
 
@@ -196,7 +196,7 @@ Afterwards you know what `VACUUM` costs your time travel, and why the default is
 
 The tests lose the answer to a create that succeeded, so the writer gets an error for a commit that is there, and run the batch again. Then a stream of four batches is stopped at every single request it makes, once before the request and once after it, and started again from its first batch: every run must leave every batch in the table exactly once.
 
-Afterwards you know what exactly once rests on in a table sink: a number committed with the data, in the same atomic step. This is the `txn` of *The transaction log*, and the sink of *Exactly once*.",
+Afterwards you know what exactly once rests on in a table sink: a number committed with the data, in the same atomic step. This is the `txn` of *The transaction log*, and the sink of *Exactly once: what it means and what it costs*.",
         ),
     ]
 }
@@ -504,7 +504,7 @@ mod tests {
             "*Snapshots and time travel*",
             "*Updates and deletes: rewrite the file or mark the row*",
             "*Compaction, clustering and data skipping*",
-            "*Exactly once*",
+            "*Exactly once: what it means and what it costs*",
             ".reference",
         ] {
             assert!(
@@ -613,7 +613,11 @@ mod tests {
         let week_ms: i64 = 7 * 24 * 60 * 60 * 1000;
         assert_eq!(week_ms, 604_800_000);
         assert!(read("src/maintenance.rs").contains("`interval 1 week`"));
-        assert!(body(6).contains("under a week, Delta's `delta.deletedFileRetentionDuration`"));
+        assert!(body(6).contains("standing for the table's `delta.deletedFileRetentionDuration`"));
+        assert!(body(6).contains("under a week it is refused unless forced"));
+        assert!(
+            read("src/maintenance.rs").contains("Delta 4.4.1 ignores `VACUUM … RETAIN n HOURS`")
+        );
         assert!(
             build
                 .brief

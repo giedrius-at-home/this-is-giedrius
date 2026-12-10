@@ -250,6 +250,22 @@ fn a_stale_wrong_or_missing_pointer_still_loads_right() {
 }
 
 #[test]
+fn a_pointer_the_store_fails_to_get_is_an_error() {
+    let setup = busy(None, 12);
+    setup
+        .store
+        .fail(|r| r.is(Op::Get, LAST_CHECKPOINT), Failure::Before);
+    // Not `NotFound`: the reader cannot know whether there is one.
+    let failed = setup.table.snapshot();
+    assert!(
+        matches!(&failed, Err(Error::Io(e)) if e.kind() != std::io::ErrorKind::NotFound),
+        "{failed:?}"
+    );
+    setup.store.heal();
+    assert_eq!(setup.table.snapshot().unwrap(), setup.replayed(12));
+}
+
+#[test]
 fn time_travel_before_the_pointer_uses_an_older_checkpoint() {
     let setup = busy(None, 32);
     setup.store.take_requests();

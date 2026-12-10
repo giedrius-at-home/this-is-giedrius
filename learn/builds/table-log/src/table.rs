@@ -36,8 +36,9 @@
 //! timestamp is at or before that time. The writers make timestamps
 //! that only grow (see `src/transaction.rs`), so it **binary-searches**
 //! the versions the listing shows, getting the commits it needs and no
-//! others: about log2(*n*) gets for *n* commits, one listing, as Delta's
-//! search over in-commit timestamps does.
+//! others: about log2(*n*) gets for *n* commits, one listing. Delta
+//! answers the same question, the newest commit at or before the time,
+//! with a search in chunks over in-commit timestamps.
 //!
 //! # Reading rows
 //!
