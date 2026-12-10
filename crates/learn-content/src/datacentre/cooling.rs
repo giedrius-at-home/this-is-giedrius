@@ -14,7 +14,11 @@
 //! Density, Specific Weight and Thermal Expansion Coefficient"; NVIDIA's
 //! DGX B300 User Guide, "Introduction" (last updated 10 November 2026)
 //! and DGX GB200 User Guide, "Hardware" (last updated 17 September
-//! 2026); ebm-papst's North American FAQ ("What are fan laws?"); IBM
+//! 2026); ASHRAE TC 9.9's reference card "2021 Equipment Thermal
+//! Guidelines for Data Processing Environments" (from the 5th edition,
+//! revised and expanded, © 2021 and 2024; a PDF fetched with curl, its
+//! text taken from its compressed streams), the source of every class
+//! table in the lesson; ebm-papst's North American FAQ ("What are fan laws?"); IBM
 //! Documentation, "Environmental design criteria" for the Elastic Storage
 //! Server 0009-ESS (last updated 3 September 2020; read through WebFetch,
 //! which summarised its table); Lenovo Press LP1601 (SR650 V3, updated 13
@@ -34,8 +38,11 @@
 //! Helmholtz's "JUPITER is Europe's fastest supercomputer" (2025);
 //! Asperitas' "Immersion Cooling Technology Explained"; RVO's pages
 //! "Warmtenetten" and "Aan de slag met zeerlagetemperatuur warmte- en
-//! koudenetten". ASHRAE's own pages refused this machine (HTTP 403), so
-//! no ASHRAE edition was read; KNMI's climate normals page drew nothing
+//! koudenetten". The two Vertiv articles, LRZ's, DatacenterDynamics',
+//! CoolIT's, RVO's "Warmtenetten" and ebm-papst's FAQ were read again
+//! on 10 December 2026 for the fact-check's corrections. ASHRAE's web
+//! pages other than the card refused this machine (HTTP 403), so the
+//! book itself was not read; KNMI's climate normals page drew nothing
 //! without a browser; the CSCS fact sheet PDF could not be turned into
 //! text here. The laptop output is Run 22 of laptop-runs.md (10
 //! December 2026). Every flow, fan power, leakage, recirculated share,
@@ -182,7 +189,7 @@ Lesson 2's rack, four model nodes and their switches at 17 kW, needs {} m³/s of
     ))
     .about(
         "airflow",
-        "How many CFM of air carry a DGX B300's typical 14.5 kW if the air may warm by 15 K?",
+        "How many CFM of air carry a DGX B300's 14.5 kW if the air may warm by 15 K?",
         dgx_cfm,
         20.0,
         "CFM",
@@ -198,27 +205,27 @@ Lesson 2's rack, four model nodes and their switches at 17 kW, needs {} m³/s of
     )
     .hint("V = P / (ρ × c × ΔT) in m³/s; then times 60 and divided by 0.3048³.")
     .text(r##"
-**Fans.** A server pulls air in at its front and pushes it out at its back, so racks stand in rows that all face the same way. Its fans must push the air through the server's resistance: the drive cages, heat sinks and cards in the way. A fan's curve says how much pressure it can make at each flow; the server's resistance says how much pressure each flow needs; the fan runs where the two meet. The server's controller, the BMC (lesson 6), sets the fans' speed from its temperature sensors.
+**Fans.** A server pulls air in at its front and pushes it out at its back, so the racks in a row all face the same way, and neighbouring rows face each other (the hall, below). Its fans must push the air through the server's resistance: the drive cages, heat sinks and cards in the way. A fan's curve says how much pressure it can make at each flow; the server's resistance says how much pressure each flow needs; the fan runs where the two meet. The server's controller, the BMC (lesson 6), sets the fans' speed from its temperature sensors.
 
-How a fan's flow, pressure and power change with its speed are the **fan laws**. ebm-papst, the German fan maker, in its FAQ: "the volume of airflow (Q) is directly proportional to the rotational speed", "pressure (lowercase p) is proportional to the square ratio of rotational speed", "power (uppercase P) is proportional to the cube ratio of rotational speed". The same FAQ adds that for a speed-controlled fan thinner air, at altitude, lowers the pressure, mass flow and power in proportion to its density while the volume stays: a fan at altitude moves fewer kilograms, so the air warms more.
+How a fan's flow, pressure and power change with its speed are the **fan laws**. ebm-papst, the German fan maker, in its FAQ, calls them equations "used to calculate theoretical operating characteristics (airflow, pressure, and power) at various speeds from measured data of an airmover of similar geometric size": "the volume of airflow (Q) is directly proportional to the rotational speed", "pressure (lowercase p) is proportional to the square ratio of rotational speed", "power (uppercase P) is proportional to the cube ratio of rotational speed". The same FAQ adds that for a speed-controlled fan thinner air, at altitude, lowers the pressure, mass flow and power in proportion to its density while the volume stays: a fan at altitude moves fewer kilograms, so the air warms more. The laws compare one fan with itself at another speed, in the same server (the same resistance curve) and the same air; change the resistance, say by adding a card or a clogged filter, and the fan moves to a new point the laws alone do not give.
 "##)
     .number(
         "fanpow",
         "A server's fans must move 20% more air. By the fan laws, how many times their present power do they draw?",
         1.728,
         "times",
-        "1.728, about 1.73. Flow goes with speed, so the fans turn 1.2 times as fast; power goes with the cube of speed, 1.2³ = 1.728. A tenth more air costs 1.1³ = 1.33 times the power, and twice the air eight times.\n\nThe tempting 1.44 is the pressure law, the square; the tempting 1.2 takes power to follow flow. The cube is why fans are a large share of a hot hall's server power, and why a slightly warmer inlet costs more than it seems: the next figure shows how much.",
+        "1.728, about 1.73. Flow goes with speed, so the fans turn 1.2 times as fast; power goes with the cube of speed, 1.2³ = 1.728. A tenth more air costs 1.1³ = 1.33 times the power, and twice the air eight times.\n\nThe tempting 1.44 is the pressure law, the square; the tempting 1.2 takes power to follow flow. The cube is why fan power grows so fast in a hot hall, and why a slightly warmer inlet costs more than it seems: the next figure shows how much.",
     )
     .hint("Flow ∝ speed; power ∝ speed³.")
     .text(r##"
-**How warm may the inlet be?** ASHRAE's Technical Committee 9.9 publishes the *Thermal Guidelines for Data Processing Environments*, the reference the industry designs to. ASHRAE's own pages refused this machine, so its 5th edition (March 2021) was not read; its classes are taken from vendors who reproduce them. IBM's documentation for one of its storage servers ("Environmental design criteria", last updated 3 September 2020) gives the allowable inlet temperatures: **A1** 15 to 32 °C, **A2** 10 to 35 °C, **A3** 5 to 40 °C, **A4** 5 to 45 °C, and one **recommended** range for all of them, 18 to 27 °C. Lenovo's product guide for its SR650 V3 (LP1601, 13 October 2026) gives the same A2, A3 and A4 ranges, and **H1**, 5 to 25 °C. Upsite's account of the 5th edition, by John Gross, a voting member of TC 9.9 (19 May 2021), says H1 was added for "high density applications", with a recommended top of 22 °C and an allowable top of 25 °C.
+**How warm may the inlet be?** ASHRAE's Technical Committee 9.9 publishes the *Thermal Guidelines for Data Processing Environments*, the reference the industry designs to. Its classes here are from ASHRAE's reference card for the 5th edition (2021, revised 2024), which prints the book's tables; the book itself was not read. The allowable inlet temperatures: **A1** 15 to 32 °C, **A2** 10 to 35 °C, **A3** 5 to 40 °C, **A4** 5 to 45 °C, and one **recommended** range for all four, 18 to 27 °C. The 5th edition added **H1**, for high-density air-cooled servers, at the maker's discretion: a recommended 18 to 22 °C and an allowable 15 to 25 °C. Vendors reprint them: IBM's documentation for one of its storage servers ("Environmental design criteria", last updated 3 September 2020, before the 5th edition) gives the same A1 to A4 and 18 to 27 °C; Lenovo's product guide for its SR650 V3 (LP1601, 13 October 2026) gives the same A2, A3 and A4, and prints H1 as 5 to 25 °C, a lower bound the card does not have; and Upsite's account of the 5th edition, by John Gross, a voting member of TC 9.9 (19 May 2021), says H1 was added for "high density applications", with the card's tops of 22 and 25 °C.
 
-The two ranges mean different things. Roger Schmidt and Mark Seymour of TC 9.9, in DatacenterDynamics: allowable envelopes "are where IT manufacturers test their equipment to verify full operation", and recommended ones were chosen for reliability, the power the equipment draws when warm, noise, and "a buffer for short-term excursions into the allowable envelopes"; "If different environmental envelopes are used just be aware of the warranty requirements of the servers". So the classes work as warranty limits. NVIDIA gives the DGX B300 an inlet of "10 °C - 35 °C (50˚F - 95˚F)", A2's range. Lenovo's SR675 V3 (LP1611), the reference behind the course's model node, "complies with ASHRAE Class A2", and warns that with its four-GPU H100 board above 30 °C "the GPUs may be instructed by the system to enter an emergency power reduction state": a limit of the machine, tighter than its class.
+The two ranges mean different things. Roger Schmidt and Mark Seymour of TC 9.9, in DatacenterDynamics: allowable envelopes "are where IT manufacturers test their equipment to verify full operation and that it will function within those environmental boundaries", and "power and thermal management features may be triggered within the allowable range to ensure there are no thermal excursions outside the capability of the ITE under extreme load conditions": a server inside its class may still slow itself down. Recommended envelopes were chosen for reliability, the power the equipment draws when warm, noise, and "a buffer for short-term excursions into the allowable envelopes"; "If different environmental envelopes are used just be aware of the warranty requirements of the servers related to the environmental conditions". So a server's warranty has environmental requirements of its own, to be read beside its class. NVIDIA gives the DGX B300 an inlet of "10 °C - 35 °C (50˚F - 95˚F)", A2's range. Lenovo's SR675 V3 (LP1611), the reference behind the course's model node, "complies with ASHRAE Class A2", and warns that with its four-GPU H100 board above 30 °C "the GPUs may be instructed by the system to enter an emergency power reduction state": a limit of the machine, tighter than its class.
 "##)
     .figure(
         fig("cool-air"),
         &format!(
-            "One server as a model, at the model node's 4 kW to start. The model's: its fans move up to 0.4 m³/s ({} CFM) at full speed and draw {} W there, flow following speed and power its cube; the hottest chip sits above the outlet air by a heat sink's rise of 20 K at full flow, growing as the flow falls (with flow to the power 0.8); the chip's limit is 85 °C; and the server's draw rises by 0.4% for each kelvin its chip runs above 60 °C, the leakage of hot silicon. The fans' own power heats the air too. Set the inlet, the server's heat at 60 °C, and the fan speed.",
+            "One server as a model, at the model node's 4 kW to start. The model's: its fans move up to 0.4 m³/s ({} CFM) at full speed and draw {} W there, flow following speed and power its cube; the hottest chip sits above the outlet air by a heat sink's rise of 20 K at full flow, the same at every heat (the model's simplification; a real sink's rise grows with its chip's power), growing as the flow falls (as flow to the power −0.8); the chip's limit is 85 °C; and the server's draw rises by 0.4% for each kelvin its chip runs above 60 °C, the leakage of hot silicon. The fans' own power heats the air too. Set the inlet, the server's heat at 60 °C, and the fan speed.",
             whole(cfm(AIR_V_MAX)),
             whole(AIR_FAN_MAX_W),
         ),
@@ -251,7 +258,7 @@ The two ranges mean different things. Roger Schmidt and Mark Seymour of TC 9.9, 
         fig("cool-air"),
         "heat=4&inlet=25&lowest=1",
         &format!(
-            "{best}%: {} W in all, {} W of it fans, with the chip at {} °C. The slowest speed that holds the limit, {slowest}%, costs {} W: its fans take only {} W, but its chip at {} °C leaks, so the server draws {} W more while the fans save {} W. Full speed costs {} W. In the model the best speed is 75 or 76% at every inlet from 10 to 45 °C with 4 kW, far inside the limit: what sets it is the trade of the fans' cube against the leakage, not the limit.\n\nThe tempting answer is the slowest speed that holds 85 °C, from counting only the fans' power. That is right only where a chip's draw does not depend on its temperature. The leakage here is the model's (0.4% a kelvin of the whole server's draw); a real server's is its makers' to measure, and its BMC's fan curve is where they apply it.",
+            "{best}%: {} W in all, {} W of it fans, with the chip at {} °C. The slowest speed that holds the limit, {slowest}%, costs {} W: its fans take only {} W, but its chip at {} °C leaks, so the server draws {} W more while the fans save {} W. Full speed costs {} W. In the model the best speed is 75 or 76% at every inlet from 10 to 45 °C with 4 kW, always faster than the slowest that holds the limit (the chip at best speed runs from {} °C at a 10 °C inlet to {} °C at 45 °C): what sets it is the trade of the fans' cube against the leakage.\n\nAnd the 75% is the leakage's number, the model's 0.4% of the whole server's draw a kelvin. At 25 °C and 4 kW, with 0.2% a kelvin the best speed would be {}%, with 0.6% {}%; with none, the slowest speed that holds the limit, {}% (less than the {slowest}% the 0.4% needs, because the leak adds heat), would also be the cheapest. The tempting answer is that slowest speed, from counting only the fans' power: right only where a chip's draw does not depend on its temperature. A real server's leakage is its makers' to measure.",
             whole(at_best.total),
             whole(at_best.fan),
             tidy(at_best.chip, 1),
@@ -261,13 +268,19 @@ The two ranges mean different things. Roger Schmidt and Mark Seymour of TC 9.9, 
             whole(at_slowest.it - at_best.it),
             whole(at_best.fan - at_slowest.fan),
             whole(at_full.total),
+            tidy(Air::state(10.0, 4000.0, Air::best_speed(10, 4.0)).chip, 0),
+            tidy(Air::state(45.0, 4000.0, Air::best_speed(45, 4.0)).chip, 0),
+            Air::best_speed_leaking(25, 4.0, 0.002),
+            Air::best_speed_leaking(25, 4.0, 0.006),
+            Air::min_speed_leaking(25, 4.0, 0.0).unwrap_or(100),
         ),
     )
     .hint("Step the speed up from the slowest that holds the limit and watch the total, not the fans alone.")
     .text(r##"
-**What a machine's sensors look like.** On this course's server, a cloud virtual machine, there are none: `ls /sys/class/thermal /sys/class/hwmon` (10 December 2026) shows an empty `hwmon` and, in `thermal`, only cooling devices, 24 for its virtual PCIe ports and 2 named `Processor`, with no thermal zone. That is why every temperature in this lesson's figures is a model's. The laptops have real sensors. On laptoptwo (Run 22), excerpted:
+**What a machine's sensors look like.** On this course's server, a cloud virtual machine, there are none: `ls /sys/class/thermal /sys/class/hwmon` (10 December 2026) shows an empty `hwmon` and, in `thermal`, only cooling devices, 24 of type `PCIe_Port_Link_Speed` and 2 `Processor`, with no thermal zone. That is why every temperature in this lesson's figures is a model's. The laptops have real sensors. On laptoptwo (Run 22), excerpted (`...` marks commands and lines left out):
 
 ```
+...
 $ grep . /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp
 /sys/class/thermal/thermal_zone0/type:pch_cannonlake
 /sys/class/thermal/thermal_zone1/type:iwlwifi_1
@@ -275,22 +288,25 @@ $ grep . /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/
 /sys/class/thermal/thermal_zone0/temp:50000
 /sys/class/thermal/thermal_zone1/temp:42000
 /sys/class/thermal/thermal_zone2/temp:57000
+...
 $ grep . /sys/class/hwmon/hwmon*/name
 /sys/class/hwmon/hwmon0/name:ACAD
 /sys/class/hwmon/hwmon1/name:BAT1
 /sys/class/hwmon/hwmon2/name:pch_cannonlake
 /sys/class/hwmon/hwmon3/name:iwlwifi_1
 /sys/class/hwmon/hwmon4/name:coretemp
+...
 $ nvidia-smi --query-gpu=temperature.gpu,fan.speed --format=csv
 temperature.gpu, fan.speed [%]
 43, [N/A]
 ```
 
-Temperatures are in thousandths of a degree: `x86_pkg_temp` at 57000 is the processor package at 57 °C. Each zone also has **trip points**, the temperatures at which the kernel or the firmware acts: laptopthree's zone `SEN1` has a `critical` trip at 103050, `hot` at 100050 and `passive` at 80050; the package zones' `passive` trips on both Intel laptops read -274000, unset. laptopone's AMD processor has no thermal zone at all, only `k10temp`'s `Tctl` under hwmon. `lm-sensors` is not installed on any of them. Of the three, only laptopthree, the ThinkPad, shows a fan (`thinkpad`'s `fan1_input`), and the GPUs report `[N/A]` for fan speed.
+Temperatures are in thousandths of a degree: `x86_pkg_temp` at 57000 is the processor package at 57 °C. Each zone also has **trip points**, the temperatures at which the kernel or the firmware acts: laptopthree's zone `SEN1` has a `critical` trip at 103050, `hot` at 100050 and `passive` at 80050; the package zones' `passive` trips on both Intel laptops read -274000, unset. laptopone's AMD processor has no thermal zone at all, only `k10temp`'s `Tctl` under hwmon. `lm-sensors` is not installed on any of them. Of the three, only laptopthree, the ThinkPad, shows a fan (`thinkpad`'s `fan1_input`), and the Nvidia GPUs of laptopone and laptoptwo report `[N/A]` for fan speed (laptopthree has none).
 
 Then a 20-second busy loop on every core, with the processor's temperature and the fan read every 2 s. laptopthree, excerpted (`...` marks lines left out; the time is seconds since the script began):
 
 ```
+...
   8.1 s  before  temp_mC=33000  fan_rpm=0
  10.1 s  load  temp_mC=36000  fan_rpm=0
  12.1 s  load  temp_mC=97000  fan_rpm=0
@@ -315,7 +331,7 @@ Air that leaves a server and comes back to a server's front unmixed is **recircu
 "##)
     .figure(
         fig("cool-aisle"),
-        "Six racks in a row as a model, each lesson 2's 17 kW, their air warming by 17 K (lesson 2's DGX B300 rise, here the model's for every rack), fed from the CRAH at the supply temperature you set. The model's mixing: each rack's inlet takes a share r of its own exhaust and the rest from the supply, so its inlet is the supply plus r × 17 / (1 − r) K, perfectly mixed. Without containment r is 15% at the two end racks and 8% in the middle; with containment 2% everywhere; an open gap in a rack's front adds 4% to that rack for each empty unit, contained or not. Bypass is not modelled. A1's allowable top of 32 °C and the recommended top of 27 °C are ASHRAE's, as IBM reproduces them. Press a rack, or pick it, to move the gap there.",
+        "Six racks in a row as a model, each lesson 2's 17 kW, their air warming by 17 K (lesson 2's DGX B300 rise, here the model's for every rack), fed from the CRAH at the supply temperature you set. The model's mixing: each rack's inlet takes a share r of its own exhaust and the rest from the supply, so its inlet is the supply plus r × 17 / (1 − r) K, perfectly mixed. Without containment r is 15% at the two end racks and 8% in the middle; with containment 2% everywhere; an open gap in a rack's front adds 4% to that rack for each empty unit, contained or not. Bypass is not modelled. A1's allowable top of 32 °C and the recommended top of 27 °C are ASHRAE's, from its reference card. Press a rack, or pick it, to move the gap there.",
     )
     .goal(
         "gap",
@@ -323,7 +339,7 @@ Air that leaves a server and comes back to a server's front unmixed is **recircu
         fig("cool-aisle"),
         "gaps=1&over=1",
         &format!(
-            "With the supply at 22 °C and no containment: a gap of 6 U in an end rack ({} °C) or 8 U in a middle one ({} °C); 5 U at an end gives {} °C and 7 U in the middle {} °C. With containment on, 9 U in any rack ({} °C). Warmer supply needs a smaller gap: at 27 °C, 2 U at an end without containment; colder needs more: at 18 °C with containment, no gap up to 10 U is enough. The end racks start worse because air from the room's ends reaches their fronts more easily; that is the model's share, not a measurement.\n\nThe tempting move is to switch containment on and expect it to save the rack. Containment cuts the mixing over and round the racks, but a hole in a rack's own front lets its exhaust straight back in, and in this model it costs the same contained or not. A blanking panel costs a few euros; the rack behind a missing one runs out of its warranty's class.",
+            "With the supply at 22 °C and no containment: a gap of 6 U in an end rack ({} °C) or 8 U in a middle one ({} °C); 5 U at an end gives {} °C and 7 U in the middle {} °C. With containment on, 9 U in any rack ({} °C). Warmer supply needs a smaller gap: at 27 °C, 2 U at an end without containment; colder needs more: at 18 °C with containment, no gap up to 10 U is enough. The end racks start worse in the model because, by the usual explanation, exhaust wraps round the ends of the row more easily; their share is the model's, not a measurement.\n\nThe tempting move is to switch containment on and expect it to save the rack. Containment cuts the mixing over and round the racks, but a hole in a rack's own front lets its exhaust straight back in, and in this model it adds the same share contained or not: on top of containment's 2% instead of the open row's 8 or 15%, which is why the contained rack needs 9 U against 6 to 8 U open. A blanking panel costs little; the rack behind a missing one runs outside its class.",
             tidy(Aisle::inlet_of(false, 22, true, 0, 6), 1),
             tidy(Aisle::inlet_of(false, 22, false, 2, 8), 1),
             tidy(Aisle::inlet_of(false, 22, true, 0, 5), 1),
@@ -356,11 +372,11 @@ Lake Lugano shows the scale. CSCS, the Swiss national supercomputing centre, pum
     )
     .hint("Multiply each density by its specific heat, then divide.")
     .text(&format!(r##"
-**Liquid, three ways.** A **rear-door heat exchanger** replaces a rack's back door with a water coil. Vertiv: "Passive RDHx units rely entirely on the airflow generated by the server's internal fans", while active ones add "integrated fans to assist in pulling exhaust air through the heat exchanger"; it gives "around 20 kW" as where "conventional air cooling begins to reach its practical limits", and rear doors "rack densities ranging from 20 to 80kW". The servers stay air-cooled: the door only takes the heat out of their exhaust before it reaches the room.
+**Liquid, three ways.** A **rear-door heat exchanger** replaces a rack's back door with a water coil. Vertiv: "Passive RDHx units rely entirely on the airflow generated by the server's internal fans", while active ones add "integrated fans to assist in pulling exhaust air through the heat exchanger"; it gives "around 20 kW" as where "conventional air cooling begins to reach its practical limits", and rear doors "rack densities ranging from 20 to 80kW". Its article on containment gives other ranges, "By estimated averages", for "a high-density ready design": "20–30 kW per rack in air-cooled rows", "35–50 kW with RDHXs, and" "Up to 100–130 kW in liquid or hybrid AI deployments". The servers stay air-cooled: the door only takes the heat out of their exhaust before it reaches the room.
 
-**Cold plates** put the liquid on the chips. NVIDIA's NVL72: "The compute trays are cooled by liquid that runs up and down the rack through manifolds, then through the cold plates that are attached to the CPUs and the GPUs in the tray. The rest of the components like networking and storage devices are air cooled". The rack's loop is fed by a **CDU**, a coolant distribution unit: in CoolIT's words, "CDUs are the heart of a DLC system, delivering coolant at precise flow rates and pressures". The CDU's heat exchanger keeps the clean rack loop apart from the building's **facility water**, which carries the heat out to chillers, dry coolers or a heat network. NVIDIA's GB200 guide gives no coolant flow, temperature or split between liquid and air; lesson 2's model took 85% to the liquid, and this lesson keeps that.
+**Cold plates** put the liquid on the chips. NVIDIA's NVL72: "The compute trays are cooled by liquid that runs up and down the rack through manifolds, then through the cold plates that are attached to the CPUs and the GPUs in the tray. The rest of the components like networking and storage devices are air cooled". The rack's loop is fed by a **CDU**, a coolant distribution unit: CoolIT, which makes them: "CoolIT CDUs are the heart of a DLC system, delivering coolant at precise flow rates and pressures to maintain optimal chip temperatures." The CDU's heat exchanger keeps the clean rack loop apart from the building's **facility water**, which carries the heat out to chillers, dry coolers or a heat network. NVIDIA's GB200 guide gives no coolant flow, temperature or split between liquid and air; lesson 2's model took 85% to the liquid, and this lesson keeps that.
 
-ASHRAE has classes for the facility water too. Upsite: the 5th edition renamed W1 to W5 "based on their upper temperature limit": "W17, W27, W32, NEW class W40, W45, and the now named W+", and compliance with a class means "full, unthrottled operation of the ITE at all temperatures within the respective W-class". Warm water is what European centres have built on. LRZ, the Leibniz Supercomputing Centre, ran CoolMUC-2, with "the same processor and cooling technology as SuperMUC Phase 2"; its documentation gives an inlet temperature range for water cooling of "30 … 50 °C", a rise of "4 … 6 °C" and "97%" of its waste heat to the water; its adsorption chillers turned "an average of 120 kW of waste heat at 45°C" into "approximately 50 kW of cooling at 21°C" with a coefficient of performance of 12. Jülich's JUPITER "is warm-water-cooled, using the BullSequana XH3000 blade and rack design" (its technical page), and in effzett (2024): "The water heats up from 36 to over 40 degrees Celsius". The NVL72's 120 kW at a rise of 10 K need {} L/min.
+ASHRAE has classes for the facility water too, named by the most the water supplied to the equipment may be: the card gives **W17**, **W27**, **W32**, **W40** and **W45** at 17, 27, 32, 40 and 45 °C, and **W+** above 45 °C, with 2 °C the least for all; W17 and W27 typically with chillers and a cooling tower, W32 and W40 typically without chillers in most places, W45 and W+ typically without. Upsite: the 5th edition renamed W1 to W5 "based on their upper temperature limit", and compliance with a class means "full, unthrottled operation of the ITE at all temperatures within the respective W-class". Warm water is what European centres have built on. LRZ, the Leibniz Supercomputing Centre, ran CoolMUC-2 until December 2024, with "the same processor and cooling technology as SuperMUC Phase 2"; its documentation gives an inlet temperature range for water cooling of "30 … 50 °C", a rise of "4 … 6 °C" and "97%" of its waste heat to the water; its adsorption chillers turned "an average of 120 kW of waste heat at 45°C" into "approximately 50 kW of cooling at 21°C", and LRZ gives the whole system a coefficient of performance of 12: "1 kW of electrical energy had to be expended for every 12 kW of cooling capacity". Jülich's JUPITER "is warm-water-cooled, using the BullSequana XH3000 blade and rack design" (its technical page), and in effzett (2024): "The water heats up from 36 to over 40 degrees Celsius". The NVL72's 120 kW at a rise of 10 K need {} L/min.
 "##,
         tidy(nvl_lpm, 1),
     ))
@@ -384,7 +400,7 @@ ASHRAE has classes for the facility water too. Upsite: the 5th edition renamed W
     .hint("ṁ = P / (c × ΔT) in kg/s; a kilogram is a litre; then a minute is 60 s.")
     .figure(
         fig("cool-loop"),
-        "One rack's cold-plate loop from a CDU as a model, starting at the NVL72's 120 kW with lesson 2's 85% to the liquid. The model's: water at 4 180 J/(kg K) and 1 kg a litre, perfectly mixed, the return temperature the supply plus the liquid's heat over flow × specific heat; the rest of the heat goes to the room's air; the CDU's exchanger, pumps and losses are left out, so the facility water is taken at the rack loop's temperatures. The supply stops at 45 °C, W45's top, and the design rise is 10 K (both the model's). The heat network is the model's too: one that takes water at 50 °C or more without a heat pump, between RVO's conventional networks at 70 to 90 °C and its very-low-temperature ones below 30 °C.",
+        "One rack's cold-plate loop from a CDU as a model, starting at the NVL72's 120 kW with lesson 2's 85% to the liquid. The model's: water at 4 180 J/(kg K) and 1 kg a litre, perfectly mixed, the return temperature the supply plus the liquid's heat over flow × specific heat; the rest of the heat goes to the room's air; the CDU's exchanger, pumps and losses are left out, so the facility water is taken at the rack loop's temperatures. The supply stops at 45 °C, W45's top, and the design rise is 10 K (both the model's). The heat network is the model's too: one that takes water at 50 °C or more without a heat pump, between RVO's conventional networks, which feed ordinary heating at 90–70 °C (lower is possible, RVO adds), and its very-low-temperature ones below 30 °C.",
     )
     .goal(
         "flow",
@@ -407,7 +423,7 @@ ASHRAE has classes for the facility water too. Upsite: the 5th edition renamed W
         fig("cool-loop"),
         "ret_ok=1&dt_ok=1",
         &format!(
-            "Any supply of 40 °C or more, with a flow that makes the rise at least 50 °C minus the supply and at most 10 K: for example 41 °C at 147 L/min with lesson 2's 102 kW in the liquid (return {} °C), or 45 °C, W45's top, at the same flow ({} °C). Since the return is at most 10 K above the supply, no supply below 40 °C can reach 50 °C in this model, whatever the flow or heat. At 40 °C it takes a rise of exactly 10 K, as at 110 kW, 95% and 150 L/min.\n\nThe tempting move is to cut the flow until the return is hot enough: at a supply of 30 °C, 50 L/min would bring 102 kW back at {} °C. But that rise is {} K across the cold plates, and the chips sit at the hot end of it. Warm supply water is the clean way, and it is what JUPITER's 36 to over 40 °C and CoolMUC-2's 30 to 50 °C are. Even W45's 45 °C plus 10 K is 55 °C, short of RVO's 70 to 90 °C: in this model, a conventional network still needs a heat pump.",
+            "Any supply of 40 °C or more, with a flow that makes the rise at least 50 °C minus the supply and at most 10 K: for example 41 °C at 147 L/min with lesson 2's 102 kW in the liquid (return {} °C), or 45 °C, W45's top, at the same flow ({} °C). Since the return is at most 10 K above the supply, no supply below 40 °C can reach 50 °C in this model, whatever the flow or heat. At 40 °C it takes a rise of exactly 10 K, as at 110 kW, 95% and 150 L/min.\n\nThe tempting move is to cut the flow until the return is hot enough: at a supply of 30 °C, 50 L/min would bring 102 kW back at {} °C. But that rise is {} K across the cold plates, and the chips sit at the hot end of it. Warm supply water is the clean way, and it is what JUPITER's 36 to over 40 °C and CoolMUC-2's 30 to 50 °C are. Even W45's 45 °C plus 10 K is 55 °C, short of the 90–70 °C at which RVO's conventional networks feed ordinary heating (lower is possible, RVO adds): in this model, such a network still needs a heat pump.",
             tidy(41.0 + water_rise(102.0, 147.0), 2),
             tidy(45.0 + water_rise(102.0, 147.0), 2),
             tidy(30.0 + water_rise(102.0, 50.0), 0),
@@ -425,7 +441,7 @@ ASHRAE has classes for the facility water too. Upsite: the 5th edition renamed W
     ))
     .figure(
         fig("cool-density"),
-        "A rack's power against four ways to cool it, each with the model's limit: air to 20 kW (Vertiv's \"around 20 kW\", and the course's hall's limit); a rear door to 80 kW (the top of Vertiv's \"20 to 80kW\"); cold plates with 85% to the liquid (lesson 2's model), whose remaining air must stay within air's 20 kW; and immersion in one tank of Asperitas' forced-convection kind, up to 60 kW. The flows are the balance's: air at a 15 K rise, water at 10 K. Real limits depend on the product, the hall and its water; these are the model's. Pick a technology and set the rack's power.",
+        "A rack's power against four ways to cool it, each with the model's limit: air to 20 kW (the model's, from Vertiv's rear-door article, \"around 20 kW\", and the course's hall's limit; its containment article's 20–30 kW for air-cooled rows starts at the same 20); a rear door to 80 kW (the model's, the top of the rear-door article's \"20 to 80kW\", taken because that article is about rear doors; the containment article's 35–50 kW is its estimated average for a whole design); cold plates with 85% to the liquid (lesson 2's model), whose remaining air must stay within air's 20 kW; and immersion in one tank of Asperitas' forced-convection kind, up to 60 kW. The flows are the balance's: air at a 15 K rise, water at 10 K. Real limits depend on the product, the hall and its water; these are the model's. Pick a technology and set the rack's power.",
     )
     .goal(
         "nvl72",
@@ -446,7 +462,7 @@ ASHRAE has classes for the facility water too. Upsite: the 5th edition renamed W
 
 - Size the air or the water for a server or a rack from P = ṁ × c × ΔT, in m³/s, CFM and L/min, and say why water carries about 3 500 times what air does per cubic metre.
 - Say what 20% more air costs in fan power, and why a warmer inlet or the slowest fan speed is not the cheapest.
-- Read ASHRAE's A and H classes and the W classes as the limits vendors warrant, and compare a machine's own inlet limit with them.
+- Read ASHRAE's A, H and W classes, tell allowable from recommended, and compare a machine's own inlet limit and its warranty's requirements with them.
 - Explain recirculation, bypass, containment and a missing blanking panel, and predict a rack's inlet by a mixing balance.
 - Size a cold-plate loop's flow, set its supply for a given return, and say when the heat is warm enough to reuse.
 - Say where air, rear doors, cold plates and immersion each stop, and read a laptop's thermal zones, trip points and fans.
@@ -462,7 +478,8 @@ const AIR_REF_INLET: u32 = 20;
 /// Flow at full fan speed, m³/s, and the fans' power there, W (the model's).
 const AIR_V_MAX: f64 = 0.4;
 const AIR_FAN_MAX_W: f64 = 400.0;
-/// The heat sink's rise over the outlet air at full flow, K (the model's).
+/// The heat sink's rise over the outlet air at full flow, K, the same at
+/// every heat (the model's).
 const AIR_SINK_K: f64 = 20.0;
 /// The chip's limit, °C (the model's).
 const AIR_CHIP_LIMIT: f64 = 85.0;
@@ -508,18 +525,24 @@ impl Air {
         AIR_FAN_MAX_W * (f64::from(speed) / 100.0).powi(3)
     }
 
-    /// The balance at `inlet` °C, `heat` W at 60 °C and `speed` percent:
-    /// the chip's temperature and the server's draw depend on each other,
-    /// so they are solved together (both are linear in the other).
+    /// The balance at `inlet` °C, `heat` W at 60 °C and `speed` percent,
+    /// with the model's leakage.
     fn state(inlet: f64, heat: f64, speed: u32) -> AirState {
+        Self::state_leaking(inlet, heat, speed, AIR_LEAK)
+    }
+
+    /// The balance with a leakage of `leak` of the draw a kelvin: the
+    /// chip's temperature and the server's draw depend on each other, so
+    /// they are solved together (both are linear in the other).
+    fn state_leaking(inlet: f64, heat: f64, speed: u32, leak: f64) -> AirState {
         let s = f64::from(speed) / 100.0;
         let flow = AIR_V_MAX * s;
         let fan = Self::fan_w(speed);
         let a = 1.0 / (AIR_RHO * AIR_CP * flow);
         let sink = AIR_SINK_K * s.powf(-0.8);
-        let chip = (inlet + sink + a * (heat - AIR_LEAK_REF * heat * AIR_LEAK + fan))
-            / (1.0 - a * heat * AIR_LEAK);
-        let it = heat * (1.0 + AIR_LEAK * (chip - AIR_LEAK_REF));
+        let chip = (inlet + sink + a * (heat - AIR_LEAK_REF * heat * leak + fan))
+            / (1.0 - a * heat * leak);
+        let it = heat * (1.0 + leak * (chip - AIR_LEAK_REF));
         AirState {
             flow,
             fan,
@@ -530,24 +553,30 @@ impl Air {
         }
     }
 
-    fn holds(inlet: u32, kw: f64, speed: u32) -> bool {
-        Self::state(f64::from(inlet), kw * 1000.0, speed).chip <= AIR_CHIP_LIMIT + 1e-9
+    fn holds(inlet: u32, kw: f64, speed: u32, leak: f64) -> bool {
+        Self::state_leaking(f64::from(inlet), kw * 1000.0, speed, leak).chip
+            <= AIR_CHIP_LIMIT + 1e-9
     }
 
     /// The slowest whole percent that holds the chip's limit.
     fn min_speed(inlet: u32, kw: f64) -> Option<u32> {
-        (20..=100).find(|&s| Self::holds(inlet, kw, s))
+        Self::min_speed_leaking(inlet, kw, AIR_LEAK)
+    }
+
+    fn min_speed_leaking(inlet: u32, kw: f64, leak: f64) -> Option<u32> {
+        (20..=100).find(|&s| Self::holds(inlet, kw, s, leak))
     }
 
     /// The speed that holds the limit with the lowest total power.
     fn best_speed(inlet: u32, kw: f64) -> u32 {
+        Self::best_speed_leaking(inlet, kw, AIR_LEAK)
+    }
+
+    fn best_speed_leaking(inlet: u32, kw: f64, leak: f64) -> u32 {
+        let total = |s: u32| Self::state_leaking(f64::from(inlet), kw * 1000.0, s, leak).total;
         (20..=100)
-            .filter(|&s| Self::holds(inlet, kw, s))
-            .min_by(|&a, &b| {
-                let ta = Self::state(f64::from(inlet), kw * 1000.0, a).total;
-                let tb = Self::state(f64::from(inlet), kw * 1000.0, b).total;
-                ta.total_cmp(&tb)
-            })
+            .filter(|&s| Self::holds(inlet, kw, s, leak))
+            .min_by(|&a, &b| total(a).total_cmp(&total(b)))
             .unwrap_or(100)
     }
 
@@ -733,7 +762,7 @@ impl Figure for Air {
             "held" => flag(want, Self::min_speed(self.inlet, kw) == Some(self.speed)),
             "lowest" => flag(
                 want,
-                Self::holds(self.inlet, kw, self.speed)
+                Self::holds(self.inlet, kw, self.speed, AIR_LEAK)
                     && Self::best_speed(self.inlet, kw) == self.speed,
             ),
             _ => false,
@@ -751,8 +780,8 @@ const SHARE_MID: f64 = 0.08;
 const SHARE_CONTAINED: f64 = 0.02;
 /// Added share for each empty unit in a rack's front (the model's).
 const SHARE_PER_U: f64 = 0.04;
-/// A1's allowable top and the recommended top, °C (ASHRAE's, as IBM
-/// reproduces them).
+/// A1's allowable top and the recommended top, °C (ASHRAE's, from its
+/// reference card for the 5th edition).
 const A1_TOP: f64 = 32.0;
 const RECOMMENDED_TOP: f64 = 27.0;
 
@@ -1497,6 +1526,48 @@ mod tests {
     }
 
     #[test]
+    fn the_classes_are_the_cards() {
+        // ASHRAE's reference card for the 5th edition (2021, revised
+        // 2024), Tables 2.1, 2.2 and 3.1: allowable inlet, °C.
+        let air = [("A1", 15, 32), ("A2", 10, 35), ("A3", 5, 40), ("A4", 5, 45)];
+        let (recommended, h1_recommended, h1_allowable) = ((18, 27), (18, 22), (15, 25));
+        let water = [17, 27, 32, 40, 45];
+        let text: String = cooling()
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                learn_types::Step::Text { body } => Some(body.clone()),
+                learn_types::Step::Figure { caption, .. } => Some(caption.clone()),
+                _ => None,
+            })
+            .collect();
+        for (class, lo, hi) in air {
+            assert!(
+                text.contains(&format!("**{class}** {lo} to {hi} °C")),
+                "{class}"
+            );
+        }
+        assert!(text.contains(&format!(
+            "range for all four, {} to {} °C",
+            recommended.0, recommended.1
+        )));
+        assert!(text.contains(&format!(
+            "a recommended {} to {} °C and an allowable {} to {} °C",
+            h1_recommended.0, h1_recommended.1, h1_allowable.0, h1_allowable.1
+        )));
+        assert!(text.contains(&format!(
+            "at {}, {}, {}, {} and {} °C, and **W+** above {} °C",
+            water[0], water[1], water[2], water[3], water[4], water[4]
+        )));
+        // The figures' thresholds.
+        assert!((A1_TOP - f64::from(air[0].2)).abs() < 1e-9);
+        assert!((RECOMMENDED_TOP - f64::from(recommended.1)).abs() < 1e-9);
+        let mut f = Loop::new(&fig("cool-loop"));
+        f.act(&set("supply", 99.0));
+        assert_eq!(f.supply, water[4]);
+    }
+
+    #[test]
     fn the_air_model_balances() {
         // At full speed and the reference, the numbers the text uses.
         let s = Air::state(25.0, 4000.0, 100);
@@ -1576,10 +1647,42 @@ mod tests {
         assert_eq!(whole(slow.it - best.it), "362");
         assert_eq!(whole(best.fan - slow.fan), "135");
         assert_eq!(whole(full.total), "4\u{202f}303");
-        // The best speed at every inlet with 4 kW.
+        // The best speed at every inlet with 4 kW, always faster than the
+        // slowest that holds, and the chip there.
         for t in 10..=45 {
             let b = Air::best_speed(t, 4.0);
             assert!(b == 75 || b == 76, "{t}: {b}");
+            assert!(Air::min_speed(t, 4.0).is_some_and(|m| m < b), "{t}");
+        }
+        assert_eq!(tidy(Air::state(10.0, 4000.0, 75).chip, 0), "46");
+        assert_eq!(Air::best_speed(45, 4.0), 76);
+        assert_eq!(tidy(Air::state(45.0, 4000.0, 76).chip, 0), "82");
+        // The best speed is the leakage's: swept at 25 °C and 4 kW.
+        let sweep = [
+            (0.0, 42, 42),
+            (0.001, 52, 43),
+            (0.002, 63, 43),
+            (0.003, 70, 44),
+            (0.004, 75, 44),
+            (0.006, 83, 45),
+        ];
+        for (leak, best, slowest) in sweep {
+            assert_eq!(Air::best_speed_leaking(25, 4.0, leak), best, "{leak}");
+            assert_eq!(
+                Air::min_speed_leaking(25, 4.0, leak),
+                Some(slowest),
+                "{leak}"
+            );
+        }
+        // With no leakage the slowest that holds is the cheapest everywhere.
+        for t in 10..=45 {
+            for halves in 2..=16 {
+                let kw = f64::from(halves) / 2.0;
+                let slow = Air::min_speed_leaking(t, kw, 0.0);
+                if let Some(s) = slow {
+                    assert_eq!(Air::best_speed_leaking(t, kw, 0.0), s, "{t} {kw}");
+                }
+            }
         }
         let goal = "heat=4&inlet=25&lowest=1";
         let mut f = Air::new(&fig("cool-air"));
