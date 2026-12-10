@@ -127,9 +127,8 @@ pub enum Fault {
     /// A new, empty disk, powered on; then a rebuild.
     Replace(u16),
     /// Each pair of neighbouring blocks of an object on the target's disk
-    /// trade places, each keeping its CRC and version: writes that landed
-    /// at the wrong address, which no block's CRC can catch. The target
-    /// stays up.
+    /// trade places at this one moment, each keeping its CRC and version,
+    /// so that no block's CRC can catch it. The target stays up.
     Misdirect(u16),
 }
 

@@ -178,9 +178,8 @@ fn every_message() -> Vec<Msg> {
             inode: 1,
             object: 2,
         },
-        Msg::Held(None),
-        Msg::Held(Some(Vec::new())),
-        Msg::Held(Some(vec![0, 1, u64::MAX])),
+        Msg::Held(Vec::new()),
+        Msg::Held(vec![0, 1, u64::MAX]),
         Msg::Confirm {
             inode: 1,
             object: 2,

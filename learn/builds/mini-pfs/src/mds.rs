@@ -23,8 +23,8 @@
 //! server every write that not every copy took: acknowledged with a copy
 //! missing, or failed after it was sent. For each block of each object the
 //! server keeps the newest version reported **acknowledged**, below which
-//! no copy can be current (`Witnessed` gives them, from block 0), and the
-//! newest version reported at all. A report whose version is not newer
+//! no copy can be current, and the newest version reported at all
+//! (`Witnessed` gives both for each block, from block 0). A report whose version is not newer
 //! than the newest reported for any of its blocks is `Stale` with that
 //! version: the client numbers the write again, above it, so a write
 //! never takes a version below one already tried. For an erasure-coded
@@ -151,11 +151,11 @@ impl Mds {
                 let mut list = Vec::new();
                 if let Some(blocks) = self.witness.get(&(inode, object)) {
                     for (&block, w) in blocks {
-                        list.resize(block as usize, 0);
-                        list.push(w.0);
+                        list.resize(2 * block as usize, 0);
+                        list.extend([w.0, w.1]);
                     }
                 }
-                Msg::Held(Some(list))
+                Msg::Held(list)
             }
             _ => return Err(FsError::Invalid),
         })

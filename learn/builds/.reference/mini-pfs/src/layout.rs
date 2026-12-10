@@ -112,16 +112,17 @@ impl LayoutSpec {
     /// Whether the spec makes sense on its own: a stripe size that is a
     /// positive multiple of [`STRIPE_UNIT`] and at most
     /// [`MAX_STRIPE_SIZE`]; a count of at least 1; for an erasure code,
-    /// `k` and `m` at least 1, `count == k`, and `k + m` at most 256, the
-    /// distinct elements of GF(2⁸) the code's matrix needs. Otherwise
-    /// [`FsError::Invalid`].
+    /// `k` and `m` at least 1, `count == k`, `k + m` at most 256, the
+    /// distinct elements of GF(2⁸) the code's matrix needs, and `m` below
+    /// `k`, so that the m shards a write may miss can never decode a row
+    /// alone (milestone 6). Otherwise [`FsError::Invalid`].
     pub fn check(&self) -> Result<(), FsError> {
         let size_ok = self.stripe_size >= STRIPE_UNIT
             && self.stripe_size.is_multiple_of(STRIPE_UNIT)
             && self.stripe_size <= MAX_STRIPE_SIZE;
         let code_ok = match self.redundancy {
             Redundancy::Erasure { k, m } => {
-                k >= 1 && m >= 1 && self.count == u16::from(k) && self.width() <= 256
+                k >= 1 && m >= 1 && m < k && self.count == u16::from(k) && self.width() <= 256
             }
             _ => true,
         };

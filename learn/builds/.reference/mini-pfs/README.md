@@ -78,8 +78,9 @@ server's dispatch of each request; `LayoutSpec::check`; the client's
 fields, its dispatch of each operation, the namespace operations and
 `Close`, the numbering of versions, `Gather`, which reads the same range
 of k shards, and a rebuild's walk through its files and objects; a
-storage server's fields and what it keeps after a fault (the parts of
-writes it cannot apply yet, and their replay), and its raw `Get`; the
+storage server's fields and what it keeps after a fault (which blocks a
+rebuild has based, which a client wrote, and the versions of the writes
+it refused), and its raw `Get`; the
 metadata server's record of the versions written; and the benchmark's
 running of a phase. The decisions are yours: when a write or a `Put`
 applies, which copies a write goes to, which copy a rebuild copies from,
@@ -90,7 +91,7 @@ tables, the `Display` texts, `LayoutSpec`'s constructors and `width`,
 
 You write about 1 400 lines of Rust, not counting blank lines, comments
 and documentation, and about 60 more for part two's sockets: the client
-is the largest part, about 420.
+is the largest part, about 440.
 
 ## The rules
 
@@ -166,26 +167,48 @@ one client queue at its card: incast, as on a real network.
   nothing was written comes straight back, copying nothing. A write that
   not every copy took is reported to the metadata server, which keeps the
   newest version acknowledged for each block, so a rebuild never takes a
-  copy as newest when a newer acknowledged write is out of reach: the
-  object stays unconfirmed, its reads fail, and it is rebuilt again when
-  another target comes back. Real systems do it differently: BeeGFS's
+  copy as newest when a newer acknowledged write is out of reach: if a
+  copy did not answer, the object stays unconfirmed, its reads fail, and
+  it is rebuilt again when another target comes back; if every copy
+  answered, the block is lost, and marked so (below). Real systems do it differently: BeeGFS's
   buddy mirror has a primary that forwards writes to its secondary, and
   "the primary target saves the time of the last successful communication
   with the secondary target. Only files which where modified after this
   timestamp will be resynchronized by default" (BeeGFS 8.4, *Resynchronization
   of mirrored targets*); Lustre's FLR mirrors are resynced by a tool. Neither
   mechanism is modelled here.
-- **What is not promised.** A read returns the bytes of the newest
-  acknowledged write, or fails; it never returns older bytes
-  (`a_random_model_never_reads_older_bytes` in m6, and the races in m5).
-  It may fail for good: a write acknowledged by one copy whose disk is
-  then replaced is gone, and its block reads as unavailable, not as the
-  older bytes of the other copy, until it is written again. An
-  erasure-coded write that fails after it was sent may leave the new rows
-  on fewer than k shards and the old on fewer than k too (the write
-  hole): those rows read as unavailable until they are written again. A
-  failed write may have left its bytes on some copies and not others; a
-  read of them gives either.
+- **What is promised, and what is not.** A read returns the bytes of the
+  newest acknowledged write, or fails; it never returns older bytes, and
+  when every target is online and every rebuild has ended it fails only
+  for data that is truly lost (`a_random_model_never_reads_wrong_bytes`
+  in m6, and the races in m5). A write that failed may have left its
+  bytes on some copies and not others, but its bytes never supersede a
+  later acknowledged write (a copy counts the version of a write it
+  refused as its own, so a later write always carries a higher one), and
+  once all is quiet every copy of a block holds the same version and the
+  same bytes. Data is lost for good when no copy, or for an erasure code
+  no k shards, still hold its newest acknowledged version: a write
+  acknowledged by one copy whose disk is then replaced, or an
+  erasure-coded write that failed after it was sent and left the new
+  row on fewer than k shards and the old on fewer than k too (the write
+  hole). A rebuild that hears from every copy marks such a block lost:
+  it reads as unavailable, never as older bytes, a write of part of it
+  fails, and a write that covers it whole makes it readable again.
+- **An object only blank disks answer for stays unreadable.** If every
+  copy that answers a rebuild is a disk replaced since and not yet
+  confirmed (both copies of a mirror replaced, the second before the
+  first's rebuild ended), none can say how far the object was written, so
+  none of it is confirmed, not even the blocks they hold: it reads as
+  unavailable, and blank disks refuse writes to it, for good
+  (`copies_that_all_lost_their_disks_confirm_nothing` in m5). A real
+  system would ask the metadata server for the object's extent; its
+  size here is known only at close.
+- **A copy back from a fault refuses what it cannot base.** Until its
+  rebuild has brought a block to the newest version, a copy back from a
+  fault refuses a write of part of that block (and, on a blank disk,
+  any write), with `Unavailable`; it keeps only the refused version, not
+  the bytes. The write is done if the other copies took it, and the
+  rebuild looks again if a refused write may have been acknowledged.
 - **Erasure-coded files take whole rows only.** A write must start on a
   row (S × k bytes) and is padded with zeros to whole rows, so it also
   overwrites the rest of its last row: ten bytes written at offset 0 of
@@ -197,6 +220,12 @@ one client queue at its card: incast, as on a real network.
   erasure-coded file is rounded up to whole rows. A file without
   redundancy on a replaced target is gone (its reads are unavailable,
   never zeros), and the rebuild counts it as unprotected and lost.
+- **An erasure code needs m below k.** `LayoutSpec::check` refuses a
+  code whose m is k or more (1 + 1, 2 + 2, 3 + 4): a write is done once
+  k shards took it, so the m it missed could then decode a row alone,
+  older, while those k are down (`a_code_with_m_at_least_k_is_refused`
+  in m6). A degraded read does not ask the metadata server for its
+  witness; with m below k it does not need to.
 
 ## The milestones
 
@@ -255,7 +284,14 @@ filled again; a resync before close that copies what the servers hold;
 both copies dropped in turn, in every order and with either disk
 replaced, after which the stale copy is never read and is resynced from
 the newer one when it returns; a write held by one copy whose disk is
-then replaced read as unavailable, never as the older copy; one scripted
+then replaced read as unavailable, never as the older copy, until a
+write covers its blocks whole; a failed write that never comes back over
+a later acknowledged one; copies that converge after a write one of them
+made durable and the client saw fail; a write that only a copy not yet
+confirmed took, never done; a `Confirm` sent before its server came back
+again, refused; an object both of whose disks were replaced, never
+confirmed; a write sent again after its report was stale, reported
+again; one scripted
 write with a target dropped at every event of it; and five races swept
 event by event (a write during a resync, during a resync started again,
 taken by the syncing copy alone, a target dropped during its own resync,
@@ -280,13 +316,26 @@ used, and a read that is `Corrupt` when too few others are left; a
 syncing shard never read; a write racing a shard's rebuild; a decode
 that never mixes two versions of a row (`row_version`: the newest that k
 shards hold); three shards down with nothing written all back; one lost
-file not keeping the others on its targets from being read; and a
-random model, a mirror and a 4 + 2 file under drops, restores and
-replacements at three fault rates, whose every read is checked against
-what was acknowledged. The test runs 4 seeds of 400 steps, with and
-without replacements, to stay quick; `PFS_STEPS=5000 PFS_SEEDS=24 cargo
-test --release --test m6_erasure random` runs the course's longer check
-(240 000 steps, about five minutes), which the reference passes.
+file not keeping the others on its targets from being read; a rebuild
+that no other shard answers confirming nothing; blank disks never
+decoding as zeros; codes with m at least k refused; and a random model.
+The model runs a mirror of 24 units and a 4 + 2 file of 6 rows, clients
+writing (up to 4 units, or 2 rows) and reading (up to 8 units) while
+targets drop, come back and are replaced, in four regimes: A, two
+writers, one target down at most and no disk replaced; B, three writers
+and three down; C, two writers, three down and disks replaced; D, one
+writer, faults twice as often, two down and disks replaced. Every read is
+checked against what was acknowledged; whenever all is quiet, every copy
+of every block must hold the same version and bytes (unless no copy
+serves the object: only blank disks, never confirmed); at the end, with
+every target back, the test computes from the disks which units are
+truly lost (no copy, or no k shards, hold their newest acknowledged
+bytes, or no copy, or fewer than k shards, are served): those must read
+as an error and every other unit right. Regime A
+must see no operation fail at all. The test runs 2 seeds of 300 steps in
+each regime to stay quick; `PFS_STEPS=4000 PFS_SEEDS=16 cargo test
+--release --test m6_erasure random` runs the longer check (64 runs,
+256 000 steps), which the reference passes.
 
 **7. The benchmark.** `cargo test --test m7_bench`. `ior` and `mdtest`.
 Phases timed from their operations; the pattern where IOR puts it; read
@@ -392,8 +441,8 @@ mini-pfs measure rebuild
 
 ```text
 layout        on target 0   network bytes   network MiB   storage to client   seconds
-mirror, 4x2      16777216        33566214         32.01            16782721   0.1035
-4 + 2            16777216        83917512         80.03            67132457   0.1438
+mirror, 4x2      16777216        33568260         32.01            16782720   0.1037
+4 + 2            16777216        83919554         80.03            67132452   0.1440
 ```
 
 `network MiB` is the network bytes divided by 1 048 576, to set beside

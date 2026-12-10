@@ -59,49 +59,59 @@
 //! cannot know which of its objects are current: writes went on while it
 //! was down. Until a rebuild **confirms** an object, the object is not
 //! served: a `Read` or `ObjectSize` of it is `Error(Unavailable)`. Writes
-//! to it go on, because a rebuild that copied a block earlier must not
-//! miss a later write to it:
+//! to it go on:
 //!
-//! - A write is taken at once, as above (after the same `Stale` check), if
-//!   each block it covers is **based** (a `Put` or a `Confirm` brought it
-//!   to the newest version), or covered whole on a disk that is not blank.
-//!   A whole block needs no old bytes; a part of a block put over old bytes
-//!   that may be stale would make a block that never existed anywhere.
-//! - Otherwise nothing is written: each block's part of the write is kept
-//!   in memory as a **patch**, and the reply is `Error(Unavailable)`: the
-//!   write does not count on this copy. A patch is put on top of its block
-//!   when the block is based, if its version is newer than the block's.
+//! - The `Stale` check counts, beside each block's version, the newest
+//!   version of a write the block **refused** (below): a write not newer
+//!   than both is `Stale`, so a later write always carries a higher
+//!   version than any this copy has seen.
+//! - A write is taken at once, as above, if each block it covers is
+//!   **based** (a `Put` brought it to the newest version), or covered whole
+//!   on a disk that is not blank; and no block it covers in part refused a
+//!   write newer than the block. A whole block needs no old bytes; a part
+//!   of a block put over old bytes that may be stale, or that lack a write
+//!   another copy may have taken, would make a block that never existed
+//!   anywhere.
+//! - Otherwise nothing is written and the reply is `Error(Unavailable)`:
+//!   the write does not count on this copy. The server keeps only the
+//!   write's version, as refused, for each block it covers: another copy
+//!   may take the write after a rebuild read it, and the rebuild must
+//!   then look again before it confirms the object.
 //!
 //! The resync's requests (the rebuild sends them; they are served whatever
 //! the server's state):
 //!
 //! | request | what it does | reply |
 //! |---------|--------------|-------|
-//! | `Versions { inode, object }` | each block's version, from block 0 | `Held(Some(..))`; `Held(None)` for an object not confirmed on a blank disk |
-//! | `Get { inode, object, first, count }` | the blocks as they stand, in one disk read | `Got`: each block's version and bytes |
-//! | `Put { inode, object, first, blocks }` | writes each block whose version is newer than the block's; bases the blocks of an object not confirmed, and puts their patches on top | `Ok` |
-//! | `Confirm { inode, object, versions }` | `Stale` if a block is below its version; otherwise bases every block, puts the patches on top, and the object is confirmed | `Ok` |
+//! | `Versions { inode, object }` | each block's version, from block 0; on a blank disk, for an object not confirmed, `u64::MAX` for a block it does not hold, and one `u64::MAX` after the last | `Held`; `Error(NotFound)` from a blank disk that holds none of the object |
+//! | `Get { inode, object, first, count }` | the blocks as they stand, in one disk read | `Got`: each block's version and bytes; `Error(Unavailable)` if a blank disk does not hold one of them, for an object not confirmed |
+//! | `Put { inode, object, first, blocks }` | writes each block whose version is newer than the block's, and, for an object not confirmed, each block no client wrote since the fault; bases them | `Ok` |
+//! | `Confirm { inode, object, versions }` | two versions for each block: the one it must reach, and the newest the metadata server had seen reported. `Stale` if a block is below the first, or refused a write newer than it and than the second; otherwise the object is confirmed | `Ok` |
 //!
-//! A `Put` or `Confirm` writes the blocks it changes in one disk write for
-//! each run of consecutive blocks, reading first each block that a patch
-//! goes on and that the `Put` does not carry; the reply is ready when the
-//! last write is done. A `Versions` costs no I/O: the server keeps the
-//! versions in memory ([`Disk::versions`]).
+//! A `Put` writes the blocks it changes in one disk write for each run of
+//! consecutive blocks; the reply is ready when the last write is done. A
+//! `Versions` costs no I/O: the server keeps the versions in memory
+//! ([`Disk::versions`]).
+//!
+//! A `Put` block with a version and no bytes marks the block **lost**: no
+//! copy holds its newest acknowledged version. A lost block reads as
+//! `Error(Unavailable)`, a write of part of it fails so, `Get` gives it as
+//! its version and no bytes, and a write that covers it whole replaces it.
 //!
 //! An object becomes **planned** when a `Versions` asks for it: only then
 //! does a `Put` base its blocks, and a `Confirm` of an object never
-//! planned is `Stale(0)`, so a rebuild that started before the server came
-//! back cannot confirm what it never asked about. A write of part of a
-//! block that has a patch newer than the block is kept as a patch too,
-//! behind it.
+//! planned is `Stale(0)`. So a rebuild that asked the server for its
+//! versions before the server went down and came back again cannot
+//! confirm it: the server missed the writes made while it was down.
 //!
 //! # Given and yours
 //!
 //! Given, marked GIVEN: the server's fields, what it keeps after a fault
-//! (`Resync`, `Patch`, and keeping, replaying and writing patches), the
-//! two constructors, and the raw `Get`. Yours: everything that decides,
-//! the `Stale` check, when a write is taken or kept, when a `Put` applies
-//! and bases a block, when a `Confirm` succeeds, and [`Storage::current`].
+//! (`Resync`), the two constructors, the raw `Get`, and the versions a
+//! blank disk can vouch for (`held`). Yours: everything
+//! that decides, the `Stale` check, when a write is taken or refused, when
+//! a `Put` applies and bases a block, when a `Confirm` succeeds, and
+//! [`Storage::current`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,22 +141,21 @@ struct Resync {
     /// Objects whose versions this server gave a rebuild: only their
     /// rebuild may base their blocks and confirm them.
     planned: BTreeSet<(u64, u16)>,
-    /// Blocks of objects not confirmed that a `Put` or `Confirm` brought to
-    /// the newest version.
+    /// Blocks of objects not confirmed that a `Put` brought to the newest
+    /// version.
     based: BTreeSet<BlockKey>,
-    /// Parts of writes kept for blocks not yet based.
-    patches: BTreeMap<BlockKey, Vec<Patch>>,
+    /// Blocks of objects not confirmed that a client's write changed since
+    /// the server came back: their bytes are not suspect.
+    written: BTreeSet<BlockKey>,
+    /// The newest version of a write refused, for each block not yet based.
+    refused: BTreeMap<BlockKey, u64>,
 }
 
 // GIVEN
-/// A write's part of one block, kept until the block is based.
-#[derive(Clone, Debug)]
-struct Patch {
-    version: u64,
-    /// Where in the block its bytes go.
-    at: usize,
-    bytes: Vec<u8>,
-}
+/// The blob of a block a rebuild found lost: no copy holds its newest
+/// acknowledged version. Not a valid blob (the CRC of no bytes is 0): it
+/// reads as `Unavailable`, and `Get` gives it as its version and no bytes.
+const LOST: [u8; 4] = *b"lost";
 
 /// A block's bytes, if its blob passes its CRC.
 fn unseal(blob: &[u8]) -> Result<&[u8], FsError> {
@@ -217,8 +226,25 @@ impl Storage {
     }
 
     // GIVEN
+    /// The versions of an object from block 0; on a blank disk, for an
+    /// object not confirmed, `u64::MAX` for a block it does not hold and
+    /// one after the last, or none if it holds no block of it.
+    fn held(&self, inode: u64, object: u16, disk: &Disk) -> Option<Vec<u64>> {
+        let mut versions = disk.versions(inode, object);
+        if self.unknown(inode, object) {
+            for v in versions.iter_mut().filter(|v| **v == 0) {
+                *v = u64::MAX;
+            }
+            versions.push(u64::MAX);
+        }
+        (versions != [u64::MAX]).then_some(versions)
+    }
+
+    // GIVEN
     /// `Get`: the blocks as they are, each with its version (0 and no
-    /// bytes for one never written), every one checked against its CRC.
+    /// bytes for one never written), every one checked against its CRC;
+    /// `Unavailable` if a blank disk does not hold one of them, for an
+    /// object not confirmed: it cannot say the block was never written.
     fn get(
         &mut self,
         inode: u64,
@@ -235,11 +261,21 @@ impl Storage {
         {
             return Err((FsError::Invalid, now));
         }
+        let key = |block| BlockKey {
+            inode,
+            object,
+            block,
+        };
+        if self.unknown(inode, object) && (first..first + count).any(|b| disk.version(key(b)) == 0)
+        {
+            return Err((FsError::Unavailable, now));
+        }
         let (blobs, done) = disk.read(inode, object, first, count, now);
         let mut out = Vec::new();
         for blob in blobs {
             out.push(match blob {
                 None => (0, Vec::new()),
+                Some((blob, version)) if blob == LOST => (version, Vec::new()),
                 Some((blob, version)) => (version, unseal(&blob).map_err(|e| (e, done))?.to_vec()),
             });
         }
@@ -247,75 +283,12 @@ impl Storage {
     }
 
     // GIVEN
-    /// The patches of `key` newer than `stored`, put on top of `bytes` in
-    /// the order of their versions: the block and its version, if any was.
-    fn replay(&self, key: BlockKey, bytes: &mut Vec<u8>, stored: u64) -> Option<u64> {
-        let patches = self.resync.as_ref()?.patches.get(&key)?;
-        let mut newer: Vec<&Patch> = patches.iter().filter(|p| p.version > stored).collect();
-        newer.sort_by_key(|p| p.version);
-        for p in &newer {
-            patch(bytes, p.at, &p.bytes);
-        }
-        newer.last().map(|p| p.version)
-    }
-
-    // GIVEN
-    /// Whether `key` has a kept part newer than `above`.
-    fn has_patches(&self, key: BlockKey, above: u64) -> bool {
-        self.resync.as_ref().is_some_and(|rs| {
-            rs.patches
-                .get(&key)
-                .is_some_and(|p| p.iter().any(|p| p.version > above))
-        })
-    }
-
-    // GIVEN
-    /// Puts every kept part of the object of `first` newer than its block
-    /// on top of the block, and writes them; gives the time it is done.
-    fn replay_object(
-        &self,
-        first: BlockKey,
-        now: Time,
-        disk: &mut Disk,
-    ) -> Result<Time, (FsError, Time)> {
-        let Some(rs) = self.resync.as_ref() else {
-            return Ok(now);
-        };
-        let last = BlockKey {
-            block: u64::MAX,
-            ..first
-        };
-        let keys: Vec<BlockKey> = rs.patches.range(first..=last).map(|(k, _)| *k).collect();
-        let mut at = now;
-        let mut out = Vec::new();
-        for k in keys {
-            let stored = disk.version(k);
-            if !self.has_patches(k, stored) {
-                continue;
-            }
-            let mut bytes = old_block(disk, k, &mut at)?;
-            if let Some(v) = self.replay(k, &mut bytes, stored) {
-                out.push((k.block, (seal(bytes), v)));
-            }
-        }
-        Ok(write_all(disk, first.inode, first.object, out, at))
-    }
-}
-
-// GIVEN
-/// Keeps a write's part of each block it covers, from block `first.block`
-/// on, for when the block is based.
-fn keep(rs: &mut Resync, first: BlockKey, offset: u64, version: u64, data: &[u8]) {
-    let end = offset + data.len() as u64;
-    for b in offset / BLOCK..=(end - 1) / BLOCK {
-        let from = offset.max(b * BLOCK);
-        let to = end.min((b + 1) * BLOCK);
-        let key = BlockKey { block: b, ..first };
-        rs.patches.entry(key).or_default().push(Patch {
-            version,
-            at: (from - b * BLOCK) as usize,
-            bytes: data[(from - offset) as usize..(to - offset) as usize].to_vec(),
-        });
+    /// Whether the server can say nothing of an object: its disk was
+    /// replaced and no rebuild has confirmed it.
+    fn unknown(&self, inode: u64, object: u16) -> bool {
+        self.resync
+            .as_ref()
+            .is_some_and(|rs| rs.blank && !rs.confirmed.contains(&(inode, object)))
     }
 }
 

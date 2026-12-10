@@ -46,6 +46,10 @@
 //!
 //! The crate forbids it (`Cargo.toml`).
 
+// Until you write them, the bodies are `todo!()` and leave their arguments
+// and imports unused.
+#![allow(unused_variables, unused_imports, unused_mut, dead_code)]
+
 pub mod bench;
 pub mod client;
 pub mod cluster;

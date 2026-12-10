@@ -283,8 +283,9 @@ impl Disk {
     }
 
     /// Each pair of neighbouring blocks of an object (0 and 1, 2 and 3, …
-    /// of the blocks it has) trade places, each keeping its blob and
-    /// version, silently: writes that landed at the wrong address.
+    /// of the blocks it has) trade places at this one moment, each keeping
+    /// its blob and version, silently, so that every block's CRC still
+    /// passes.
     pub fn misdirect(&mut self) {
         for pair in self.keys().chunks(2) {
             if let [a, b] = pair

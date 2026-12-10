@@ -209,11 +209,14 @@ pub enum Msg {
         count: u32,
     },
     /// 21, list of (`u64`, bytes): each block's version and bytes, `(0,
-    /// [])` for a block never written.
+    /// [])` for a block never written, a version and no bytes for a block
+    /// a rebuild marked lost.
     Got(Vec<(u64, Vec<u8>)>),
     /// 22, `u64`, `u16`, `u64`, list of (`u64`, bytes): a rebuild's
     /// blocks from `first` on, each written only if its version is newer
-    /// than the block's. Answered by `Ok`.
+    /// than the block's (or, on a server back from a fault, if no client
+    /// wrote the block since); a version and no bytes marks a block lost.
+    /// Answered by `Ok`.
     Put {
         inode: u64,
         object: u16,
@@ -221,14 +224,16 @@ pub enum Msg {
         blocks: Vec<(u64, Vec<u8>)>,
     },
     /// 23, `u64`, `u16`: to a storage server, the version of every block of
-    /// an object. Answered by `Held`.
+    /// an object. Answered by `Held`, or `Error(NotFound)` from a blank disk
+    /// that holds none of it.
     Versions { inode: u64, object: u16 },
-    /// 24, option of list of `u64`: versions from block 0, or none if the
-    /// server cannot vouch for them (its disk was replaced).
-    Held(Option<Vec<u64>>),
+    /// 24, list of `u64`: versions from block 0; `u64::MAX` for a block
+    /// a blank disk does not hold (milestone 5).
+    Held(Vec<u64>),
     /// 25, `u64`, `u16`, list of `u64`: to a storage server, the end of an
-    /// object's rebuild: these are the newest versions of its blocks.
-    /// Answered by `Ok` (the object is current) or `Stale`.
+    /// object's rebuild: two for each block, the version it must reach and
+    /// the newest the metadata server had seen reported for it. Answered by
+    /// `Ok` (the object is current) or `Stale`.
     Confirm {
         inode: u64,
         object: u16,
@@ -246,8 +251,9 @@ pub enum Msg {
         version: u64,
         acked: bool,
     },
-    /// 27, `u64`, `u16`: to the metadata server, the newest acknowledged
-    /// version it knows of each block of an object. Answered by `Held`.
+    /// 27, `u64`, `u16`: to the metadata server, two versions for each
+    /// block of an object: the newest reported acknowledged, and the newest
+    /// reported at all. Answered by `Held`.
     Witnessed { inode: u64, object: u16 },
 }
 
@@ -393,13 +399,7 @@ fn resync_fields(msg: &Msg, body: &mut Out) {
             body.u64(*inode);
             body.u16(*object);
         }
-        Msg::Held(versions) => match versions {
-            None => body.u8(0),
-            Some(list) => {
-                body.u8(1);
-                body.versions(list);
-            }
-        },
+        Msg::Held(versions) => body.versions(versions),
         Msg::Confirm {
             inode,
             object,
@@ -450,11 +450,7 @@ fn resync_msg(kind: u8, r: &mut In) -> Result<Msg, DecodeError> {
             inode: r.u64()?,
             object: r.u16()?,
         },
-        24 => Msg::Held(match r.u8()? {
-            0 => None,
-            1 => Some(r.versions()?),
-            other => return Err(DecodeError::BadValue(other)),
-        }),
+        24 => Msg::Held(r.versions()?),
         25 => Msg::Confirm {
             inode: r.u64()?,
             object: r.u16()?,

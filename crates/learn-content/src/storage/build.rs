@@ -55,7 +55,7 @@ The servers and the client are state machines that never read a clock or touch a
 
 Part two is optional and not graded: your servers over real sockets, and BeeGFS deployed on your own laptops and measured with the real IOR and mdtest, beside your simulator's numbers.
 
-It is about 1 400 lines of Rust for you, and about 60 more for part two's sockets, in one crate with no dependencies. The plumbing comes finished, marked GIVEN, so that what you write is the design: the wire's field-by-field reader and writer, the dispatch of each request and each operation, a rebuild's walk through its files, the parts of writes a returning server keeps, and the benchmark's running of a phase. The decisions are yours: when a write applies, which copy is newest, when an object is served and which shards a decode may use.
+It is about 1 400 lines of Rust for you, and about 60 more for part two's sockets, in one crate with no dependencies. The plumbing comes finished, marked GIVEN, so that what you write is the design: the wire's field-by-field reader and writer, the dispatch of each request and each operation, a rebuild's walk through its files, what a returning server keeps, and the benchmark's running of a phase. The decisions are yours: when a write applies, which copy is newest, when an object is served and which shards a decode may use.
 
 **Why it is worth building**
 
@@ -92,7 +92,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 - **No locks and no client cache.** Clients writing the same bytes at once race, and the benchmark gives each client its own range of a shared file.
 - **The size is learnt at close.** Until a close the metadata server knows the old size, and a glimpse asks the storage servers, as Lustre's does. In Lustre every stat glimpses the objects (the lesson's count); here only `Glimpse` does, and `Open` gives the metadata server's size.
 - **Versions decide which copy is newest.** Every write carries a version stored beside each block, and a storage server refuses anything not newer than what it holds. A returning target serves no object until its rebuild has compared the versions of every reachable copy, copied what it is behind on and confirmed the object, so a target down while nothing was written comes straight back. A write that not every copy took is reported to the metadata server, so a rebuild never takes an older copy as newest; the object then stays unreadable until the newer copy returns. Neither BeeGFS's resync (its primary resyncs the files changed since it last reached its secondary) nor Lustre's is modelled. Unlinked objects are left on the disks.
-- **What is not promised.** A read gives the bytes of the newest acknowledged write, or fails; it never gives older bytes. It can fail for good: a write held by one copy whose disk is then replaced is gone, and an erasure-coded write that fails after it was sent can leave rows on too few shards of either version (the write hole); those read as unavailable until written again.
+- **What is not promised.** A read gives the bytes of the newest acknowledged write, or fails; it never gives older bytes. It can fail for good: a write held by one copy whose disk is then replaced is gone, and an erasure-coded write that fails after it was sent can leave rows on too few shards of either version (the write hole). Those read as unavailable, never as older bytes, until a write covers them whole; an object every copy of which lost its disk before a rebuild confirmed one stays unavailable for good, since no copy can say how far it was written.
 - **Erasure-coded files take whole rows only**: a write must start on a row and is padded with zeros to whole rows, so it also overwrites the rest of its last row. Ceph's erasure-coded pools without `allow_ec_overwrites` are stricter still: whole-object writes and appends only (Ceph's documentation, Tentacle). The parity is not rotated among the targets.
 
 **What to measure**
@@ -158,18 +158,18 @@ Afterwards you know why `stat` on a parallel filesystem can cost a request to ev
         milestone(
             "m5_mirror",
             "Mirrors",
-            "Mirrored layouts keep each object on two targets. Every write carries a version, your client's counter and its id, and goes to every copy that is not offline; a storage server keeps the version beside each block and refuses a write or a rebuild's `Put` that is not newer. A write that not every copy took is reported to the metadata server. A read takes the first copy that is not offline and fails over to the next. A target that comes back serves no object until its rebuild has asked every reachable copy for its versions, copied the blocks it is behind on from the copy holding the newest, and confirmed the object; an object whose newest version is out of reach stays unconfirmed, and is tried again when another target returns. The driver drops targets, restores them and replaces their disks, and runs each resync as a rebuild on one of your clients. The decisions are yours: when a write applies, which copies it goes to, which copy is the source, and when an object is served.
+            "Mirrored layouts keep each object on two targets. Every write carries a version, your client's counter and its id, and goes to every copy that is not offline; a storage server keeps the version beside each block and refuses a write or a rebuild's `Put` that is not newer. A write that not every copy took is reported to the metadata server. A read takes the first copy that is not offline and fails over to the next. A target that comes back serves no object until its rebuild has asked every reachable copy for its versions, copied the blocks it is behind on from the copy holding the newest, and confirmed the object; a block whose newest acknowledged version is out of reach stays unconfirmed while a copy has not answered, and is tried again when another target returns; once every copy has answered it is marked lost, reads as unavailable, never as older bytes, and is readable again once a write covers it whole. A copy back from a fault refuses a write of part of a block its rebuild has not brought up yet, and keeps only that write's version, so a failed write never comes back over a later acknowledged one. The driver drops targets, restores them and replaces their disks, and runs each resync as a rebuild on one of your clients. The decisions are yours: when a write applies, which copies it goes to, which copy is the source, and when an object is served.
 
-The tests drop a target while a read is on its way, ask that nothing more is sent to a target known to be down, and read during a resync. A target down while nothing was written comes back copying nothing. Both copies are dropped in turn, in every order and with either disk replaced: the stale one must never be read, and must be resynced from the newer one when it returns. One scripted write is run again and again with a target dropped after each of its events in turn, each of the four copies: every time the write must succeed, the resync must complete, and the resynced copy alone must hold every byte. Five races are swept event by event, a write during a resync among them, and after each every read must give the newest bytes or fail.
+The tests drop a target while a read is on its way, ask that nothing more is sent to a target known to be down, and read during a resync. A target down while nothing was written comes back copying nothing. Both copies are dropped in turn, in every order and with either disk replaced: the stale one must never be read, and must be resynced from the newer one when it returns. One scripted write is run again and again with a target dropped after each of its events in turn, each of the four copies: every time the write must succeed, the resync must complete, and the resynced copy alone must hold every byte. An object both of whose disks were replaced, the second before the first was rebuilt, must never be confirmed, and a write sent again after its report was stale must be reported again. A write that only a copy not yet confirmed took must not be done, and after a write that one copy made durable and the client saw fail, the two copies must end the same, version and bytes. Five races are swept event by event, a write during a resync among them, and after each every read must give the newest bytes or fail.
 
 Afterwards you can say what a mirror survives and what its resync costs. This is mirroring in *RAID and erasure coding*.",
         ),
         milestone(
             "m6_erasure",
             "Erasure coding",
-            "Write GF(2⁸) on the polynomial 0x11D with its exp and log tables, Gauss-Jordan inversion in the field, and a k + m Reed-Solomon code whose matrix is Plank and Ding's: the Vandermonde matrix times the inverse of its top k rows. The client writes whole rows only, encodes their parity and writes every shard at once; a read whose data shards fail decodes from k shards that hold the same version of each row, the newest that k of them hold, with the given `Gather` collecting them; a rebuild reads k units for each unit it writes.
+            "Write GF(2⁸) on the polynomial 0x11D with its exp and log tables, Gauss-Jordan inversion in the field, and a k + m Reed-Solomon code, with m below k so that the shards a write missed can never decode a row alone, whose matrix is Plank and Ding's: the Vandermonde matrix times the inverse of its top k rows. The client writes whole rows only, encodes their parity and writes every shard at once; a read whose data shards fail decodes from k shards that hold the same version of each row, the newest that k of them hold, with the given `Gather` collecting them; a rebuild reads k units for each unit it writes.
 
-The tests check the field against multiplication done the slow way for all 65 536 pairs, the lesson's 4 + 2 parity rows, `1b 1c 12 14` and `1c 1b 14 12`, and its \"Learn RAID well!\". Every combination of losses decodes for seven codes up to 10 + 4, reads survive any two of six targets lost, a rebuild of each shard reads exactly 4 units for each of its 8, and a corrupt survivor costs exactly one read more and is never used. A write interrupted on four targets must never decode as a mix of two versions, and a random model of a mirror and a 4 + 2 file under drops, restores and replaced disks checks every read against what was acknowledged.
+The tests check the field against multiplication done the slow way for all 65 536 pairs, the lesson's 4 + 2 parity rows, `1b 1c 12 14` and `1c 1b 14 12`, and its \"Learn RAID well!\". Every combination of losses decodes for seven codes up to 10 + 4, reads survive any two of six targets lost, a rebuild of each shard reads exactly 4 units for each of its 8, and a corrupt survivor costs exactly one read more and is never used. A write interrupted on four targets must never decode as a mix of two versions, and blank disks must never decode as zeros. A random model of a mirror and a 4 + 2 file under drops, restores and replaced disks checks every read against what was acknowledged, checks that every copy holds the same version and bytes whenever all is quiet, and at the end computes from the disks which units are truly lost: those must read as an error, and every other unit right.
 
 Afterwards you can price a rebuild in bytes before you start it. This is Reed-Solomon in *RAID and erasure coding*.",
         ),
@@ -421,7 +421,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(todos, 65, "the bodies left to write");
+        assert_eq!(todos, 66, "the bodies left to write");
         // The finished modules are finished in both.
         for file in GIVEN {
             assert!(
@@ -645,6 +645,19 @@ mod tests {
         assert!(m6.contains("4 * 8,") && body(5).contains("exactly 4 units for each of its 8"));
         assert!(body(5).contains("all 65 536 pairs") && 256 * 256 == 65_536);
 
+        // The limits the build names: m below k, and lost blocks.
+        assert!(m3.contains("m >= k") && m6.contains("fn a_code_with_m_at_least_k_is_refused"));
+        assert!(read("src/layout.rs").contains("&& m < k &&"));
+        assert!(body(5).contains("with m below k"));
+        let readme = read("README.md");
+        assert!(readme.contains("**An erasure code needs m below k.**"));
+        assert!(m5.contains("fn a_write_held_by_one_copy_whose_disk_is_replaced_is_unavailable"));
+        assert!(body(4).contains("is readable again once a write covers it whole"));
+        assert!(readme.contains("a write that covers it whole makes it readable again"));
+        assert!(readme.contains("**An object only blank disks answer for stays unreadable.**"));
+        assert!(m5.contains("fn copies_that_all_lost_their_disks_confirm_nothing"));
+        assert!(build.brief.contains("stays unavailable for good"));
+
         // m7 and the creates measure: one create costs a round trip of
         // 2 × 90 µs and the server's 20 µs; the server does one a 20 µs.
         let common = read("src/cluster.rs");
@@ -698,7 +711,7 @@ mod tests {
         assert!(build.brief.contains("about 1 400 lines of Rust for you"));
         assert!(readme.contains("about 1 400 lines of Rust"));
         let client = lines("client.rs");
-        assert!((370..=470).contains(&client) && readme.contains("about 420."));
+        assert!((400..=480).contains(&client) && readme.contains("about 440."));
     }
 
     #[test]

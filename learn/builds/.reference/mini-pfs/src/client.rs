@@ -80,8 +80,8 @@
 //!   every group taken, it is; otherwise it fails with
 //!   [`FsError::Unavailable`] once the reports are answered. A `Stale` to
 //!   the report of an acknowledged write sends the whole write again with
-//!   a new version, above that one. A write that never sent anything
-//!   reports nothing.
+//!   a new version, above that one, and what not every copy took of it is
+//!   reported again. A write that never sent anything reports nothing.
 //!
 //! A write that succeeds raises the size the client knows to `offset +
 //! data.len()` if that is larger.
@@ -132,36 +132,49 @@
 //! order; a file without redundancy is also counted in
 //! [`Rebuilt::unprotected`]. For each object:
 //!
-//! 1. **Versions.** One batch: `Versions` to every copy of the object (for
-//!    an erasure code, every shard, each of its own object) whose target
-//!    is not `Offline`, `target` included, and `Witnessed` to the metadata
-//!    server.
-//! 2. **The plan** (`rebuild_plan`, yours): the version each block must
-//!    reach, and the blocks to copy, or none at all if the newest version
-//!    is out of reach. A copy that answered `Held(None)`, or did not
-//!    answer, proves nothing.
-//!    - **mirror, or no redundancy**: a block's newest version is the
-//!      highest any copy that answered holds. It is out of reach if no
-//!      copy answered, or if it is below the version the metadata server
-//!      witnessed for the block. A block of `target` below it is copied.
+//! 1. **Witness.** `Witnessed` to the metadata server: for each block, the
+//!    newest version acknowledged and the newest reported at all. Asked
+//!    first: a write is reported only once every copy answered it, so
+//!    every write it reports is on the copies before they are asked.
+//! 2. **Versions** to every copy of the object (for an erasure code, every
+//!    shard, each of its own object) whose target is not `Offline`,
+//!    `target` included. A copy answers `Held`, where `u64::MAX` marks a
+//!    block a blank disk does not hold (and all after the last), or
+//!    `Error(NotFound)` from a blank disk that holds none of the object. A
+//!    copy that did not answer, or a block it does not hold, proves
+//!    nothing.
+//! 3. **The plan** (`rebuild_plan`, yours): the version each block must
+//!    reach, and the blocks to copy; or none at all, if a block's newest
+//!    version may still be on a copy that did not answer, or if only
+//!    blank disks answered (none can say how far the object was written).
+//!    - **mirror, or no redundancy**: a block's newest version is what a
+//!      copy that is `Online` (not `target`) holds, if it is at least the
+//!      witness; otherwise the highest any copy holds. What only a copy
+//!      back from a fault holds beyond an online copy is a write that
+//!      failed.
 //!    - **erasure code**: a row's version is [`row_version`] of the
-//!      versions the shards hold (each shard's first block of the row);
-//!      out of reach if there is none, or if it is below what the
-//!      metadata server witnessed for any block of the row. A row whose
-//!      shard on `target` is below it is rebuilt.
-//! 3. **Copies**, a stripe unit (for an erasure code, a row) at a time,
+//!      versions the shards hold (each shard's first block of the row).
+//!    - A version below the witness (for an erasure code, of any block
+//!      of the row) is out of reach. If every copy answered for the
+//!      block, it is **lost**: no copy holds its newest acknowledged
+//!      version, and it is marked so (a `Put` of the version, at least
+//!      the witness, and no bytes). Otherwise the plan waits.
+//! 4. **Copies**, a stripe unit (for an erasure code, a row) at a time,
 //!    only those that hold a block to copy: for a mirror, a `Get` of the
 //!    unit's blocks from the other copy and a `Put` of what it gives to
 //!    `target`; for an erasure code, a `Gather` of the row's blocks from
 //!    the other shards, decoded, the lost unit computed (a data unit, or a
 //!    parity unit by encoding the decoded data) and `Put` with the row's
-//!    version. So a rebuild reads exactly k units for every unit it
+//!    version (a row whose shards are marked lost at that version is
+//!    marked lost). So a rebuild reads exactly k units for every unit it
 //!    writes when nothing else fails.
-//! 4. **Confirm** to `target`, with the versions of step 2: from its `Ok`
-//!    on, `target` serves the object.
+//! 5. **Confirm** to `target`, with two versions for each block: the one
+//!    of step 3, and the newest reported of step 1. From its `Ok` on,
+//!    `target` serves the object. A `Stale` means writes went on that the
+//!    plan did not see: the object is rebuilt again, up to eight times.
 //!
-//! An object whose newest version is out of reach, whose copy cannot be
-//! read, or whose `Confirm` is not `Ok`, stays unconfirmed: its file is
+//! An object with a block out of reach, whose copy cannot be read, or
+//! whose `Confirm` is still not `Ok`, stays unconfirmed: its file is
 //! counted in [`Rebuilt::lost`], and the rebuild goes on. A file whose
 //! every object on `target` was confirmed is counted in
 //! [`Rebuilt::files`]. A `Put` to `target` that fails fails the rebuild.
@@ -300,9 +313,18 @@ pub enum Step {
 // GIVEN
 /// A write's version: `counter` above, the client's id in the low 16 bits.
 /// Versions compare as plain numbers, which is the pair (counter, client).
+///
+/// # Panics
+///
+/// If `counter` does not fit in 48 bits: the shift would lose its top.
 pub fn version_of(counter: u64, client: u16) -> u64 {
+    assert!(counter < MAX_COUNTER, "a version counter past 48 bits");
     (counter << 16) | u64::from(client)
 }
+
+// GIVEN
+/// The first counter a version cannot hold.
+const MAX_COUNTER: u64 = 1 << 48;
 
 // GIVEN: a file the client has open.
 #[derive(Clone, Debug)]
@@ -386,7 +408,10 @@ struct ReadState {
 enum Fetch {
     /// Waiting for the list of files.
     List,
-    /// Waiting for the versions of the object's copies and the witness.
+    /// Waiting for the witness: asked first, so that every write it
+    /// reports has reached the copies before they are asked.
+    Witness,
+    /// Waiting for the versions of the object's copies.
     Versions,
     /// Reading a unit from the other copy of a mirror.
     Copy,
@@ -413,8 +438,18 @@ struct RebuildState {
     behind: bool,
     /// The copies asked for their versions: (target, object).
     holders: Vec<(u16, u16)>,
+    /// Whether they are every copy of the object: none was offline.
+    everyone: bool,
     /// The version each block of the object must reach.
     newest: Vec<u64>,
+    /// The blocks found lost: no copy holds their newest version.
+    lost: Vec<bool>,
+    /// The newest acknowledged version the metadata server knew, by block.
+    witness: Vec<u64>,
+    /// The newest version the metadata server had seen reported, by block.
+    reported: Vec<u64>,
+    /// The `Confirm`s of the current object refused so far.
+    tries: u32,
     /// The units to copy, as (first block, blocks), and the next one.
     units: Vec<(u64, u64)>,
     unit: usize,
@@ -616,6 +651,27 @@ impl Gather {
         (0..self.count / self.per_row).all(|r| row_version(&self.held(r), self.k).is_some())
     }
 
+    /// Whether shard `s` gave row `r` as lost: a version and no bytes.
+    fn marked(&self, s: usize, r: u64) -> bool {
+        let blocks = &self.got[s].as_ref().expect("a shard that answered");
+        blocks[(r * self.per_row) as usize..((r + 1) * self.per_row) as usize]
+            .iter()
+            .any(|(v, bytes)| *v > 0 && bytes.is_empty())
+    }
+
+    /// The version of the first row a rebuild found lost, if one is: a
+    /// shard holding the row's version holds it as lost. No copy held it
+    /// whole then, and none can since.
+    fn lost(&self) -> Option<u64> {
+        (0..self.count / self.per_row).find_map(|r| {
+            let held = self.held(r);
+            let v = row_version(&held, self.k)?;
+            (0..held.len())
+                .any(|s| held[s] == Some(v) && self.marked(s, r))
+                .then_some(v)
+        })
+    }
+
     /// The next batch: the first k shards not yet tried whose targets are
     /// not offline, or, after that, every one left; or the error if there
     /// are too few.
@@ -672,6 +728,9 @@ impl Gather {
     /// The k data shards' bytes of the range, each row decoded from the
     /// shards that hold its version; and each row's version.
     fn decode(&self, code: &Code) -> Result<(Vec<Vec<u8>>, Vec<u64>), FsError> {
+        if self.lost().is_some() {
+            return Err(FsError::Unavailable);
+        }
         let mut data = vec![Vec::new(); self.k];
         let mut versions = Vec::new();
         for r in 0..self.count / self.per_row {
@@ -728,10 +787,11 @@ impl Client {
     }
 
     // GIVEN
-    /// A new version, above every one the client has given or seen.
-    fn next_version(&mut self) -> u64 {
-        self.counter += 1;
-        version_of(self.counter, self.id)
+    /// A new version, above every one the client has given or seen; `None`
+    /// once the counter is spent (a server sent a version near the top).
+    fn next_version(&mut self) -> Option<u64> {
+        self.counter = self.counter.checked_add(1).filter(|&c| c < MAX_COUNTER)?;
+        Some(version_of(self.counter, self.id))
     }
 
     // GIVEN
@@ -853,8 +913,11 @@ impl Client {
 
     /// Sends every part of a write with a new version.
     fn write_send(&mut self, mut st: WriteState, targets: &[TargetState]) -> Step {
-        let version = self.next_version();
+        let Some(version) = self.next_version() else {
+            return fail(FsError::Invalid);
+        };
         let erasure = code_of(&st.layout).is_some();
+        st.reported = None; // the replies are the write's, not reports'
         let mut requests = Vec::new();
         let mut owner = Vec::new();
         for (g, group) in st.groups.iter().enumerate() {
@@ -1165,7 +1228,12 @@ impl Client {
             object: 0,
             behind: false,
             holders: Vec::new(),
+            everyone: false,
             newest: Vec::new(),
+            lost: Vec::new(),
+            witness: Vec::new(),
+            reported: Vec::new(),
+            tries: 0,
             units: Vec::new(),
             unit: 0,
             fetch: Fetch::List,
@@ -1190,18 +1258,24 @@ impl Client {
                 }
                 other => fail(other.map_or(FsError::Invalid, reply_error)),
             },
+            Fetch::Witness => self.rebuild_versions(st, &replies, targets),
             Fetch::Versions => {
-                let mut held: Vec<Option<Vec<u64>>> = replies
+                // Every copy answered with what it holds, if only nothing.
+                let all = st.everyone
+                    && replies.iter().all(|r| {
+                        matches!(r, Reply::Msg(Msg::Held(_) | Msg::Error(FsError::NotFound)))
+                    });
+                let held: Vec<Option<Vec<u64>>> = replies
                     .into_iter()
                     .map(|reply| match reply {
-                        Reply::Msg(Msg::Held(v)) => v,
+                        Reply::Msg(Msg::Held(v)) => Some(v),
                         _ => None,
                     })
                     .collect();
-                let witness = held.pop().flatten().unwrap_or_default();
-                match rebuild_plan(&st, &held, &witness) {
-                    Some((newest, units)) => {
+                match rebuild_plan(&st, &held, &st.witness, all, targets) {
+                    Some((newest, lost, units)) => {
                         st.newest = newest;
+                        st.lost = lost;
                         st.units = units;
                         st.unit = 0;
                         self.rebuild_unit(st, targets)
@@ -1230,7 +1304,14 @@ impl Client {
             },
             Fetch::Confirm => {
                 if replies.first() != Some(&Reply::Msg(Msg::Ok)) {
-                    st.behind = true;
+                    // Writes went on: the object again, a few times.
+                    st.tries += 1;
+                    match st.objects.as_mut() {
+                        Some(objects) if st.tries < 8 => objects.push(st.object),
+                        _ => (st.behind, st.tries) = (true, 0),
+                    }
+                } else {
+                    st.tries = 0;
                 }
                 self.rebuild_next(st, targets)
             }
@@ -1277,30 +1358,56 @@ impl Client {
                     .map(|t| (t, object))
                     .collect()
             };
+            let copies = st.holders.len();
             st.holders
                 .retain(|&(t, _)| state(targets, t) != TargetState::Offline);
-            let mut requests: Vec<Request> = st
-                .holders
-                .iter()
-                .map(|&(t, object)| send(Addr::Storage(t), Msg::Versions { inode, object }))
-                .collect();
+            st.everyone = st.holders.len() == copies;
             let object = if code_of(&layout).is_some() {
                 0
             } else {
                 object
             };
-            requests.push(send(Addr::Mds, Msg::Witnessed { inode, object }));
-            st.fetch = Fetch::Versions;
+            st.fetch = Fetch::Witness;
             self.pending = Some(Pending::Rebuild(Box::new(st)));
-            return Step::Send(requests);
+            return Step::Send(vec![send(Addr::Mds, Msg::Witnessed { inode, object })]);
         }
         Step::Done(Ok(Answer::Rebuilt(st.report)))
     }
 
     // GIVEN
+    /// Keeps the witness the metadata server sent (two for each block:
+    /// acknowledged, and reported at all), then asks every copy not offline
+    /// for its versions.
+    fn rebuild_versions(
+        &mut self,
+        mut st: RebuildState,
+        replies: &[Reply],
+        targets: &[TargetState],
+    ) -> Step {
+        let both = match replies.first() {
+            Some(Reply::Msg(Msg::Held(both))) => both.clone(),
+            _ => Vec::new(),
+        };
+        st.witness = both.iter().step_by(2).copied().collect();
+        st.reported = both.iter().skip(1).step_by(2).copied().collect();
+        if st.holders.is_empty() {
+            return self.rebuild_behind(st, targets); // every copy offline
+        }
+        let inode = st.files[st.file].inode;
+        let requests = st
+            .holders
+            .iter()
+            .map(|&(t, object)| send(Addr::Storage(t), Msg::Versions { inode, object }));
+        let requests = requests.collect();
+        st.fetch = Fetch::Versions;
+        self.pending = Some(Pending::Rebuild(Box::new(st)));
+        Step::Send(requests)
+    }
+
+    // GIVEN
     /// The current object stays unconfirmed: on to the next.
     fn rebuild_behind(&mut self, mut st: RebuildState, targets: &[TargetState]) -> Step {
-        st.behind = true;
+        (st.behind, st.tries) = (true, 0);
         self.rebuild_next(st, targets)
     }
 
@@ -1309,16 +1416,23 @@ impl Client {
     fn rebuild_unit(&mut self, mut st: RebuildState, targets: &[TargetState]) -> Step {
         let inode = st.files[st.file].inode;
         let Some(&(first, count)) = st.units.get(st.unit) else {
+            let at = |b: usize| st.reported.get(b).copied().unwrap_or(0);
+            let versions = (0..).zip(&st.newest).flat_map(|(b, &v)| [v, at(b)]);
             let msg = Msg::Confirm {
                 inode,
                 object: st.object,
-                versions: st.newest.clone(),
+                versions: versions.collect(),
             };
             st.fetch = Fetch::Confirm;
             let to = Addr::Storage(st.target);
             self.pending = Some(Pending::Rebuild(Box::new(st)));
             return Step::Send(vec![send(to, msg)]);
         };
+        if st.lost[first as usize] {
+            let lost = (first..first + count).map(|b| (st.newest[b as usize], Vec::new()));
+            let lost = lost.collect();
+            return self.rebuild_put(st, lost);
+        }
         let layout = st.layout();
         if code_of(&layout).is_some() {
             let failed = [usize::from(st.object)];
@@ -1359,6 +1473,10 @@ impl Client {
             };
         }
         let code = code_of(&layout).expect("an erasure-coded file");
+        if let Some(v) = gather.lost() {
+            let lost = vec![(v, Vec::new()); gather.count as usize];
+            return self.rebuild_put(st, lost);
+        }
         let Ok((data, versions)) = gather.decode(&code) else {
             return self.rebuild_behind(st, targets);
         };
@@ -1395,27 +1513,40 @@ impl Client {
 
 // YOURS: what a rebuild makes of the versions it gathered.
 /// The plan for the current object, from `held`, what each holder
-/// answered (`None`: nothing it can vouch for), and the versions the
-/// metadata server witnessed: the version each block must reach, and the
-/// units to copy as (first block, blocks); or `None` if the newest version
-/// is out of reach.
+/// answered (`None`: nothing it can vouch for), the versions the metadata
+/// server witnessed, whether every copy answered (`all`), and the targets'
+/// states: the version each block must reach, which blocks are lost, and
+/// the runs of blocks to copy or mark lost as (first block, blocks); or
+/// `None` if the newest version is out of reach for now.
 #[allow(clippy::type_complexity)]
 fn rebuild_plan(
     st: &RebuildState,
     held: &[Option<Vec<u64>>],
     witness: &[u64],
-) -> Option<(Vec<u64>, Vec<(u64, u64)>)> {
+    all: bool,
+    targets: &[TargetState],
+) -> Option<(Vec<u64>, Vec<bool>, Vec<(u64, u64)>)> {
+    // No copy answered, or only blank disks did: none can say how far the
+    // object was written, so none of it can be confirmed.
+    if held.iter().flatten().all(|h| h.last() == Some(&u64::MAX)) {
+        return None;
+    }
     let layout = st.layout();
+    let code = code_of(&layout);
     let per_unit = layout.stripe_size() / BLOCK;
-    let at = |v: &[u64], b: u64| v.get(b as usize).copied().unwrap_or(0);
+    // `u64::MAX`: a block a blank disk does not hold, and all after the last.
+    let at = |v: &[u64], b: u64| match v.get(b as usize) {
+        Some(&u64::MAX) => None,
+        Some(&v) => Some(v),
+        None => (v.last() != Some(&u64::MAX)).then_some(0),
+    };
     let blocks = held
         .iter()
         .flatten()
-        .map(Vec::len)
+        .map(|h| h.len() - usize::from(h.last() == Some(&u64::MAX)))
         .chain([witness.len()])
         .max()
         .unwrap_or(0) as u64;
-    let units = blocks.div_ceil(per_unit);
     let mine = st
         .holders
         .iter()
@@ -1423,40 +1554,54 @@ fn rebuild_plan(
         .find(|((t, _), _)| *t == st.target)
         .and_then(|(_, h)| h.clone())
         .unwrap_or_default();
-    let mut newest = vec![0; blocks as usize];
-    let mut copy = Vec::new();
-    if let Some(code) = code_of(&layout) {
-        for r in 0..units {
-            let b = r * per_unit;
-            let shards: Vec<Option<u64>> =
-                held.iter().map(|h| h.as_ref().map(|v| at(v, b))).collect();
-            let v = row_version(&shards, code.k())?;
-            if (b..(b + per_unit).min(blocks)).any(|b| at(witness, b) > v) {
-                return None;
+    let (mut newest, mut lost) = (vec![0; blocks as usize], vec![false; blocks as usize]);
+    let mut units: Vec<(u64, u64)> = Vec::new();
+    for b in 0..blocks {
+        // An erasure code decides a row at once, from its first block.
+        let (from, to) = match code {
+            Some(_) => (b - b % per_unit, (b - b % per_unit + per_unit).min(blocks)),
+            None => (b, b + 1),
+        };
+        let w = (from..to).flat_map(|b| at(witness, b)).max().unwrap_or(0);
+        let top = |online: bool| {
+            let copies = held.iter().zip(&st.holders).filter(|(_, (t, _))| {
+                !online || (*t != st.target && state(targets, *t) == TargetState::Online)
+            });
+            let versions = copies
+                .flat_map(|(h, _)| h.as_ref())
+                .flat_map(|h| at(h, from));
+            versions.max()
+        };
+        let v = match &code {
+            Some(code) => {
+                let shards: Vec<Option<u64>> = held
+                    .iter()
+                    .map(|h| h.as_ref().and_then(|v| at(v, from)))
+                    .collect();
+                row_version(&shards, code.k())
             }
-            newest[b as usize..((b + per_unit).min(blocks)) as usize].fill(v);
-            if at(&mine, b) < v {
-                copy.push(r);
+            // What an online copy holds is current: a newer version only
+            // the target holds is a write that failed.
+            None => top(true).filter(|&v| v >= w).or(top(false)),
+        };
+        newest[b as usize] = match v.filter(|&v| v >= w) {
+            Some(v) => v,
+            // Out of reach: lost if every copy answered (a blank disk
+            // holds nothing it does not vouch for), else wait for one.
+            None if all => {
+                lost[b as usize] = true;
+                top(false).unwrap_or(0).max(w).max(1)
             }
-        }
-    } else {
-        if held.iter().all(Option::is_none) {
-            return None;
-        }
-        for b in 0..blocks {
-            let v = held.iter().flatten().map(|h| at(h, b)).max().unwrap_or(0);
-            if v < at(witness, b) {
-                return None;
-            }
-            newest[b as usize] = v;
-            if at(&mine, b) < v && copy.last() != Some(&(b / per_unit)) {
-                copy.push(b / per_unit);
-            }
+            None => return None,
+        };
+        // Runs within a stripe unit, all lost or none; a row whole.
+        let differs = lost[b as usize] || at(&mine, from) != Some(newest[b as usize]);
+        let same = |f: u64| lost[f as usize] == lost[b as usize] && (differs || code.is_some());
+        match units.last_mut() {
+            Some((f, n)) if *f + *n == b && b % per_unit != 0 && same(*f) => *n += 1,
+            _ if differs && (code.is_none() || b == from) => units.push((b, 1)),
+            _ => {}
         }
     }
-    let units = copy
-        .into_iter()
-        .map(|u| (u * per_unit, per_unit.min(blocks - u * per_unit)))
-        .collect();
-    Some((newest, units))
+    Some((newest, lost, units))
 }

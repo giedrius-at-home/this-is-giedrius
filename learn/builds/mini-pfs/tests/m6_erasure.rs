@@ -8,8 +8,8 @@ use common::{
 };
 use mini_pfs::erasure::{gf_exp, gf_inv, gf_log, gf_mul, invert};
 use mini_pfs::{
-    Answer, BlockKey, Cluster, Code, Fault, FsError, Layout, LayoutSpec, Op, OpId, Rebuilt, Rng,
-    TargetState,
+    Answer, BlockKey, Cluster, ClusterConfig, Code, Fault, FsError, Layout, LayoutSpec, Op, OpId,
+    Rebuilt, Rng, TargetState, Time,
 };
 
 /// Multiplication the slow way: carry-less, then reduced by 0x11D.
@@ -747,264 +747,542 @@ fn a_stale_parity_shard_is_not_used() {
 
 // ---- A random model: faults, writes and reads at random -------------------
 
-/// What the bytes of a file should be: `certain` where every write to
-/// them since the last that succeeded is known.
-struct Model {
-    bytes: Vec<u8>,
-    certain: Vec<bool>,
-    size: u64,
-}
-
-impl Model {
-    fn new(n: usize) -> Model {
-        Model {
-            bytes: vec![0; n],
-            certain: vec![true; n],
-            size: 0,
-        }
-    }
-
-    fn check(&self, off: u64, got: &[u8]) -> Option<String> {
-        for (i, &b) in got.iter().enumerate() {
-            let at = off as usize + i;
-            if self.certain[at] && self.bytes[at] != b {
-                return Some(format!(
-                    "byte {at}: got {b:#04x}, want {:#04x}; {} of {} bytes are zero",
-                    self.bytes[at],
-                    got.iter().filter(|&&x| x == 0).count(),
-                    got.len()
-                ));
-            }
-        }
-        None
-    }
-}
-
+/// A write as the model saw it: its bytes (an erasure-coded write's padded
+/// to whole rows), when it began and ended, and whether it succeeded.
 #[derive(Clone, Debug)]
-enum Pend {
-    Write {
-        file: usize,
-        off: u64,
-        data: Vec<u8>,
-        pad_to: u64,
-        sent: u64,
-    },
-    Read {
-        file: usize,
-        off: u64,
-        len: u64,
-    },
+struct WRec {
+    file: usize,
+    off: u64,
+    bytes: Vec<u8>,
+    start: Time,
+    end: Time,
+    ok: bool,
 }
 
-/// A full read of each file in a copy of the cluster with `drop` down.
-fn deep(c: &Cluster, inodes: &[u64], models: &[Model], drop: &[u16]) -> Option<String> {
-    let mut d = c.clone();
-    for &t in drop {
-        d.fault(Fault::Drop(t));
+/// A read as the model saw it. `cutoff`: for a read in a copy of the
+/// cluster, the moment of the copy; no write ending after it is in it.
+#[derive(Clone, Debug)]
+struct RRec {
+    file: usize,
+    off: u64,
+    got: Vec<u8>,
+    start: Time,
+    end: Time,
+    cutoff: Option<Time>,
+}
+
+/// What is wrong with a read, if anything. Cut at every write's ends and
+/// every 64 KiB, each segment must be, whole, the bytes of one write that
+/// covers it and began before the read ended, and that no acknowledged
+/// write supersedes: one that began after it ended and ended before the
+/// read began. A failed write ends when it failed: its bytes never come
+/// back over a write acknowledged after that. The first write of each
+/// file covers every byte.
+fn judge_read(ws: &[WRec], r: &RRec) -> Option<String> {
+    let (a0, b0) = (r.off, r.off + r.got.len() as u64);
+    let end_of = |w: &WRec| w.off + w.bytes.len() as u64;
+    let rel: Vec<&WRec> = ws
+        .iter()
+        .filter(|w| w.file == r.file && w.off < b0 && end_of(w) > a0 && w.start < r.end)
+        .filter(|w| r.cutoff.is_none_or(|t| w.end <= t))
+        .collect();
+    let mut cuts = vec![a0, b0];
+    for w in &rel {
+        cuts.extend([w.off.clamp(a0, b0), end_of(w).clamp(a0, b0)]);
     }
-    for (i, &inode) in inodes.iter().enumerate() {
-        let size = models[i].size;
-        if size > 0
-            && let Ok(b) = read(&mut d, 1, inode, 0, size)
-            && let Some(e) = models[i].check(0, &b)
-        {
+    cuts.extend((a0 / S + 1..).map(|i| i * S).take_while(|&x| x < b0));
+    cuts.sort_unstable();
+    cuts.dedup();
+    for seg in cuts.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let cov: Vec<&WRec> = rel
+            .iter()
+            .copied()
+            .filter(|w| w.off <= a && end_of(w) >= b)
+            .collect();
+        let got = &r.got[(a - a0) as usize..(b - a0) as usize];
+        let live = |w: &WRec| {
+            !cov.iter()
+                .any(|w2| w2.ok && w2.start > w.end && w2.end < r.start)
+        };
+        fn of(w: &WRec, a: u64, b: u64) -> &[u8] {
+            &w.bytes[(a - w.off) as usize..(b - w.off) as usize]
+        }
+        if !cov.iter().any(|w| live(w) && of(w, a, b) == got) {
+            let older = cov.iter().any(|w| of(w, a, b) == got);
             return Some(format!(
-                "file {i} with {drop:?} down ({:?}): {e}",
-                states(&d)
+                "file {} bytes {a}..{b} of a read {}+{} ({}..{}): {}",
+                r.file,
+                r.off,
+                r.got.len(),
+                r.start,
+                r.end,
+                if older {
+                    "the bytes of a superseded write"
+                } else if got.iter().all(|&x| x == 0) {
+                    "zeros"
+                } else {
+                    "bytes of no one write"
+                }
             ));
         }
     }
     None
 }
 
-fn any_restore(c: &Cluster, rng: &mut Rng) -> Fault {
-    let off: Vec<u16> = (0..6)
-        .filter(|&u| c.state(u) == TargetState::Offline)
+/// The regime of a run.
+#[derive(Clone, Copy, Debug)]
+struct Regime {
+    name: &'static str,
+    rate: f64,
+    max_down: usize,
+    replace: bool,
+    writers: u16,
+}
+
+const REGIMES: [Regime; 4] = [
+    // A: one target down at most, no disk replaced. Nothing may fail.
+    Regime {
+        name: "A",
+        rate: 0.03,
+        max_down: 1,
+        replace: false,
+        writers: 2,
+    },
+    Regime {
+        name: "B",
+        rate: 0.03,
+        max_down: 3,
+        replace: false,
+        writers: 3,
+    },
+    Regime {
+        name: "C",
+        rate: 0.03,
+        max_down: 3,
+        replace: true,
+        writers: 2,
+    },
+    // D: one writer, faults often, disks replaced.
+    Regime {
+        name: "D",
+        rate: 0.06,
+        max_down: 2,
+        replace: true,
+        writers: 1,
+    },
+];
+
+/// The two files' sizes: a mirror of 24 units, a 4 + 2 file of 6 rows.
+const CAPS: [u64; 2] = [24 * S, 24 * S];
+
+#[derive(Clone, Debug)]
+enum Pend {
+    Write {
+        file: usize,
+        off: u64,
+        bytes: Vec<u8>,
+    },
+    Read {
+        file: usize,
+        off: u64,
+    },
+}
+
+/// What a run found.
+#[derive(Default, Debug)]
+struct Out {
+    wrong: Vec<String>,
+    failed_ops: u64,
+    reads: u64,
+    truly_lost: usize,
+    unreadable: usize,
+    checks: u64,
+}
+
+/// A unit's bytes as a disk holds them: version, bytes filled out to S,
+/// or `None` for a block a rebuild marked lost.
+fn held(c: &Cluster, t: u16, key: BlockKey) -> Option<(u64, Vec<u8>)> {
+    let v = c.disk(t).version(key);
+    let mut b = match c.disk(t).peek(key) {
+        Some(b) if b == b"lost" => return None,
+        Some(b) => b[..b.len() - 4].to_vec(),
+        None => Vec::new(),
+    };
+    b.resize(S as usize, 0);
+    Some((v, b))
+}
+
+/// Which units of each file are truly lost, from the disks: a unit of the
+/// mirror is lost if neither copy holds right bytes for it; a row of the
+/// 4 + 2 file if no version held by 4 shards decodes to right bytes.
+/// "Right" is [`judge_read`]'s, for a read now. An object no copy serves
+/// at the end is lost whole: only blank disks answered its rebuild, and
+/// none can say how far it was written.
+fn lost_units(c: &Cluster, ws: &[WRec], layouts: &[Layout; 2], inodes: [u64; 2]) -> [Vec<bool>; 2] {
+    let now = c.now();
+    let right = |file: usize, off: u64, got: Vec<u8>| {
+        let r = RRec {
+            file,
+            off,
+            got,
+            start: now,
+            end: now,
+            cutoff: None,
+        };
+        judge_read(ws, &r).is_none()
+    };
+    let mirror = (0..CAPS[0] / S)
+        .map(|u| {
+            let (j, block) = ((u % 2) as u16, u / 2);
+            let key = BlockKey {
+                inode: inodes[0],
+                object: j,
+                block,
+            };
+            let copies = layouts[0].copies(j);
+            !copies.iter().any(|&t| c.storage(t).current(inodes[0], j))
+                || !copies
+                    .into_iter()
+                    .any(|t| held(c, t, key).is_some_and(|(_, b)| right(0, u * S, b)))
+        })
         .collect();
-    if off.is_empty() {
-        Fault::Restore(rng.below(6) as u16)
-    } else {
-        Fault::Restore(off[rng.below(off.len() as u64) as usize])
+    let code = Code::new(4, 2);
+    let mut ec = Vec::new();
+    for r in 0..CAPS[1] / (4 * S) {
+        let shards: Vec<Option<(u64, Vec<u8>)>> = (0..6u16)
+            .map(|s| {
+                let key = BlockKey {
+                    inode: inodes[1],
+                    object: s,
+                    block: r,
+                };
+                held(c, layouts[1].targets[usize::from(s)], key)
+            })
+            .collect();
+        let served = (0..6u16)
+            .filter(|&s| {
+                c.storage(layouts[1].targets[usize::from(s)])
+                    .current(inodes[1], s)
+            })
+            .count()
+            >= 4;
+        let ok = served
+            && shards.iter().flatten().any(|(v, _)| {
+                let units: Vec<Option<&[u8]>> = shards
+                    .iter()
+                    .map(|h| h.as_ref().filter(|h| h.0 == *v).map(|h| h.1.as_slice()))
+                    .collect();
+                code.decode(&units)
+                    .is_ok_and(|d| right(1, r * 4 * S, d.concat()))
+            });
+        ec.extend([!ok; 4]);
     }
+    [mirror, ec]
+}
+
+/// Copies that differ when every target is online and nothing runs: a
+/// block of the mirror whose copies differ in version or bytes, or a row
+/// of the 4 + 2 file not lost whose shards differ in version or whose
+/// parity is not its data's.
+fn diverged(
+    c: &Cluster,
+    layouts: &[Layout; 2],
+    inodes: [u64; 2],
+    lost: &[Vec<bool>; 2],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for u in 0..CAPS[0] / S {
+        let key = BlockKey {
+            inode: inodes[0],
+            object: (u % 2) as u16,
+            block: u / 2,
+        };
+        let cp = layouts[0].copies(key.object);
+        let cur = |t: u16| c.storage(t).current(key.inode, key.object);
+        if !cur(cp[0]) && !cur(cp[1]) {
+            continue; // only blank disks: never confirmed, lost
+        }
+        let (x, y) = (held(c, cp[0], key), held(c, cp[1], key));
+        let (vx, vy) = (c.disk(cp[0]).version(key), c.disk(cp[1]).version(key));
+        if x != y || vx != vy {
+            out.push(format!(
+                "mirror unit {u} on {cp:?}: versions {vx} and {vy}, lost {} {}, bytes equal {}, confirmed {} {}",
+                x.is_none(),
+                y.is_none(),
+                x == y,
+                cur(cp[0]),
+                cur(cp[1])
+            ));
+        }
+    }
+    let code = Code::new(4, 2);
+    for r in 0..CAPS[1] / (4 * S) {
+        if lost[1][(4 * r) as usize] {
+            continue;
+        }
+        let shards: Vec<Option<(u64, Vec<u8>)>> = (0..6u16)
+            .map(|s| {
+                let key = BlockKey {
+                    inode: inodes[1],
+                    object: s,
+                    block: r,
+                };
+                held(c, layouts[1].targets[usize::from(s)], key)
+            })
+            .collect();
+        let consistent = shards
+            .iter()
+            .all(|s| s.as_ref().map(|s| s.0) == shards[0].as_ref().map(|s| s.0))
+            && shards.iter().all(Option::is_some)
+            && {
+                let d: Vec<&[u8]> = shards[..4]
+                    .iter()
+                    .flatten()
+                    .map(|s| s.1.as_slice())
+                    .collect();
+                let p = code.encode(&d);
+                p[0] == shards[4].as_ref().unwrap().1 && p[1] == shards[5].as_ref().unwrap().1
+            };
+        if !consistent {
+            let vs: Vec<Option<u64>> = shards.iter().map(|s| s.as_ref().map(|s| s.0)).collect();
+            out.push(format!("4 + 2 row {r}: versions {vs:?}, parity checked"));
+        }
+    }
+    out
 }
 
 /// One run of the model: a mirror (2 objects on 4 targets) and a 4 + 2
-/// file on six targets, one client writing and reading at random while
-/// targets drop, come back and are replaced at `rate` a step. Gives what
-/// went wrong, and the number of files at risk at the end.
-fn random_run(
-    seed: u64,
-    steps: u64,
-    replace: bool,
-    rate: f64,
-    max_down: usize,
-) -> (Vec<String>, usize) {
-    const U: u64 = S;
-    let mut rng = Rng::new(seed);
-    let mut c = fault_cluster(6);
-    let m = create(&mut c, 1, "/m", LayoutSpec::mirrored(U, 2));
-    let e = create(&mut c, 1, "/e", LayoutSpec::erasure(U, 4, 2));
+/// file on six targets; `regime.writers` clients write and read both at
+/// random, and the repair client 0 reads in bursts, while targets drop,
+/// come back and, in some regimes, are replaced.
+fn random_run(seed: u64, steps: u64, regime: Regime) -> Out {
+    let mut rng = Rng::new(seed * 7919 + 13);
+    let clients = regime.writers + 1;
+    let mut c = Cluster::new(ClusterConfig {
+        targets: 6,
+        clients,
+        max_events: 3_000_000,
+        ..ClusterConfig::default()
+    });
+    let m = create(&mut c, 1, "/m", LayoutSpec::mirrored(S, 2));
+    let e = create(&mut c, 1, "/e", LayoutSpec::erasure(S, 4, 2));
     let layouts = [m.layout.clone().unwrap(), e.layout.clone().unwrap()];
-    let (mt, et) = (&layouts[0].targets, &layouts[1].targets);
+    let (mt, et) = (layouts[0].targets.clone(), layouts[1].targets.clone());
     let inodes = [m.inode, e.inode];
-    let row = 4 * U;
-    let mut models = [Model::new(32 * U as usize), Model::new(32 * U as usize)];
-    // A file is at risk when a disk of it was replaced while it was not
-    // whole elsewhere, or an erasure-coded write failed after it was sent
-    // (the write hole): it may read as unavailable, never as wrong bytes.
-    let mut risk = [false; 2];
-    let mut pending: Option<(OpId, Pend)> = None;
-    let mut found = Vec::new();
+    let row = 4 * S;
+    let mut ws: Vec<WRec> = Vec::new();
+    let mut rs: Vec<RRec> = Vec::new();
+    let mut out = Out::default();
+    for f in 0..2 {
+        let init = rng.bytes(CAPS[f] as usize);
+        let id = c.submit(
+            1,
+            Op::Write {
+                inode: inodes[f],
+                offset: 0,
+                data: init.clone(),
+            },
+        );
+        c.run();
+        let fin = c.finished(id).unwrap().clone();
+        assert_eq!(fin.result, Ok(Answer::Done));
+        ws.push(WRec {
+            file: f,
+            off: 0,
+            bytes: init,
+            start: fin.started,
+            end: fin.finished,
+            ok: true,
+        });
+        close(&mut c, 1, inodes[f]);
+    }
+    for cli in 0..clients {
+        open(&mut c, cli, "/m");
+        open(&mut c, cli, "/e");
+    }
+    let mut pending: Vec<Vec<(OpId, Pend)>> = vec![Vec::new(); usize::from(clients)];
     let mut history: Vec<String> = Vec::new();
-    let whole = |c: &Cluster, file: usize| {
-        let l = &layouts[file];
-        let objects: Vec<(u16, u16)> = if file == 0 {
-            (0..l.count())
-                .flat_map(|j| l.copies(j).into_iter().map(move |t| (t, j)))
-                .collect()
-        } else {
-            (0..)
-                .zip(l.targets.iter().copied())
-                .map(|(s, t)| (t, s))
-                .collect()
-        };
-        objects.iter().all(|&(t, j)| {
-            c.state(t) == TargetState::Online && c.storage(t).current(inodes[file], j)
-        })
-    };
-    for step in 0..steps {
-        if found.len() >= 3 {
+    let quiet = |c: &Cluster| (0..6).all(|t| c.state(t) == TargetState::Online && !c.rebuilding(t));
+    for step in 0..=steps {
+        if step == steps {
+            c.run(); // the operations still going end
+        }
+        // Collect what ended.
+        for (cli, list) in pending.iter_mut().enumerate() {
+            list.retain(|(id, p)| {
+                let Some(fin) = c.finished(*id) else {
+                    return true;
+                };
+                let fin = fin.clone();
+                if fin.result.is_err() {
+                    out.failed_ops += 1;
+                    let what = match p {
+                        Pend::Write { file, off, bytes } => {
+                            format!("write f{file} {off}+{}", bytes.len())
+                        }
+                        Pend::Read { file, off } => format!("read f{file} {off}"),
+                    };
+                    history.push(format!("{step}: c{cli} {what} -> {:?}", fin.result));
+                }
+                match (p, fin.result) {
+                    (Pend::Write { file, off, bytes }, res) => ws.push(WRec {
+                        file: *file,
+                        off: *off,
+                        bytes: bytes.clone(),
+                        start: fin.started,
+                        end: fin.finished,
+                        ok: res == Ok(Answer::Done),
+                    }),
+                    (Pend::Read { file, off }, Ok(Answer::Data(got))) => {
+                        out.reads += 1;
+                        rs.push(RRec {
+                            file: *file,
+                            off: *off,
+                            got,
+                            start: fin.started,
+                            end: fin.finished,
+                            cutoff: None,
+                        });
+                    }
+                    _ => out.reads += 1,
+                }
+                false
+            });
+        }
+        if step == steps {
             break;
         }
-        if let Some((id, p)) = pending.clone()
-            && let Some(fin) = c.finished(id)
-        {
-            let res = fin.result.clone();
-            match p {
-                Pend::Write {
-                    file,
-                    off,
-                    data,
-                    pad_to,
-                    sent,
-                } => {
-                    let mo = &mut models[file];
-                    let end = off as usize + data.len();
-                    let span = off as usize..pad_to as usize;
-                    if res == Ok(Answer::Done) {
-                        mo.bytes[off as usize..end].copy_from_slice(&data);
-                        mo.bytes[end..pad_to as usize].fill(0);
-                        mo.certain[span].fill(true);
-                        mo.size = mo.size.max(end as u64);
+        // New operations for idle clients.
+        for cli in 0..clients {
+            let i = usize::from(cli);
+            if !pending[i].is_empty() {
+                continue;
+            }
+            let burst = match cli {
+                0 if rng.chance(0.2) => 1 + rng.below(4),
+                0 => 0,
+                _ => u64::from(rng.chance(0.6)),
+            };
+            for _ in 0..burst {
+                let file = rng.below(2) as usize;
+                let (id, p) = if cli > 0 && rng.chance(0.55) {
+                    let (off, len) = if file == 0 {
+                        let len = 1 + rng.below(4 * S);
+                        (rng.below(CAPS[0] - len + 1), len)
                     } else {
-                        mo.certain[span].fill(false);
-                        if file == 1 && c.stats().sent("write") > sent {
-                            risk[1] = true;
-                        }
+                        let rows = 1 + rng.below(2);
+                        (
+                            rng.below(6 - rows + 1) * row,
+                            (rows - 1) * row + 1 + rng.below(row),
+                        )
+                    };
+                    let bytes = rng.bytes(len as usize);
+                    let mut padded = bytes.clone();
+                    if file == 1 {
+                        padded.resize(len.div_ceil(row) as usize * row as usize, 0);
                     }
-                    history.push(format!(
-                        "{step}: write f{file} {off}+{} -> {res:?}",
-                        data.len()
-                    ));
-                }
-                Pend::Read { file, off, len } => match res {
-                    Ok(Answer::Data(b)) => {
-                        let want = models[file].size.saturating_sub(off).min(len);
-                        if b.len() as u64 != want {
-                            found.push(format!(
-                                "seed {seed} step {step}: read f{file} {off}+{len}: {} bytes, want {want}",
-                                b.len()
-                            ));
-                        } else if let Some(err) = models[file].check(off, &b) {
-                            found.push(format!(
-                                "seed {seed} step {step}: read f{file} {off}+{len}: {err}; {:?}; {:?}",
-                                states(&c),
-                                &history[history.len().saturating_sub(12)..]
-                            ));
-                        }
-                    }
-                    other => history.push(format!("{step}: read f{file} -> {other:?}")),
-                },
-            }
-            pending = None;
-        }
-        if pending.is_none() && rng.chance(0.6) {
-            let file = rng.below(2) as usize;
-            if rng.chance(0.55) {
-                let (off, len, pad_to) = if file == 0 {
-                    let off = rng.below(12 * U);
-                    let len = 1 + rng.below(U + U / 2);
-                    (off, len, off + len)
+                    let id = c.submit(
+                        cli,
+                        Op::Write {
+                            inode: inodes[file],
+                            offset: off,
+                            data: bytes,
+                        },
+                    );
+                    (
+                        id,
+                        Pend::Write {
+                            file,
+                            off,
+                            bytes: padded,
+                        },
+                    )
                 } else {
-                    let off = rng.below(4) * row;
-                    let len = 1 + rng.below(row);
-                    (off, len, off + len.div_ceil(row) * row)
+                    let off = rng.below(CAPS[file]);
+                    let len = 1 + rng.below(8 * S);
+                    let id = c.submit(
+                        cli,
+                        Op::Read {
+                            inode: inodes[file],
+                            offset: off,
+                            len,
+                        },
+                    );
+                    (id, Pend::Read { file, off })
                 };
-                let d = rng.bytes(len as usize);
-                let sent = c.stats().sent("write");
-                let id = c.submit(
-                    1,
-                    Op::Write {
-                        inode: inodes[file],
-                        offset: off,
-                        data: d.clone(),
-                    },
-                );
-                pending = Some((
-                    id,
-                    Pend::Write {
-                        file,
-                        off,
-                        data: d,
-                        pad_to,
-                        sent,
-                    },
-                ));
-            } else {
-                let off = rng.below(models[file].size + 1);
-                let len = 1 + rng.below(3 * U);
-                let id = c.submit(
-                    1,
-                    Op::Read {
-                        inode: inodes[file],
-                        offset: off,
-                        len,
-                    },
-                );
-                pending = Some((id, Pend::Read { file, off, len }));
+                pending[i].push((id, p));
             }
         }
-        if rng.chance(rate) {
+        // A fault.
+        if rng.chance(regime.rate) {
             let t = rng.below(6) as u16;
             let down = (0..6)
                 .filter(|&u| c.state(u) != TargetState::Online)
                 .count();
-            let f = match rng.below(if replace { 10 } else { 9 }) {
-                0..=3 if down < max_down => Fault::Drop(t),
-                0..=8 => any_restore(&c, &mut rng),
-                _ => Fault::Replace(t),
-            };
-            if let Fault::Replace(t) = f {
-                for file in 0..2 {
-                    if layouts[file].targets.contains(&t) && !whole(&c, file) {
-                        risk[file] = true;
-                    }
+            let off: Vec<u16> = (0..6)
+                .filter(|&u| c.state(u) == TargetState::Offline)
+                .collect();
+            let f = match rng.below(if regime.replace { 10 } else { 9 }) {
+                0..=3 if down < regime.max_down => Fault::Drop(t),
+                0..=8 if !off.is_empty() => {
+                    Fault::Restore(off[rng.below(off.len() as u64) as usize])
                 }
-            }
+                0..=8 => Fault::Restore(t),
+                // A replaced disk counts as down, as a dropped one.
+                _ if down < regime.max_down || c.state(t) == TargetState::Offline => {
+                    Fault::Replace(t)
+                }
+                _ => Fault::Restore(t),
+            };
             history.push(format!("{step}: {f:?} ({:?})", states(&c)));
             c.fault(f);
         }
-        if pending.is_none() && rng.chance(0.05) {
+        let idle = pending.iter().all(Vec::is_empty);
+        // A deep read in a copy, two targets of a file dropped.
+        if idle && rng.chance(0.03) {
             let drops = match rng.below(4) {
-                0 => vec![mt[0], mt[2]],
-                1 => vec![mt[1], mt[3]],
-                2 => vec![et[0], et[1]],
-                _ => vec![et[4], et[5]],
+                0 => [mt[0], mt[2]],
+                1 => [mt[1], mt[3]],
+                2 => [et[0], et[1]],
+                _ => [et[4], et[5]],
             };
-            if let Some(err) = deep(&c, &inodes, &models, &drops) {
-                found.push(format!(
-                    "seed {seed} step {step}: deep: {err}; {:?}",
-                    &history[history.len().saturating_sub(12)..]
+            let mut d = c.clone();
+            let cut = c.now();
+            for t in drops {
+                d.fault(Fault::Drop(t));
+            }
+            for f in 0..2 {
+                let id = d.submit(
+                    1,
+                    Op::Read {
+                        inode: inodes[f],
+                        offset: 0,
+                        len: CAPS[f],
+                    },
+                );
+                d.run();
+                if let Ok(Answer::Data(got)) = d.finished(id).unwrap().result.clone() {
+                    let fin = d.finished(id).unwrap();
+                    rs.push(RRec {
+                        file: f,
+                        off: 0,
+                        got,
+                        start: fin.started,
+                        end: fin.finished,
+                        cutoff: Some(cut),
+                    });
+                }
+            }
+        }
+        // Every copy the same when all is quiet.
+        if idle && quiet(&c) && rng.chance(0.1) {
+            out.checks += 1;
+            let lost = lost_units(&c, &ws, &layouts, inodes);
+            for d in diverged(&c, &layouts, inodes, &lost) {
+                out.wrong.push(format!(
+                    "step {step}, all quiet: {d}; {:?}",
+                    &history[history.len().saturating_sub(25)..]
                 ));
             }
         }
@@ -1014,113 +1292,264 @@ fn random_run(
             }
         }
     }
-    // The end: every target back. Nothing is stuck, and a file not at risk
-    // reads whole and is confirmed on every target.
+    // The end: every target back, every rebuild over.
     c.run();
-    if let Some((id, p)) = &pending {
-        let fin = c.finished(*id).expect("an operation never ended");
-        if let Pend::Write {
-            file,
-            off,
-            data,
-            pad_to,
-            ..
-        } = p
-        {
-            let (mo, span) = (&mut models[*file], *off as usize..*pad_to as usize);
-            if fin.result == Ok(Answer::Done) {
-                let end = *off as usize + data.len();
-                mo.bytes[*off as usize..end].copy_from_slice(data);
-                mo.bytes[end..*pad_to as usize].fill(0);
-                mo.certain[span].fill(true);
-                mo.size = mo.size.max(end as u64);
-            } else {
-                mo.certain[span].fill(false);
-                risk[*file] |= *file == 1;
+    for t in 0..6 {
+        c.fault(Fault::Restore(t));
+    }
+    c.run();
+    assert!(quiet(&c), "seed {seed}: all restored, yet {:?}", states(&c));
+    assert!(
+        pending
+            .iter()
+            .flatten()
+            .all(|(id, _)| c.finished(*id).is_some())
+    );
+    let lost = lost_units(&c, &ws, &layouts, inodes);
+    for d in diverged(&c, &layouts, inodes, &lost) {
+        out.wrong.push(format!(
+            "the end: {d}; {:?}",
+            &history[history.len().saturating_sub(30)..]
+        ));
+    }
+    // A unit truly lost reads as an error; every other reads right, with
+    // no fault to kick a rebuild.
+    for f in 0..2 {
+        for (u, &gone) in lost[f].iter().enumerate() {
+            let off = u as u64 * S;
+            let id = c.submit(
+                1,
+                Op::Read {
+                    inode: inodes[f],
+                    offset: off,
+                    len: S,
+                },
+            );
+            c.run();
+            let fin = c.finished(id).unwrap().clone();
+            match (fin.result, gone) {
+                (Ok(Answer::Data(got)), _) => {
+                    rs.push(RRec {
+                        file: f,
+                        off,
+                        got,
+                        start: fin.started,
+                        end: fin.finished,
+                        cutoff: None,
+                    });
+                }
+                (Err(_), true) => {}
+                (other, false) => out.wrong.push(format!(
+                    "the end: file {f} unit {u}, not lost, read {other:?}; {:?}",
+                    &history[history.len().saturating_sub(25)..]
+                )),
+                (other, true) => panic!("{other:?}"),
             }
         }
-    }
-    for t in 0..6 {
-        if c.state(t) == TargetState::Offline {
-            c.fault(Fault::Restore(t));
-        }
-    }
-    c.run();
-    let st = states(&c);
-    if st != [TargetState::Online; 6] {
-        found.push(format!("seed {seed} end: every target back, but {st:?}"));
-    }
-    for (i, &inode) in inodes.iter().enumerate() {
-        if models[i].size == 0 {
-            continue;
-        }
-        let r = read(&mut c, 1, inode, 0, models[i].size);
-        match (&r, risk[i]) {
-            (Ok(b), _) => {
-                if let Some(err) = models[i].check(0, b) {
-                    found.push(format!(
-                        "seed {seed} replace {replace} end: file {i}: {err}; {:?}; rebuilds {:?}",
-                        &history[history.len().saturating_sub(40)..],
-                        rebuilds(&c)
-                    ));
+        out.truly_lost += usize::from(lost[f].contains(&true));
+        // The whole file, by every client.
+        for cli in 0..clients {
+            let id = c.submit(
+                cli,
+                Op::Read {
+                    inode: inodes[f],
+                    offset: 0,
+                    len: CAPS[f],
+                },
+            );
+            c.run();
+            let fin = c.finished(id).unwrap().clone();
+            match fin.result {
+                Ok(Answer::Data(got)) => rs.push(RRec {
+                    file: f,
+                    off: 0,
+                    got,
+                    start: fin.started,
+                    end: fin.finished,
+                    cutoff: None,
+                }),
+                _ => {
+                    out.unreadable += usize::from(cli == 0);
                 }
             }
-            (Err(_), true) => {}
-            (Err(e), false) => found.push(format!(
-                "seed {seed} end: file {i}, not at risk, read {e:?}; rebuilds {:?}",
-                &rebuilds(&c)[rebuilds(&c).len().saturating_sub(4)..]
-            )),
         }
-        if !risk[i] && !whole(&c, i) {
-            found.push(format!(
-                "seed {seed} end: file {i}, not at risk, is not confirmed everywhere"
+    }
+    for r in &rs {
+        if let Some(e) = judge_read(&ws, r)
+            && out.wrong.len() < 4
+        {
+            out.wrong.push(format!(
+                "{e}; {:?}",
+                &history[history.len().saturating_sub(25)..]
             ));
         }
     }
-    (found, risk.iter().filter(|&&r| r).count())
+    out
 }
 
 /// The model's steps for each seed. The README gives a longer run, by
 /// hand; the test keeps to a few seconds.
-const STEPS: u64 = 400;
+const STEPS: u64 = 300;
 
 #[test]
-fn a_random_model_never_reads_older_bytes() {
-    // For a longer run by hand: PFS_STEPS=5000 PFS_SEEDS=24.
-    let var = |name: &str, default: u64| {
-        std::env::var(name)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
-    };
-    let (steps, seeds) = (var("PFS_STEPS", STEPS), var("PFS_SEEDS", 4));
-    let mut found = Vec::new();
-    let mut at_risk = 0;
-    for replace in [false, true] {
-        for seed in 1..=seeds {
-            let (rate, max_down) = match seed % 3 {
-                0 => (0.01, 1),
-                1 => (0.02, 2),
-                _ => (0.05, 3),
-            };
-            if var("PFS_ONLY", seed) != seed {
-                continue;
-            }
-            let (f, risk) = random_run(seed, steps, replace, rate, max_down);
-            found.extend(f);
-            at_risk += risk;
+fn a_random_model_never_reads_wrong_bytes() {
+    // For a longer run by hand: PFS_STEPS=4000 PFS_SEEDS=16 PFS_REGIME=A.
+    let var = |name: &str| std::env::var(name).ok();
+    let num = |name: &str, default: u64| var(name).and_then(|v| v.parse().ok()).unwrap_or(default);
+    let (steps, seeds) = (num("PFS_STEPS", STEPS), num("PFS_SEEDS", 2));
+    let mut problems = Vec::new();
+    for regime in REGIMES {
+        if var("PFS_REGIME").is_some_and(|r| r != regime.name) {
+            continue;
+        }
+        let (mut lost, mut unreadable, mut failed, mut reads, mut checks) = (0, 0, 0, 0, 0);
+        for seed in (1..=seeds).filter(|&s| var("PFS_SEED").is_none_or(|v| v == s.to_string())) {
+            let out = random_run(seed, steps, regime);
+            (lost, unreadable) = (lost + out.truly_lost, unreadable + out.unreadable);
+            (failed, reads, checks) = (
+                failed + out.failed_ops,
+                reads + out.reads,
+                checks + out.checks,
+            );
+            problems.extend(
+                out.wrong
+                    .into_iter()
+                    .map(|w| format!("{} seed {seed}: {w}", regime.name)),
+            );
+        }
+        println!(
+            "regime {}: {} runs of {steps} steps, files truly lost {lost}, unreadable {unreadable}, \
+             failed operations {failed}, reads {reads}, quiet checks {checks}",
+            regime.name, seeds
+        );
+        assert_eq!(
+            lost, unreadable,
+            "regime {}: files truly lost and unreadable",
+            regime.name
+        );
+        if regime.max_down == 1 && !regime.replace {
+            assert_eq!(
+                failed, 0,
+                "regime {}: an operation failed with one target down",
+                regime.name
+            );
         }
     }
-    let files = 4 * seeds as usize;
-    println!("{at_risk} of {files} files at risk");
     assert!(
-        found.is_empty(),
+        problems.is_empty(),
         "{} problems:\n{}",
-        found.len(),
-        found.join("\n")
+        problems.len(),
+        problems.join("\n")
     );
+}
+
+#[test]
+fn a_rebuild_that_no_other_shard_answers_confirms_nothing() {
+    // Shards 1 to 5 down, their data whole; shard 0's disk replaced. Its
+    // rebuild hears from no other shard: it must not confirm an empty
+    // shard, which would read as zeros once the others are back.
+    let mut c = fault_cluster(6);
+    let v1 = data(8 * S, 91);
+    let inode = ec6(&mut c, &v1);
+    for t in 1..6 {
+        c.fault(Fault::Drop(t));
+    }
+    c.fault(Fault::Replace(0));
+    c.run();
     assert!(
-        at_risk * 2 < files,
-        "{at_risk} of {files} files at risk: the model checks too little"
+        !c.storage(0).current(inode, 0),
+        "confirmed with no shard heard"
+    );
+    for t in 1..6 {
+        c.fault(Fault::Restore(t));
+        c.run();
+    }
+    assert_eq!(judge_ok(&read(&mut c, 0, inode, 0, 8 * S), &v1, &[]), None);
+    assert_eq!(
+        judge_ok(&without(&c, inode, &[4, 5], 8 * S), &v1, &[]),
+        None
+    );
+}
+
+#[test]
+fn blank_disks_never_decode_as_zeros() {
+    // Some shards down with their data, others replaced while too few
+    // were up to rebuild them: a blank disk that is not confirmed holds no
+    // version, not version 0, so k blank shards decode nothing.
+    for (k, m) in [(4u8, 2u8), (2, 1)] {
+        let n = u16::from(k + m);
+        let mut c = Cluster::new(ClusterConfig {
+            targets: n,
+            clients: 2,
+            max_events: 2_000_000,
+            ..ClusterConfig::default()
+        });
+        let f = create(&mut c, 0, "/e", LayoutSpec::erasure(S, k, m));
+        let t = f.layout.clone().unwrap().targets;
+        let row = u64::from(k) * S;
+        let v1 = data(2 * row, 90);
+        wr(&mut c, 0, f.inode, 0, &v1).unwrap();
+        let (down, replaced) = if k == 4 {
+            (vec![t[0], t[5]], vec![t[1], t[2], t[3], t[4]])
+        } else {
+            (vec![t[0]], vec![t[1]])
+        };
+        for &x in &down {
+            c.fault(Fault::Drop(x));
+        }
+        for &x in &replaced {
+            c.fault(Fault::Replace(x));
+            c.run();
+        }
+        let r = read(&mut c, 0, f.inode, 0, 2 * row);
+        assert_eq!(r, Err(FsError::Unavailable), "{k} + {m}: not zeros");
+        for &x in &down {
+            c.fault(Fault::Restore(x));
+            c.run();
+        }
+        let r = read(&mut c, 0, f.inode, 0, 2 * row);
+        if k == 4 {
+            // Two shards of six hold the rows: they are lost for good.
+            assert_eq!(r, Err(FsError::Unavailable));
+        } else {
+            assert_eq!(judge_ok(&r, &v1, &[]), None);
+        }
+        c.fault(Fault::Drop(t[0]));
+        let r = read(&mut c, 0, f.inode, 0, 2 * row);
+        assert_eq!(judge(&r, &v1, &[]), None, "{k} + {m}: shard 0 down again");
+    }
+}
+
+#[test]
+fn a_code_with_m_at_least_k_is_refused() {
+    // With m >= k, the m shards a write missed could decode a row alone:
+    // k shards take v2, they drop, the m stale ones return, and a read
+    // would give v1. Such codes are refused.
+    for (k, m) in [(1u8, 1u8), (2, 2), (1, 2), (3, 4)] {
+        let spec = LayoutSpec::erasure(S, k, m);
+        assert_eq!(spec.check(), Err(FsError::Invalid), "{k} + {m}");
+        let mut c = fault_cluster(u16::from(k + m));
+        assert_eq!(
+            c.call(0, Op::Create("/e".into(), spec)),
+            Err(FsError::Invalid)
+        );
+    }
+    // With m < k the stale shards are too few to decode alone.
+    let mut c = fault_cluster(3);
+    let f = create(&mut c, 0, "/e", LayoutSpec::erasure(S, 2, 1));
+    let t = f.layout.clone().unwrap().targets;
+    let (v1, v2) = (data(4 * S, 80), data(4 * S, 81));
+    wr(&mut c, 0, f.inode, 0, &v1).unwrap();
+    c.fault(Fault::Drop(t[2]));
+    assert_eq!(wr(&mut c, 0, f.inode, 0, &v2), Ok(Answer::Done));
+    c.fault(Fault::Drop(t[0]));
+    c.fault(Fault::Drop(t[1]));
+    c.fault(Fault::Restore(t[2]));
+    c.run();
+    let r = read(&mut c, 0, f.inode, 0, 4 * S);
+    assert_eq!(
+        judge(&r, &v2, &[&v1]),
+        None,
+        "an acknowledged write rolled back"
     );
 }

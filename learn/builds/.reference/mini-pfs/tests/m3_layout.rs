@@ -236,7 +236,7 @@ fn specs_are_checked() {
         LayoutSpec::striped(3 * STRIPE_UNIT, 7),
         LayoutSpec::mirrored(MIB, 2),
         LayoutSpec::erasure(MIB, 4, 2),
-        LayoutSpec::erasure(MIB, 1, 1),
+        LayoutSpec::erasure(MIB, 2, 1),
         LayoutSpec::erasure(MIB, 200, 56),
     ];
     for spec in good {
@@ -251,6 +251,10 @@ fn specs_are_checked() {
         LayoutSpec::erasure(MIB, 0, 2),
         LayoutSpec::erasure(MIB, 4, 0),
         LayoutSpec::erasure(MIB, 200, 57),
+        // m >= k: the shards a write missed could decode a row alone.
+        LayoutSpec::erasure(MIB, 1, 1),
+        LayoutSpec::erasure(MIB, 2, 2),
+        LayoutSpec::erasure(MIB, 3, 4),
         LayoutSpec {
             stripe_size: MIB,
             count: 3,
