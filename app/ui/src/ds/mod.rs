@@ -475,6 +475,43 @@ pub fn Switch(
     }
 }
 
+/// A slider: its label, the value in words, and the track.
+#[component]
+pub fn Slider(
+    #[prop(into)] label: String,
+    min: f64,
+    max: f64,
+    step: f64,
+    #[prop(into)] value: Signal<f64>,
+    /// The value as it is read ("8 bits").
+    #[prop(into)]
+    shown: Signal<String>,
+    on_change: Callback<f64>,
+    #[prop(optional, into)] class: String,
+) -> impl IntoView {
+    view! {
+        <label class=cn(["grid gap-1.5", class.as_str()])>
+            <span class="flex items-baseline justify-between gap-3 text-sm">
+                <span class="font-medium text-fg">{label}</span>
+                <span class="tabular-nums text-fg-muted">{move || shown.get()}</span>
+            </span>
+            <input
+                type="range"
+                class="h-6 w-full cursor-pointer accent-accent"
+                min=min
+                max=max
+                step=step
+                prop:value=move || value.get().to_string()
+                on:input=move |e| {
+                    if let Ok(v) = event_target_value(&e).parse::<f64>() {
+                        on_change.run(v);
+                    }
+                }
+            />
+        </label>
+    }
+}
+
 pub const CONTROL: &str = "h-10 w-full rounded-sm border border-border bg-card-strong px-3 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-invalid:border-negative disabled:cursor-not-allowed disabled:opacity-50";
 
 /// Keep an input's text equal to `value` without rewriting it on every

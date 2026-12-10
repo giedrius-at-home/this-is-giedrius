@@ -14,6 +14,8 @@
 //! - `MOVE_DB` (optional): Move's data; default `<data dir>/Finance/move.sqlite3`,
 //!   with its pictures in `move-photos/` beside it, and RIVM's food tables,
 //!   when the owner has downloaded them, in `food-tables/` beside it.
+//! - `LEARN_DB` (optional): Learn's progress; default
+//!   `<data dir>/Finance/learn.sqlite3`.
 //! - `FINANCE_MODEL_DIR` (optional): the TimesFM weights; default
 //!   `<data dir>/Finance/models/timesfm-3.0`.
 
@@ -40,6 +42,7 @@ use this_is_giedrius_server::access::{self, Access};
 use this_is_giedrius_server::auth;
 use this_is_giedrius_server::commands::{self, arg, ok};
 use this_is_giedrius_server::http::{self, Request, respond, respond_with};
+use this_is_giedrius_server::learn_commands;
 use this_is_giedrius_server::move_commands;
 use this_is_giedrius_timesfm::{FILES, NAME, TimesFm};
 use this_is_giedrius_types::notify::{
@@ -85,6 +88,8 @@ struct App {
     /// Move's own data (gym, food, body); `None` when it could not be
     /// opened (logged at start), and Money still runs.
     moves: Option<move_core::Service>,
+    /// Learn's data; `None` when it could not be opened.
+    learn: Option<learn_core::Service>,
     syncer: Syncer,
     assistant: Assistant,
     token: Secret,
@@ -133,6 +138,10 @@ fn main() -> Result<()> {
         moves: move_commands::db_path()
             .and_then(|path| move_core::Service::open(&path))
             .inspect_err(|e| eprintln!("move: off ({e})"))
+            .ok(),
+        learn: learn_commands::db_path()
+            .and_then(|path| learn_core::Service::open(&path))
+            .inspect_err(|e| eprintln!("learn: off ({e})"))
             .ok(),
         syncer: Syncer::default(),
         assistant: Assistant::default(),
@@ -802,6 +811,14 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
     }
     if cmd == "move_newsletter_now" {
         return ok(newsletter_now(app));
+    }
+    if cmd.starts_with("learn_") {
+        let learn = app
+            .learn
+            .as_ref()
+            .ok_or("Learn's data could not be opened on the server.")?;
+        return learn_commands::run(learn, cmd, args)
+            .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if cmd.starts_with("move_") {
         let done = move_commands::run(moves(app)?, cmd, args)

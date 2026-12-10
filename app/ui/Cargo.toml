@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 this-is-giedrius-types.workspace = true
 move-types.workspace = true
+learn-types.workspace = true
+learn-content.workspace = true
 leptos = { version = "0.8.22", features = ["csr"] }
 rust_decimal.workspace = true
 serde.workspace = true

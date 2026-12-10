@@ -1,5 +1,6 @@
-//! The browser's side of Move: today's date, pictures picked from the
-//! phone (shrunk before they are sent).
+//! The browser's side of the apps: the address and the page's title and
+//! accent, today's date, small notes kept on the device, the clipboard,
+//! and pictures picked from the phone (shrunk before they are sent).
 
 use wasm_bindgen::prelude::*;
 
@@ -75,6 +76,34 @@ export function set_accent(name) { document.documentElement.dataset.accent = nam
 export function set_title(title) { document.title = title; }
 export function host_name() { return location.hostname; }
 export function hash() { return location.hash; }
+// The page scrolls inside the app's surface, not the window.
+export function scroll_to_top() {
+  const page = document.querySelector('.app-surface');
+  if (page) page.scrollTo({ top: 0 });
+}
+// Bring the element `id` to the top of the page, once it is drawn.
+export function scroll_into_view(id) {
+  requestAnimationFrame(() => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+// The `data-hit` of the part of a drawing an event landed on; '' when it
+// landed on none.
+export function hit_of(event) {
+  const target = event.target;
+  const part = target && target.closest ? target.closest('[data-hit]') : null;
+  return part ? part.getAttribute('data-hit') : '';
+}
+// After a drawing is redrawn, put the keyboard back on the part `hit`
+// inside the element `id`.
+export function focus_hit(id, hit) {
+  requestAnimationFrame(() => {
+    const root = document.getElementById(id);
+    const part = root && root.querySelector('[data-hit=' + JSON.stringify(hit) + ']');
+    if (part) part.focus({ preventScroll: true });
+  });
+}
 export function set_hash(value) {
   if (location.hash === value || (!value && !location.hash)) return;
   history.pushState(null, '', value || location.pathname + location.search);
@@ -101,6 +130,11 @@ extern "C" {
     pub fn host_name() -> String;
     pub fn hash() -> String;
     pub fn set_hash(value: &str);
+    pub fn scroll_to_top();
+    pub fn scroll_into_view(id: &str);
+    /// The `data-hit` under a click or key press on a drawing; empty for none.
+    pub fn hit_of(event: &web_sys::Event) -> String;
+    pub fn focus_hit(id: &str, hit: &str);
 }
 
 /// A rejected promise's reason as text.

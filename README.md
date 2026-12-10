@@ -6,10 +6,12 @@ One repository and one app for the owner's own tools, written in Rust
 - **Money**: the personal finance app this repository started as. Most of
   this file is about it.
 - **Move**: the gym, food and drink, and body log. See [Move](#move).
+- **Learn**: the owner's courses towards ML and data infrastructure. See
+  [Learn](#learn).
 
-Both are the same build: one server, one web app, one Mac app, behind one
-login at giedriusathome.com (`/#money` and `/#move` open an app directly;
-"All apps" in each header goes back). That is the only address; the
+All are the same build: one server, one web app, one Mac app, behind one
+login at giedriusathome.com (`/#money`, `/#move` and `/#learn` open an app
+directly; "All apps" in each header goes back). That is the only address; the
 app would also open Money or Move straight away on a hostname that starts
 with `money.` or `move.`, but none is set up.
 
@@ -40,8 +42,12 @@ Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026
 | `crates/migrate` | One-off copy of the data from `laptopthree` |
 | `crates/move-types` | Move's types, shared by its service and the UI |
 | `crates/move-core` | Move: its own SQLite file, the reminders, scan reading, the watch data the phone sends |
+| `crates/learn-types` | Learn's types: the map, a lesson's steps and questions, a build |
+| `crates/learn-content` | Learn's courses: the lessons' text, their figures (pure Rust that draws SVG), the builds. `README.md` there says how one is written |
+| `crates/learn-core` | Learn: its own SQLite file with what was reached, the answers, the review dates, the builds' milestones and measurements |
+| `learn/` | What a course is done with outside the app: the labs' files and each build's starter crate with its tests (not part of the workspace) |
 | `app/src-tauri` | The macOS app ("This is Giedrius"): window, glass, commands, updater |
-| `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, and Move in `src/moves` |
+| `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, Move in `src/moves` and Learn in `src/learn`; `src/shell.rs` is the frame every app shares |
 | `app/devserver` | Development only: serves the UI and commands over loopback |
 
 ## Setup
@@ -426,6 +432,50 @@ MOVE_DB=/path/to/scratch/move.sqlite3 cargo run -p this-is-giedrius-devserver --
 ```
 
 Then open `http://127.0.0.1:1430/#move`.
+
+## Learn
+
+A curriculum of about 800 hours in five stages (Foundation, Data systems,
+Compute at scale, Infrastructure, Horizon), written for one reader: a data
+engineer moving to ML and data infrastructure. The map (`/#learn`) shows
+every course; one that is not written yet shows its plan.
+
+- **A course** is lessons, labs, one build and a reading list. Its place
+  on the map, its outcomes and its hours are in
+  `crates/learn-content/src/map.rs`.
+- **A lesson** is ten to fifteen minutes of short steps: a few lines of
+  text, a figure to play with, a question, and again. A question holds
+  the way until it is answered. Where the lesson was left is kept, so it
+  opens there again.
+- **A figure** is a working model of the thing it shows (a register, an
+  adder, a cache), not a picture: it computes what it draws from its
+  state. Some questions are answered by bringing a figure to a state.
+  The figures are Rust in `learn-content`, compiled into the web app and
+  tested on their own (`cargo test -p learn-content`).
+- **Review**: a question comes back after 1, 3, 7, 16, 35 and 90 days, a
+  step further each time its first try is right, and back to tomorrow
+  after a miss (Learn → Review).
+- **A lab** is done in a terminal, on the owner's own machine, with the
+  files under `learn/labs/`.
+- **A build** is a project written from a spec: milestones, each with the
+  command that proves it, and measures the owner records on their own
+  machine. Its starter and tests are under `learn/builds/<name>/`, to be
+  copied out to a repository of the owner's own; a reference solution
+  that shows the tests can pass is under `learn/builds/.reference/`.
+
+Learn's data is its own file, `learn.sqlite3`, beside `finance.sqlite3`
+on the server (`LEARN_DB` points it elsewhere). The lessons' text comes
+from the server (`learn_…` commands in `app/server/src/learn_commands.rs`),
+so Learn runs where the server does, as Move.
+
+To try it locally on scratch data:
+
+```bash
+(cd app/ui && trunk build) && DEV_DB=/path/to/scratch/finance.sqlite3 \
+LEARN_DB=/path/to/scratch/learn.sqlite3 cargo run -p this-is-giedrius-devserver -- app/ui/dist 1430
+```
+
+Then open `http://127.0.0.1:1430/#learn`.
 
 ## Checks
 

@@ -59,6 +59,13 @@
   --ds-fg-on-accent: light-dark(oklch(0.2508 0.0055 106.79), oklch(0.2371 0.0058 121.89));
   --ds-ring: light-dark(oklch(0.5223 0.1166 352.46), oklch(0.8344 0.0758 350.69));
 }
+[data-accent="learn"], [data-accent="learn"] [data-theme] {
+  --ds-accent: light-dark(oklch(0.515 0.105 305), oklch(0.81 0.068 305));
+  --ds-accent-strong: light-dark(oklch(0.685 0.095 305), oklch(0.81 0.068 305));
+  --ds-accent-soft: light-dark(oklch(0.945 0.018 305), oklch(0.327 0.036 305));
+  --ds-fg-on-accent: light-dark(oklch(0.2508 0.0055 106.79), oklch(0.2371 0.0058 121.89));
+  --ds-ring: light-dark(oklch(0.515 0.105 305), oklch(0.81 0.068 305));
+}
 
 @theme {
   --color-*: initial;

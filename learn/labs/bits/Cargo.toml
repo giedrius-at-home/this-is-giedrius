@@ -1,0 +1,14 @@
+# The lab of the course "How bits move": small experiments to run on your
+# own machine. It stands outside the repository's workspace, so the folder
+# can be copied anywhere and built there.
+[package]
+name = "bits-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

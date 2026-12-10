@@ -19,6 +19,7 @@ this-is-giedrius-timesfm.workspace = true
 this-is-giedrius-types.workspace = true
 move-core.workspace = true
 move-types.workspace = true
+learn-core.workspace = true
 anyhow.workspace = true
 aws-lc-rs = "1.18.2"
 base64 = "0.23.1"
