@@ -642,7 +642,7 @@ fn converge(node: &mut Node, host: usize, creates: bool, check: bool) -> Report 
         notified += 1;
         let mut after = lines.clone();
         after.push(LIMIT.to_owned());
-        let file = format!("{name}/etc/limits.conf");
+        let file = format!("{name}/etc/limits.conf (content)");
         diff.extend(file_diff(&file, &file, &lines, &after));
         next.limits = Some(after);
     }
@@ -1669,14 +1669,14 @@ fn config() -> Lesson {
             r"
 *Booting over the network* ended with a node that fetches its operating system at every boot. This lesson is about what that image holds, and about keeping a fleet of running machines the same.
 
-Left alone, a cluster drifts. After a year no two nodes are alike: a library updated by hand on three nodes to rescue one user's job, a file edited on another during a night's incident and never written down. *Slurm from the inside* insisted that `slurm.conf` be identical on every host; the same holds, less loudly, for everything else on a node, and a job that ran yesterday fails today on the neighbouring node with the same script.
+Left alone, a cluster drifts. After a year no two nodes are alike: a library updated by hand on three nodes to rescue one user's job, a file edited on another during a night's incident and never written down. *Slurm from the inside* insisted that `slurm.conf` be identical on every host (or fetched from the controller, in configless mode); the same holds, less loudly, for everything else on a node, and a job that ran yesterday fails today on the neighbouring node with the same script.
 
 Two answers, which sites use together:
 
 - **the stateless image**: every node boots one read-only image into memory, so a reboot puts each node back exactly as built;
 - **configuration management**: the wanted state written down as code and applied, again and again, to running machines, so that a difference is found and undone.
 
-Both rest on one habit: the description is the truth, not the machine. You know the idea from Databricks, where a cluster you restart comes back from its runtime version and its init scripts, not from what someone typed on a worker last week.
+Both rest on one habit: the description is the truth, not the machine. You know the idea from Databricks, where, by its documentation, an init script is a shell script that runs during startup of each cluster node: a node is set up by its runtime and its scripts at every start, not by what someone typed on it last week.
 ",
         )
         .text(
@@ -1695,7 +1695,7 @@ wwctl node set n1 --profile="default,net,image"
 
 **Overlays** are the per-node part: directories of files laid over the image, in which a file ending in `.ww` is a template, "rendered and built per-node". A **system overlay** applies "only during boot, along with the node image"; a **runtime overlay** also applies "periodically while the system is running": the client on the node, `wwclient`, fetches it every `update interval` seconds, 60 in the documented `warewulf.conf`. So, in the provisioning page's words, "Every reboot makes it exactly the same as its neighbors."
 
-`Root initramfs` has a price. The kernel unpacks its initial root file system into **rootfs**, "a special instance of ramfs (or tmpfs, if that's enabled)", and "With ramfs, there is no backing store" (Linux v7.0, `ramfs-rootfs-initramfs.rst`). So the whole unpacked image sits in RAM for as long as the node runs, and so does everything written to it, `/tmp` and the logs included, unless a disk is mounted there. That is my reading of the default profile with the kernel's page; Warewulf's pages give no memory figure.
+`Root initramfs` has a price. The kernel unpacks its initial root file system into **rootfs**, "a special instance of ramfs (or tmpfs, if that's enabled)", and "With ramfs, there is no backing store" (Linux v7.0, `ramfs-rootfs-initramfs.rst`). So the whole unpacked image sits in RAM for as long as the node runs, and so does everything written to it, `/tmp` and the logs included, unless a disk is mounted there. Warewulf's own disks page says it plainly: "Warewulf images run entirely in memory." With the default single-stage boot the root is `initramfs`, a ramfs whose pages are "pinned in memory: the kernel will never swap them out"; a two-stage dracut boot uses `tmpfs`, which could swap only to a local disk, and a diskless node has none.
 "#,
         )
         .figure(
@@ -1719,7 +1719,7 @@ wwctl node set n1 --profile="default,net,image"
             "GiB",
             &format!(
                 "{}: 256 − 6 − 2 − 20, which is {:.1}% of the node. On a diskless node `/tmp` is part of the root file system in memory, so the job's files there take the same RAM as its arrays.
-\nThe tempting {} forgets `/tmp`: on a node with a disk those files would cost disk, not memory. A PySpark job whose local scratch directory is `/tmp` would spill its shuffle files into RAM on such a node, which is why stateless sites give jobs a local disk or a parallel file system for scratch.",
+\nThe tempting {} forgets `/tmp`: on a node with a disk those files would cost disk, not memory. Spark's `spark.local.dir`, its \"scratch\" space \"including map output files\", defaults to `/tmp` (Spark 4.3.0's configuration page), so a PySpark job left at that default would spill its shuffle files into RAM on such a node, which is why stateless sites give jobs a local disk or a parallel file system for scratch.",
                 gib(left),
                 left / 256.0 * 100.0,
                 gib(jobs_gib(256.0, 6.0, 0.0))
@@ -1731,7 +1731,7 @@ wwctl node set n1 --profile="default,net,image"
             r#"
 **What an image costs.** Memory, first: every GiB of image is a GiB no job can have, on every node. Then a reboot for each change to the image or a system overlay, so image changes are batched into a planned rolling reboot (*Upgrades without stopping the cluster*). And whatever the node writes is lost at its next boot, its logs included: they must leave the node as they are written, the subject of the next lesson. Against that, a node that misbehaves is repaired by a reboot, and a new node is a new entry in `nodes.conf`.
 
-**What belongs where.** The image carries what changes rarely and must be the same everywhere: the kernel and its modules, the GPU driver, the libraries (CUDA, MPI), Slurm's programs. A kernel module is built for one kernel, so the GPU driver travels with its kernel. On `laptopone` (read on 10 December 2026) there is no DKMS, the framework that rebuilds such a module for each new kernel; Ubuntu ships the driver's modules prebuilt instead, one package per installed kernel:
+**What belongs where.** The image carries what changes rarely and must be the same everywhere: the kernel and its modules, the GPU driver, the libraries (CUDA, MPI), Slurm's programs. A kernel module is built for one kernel, so the GPU driver travels with its kernel. On `laptopone` (read on 10 December 2026) there is no DKMS, the framework that (as I remember it; not checked here) rebuilds such a module for each new kernel; Ubuntu ships the driver's modules prebuilt instead, one package per installed kernel:
 
 ```
 $ dpkg -l | grep -E "nvidia-dkms|linux-modules-nvidia" | awk "{print \$1, \$2, \$3}"
@@ -1744,7 +1744,7 @@ rc nvidia-dkms-595-open 595.91.07-0ubuntu0.24.04.1
 
 `ii` is installed, `rc` removed with its configuration kept: a module package for each kernel, 6.8 and 7.0, and the DKMS package gone. Either way the module matches one kernel exactly, so in an image the two are installed together, and a new kernel is a new image.
 
-Identity and site settings go in overlays or a playbook: host name, addresses, host keys (Warewulf's `ssh.host_keys` system overlay, per node), the time server, `slurm.conf`. Secrets never go in the image: it is one file served to every node that boots, and a key in it is in every copy.
+Identity and site settings go in overlays or a playbook: host name, addresses, host keys (Warewulf's `ssh.host_keys` system overlay, which by default gives every node the same set, one for the whole cluster), the time server, `slurm.conf`. Secrets never go in the image: it is one file served to every node that boots, and a key in it is in every copy.
 "#,
         )
         .multi(
@@ -1873,7 +1873,7 @@ n2                         : ok=7    changed=6    unreachable=0    failed=0    s
 n3                         : ok=7    changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 ```
 
-Each task ran on all three hosts before the next began (the `linear` strategy), and each changed something. Three tasks notified the handler, and `wc -l` then counted 1 line in each `restarts.log`: it ran once per host, at the end of the play, as the handlers page says ("Notifying the same handler multiple times will result in executing the handler only once"). In the **recap**, `ok` counted 7, the facts, the five tasks and the handler, so it counts every task that succeeded, changed or not; `changed` counted the 6 that changed something.
+Each task ran on all three hosts before the next began (the `linear` strategy), and each changed something. Three tasks notified the handler, and `wc -l` then counted 1 line in each `restarts.log`: it ran once per host, after the play's tasks (after each section where a play has `pre_tasks`, roles or `post_tasks`, and at `meta: flush_handlers`), as the handlers page says ("Notifying the same handler multiple times will result in executing the handler only once"). One exception: "If a task notifies a handler but another task fails later in the play, by default the handler does *not* run on that host", so the file is new and the daemon still runs the old one; `--force-handlers` (or `force_handlers: true`) runs them anyway. In the **recap**, `ok` counted 7, the facts, the five tasks and the handler, so it counts every task that succeeded, changed or not; `changed` counted the 6 that changed something.
 
 What makes this work is **idempotence**, in Ansible's glossary: "An operation is idempotent if the result of performing it once is exactly the same as the result of performing it repeatedly without any intervening actions."
 "#,
@@ -1928,7 +1928,7 @@ A task that reports `changed` on every run is worse than noise: it hides the one
         )
         .figure(
             fig("iac-drift"),
-            "The playbook above as a model, run against the three laptops by name. Each holds the playbook's files, and the template writes its own `CPUs` from its facts (16, 8 and 8, their hardware threads). They start as one earlier run left them. Press a cell to edit a node by hand (halve `CPUs`, delete the limits line, add a line to the prolog, delete the stamp), then **Run the playbook**. Each module follows its documented rule: `file`, `template`, `lineinfile` and `copy` change only what differs; `shell` changes every time unless `creates` names a file that exists; the handler runs once, at the end of the play, on each host where a task notified it. Under each cell, the last run's result; at the foot, the recap in short (the real one also counts `unreachable`, `rescued` and `ignored`).",
+            "The playbook above as a model, run against the three laptops by name. Each holds the playbook's files, and the template writes its own `CPUs` from its facts (16, 8 and 8, their hardware threads). They start as one earlier run left them. Press a cell to edit a node by hand (halve `CPUs`, delete the limits line, add a line to the prolog, delete the stamp), then **Run the playbook**. Each module follows its documented rule: `file`, `template`, `lineinfile` and `copy` change only what differs; `shell` changes every time unless `creates` names a file that exists; the handler runs once, after the play's tasks, on each host where a task notified it (no task fails in the model). Under each cell, the last run's result; at the foot, the recap in short (the real one also counts `unreachable`, `rescued` and `ignored`).",
         )
         .goal(
             "zero",
@@ -1944,7 +1944,7 @@ A task that reports `changed` on every run is worse than noise: it hides the one
             "Make the handler run once on one laptop although three of its tasks notified it in the same run.",
             fig("iac-drift"),
             "once=1",
-            "Edit three things the notifying tasks manage on the same laptop (halve `CPUs`, delete the limits line, add a line to the prolog), then run. The template, `lineinfile` and `copy` each report `changed` and each notifies `Restart the daemon`; the handler runs once, after the last task, and `restarts.log` gains one line, not three. \"Notifying the same handler multiple times will result in executing the handler only once\", and handlers run \"after all the tasks in a particular play have been completed\", \"in the order they are defined in the `handlers` section\", not in the order they were notified.
+            "Edit three things the notifying tasks manage on the same laptop (halve `CPUs`, delete the limits line, add a line to the prolog), then run. The template, `lineinfile` and `copy` each report `changed` and each notifies `Restart the daemon`; the handler runs once, after the last task (this play has only `tasks`, and none fails), and `restarts.log` gains one line, not three. \"Notifying the same handler multiple times will result in executing the handler only once\", and handlers run \"after all the tasks in a particular play have been completed\", \"in the order they are defined in the `handlers` section\", not in the order they were notified.
 \nThat is what a handler is for: three changes to a daemon's files cost one restart. The real run did the same on `n3` (`ok=7 changed=4`, one new line in `restarts.log`). Deleting the stamp does not count: the `shell` task notifies nothing.",
         )
         .hint("Which tasks have notify: Restart the daemon? Make three of them change on one node.")
@@ -1978,12 +1978,12 @@ n2                         : ok=6    changed=1    unreachable=0    failed=0    s
 n3                         : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 ```
 
-`before` is the file on the node, `after` the rendered template. `cat n2/etc/node.conf` still printed `CPUs=4`: nothing was changed. The handler was notified and skipped, because a `shell` task in check mode without `creates` or `removes` does not run (`command.py` returns `skipped`). The `creates` task reported `ok`: it can check for its file. The real run that followed reported `n2 ... ok=7 changed=2` (the template and the handler) and `restarts.log` on `n2` grew to 2 lines.
+`before` is the file on the node, `after` the rendered template. `cat n2/etc/node.conf` still printed `CPUs=4`: nothing was changed. The handler was notified and skipped, because a `shell` task in check mode without `creates` or `removes` does not run (`command.py` returns `skipped`, a return value marked deprecated at v2.22.1, to be removed in 2.25). The `creates` task reported `ok`: it can check for its file. The real run that followed reported `n2 ... ok=7 changed=2` (the template and the handler) and `restarts.log` on `n2` grew to 2 lines.
 "#,
         )
         .figure(
             fig("iac-check"),
-            "The model's three laptops after an incident: some files were edited by hand, and one more edit was made to a file the playbook does not manage, which no check can see. **Run with --check** compares each laptop with the playbook and changes nothing; pick which laptop's tasks to show, as the documentation advises, and switch **--diff** on before the check to see lines. The template's diff is in the form `ansible-playbook` printed on `laptopthree` (the paths shortened); the others are the model's, in the same form. Press a line of a diff to mark it. **Run for real** converges the laptops.",
+            "The model's three laptops after an incident: some files were edited by hand, and one more edit was made to a file the playbook does not manage, which no check can see. **Run with --check** compares each laptop with the playbook and changes nothing; pick which laptop's tasks to show, as the documentation advises, and switch **--diff** on before the check to see lines. The template's diff is in the form `ansible-playbook` printed on `laptopthree` (the paths shortened); `lineinfile`'s headers end in ` (content)`, as its source writes them, and the rest of its diff is the model's, in the same form. Press a line of a diff to mark it. **Run for real** converges the laptops.",
         )
         .goal(
             "found",
@@ -1996,7 +1996,7 @@ n3                         : ok=6    changed=0    unreachable=0    failed=0    s
         .hint("Without --diff the report says what would change, not which line. And in a diff, which side is the node?")
         .text(
             r#"
-**Push or pull, and drift as a number.** Ansible's default is **push**: the control node connects out, "the default mode of Ansible". `ansible-pull` turns it round: "Pull mode is provided for when you would rather have nodes check in every N minutes on a particular schedule"; each node, from a timer, clones a git repository and applies a playbook to itself (`ansible-pull -U <repository URL>`, with `-o`, `--only-if-changed`, to skip the run when nothing new was pulled). Agent-based tools (Puppet, Chef, Salt) work the same way with a daemon on every node. Either way, run the playbook on a schedule in check mode and count: the number of `changed` tasks per node is a measure of drift, 0 on a healthy cluster, and a metric to collect and alert on, as the next lesson shows.
+**Push or pull, and drift as a number.** Ansible's default is **push**: the control node connects out, "the default mode of Ansible". `ansible-pull` turns it round: "Pull mode is provided for when you would rather have nodes check in every N minutes on a particular schedule"; each node, from a timer, clones a git repository and applies a playbook to itself (`ansible-pull -U <repository URL>`, with `-o`, `--only-if-changed`, to skip the run when nothing new was pulled). Other tools put a daemon on every node; Salt has both ways, a minion on each node and `salt-ssh`, to "Execute salt commands and states over ssh without installing a salt-minion". Either way, run the playbook on a schedule in check mode and count: the number of `changed` tasks per node is a measure of drift, 0 on a healthy cluster, and a metric to collect and alert on, as the next lesson shows.
 
 **Secrets** stay out of the image and out of plain text: "Ansible vault provides a way to encrypt and manage sensitive data such as passwords", so an encrypted file can live in the same repository as the playbook.
 
@@ -2011,7 +2011,7 @@ n3                         : ok=6    changed=0    unreachable=0    failed=0    s
 if (len(self._tqm._failed_hosts) / iterator.batch_size) > percentage:
 ```
 
-with the failed hosts cleared before each batch, so a batch is judged by its own failures, and "The percentage set must be exceeded, not equaled." Apart from it, `playbook_executor.py` will "break out if the entire batch failed". On `laptopthree`, `roll.yml` (`serial: 2`, a check that `etc/node.conf` exists, then a new file) after deleting `n2`'s `node.conf`, with `-e pct=49`:
+with the failed hosts cleared before each batch, so a batch is judged by its own failures, and "The percentage set must be exceeded, not equaled." Apart from it, `playbook_executor.py` will "break out if the entire batch failed": it subtracts the failures of earlier batches, which the iterator carries forward, so this too is counted per batch. That is my reading of the source; the documentation does not describe the rule, so set `max_fail_percentage` rather than lean on it. On `laptopthree` (ansible-core 2.20.1: at v2.22.1 the `msg` reads "The command exited with a non-zero return code."), `roll.yml` (`serial: 2`, a check that `etc/node.conf` exists, then a new file) after deleting `n2`'s `node.conf`, with `-e pct=49`:
 
 ```
 TASK [Check the node's configuration is there] *********************************
