@@ -11,14 +11,15 @@
 //! 2014/35/EU (the Low Voltage Directive) and 90/269/EEC (manual
 //! handling), in the copies retained on legislation.gov.uk, because
 //! EUR-Lex answered this machine with an empty challenge page; the
-//! Arbobesluit, articles 3.4, 3.5, 5.2, 5.3 and 6.6 to 6.11, from the
+//! Arbobesluit, articles 3.4, 3.5, 3.5g, 5.2, 5.3 and 6.6 to 6.11, from the
 //! official BWB repository (BWBR0008498, the version in force from 1
 //! August 2026), because wetten.overheid.nl asked for a browser; the
 //! Arboportaal's "Wat zegt de wet over tillen en dragen" and its tips
 //! page; NEN's training pages for VP, VOP and IV/WV under NEN 3140; an
 //! ISSA Section Electricity flyer on the five safety rules (German); 29
 //! CFR 1910.147 in Cornell's Legal Information Institute copy (OSHA's
-//! own pages answered 403); NVIDIA's DGX B300 User Guide, "Safety" and
+//! own pages answered 403) and 29 CFR 1910.333 in the eCFR; NVIDIA's
+//! MMS4X00-NM-T specification page (last updated 31 March 2026); NVIDIA's DGX B300 User Guide, "Safety" and
 //! "Introduction" (both last updated 10 November 2026), and its service
 //! manual; Lenovo's GB300 NVL72 documentation, "Installation
 //! Guidelines", "Working inside the rack solution with the power on",
@@ -204,24 +205,24 @@ Lesson 8 closed with "Next: the hall itself." Here it is, and this lesson is abo
     .text(r##"
 **Isolating, as a shape.** Once more: this is what an induction will show you, not a licence to do it. On a site only someone appointed for that installation isolates it, by a written procedure.
 
-The sequence usually taught as lock-out/tag-out: **notify** the people affected; **isolate**, opening the right isolator for every source; **lock** each isolator open; **tag** it with who and why; **verify** that voltage is absent; **work**; **restore**, taking off your own lock and tag, closing, and telling people. That wording is the general one, in the style of the American rule 29 CFR 1910.147 (read in Cornell's Legal Information Institute copy; OSHA's site refused this machine), whose paragraph (d) sets the order: preparation, shutdown, isolation, lockout or tagout devices, then stored energy "relieved, disconnected, restrained, and otherwise rendered safe", then verification of isolation; paragraph (e) covers the release.
+The sequence usually taught as lock-out/tag-out: **notify** the people affected; **shut down** the equipment in an orderly way; **isolate**, opening the right isolator for every source; **lock** each isolator open, each person with their own lock; **tag** it with who and why; **release stored energy**; **verify** that voltage is absent; **work**; **restore**: check that the work is finished, tools are out and everyone is clear; tell the people affected; each person takes off their own lock and tag; then the appointed person switches back on. That wording is the general one, in the style of the American rule 29 CFR 1910.147 (read in Cornell's Legal Information Institute copy; OSHA's site refused this machine), whose paragraph (d) sets the order: preparation, an orderly shutdown, isolation, lockout or tagout devices, then stored energy "relieved, disconnected, restrained, and otherwise rendered safe", then verification of isolation. Its paragraph (e) covers the release: the work area inspected, "all employees have been safely positioned or removed", the affected employees notified, and each device removed by the employee who applied it. That rule is for machines: it leaves electrical hazards in utilisation installations to its subpart S, and in the US electrical work itself falls under 1910.333(b)(2), not 1910.147 (read in the eCFR), where a qualified person verifies with test equipment that the parts are de-energised.
 
-Europe's norm words it as five safety rules. An ISSA flyer (the electricity section of the International Social Security Association, in German) gives them as: disconnect (Freischalten); secure against reconnection; verify that voltage is absent; earth and short-circuit; cover or fence off neighbouring live parts. Only then is work released, and restoring runs in reverse; once any of the measures is lifted, the parts count as live again. That these are EN 50110-1's rules (DIN VDE 0105-100 in Germany) comes from secondary sources: the norm itself was not read. The two lists stress different things: the five rules add earthing and short-circuiting and covering what stays live nearby; the general list names telling people and dealing with stored energy as steps of their own.
+Europe's norm words it as five safety rules. An ISSA flyer (the electricity section of the International Social Security Association, in German) gives them as: disconnect (Freischalten); secure against reconnection; verify that voltage is absent; earth and short-circuit; cover or fence off neighbouring live parts. Only then is work released, and restoring runs in reverse; once any of the measures is lifted, the parts count as live again. That these are EN 50110-1's rules (DIN VDE 0105-100 in Germany) comes from secondary sources: the norm itself was not read. The two lists stress different things: the five rules add earthing and short-circuiting and covering what stays live nearby; the general list names telling people, shutting down and releasing stored energy as steps of their own.
 
 **Around the work.** Work in a hall is done in a change window agreed in advance, from a method statement that says what will be done, by whom, in which order, and how it is undone, and risky work often has a second person present. That is site practice, not a law read for this lesson; the Arbobesluit makes it a rule for one case, a room with a high-voltage installation whose parts are not protected against touch, which is entered only "in aanwezigheid van een tweede daartoe bevoegd persoon".
 "##)
     .figure(
         fig("hall-loto"),
-        "One rack fed twice, as in lesson 3: feed A from UPS 1 through breaker A, feed B from UPS 2 through breaker B. Press the steps in the order you would take them; the figure plays them on its model. The model's rules: opening UPS 1's mains input leaves feed A live, because the UPS carries on from its batteries; Lock locks and Tag tags every isolator open at that moment; a check counts only if it comes after the last isolator was opened, locked or tagged, and passes only if both feeds are dead; Work is judged at the moment you press it, and Restore closes everything and takes the locks and tags off. A model of one rack for awareness, not a site's procedure.",
+        "One rack fed twice, as in lesson 3: feed A from UPS 1 through breaker A, feed B from UPS 2 through breaker B. Press the steps in the order an appointed person would take them; the figure plays them on its model. The model's rules: people are told and the servers shut down before the first isolator opens; opening UPS 1's mains input leaves feed A live, because the UPS carries on from its batteries; Lock locks and Tag tags every isolator open at that moment; a check counts only if it comes after the last isolator was opened, locked or tagged, and passes only if both feeds are dead; every Work is judged at the moment it is pressed, and one unsafe Work fails the whole sequence, whatever follows; Clear area checks the work finished, tools out and everyone clear, and only a Notify after it, then Restore, counts as a restore in the right order. The model has no stored energy in the rack: the power supplies' capacitors, which the vendor's procedure covers, are left out. A model of one rack for awareness, not a site's procedure.",
     )
     .goal(
         "isolate",
-        "Build a sequence that starts work with the rack dead, every open breaker locked and tagged, the people told before the first isolation and a passing check after the last lock and tag, and then restores.",
+        "Build a sequence that starts work with the rack dead, the servers shut down and the people told before the first isolation, every open breaker locked and tagged and a passing check after the last lock and tag, and then restores in the right order.",
         fig("hall-loto"),
         "worked=1&safe=1&restored=1",
-        "Notify, Open A, Open B, Lock, Tag, Verify, Work, Restore. Leave any one out and the figure says why: without Notify nobody was told; without Open B the rack is live through feed B; without Lock or Tag an open breaker is not secured; without Verify nothing proved the rack dead. Order matters where the rules say it does: a check before the locks and tags proves a state that the next step changes, so the figure, like the five rules, wants it last. UPS 1's input is not a step of this isolation at all: opening it changes nothing at the rack.",
+        "Notify, Shut down, Open A, Open B, Lock, Tag, Verify, Work, Clear area, Notify, Restore. Leave any one out and the figure says why: without the first Notify nobody was told; without Shut down the servers lost power running; without Open B the rack is live through feed B; without Lock or Tag an open breaker is not secured; without Verify nothing proved the rack dead; without Clear area or the second Notify the power came back before the area was checked or the people told. Order matters where the rules say it does: a check counts only after the locks and tags, as the five rules put verifying after securing against reconnection and 1910.147 puts verification after the devices are applied: what is proved is the secured state you will work in. A Work pressed too early fails the sequence even if a safe Work follows. UPS 1's input is not a step of this isolation at all: opening it changes nothing at the rack.",
     )
-    .hint("Two breakers feed the rack; a check counts only after the last lock and tag.")
+    .hint("Two breakers feed the rack; a check counts only after the last lock and tag; clear the area and tell people before switching back on.")
     .goal(
         "omission",
         "Now show the classic omission: a sequence that starts work with feed A isolated and the rack still live through feed B.",
@@ -237,12 +238,12 @@ Europe's norm words it as five safety rules. An ISSA flyer (the electricity sect
 
 **Liquid.** A rack cooled by liquid (lesson 4) brings coolant into the rack through quick disconnects, couplings meant to be parted and joined by hand. Lenovo's guide lists among the tools for its liquid-cooled rack "Quick connect caps", a "Spill kit", protective glasses and gloves, and a short list of approved coolants. Coolant near power is an electrical hazard as well as a spill, so a leak is the site's procedure, not a mop and your judgement (my reading).
 
-**Parts that leave.** A failed part goes back to the vendor under a return authorisation, an RMA; NVIDIA's service manual describes it for the DGX B300's customer-replaceable units. A drive leaves only wiped or destroyed, as the site's policy says. NIST SP 800-88 Rev. 2 (September 2025) names three levels: Clear, by logical techniques against "simple, noninvasive data recovery"; Purge, which makes recovery "infeasible using state of the art laboratory techniques but preserves the ISM in a potentially reusable state"; and Destroy, which "results in the subsequent inability to use the ISM" (ISM is NIST's name for the storage medium). The Dutch NCSC's guidance on the same was not read.
+**Parts that leave.** A failed part goes back to the vendor under a return authorisation, an RMA; NVIDIA's service manual describes it for the DGX B300's customer-replaceable units. A drive leaves only wiped or destroyed, as the site's policy says. NIST SP 800-88 Rev. 2 (September 2025) names three levels: Clear, by logical techniques against "simple, non-invasive data recovery techniques"; Purge, which makes recovery "infeasible using state-of-the-art laboratory techniques but preserves the ISM in a potentially reusable state"; and Destroy, which "results in the subsequent inability to use the ISM" (ISM is NIST's name for the storage medium). The Dutch NCSC's guidance on the same was not read.
 "##)
     .text(&format!(r##"
 **Lifting.** NVIDIA's "Introduction" page gives the DGX B300's weight as {} kg with its power supplies ("370.38 lbs"), 123 kg for the busbar version, and 207.6 kg packed. Its "Safety" page: "Conform to local occupational health and safety requirements when moving and lifting equipment. Use mechanical assistance or other suitable assistance when moving and lifting equipment." Lenovo lists a lift tool among the tools for its rack. Rails are rated too: NVIDIA's "rail racks are designed to carry only the weight of the server system. Do not use rail- mounted equipment as a workspace."
 
-The law is the employer's again. Directive 90/269/EEC on the manual handling of loads asks the employer to use "mechanical equipment, in order to avoid the need for the manual handling" of loads, and lists what makes a load risky (too heavy or too large, held away from the trunk, an uneven floor), with no number of kilograms. The Dutch government's Arboportaal says the Arbo law sets no specific limit on how much a worker may lift or carry. It points to the NIOSH lifting equation, which it calls not compulsory but used by the Dutch Labour Authority (NLA), and which gives at most {} kg under ideal conditions, less when they are not ideal. Its tips page adds: with no aid at hand, lift heavy loads together with a colleague. That {} kg is the equation's value for one person under ideal conditions. It is not your safe limit, and the equation does not say it can be shared out over a team (my reading). Again, awareness: on a site, a lift is planned by the site, with its lift.
+The law is the employer's again. Directive 90/269/EEC on the manual handling of loads asks the employer to use "mechanical equipment, in order to avoid the need for the manual handling" of loads, and lists in its Annex I what makes the handling risky: of the load (too heavy or too large, held away from the trunk) and of the working environment (an uneven floor among them), with no number of kilograms. The Dutch government's Arboportaal says the Arbo law sets no specific limit on how much a worker may lift or carry. It points to the NIOSH lifting equation, which it calls not compulsory but used by the Dutch Labour Authority (NLA), and which gives at most {} kg under ideal conditions, less when they are not ideal. Its tips page adds: with no aid at hand, lift heavy loads together with a colleague. That {} kg is the equation's value for one person under ideal conditions. It is not your safe limit, and the equation does not say it can be shared out over a team (my reading). Again, awareness: on a site, a lift is planned by the site, with its lift.
 "##,
         tidy(DGX_KG, 0),
         tidy(NIOSH_KG, 0),
@@ -287,7 +288,7 @@ The statics: a rack tips over its front bottom edge when the moments turning it 
     .hint("Moment = mass × g × arm.")
     .figure(
         fig("hall-tip"),
-        "A rack in side view, by the figure's model: statics only, moments about the front bottom edge. The model's: an empty rack of 138 kg (lesson 5's Rittal VX IT) with its centre of mass 0.5 m behind the edge; four bays with centres at 0.3, 0.8, 1.3 and 1.8 m; devices whose centre of mass is 0.45 m behind the edge when in and 0.45 m ahead of it when out; 40 kg in bays 1 to 3 (about lesson 5's model node) and the top bay's as you set it; anti-tip feet that move the edge 0.1 m forwards; and a pull of 200 N at the height of the device that is out, someone handling it. Press an empty bay to slide a device in (it passes through the extended position); press a loaded bay to pull it out or push it back. Real stability depends on the floor and the rack's fixing, castors and levelling feet, dynamic loads such as a jolt or a person leaning, and the rack maker's rating, none of which the model has. Its numbers are not safe limits.",
+        "A rack in side view, by the figure's model: statics only, moments about the front bottom edge. The model's: an empty rack of 138 kg (lesson 5's Rittal VX IT) with its centre of mass 0.5 m behind the edge; four bays with centres at 0.3, 0.8, 1.3 and 1.8 m; devices whose centre of mass is 0.45 m behind the edge when in and 0.45 m ahead of it when out; 40 kg in bays 1 to 3 (about lesson 5's model node) and the top bay's as you set it; anti-tip feet that move the edge 0.1 m forwards; and a pull of 200 N at the height of the device that is out, someone handling it. Press an empty bay to slide a device in (it passes through the extended position); press a loaded bay to pull it out or push it back. Real stability depends on the floor and the rack's fixing, castors and levelling feet, dynamic loads such as a jolt or a person leaning, and the rack maker's rating, none of which the model has. Its numbers are not safe limits. Do not use this statics to judge a real rack: the rack maker's rating, the vendor's instructions (NVIDIA's: the rack anchored before anything is extended) and the site's procedure decide.",
     )
     .goal(
         "heaviest",
@@ -320,12 +321,12 @@ The statics: a rack tips over its front bottom edge when the moments turning it 
     )
     .hint("Press Empty, then load the bottom bays before the top one.")
     .text(r##"
-**Light you cannot see.** Lasers are classed by IEC 60825-1. SUVA, the Swiss accident insurer, summarises the classes of its Swiss edition (SN EN 60825-1:2014): Class 1 is safe under reasonably foreseeable conditions of operation; 1M is dangerous when viewed through optics such as lenses; Class 2 is visible light that the blink reflex, in 0.25 s, protects against; 2M, 3R, 3B and 4 follow, the last three increasingly dangerous. It adds that a Class 1 device often holds an inaccessible Class 3B or 4 laser inside, and that a laser whose class is unknown is treated as Class 4. Optical transceivers are commonly Class 1 (from memory: the datasheet this lesson tried to read refused this machine). The class is the closed product's, working as designed; a bare fibre end, an MPO trunk with its many fibres, or a magnifier between you and the end are other situations. Never look into a fibre or a connector end. Check light with an optical power meter, and an end face with an inspection scope.
+**Light you cannot see.** Lasers are classed by IEC 60825-1. SUVA, the Swiss accident insurer, summarises the classes of its Swiss edition (SN EN 60825-1:2014): Class 1 is safe under reasonably foreseeable conditions of operation; 1M is dangerous when viewed through optics such as lenses; for Class 2, looking into the beam for longer than 0.25 s can damage the retina; 2M, 3R, 3B and 4 follow, the last three increasingly dangerous. It adds that a Class 1 device often holds an inaccessible Class 3B or 4 laser inside, and that a laser whose class is unknown is treated as Class 4. A transceiver's own documents state its class: NVIDIA's specification page for one 800G single-mode module, the MMS4X00-NM-T (last updated 31 March 2026), says "The transceiver is a Class 1 laser product". The class is the closed product's, working as designed; a bare fibre end, an MPO trunk with its many fibres, or a magnifier between you and the end are other situations. Never look into a fibre or a connector end. Check light with an optical power meter, and an end face with an inspection scope.
 
 **Heat.** Lesson 4 put the air leaving a server at its inlet plus its rise; lesson 2's DGX B300 rises 17 K, so a cold aisle at the recommended top of 27 °C gives a hot aisle near 44 °C, and one at A1's allowable 32 °C, near 49 °C. Time in a hot aisle is short and planned, with water and breaks, and how short is the site's rule: no regulator's heat limit was read for this lesson, so it gives none.
 "##)
     .text(&format!(r##"
-**Noise.** Directive 2003/10/EC (read in the copy retained on legislation.gov.uk, since EUR-Lex refused this machine) measures a worker's day as L_EX,8h, the "time-weighted average of the noise exposure levels for a nominal eight-hour working day" as ISO 1999 defines it, covering "all noises present at work". Its Article 3 sets a lower exposure action value of {} dB(A), an upper exposure action value of {} dB(A) and an exposure limit value of {} dB(A), with peak values beside them. Above the lower value, hearing protectors are made available and workers are informed and trained; at or above the upper value, "individual hearing protectors shall be used", with a programme of measures and signs; the limit is never to be exceeded. One sentence matters for the figure below: for the limit, exposure "shall take account of the attenuation provided by the individual hearing protectors worn by the worker"; "The exposure action values shall not take account of the effect of any such protectors." The Netherlands has the same three values in the Arbobesluit, articles 6.6 to 6.11.
+**Noise.** Directive 2003/10/EC (read in the copy retained on legislation.gov.uk, since EUR-Lex refused this machine) measures a worker's day as L_EX,8h, the "time-weighted average of the noise exposure levels for a nominal eight-hour working day" as ISO 1999 defines it, covering "all noises present at work". Its Article 3 sets a lower exposure action value of {} dB(A), an upper exposure action value of {} dB(A) and an exposure limit value of {} dB(A), with peak values beside them. At or above the lower value, workers are informed and trained, and above it hearing protectors are made available; at or above the upper value, "individual hearing protectors shall be used", and above it a programme of measures and signs follow; the limit is never to be exceeded. One sentence matters for the figure below: for the limit, exposure "shall take account of the attenuation provided by the individual hearing protectors worn by the worker"; "The exposure action values shall not take account of the effect of any such protectors." The Netherlands has the same three values in the Arbobesluit, articles 6.6 to 6.11.
 
 A day of several periods adds up as energy:
 
@@ -364,7 +365,7 @@ How loud is a hall? No regulator's survey or peer-reviewed study of a GPU hall w
     )
     .goal(
         "stay",
-        "With no time in the cold aisle, set the longest stay in the hot aisle, in quarter hours, that keeps the day at or below the lower action value of 80 dB(A).",
+        "With no time in the cold aisle, set the longest stay in the hot aisle, in quarter hours, that keeps the day below the lower action value of 80 dB(A).",
         fig("hall-noise"),
         "cold=0&longest=1",
         &format!(
@@ -381,25 +382,25 @@ How loud is a hall? No regulator's survey or peer-reviewed study of a GPU hall w
     .text(&format!(r##"
 **Fire.** A hall's detection is often aspirating smoke detection: pipes draw air from the room to a sensitive detector, which can raise an alert before a fire is visible (a description from general knowledge; NEN's page for the detectors' standard refused this machine). Suppression is often a gas. DGUV Information 205-026 lists carbon dioxide, the inert gases IG-100, IG-01, IG-55 and IG-541, and the chemical agents HFC-227ea and FK-5-1-12. NEN's page for NEN-EN 15004-1:2025 gives its scope: the "design, installation, testing, maintenance and safety of gas extinguishing systems", total flooding with "electrically non-conducting gaseous fire extinguishants that do not leave a residue after discharge"; "CO2 is not included as it is covered by its own European standard". How long a gas must hold its concentration in the room, the hold time, is set in that standard, which was not read: this lesson gives no number for it.
 
-The agents are changing. The F-gas Regulation, (EU) 2024/573, lists HFC-227ea in its Annex I with a global warming potential of {}, and from 1 January 2025 prohibits placing on the market fire protection equipment that contains or relies on Annex I gases, "except when required to meet safety requirements at the site of operation". Perfluoro(2-methyl-3-pentanone) is in its Annex III, with a potential of 0.114. That this ketone is FK-5-1-12, which 3M sold as Novec 1230, is from memory. 3M announced on 20 December 2022 that it would stop making all PFAS, fluorinated fluids among them, by the end of 2025 (read through a fetching tool, so not quoted; it did not name Novec), and its page on the exit's completion refused this machine. Whether a site's agent can still be refilled is a question for the site and its supplier.
+The agents are changing. The F-gas Regulation, (EU) 2024/573, lists HFC-227ea in its Annex I with a global warming potential of {}, and from 1 January 2025 prohibits placing on the market fire protection equipment that contains or relies on Annex I gases, "except when required to meet safety requirements at the site of operation" (new equipment placed on the market; systems already installed are not banned by that point). Perfluoro(2-methyl-3-pentanone) is in its Annex III, with a potential of 0.114. That this ketone is FK-5-1-12, which 3M sold as Novec 1230, is from memory. 3M announced on 20 December 2022 that it would stop making all PFAS, fluorinated fluids among them, by the end of 2025 (read through a fetching tool, so not quoted; it did not name Novec), and its page on the exit's completion refused this machine. Whether a site's agent can still be refilled is a question for the site and its supplier.
 
-**At an alarm.** DGUV Information 205-026 (October 2024, the text of VdS 3518) is German guidance for people in rooms with gas extinguishing systems. Its copyright forbids reproducing it, so here are its facts in my words. The alarm is at least 10 dB(A) louder than the room. Where people walk in, a delay must let anyone leave from any point without hurrying before the gas comes: at least 10 seconds, and 30 seconds has proved itself for room protection. At the alarm you stop, firefighting by hand included, and leave; you go back in only when someone the employer appointed releases the room after it has been measured and aired. A system is blocked, by an authorised person, when work would keep people from leaving in time, and fire protection is kept up some other way meanwhile; its stop button is for rescue only. Its annex counts oxygen below 12% by volume as dangerous to people.
+**At an alarm.** DGUV Information 205-026 (October 2024, the text of VdS 3518) is German guidance for people in rooms with gas extinguishing systems. Its copyright forbids reproducing it, so here are its facts in my words. The alarm is at least 10 dB(A) louder than the room. Where people walk in, a delay must let anyone leave from any point without hurrying before the gas comes: at least 10 seconds, and 30 seconds has proved itself for room protection. At the alarm you stop, firefighting by hand included, and leave; you go back in only when someone the employer appointed releases the room after it has been measured and aired. A system is blocked, by an authorised person, when work would keep people from leaving in time and whenever people not instructed on it are inside, and fire protection is kept up some other way meanwhile; its stop button is for rescue only. Its annex counts oxygen below 12% by volume as dangerous to people.
 "##,
         whole(3220.0),
     ))
     .text(r##"
-**Oxygen-reduced rooms.** Some halls prevent fire rather than fight it: the air is kept low in oxygen so that things burn badly. People can go in, under rules. The guidance read for this lesson is Germany's DGUV Information 205-006, "Arbeiten in sauerstoffreduzierter Atmosphäre" (June 2013, updated January 2019); Dutch guidance on the same was not found, so a Dutch site's rules may differ. Its facts, in my words, sort the room by its oxygen share by volume. Below 20.9% and down to 17.0%: class 0, entry for instructed persons. Below 17.0 and down to 15.0: class 1, which also needs a medical examination (the document's G 28) and, after 4 hours, a 30-minute break outside. Below 15.0 and down to 13.0: class 2, the same examination and a break of at least 30 minutes after 2 hours. Below 13.0: class 3, outside the document, with no entry unless specific further measures are taken, such as breathing apparatus independent of the room's air. The values hold up to 700 m altitude. Who may enter is set in writing, nobody's workplace is in such a room for good, the oxygen is measured at least every 10 minutes and the record kept a year, and the door says "Bei Alarm betreten verboten!", no entry on an alarm. On an alarm, a person inside leaves the room at once. Anyone who feels unwell leaves too, and sees a doctor if it does not pass within 30 minutes.
+**Oxygen-reduced rooms.** Some halls prevent fire rather than fight it: the air is kept low in oxygen so that things burn badly. People can go in, under rules. The guidance read for this lesson is Germany's DGUV Information 205-006, "Arbeiten in sauerstoffreduzierter Atmosphäre" (June 2013, updated January 2019). In the Netherlands the Arbobesluit itself, article 3.5g, counts any atmosphere below 18% oxygen as a danger of asphyxiation ("gevaar voor verstikking"), where a worker may only be present with effective measures taken ("doeltreffende maatregelen"); Dutch guidance specific to oxygen-reduced rooms was not found, and the German bands below are German. A design standard for such systems, NEN-EN 16750:2017+A1:2020, exists and was not read. The German document's facts, in my words, sort the room by its oxygen share by volume. Below 20.9% and down to 17.0%: class 0, entry for instructed persons. Below 17.0 and down to 15.0: class 1, which also needs a medical examination (the document's G 28) and, after 4 hours, a 30-minute break outside. Below 15.0 and down to 13.0: class 2, the same examination and a break of at least 30 minutes after 2 hours. Below 13.0: class 3, outside the document, with no entry unless specific further measures are taken, as a rule breathing apparatus independent of the room's air (DGUV G 26). The values hold up to 700 m altitude. Oxygen that falls too low must raise an alarm that can be recognised from every point in the room; the document calls the lower alarm value the evacuation alarm. Who may enter is set in writing, nobody's workplace is in such a room for good, the oxygen is measured at least every 10 minutes and the record kept a year, and the door says "Bei Alarm betreten verboten!", no entry on an alarm. On an alarm, a person inside leaves the room at once. Anyone who feels unwell leaves too, and sees a doctor if it does not pass within 30 minutes.
 "##)
     .figure(
         fig("hall-gas"),
-        "An oxygen-reduced room under DGUV Information 205-006's table, as summarised above; the figure adds no band and no rule of its own. Set the room's oxygen, the hours a person has been inside, whether they have had the examination the document asks for in classes 1 and 2, and whether the alarm sounds. The verdict is the document's: its class, its conditions and breaks, and its rule for an alarm. Below 13.0% the document does not apply, and the figure says only that. The values hold up to 700 m; a site's own rules decide.",
+        "An oxygen-reduced room under DGUV Information 205-006's table, as summarised above; the figure adds no band of its own. Set the room's oxygen, the hours a person has been inside, whether they have had the examination the document asks for in classes 1 and 2, and whether the alarm sounds. The verdict is the document's: its class, its conditions and breaks, and its rule for an alarm. One rule is the figure's model: it sounds its low-oxygen evacuation alarm below 13.0%, where the document's table ends, so that a person inside always reads leave there; a real room's lower alarm value is set from its own design level. The dashed line at 18% is the Dutch Arbobesluit's article 3.5g: below it, a danger of asphyxiation, where a worker may only be present with effective measures taken; the German bands are German. The values hold up to 700 m; a site's own rules decide.",
     )
     .goal(
         "leave",
         "Bring the room to the state in which the document tells a person inside to leave at once, at an oxygen level and with a person for whom being inside would otherwise be allowed.",
         fig("hall-gas"),
         "leave=1&allowed=1",
-        "The alarm, with the room in a class the person may be in: class 0 for anyone instructed, or class 1 or 2 with the examination and within its hours. An alarm means leave now, whatever the class.\n\nThe tempting answer, the lowest oxygen, is an entry rule: below 13.0% the document sets no entry without further measures, which is not the same as an order to leave. A break that is due sends a person out for 30 minutes; that is a schedule, not an emergency.",
+        "The alarm, with the room in a class the person may be in: class 0 for anyone instructed, or class 1 or 2 with the examination and within its hours. An alarm means leave now, whatever the class.\n\nThe tempting answer, the lowest oxygen, is the document's entry rule: below 13.0% nobody enters without further measures, as a rule breathing apparatus independent of the room's air. In a real room, oxygen that falls below its set level triggers the evacuation alarm, which the document requires; the figure sounds its own below 13.0%, and keeps it apart from the alarm switch only to show which rule says 'leave now' in air a person may otherwise be in. Anyone who finds themselves in air thinner than the room's posted level leaves. A break that is due sends a person out for 30 minutes; that is a schedule, not an emergency.",
     )
     .hint("Make the person's stay allowed first (the examination, or more oxygen), then sound the alarm.")
     .text(
@@ -420,8 +421,9 @@ Next: the lab, on your own machines.",
 // An isolation: hall-loto.
 
 /// The steps a sequence is built from.
-const STEPS: [&str; 9] = [
+const STEPS: [&str; 11] = [
     "Notify",
+    "Shut down",
     "UPS input",
     "Open A",
     "Open B",
@@ -429,14 +431,21 @@ const STEPS: [&str; 9] = [
     "Tag",
     "Verify",
     "Work",
+    "Clear area",
     "Restore",
 ];
 const NOTIFY: usize = 0;
-const VERIFY: usize = 6;
-const WORK: usize = 7;
-const RESTORE: usize = 8;
+const SHUT: usize = 1;
+const LOCK: usize = 5;
+const TAG: usize = 6;
+const VERIFY: usize = 7;
+const WORK: usize = 8;
+const CLEAR: usize = 9;
+const RESTORE: usize = 10;
 /// The longest sequence the figure takes.
-const LONGEST: usize = 12;
+const LONGEST: usize = 14;
+/// The most reasons the drawing lists.
+const REASONS: usize = 6;
 
 /// How things stood when work started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -446,11 +455,12 @@ struct Judged {
     verified: bool,
     secured: bool,
     notified: bool,
+    shut: bool,
 }
 
 impl Judged {
     fn safe(self) -> bool {
-        !self.a_live && !self.b_live && self.verified && self.secured && self.notified
+        !self.a_live && !self.b_live && self.verified && self.secured && self.notified && self.shut
     }
 
     fn live(self) -> &'static str {
@@ -471,14 +481,24 @@ struct Run {
     locked: [bool; 3],
     tagged: [bool; 3],
     notified: bool,
-    /// Whether people had been told when the first isolator opened.
-    told_first: Option<bool>,
+    shut: bool,
+    /// Whether people had been told, and the servers shut down, when
+    /// the first isolator opened.
+    first: Option<(bool, bool)>,
     /// A passing check since the last change.
     verified: bool,
     /// Feeds A and B live at the last check.
     found: Option<[bool; 2]>,
+    /// The last Work, as judged.
     work: Option<Judged>,
+    /// Whether any Work was unsafe.
+    unsafe_work: bool,
+    /// The area checked clear since the last Work, and people told since.
+    cleared: bool,
+    told: bool,
+    /// Power back after work, and whether in the right order.
     restored: bool,
+    restored_ok: bool,
 }
 
 impl Run {
@@ -494,18 +514,24 @@ impl Run {
         let mut r = Self::default();
         for &step in seq {
             match step {
-                NOTIFY => r.notified = true,
-                1..=3 => {
-                    let i = step - 1;
+                NOTIFY => {
+                    r.notified = true;
+                    if r.cleared {
+                        r.told = true;
+                    }
+                }
+                SHUT => r.shut = true,
+                2..=4 => {
+                    let i = step - 2;
                     if !r.open[i] {
                         r.open[i] = true;
-                        if r.told_first.is_none() {
-                            r.told_first = Some(r.notified);
+                        if r.first.is_none() {
+                            r.first = Some((r.notified, r.shut));
                         }
                         r.verified = false;
                     }
                 }
-                4 => {
+                LOCK => {
                     let mut changed = false;
                     for (open, locked) in r.open.iter().zip(r.locked.iter_mut()) {
                         if *open && !*locked {
@@ -517,7 +543,7 @@ impl Run {
                         r.verified = false;
                     }
                 }
-                5 => {
+                TAG => {
                     let mut changed = false;
                     for (open, tagged) in r.open.iter().zip(r.tagged.iter_mut()) {
                         if *open && !*tagged {
@@ -536,22 +562,38 @@ impl Run {
                 }
                 WORK => {
                     let secured = (1..3).all(|i| !r.open[i] || (r.locked[i] && r.tagged[i]));
-                    r.work = Some(Judged {
+                    let (notified, shut) = r.first.unwrap_or((false, false));
+                    let judged = Judged {
                         a_live: r.a_live(),
                         b_live: r.b_live(),
                         verified: r.verified,
                         secured,
-                        notified: r.told_first == Some(true),
-                    });
+                        notified,
+                        shut,
+                    };
+                    r.unsafe_work |= !judged.safe();
+                    r.work = Some(judged);
                     r.restored = false;
+                    r.restored_ok = false;
+                    r.cleared = false;
+                    r.told = false;
+                }
+                CLEAR => {
+                    if r.work.is_some() {
+                        r.cleared = true;
+                        r.told = false;
+                    }
                 }
                 RESTORE => {
                     r.restored = r.work.is_some();
+                    r.restored_ok = r.restored && r.cleared && r.told;
                     r.open = [false; 3];
                     r.locked = [false; 3];
                     r.tagged = [false; 3];
                     r.verified = false;
                     r.found = None;
+                    r.cleared = false;
+                    r.told = false;
                 }
                 _ => {}
             }
@@ -559,11 +601,17 @@ impl Run {
         r
     }
 
+    /// Whether every Work was safe, and there was one.
+    fn safe(&self) -> bool {
+        self.work.is_some() && !self.unsafe_work
+    }
+
     /// What happened, in a few words.
     fn verdict(&self) -> String {
         match self.work {
             None => "work has not started".to_owned(),
-            Some(j) if j.safe() => "work started on a dead, secured and proved rack".to_owned(),
+            Some(_) if self.safe() => "work started on a dead, secured and proved rack".to_owned(),
+            Some(j) if j.safe() => "work was done unsafely earlier in the sequence".to_owned(),
             Some(j) => match j.live() {
                 "ab" => "work started with the rack live on both feeds".to_owned(),
                 "a" => "work started with the rack live on feed A".to_owned(),
@@ -596,13 +644,21 @@ impl Run {
             if !j.notified {
                 out.push("Nobody was told before the first isolation.".to_owned());
             }
+            if !j.shut {
+                out.push("The servers were not shut down before isolating.".to_owned());
+            }
         }
         if self.open[0] {
             out.push("UPS 1's input is open: its batteries carry feed A.".to_owned());
         }
-        if self.restored {
-            out.push("Restored: locks and tags off, power back, people told.".to_owned());
+        if self.restored_ok {
+            out.push(
+                "Restored: area checked, people told, locks and tags off, power back.".to_owned(),
+            );
+        } else if self.restored {
+            out.push("Power came back before the area was checked and people told.".to_owned());
         }
+        out.truncate(REASONS);
         out
     }
 }
@@ -635,10 +691,10 @@ impl Figure for Loto {
         svg.text((8.0, 14.0), "lf-small lf-bold", "Steps: press to add");
         for (i, name) in STEPS.iter().enumerate() {
             let x = 8.0 + 64.0 * (i % 3) as f64;
-            let y = 22.0 + 30.0 * (i / 3) as f64;
+            let y = 22.0 + 26.0 * (i / 3) as f64;
             svg.hit(&format!("step:{i}"), &format!("Add step: {name}"), |s| {
-                s.rect((x, y, 60.0, 26.0), 4.0, "lf-bit");
-                s.text((x + 30.0, y + 17.0), "lf-mid lf-small", name);
+                s.rect((x, y, 60.0, 22.0), 4.0, "lf-bit");
+                s.text((x + 30.0, y + 15.0), "lf-mid lf-small", name);
             });
         }
         // The two feeds and the rack.
@@ -696,26 +752,25 @@ impl Figure for Loto {
             );
         }
         // The sequence.
-        svg.text((8.0, 136.0), "lf-small lf-bold", "Your sequence");
+        svg.text((8.0, 142.0), "lf-small lf-bold", "Your sequence");
         if self.seq.is_empty() {
             svg.text(
-                (8.0, 154.0),
+                (8.0, 158.0),
                 "lf-small lf-muted",
                 "Nothing yet: press a step above.",
             );
         }
         for (n, step) in self.seq.iter().enumerate() {
             svg.text(
-                (8.0 + 130.0 * (n % 3) as f64, 154.0 + 16.0 * (n / 3) as f64),
+                (8.0 + 130.0 * (n % 3) as f64, 158.0 + 14.0 * (n / 3) as f64),
                 "lf-small",
                 &format!("{} {}", n + 1, STEPS[*step]),
             );
         }
         // The verdict.
-        let safe = run.work.is_some_and(Judged::safe);
         svg.text(
-            (8.0, 228.0),
-            if run.work.is_some() && !safe {
+            (8.0, 236.0),
+            if run.work.is_some() && !run.safe() {
                 "lf-small lf-bold lf-bad"
             } else {
                 "lf-small lf-bold"
@@ -723,7 +778,7 @@ impl Figure for Loto {
             &format!("{}.", capital(&run.verdict())),
         );
         for (k, line) in run.reasons().iter().enumerate() {
-            svg.text((8.0, 246.0 + 14.0 * k as f64), "lf-tiny", line);
+            svg.text((8.0, 252.0 + 13.0 * k as f64), "lf-tiny", line);
         }
         svg.text(
             (8.0, 334.0),
@@ -771,8 +826,8 @@ impl Figure for Loto {
         let run = self.run();
         all_wanted(goal, |key, want| match key {
             "worked" => flag(want, run.work.is_some()),
-            "safe" => flag(want, run.work.is_some_and(Judged::safe)),
-            "restored" => flag(want, run.restored),
+            "safe" => flag(want, run.safe()),
+            "restored" => flag(want, run.restored_ok),
             "live" => run.work.is_some_and(|j| j.live() == want),
             _ => false,
         })
@@ -1138,6 +1193,11 @@ fn exposure(hot: u32, cold: u32, att: f64) -> f64 {
     10.0 * energy.log10()
 }
 
+/// Whether `db` is at or above the lower action value (to rounding).
+fn reaches_lower(db: f64) -> bool {
+    db >= LOWER_DB - 1e-9
+}
+
 /// A person's day in the hall.
 #[derive(Clone, Debug)]
 pub struct Noise {
@@ -1163,11 +1223,11 @@ impl Noise {
         exposure(self.hot, self.cold, f64::from(self.att))
     }
 
-    /// The longest hot-aisle stay, quarter hours, at or below the lower
-    /// action value with `cold` quarter hours in the cold aisle.
+    /// The longest hot-aisle stay, quarter hours, below the lower action
+    /// value with `cold` quarter hours in the cold aisle.
     fn longest(cold: u32) -> u32 {
         (0..=32)
-            .filter(|&q| exposure(q, cold, 0.0) <= LOWER_DB)
+            .filter(|&q| !reaches_lower(exposure(q, cold, 0.0)))
             .max()
             .unwrap_or(0)
     }
@@ -1232,10 +1292,10 @@ impl Figure for Noise {
         svg.line((at(LIMIT_DB), 194.0), (at(LIMIT_DB), 206.0), "lf-line");
         svg.text((at(LIMIT_DB), 218.0), "lf-mid lf-tiny", "87");
         svg.circle((at(worn), 200.0), 5.0, "lf-on");
-        let lower = if bare > LOWER_DB {
-            "Above 80: protectors offered, information and training."
+        let lower = if reaches_lower(bare) {
+            "At or above 80: information and training owed."
         } else {
-            "At or below 80: no action value reached."
+            "Below 80: no action value reached."
         };
         let upper = if bare >= UPPER_DB {
             "At or above 85: protectors must be worn."
@@ -1249,7 +1309,7 @@ impl Figure for Noise {
         };
         svg.text(
             (8.0, 238.0),
-            if bare > LOWER_DB {
+            if reaches_lower(bare) {
                 "lf-small lf-warn"
             } else {
                 "lf-small"
@@ -1327,10 +1387,10 @@ impl Figure for Noise {
             hours(self.hot),
             hours(self.cold),
             tidy(bare, 1),
-            if bare > LOWER_DB {
-                "above"
+            if reaches_lower(bare) {
+                "at or above"
             } else {
-                "at or below"
+                "below"
             },
             tidy(self.worn(), 1),
             self.att,
@@ -1360,6 +1420,13 @@ fn class(o2: u32) -> Option<u32> {
         _ => Some(3),
     }
 }
+
+/// The model's low-oxygen evacuation alarm sounds below this, tenths of
+/// a percent: the end of the document's table, not a room's set level.
+const LOW_ALARM: u32 = 130;
+/// The Dutch Arbobesluit's article 3.5g: below 18% oxygen by volume, a
+/// danger of asphyxiation; tenths of a percent.
+const DUTCH_LINE: u32 = 180;
 
 /// A person in an oxygen-reduced room.
 #[derive(Clone, Debug)]
@@ -1404,11 +1471,21 @@ impl Gas {
         self.entry() && !self.break_due()
     }
 
+    /// Whether the model's low-oxygen evacuation alarm sounds.
+    fn low(&self) -> bool {
+        self.o2 < LOW_ALARM
+    }
+
+    /// Whether an alarm sounds: the switch, or the low-oxygen alarm.
+    fn sounding(&self) -> bool {
+        self.alarm || self.low()
+    }
+
     fn headline(&self) -> &'static str {
-        if self.alarm {
+        if self.low() {
+            "Low-oxygen alarm: leave the room at once."
+        } else if self.alarm {
             "Alarm: leave the room at once."
-        } else if class(self.o2) == Some(3) {
-            "No entry without further measures."
         } else if !self.entry() {
             "No entry: this class needs the examination."
         } else if self.break_due() {
@@ -1434,8 +1511,8 @@ impl Gas {
                 "a break of at least 30 minutes after 2 hours.",
             ],
             _ => [
-                "Below 13.0%: outside the document; breathing apparatus",
-                "independent of the room's air, among other measures.",
+                "Below 13.0%: outside the document; entry only with breathing",
+                "apparatus independent of the room's air (DGUV G 26).",
             ],
         }
     }
@@ -1473,6 +1550,9 @@ impl Figure for Gas {
         ] {
             svg.text((at(tenths), 96.0), "lf-mid lf-tiny", label);
         }
+        let nl = at(DUTCH_LINE);
+        svg.line((nl, 40.0), (nl, 104.0), "lf-line lf-dash");
+        svg.text((nl, 112.0), "lf-mid lf-tiny", "18: NL Arbobesluit 3.5g");
         let x = at(self.o2);
         svg.line((x, 34.0), (x, 86.0), "lf-accent-line");
         svg.text(
@@ -1481,7 +1561,7 @@ impl Figure for Gas {
             &format!("{}% O2", tidy(f64::from(self.o2) / 10.0, 1)),
         );
         svg.text(
-            (8.0, 124.0),
+            (8.0, 132.0),
             "lf-small",
             &format!(
                 "Inside for {}, examination {}",
@@ -1490,19 +1570,21 @@ impl Figure for Gas {
             ),
         );
         svg.text(
-            (8.0, 142.0),
-            if self.alarm {
+            (8.0, 150.0),
+            if self.sounding() {
                 "lf-small lf-bad"
             } else {
                 "lf-small"
             },
-            if self.alarm {
+            if self.low() {
+                "Alarm: sounding (low oxygen)"
+            } else if self.alarm {
                 "Alarm: sounding"
             } else {
                 "Alarm: quiet"
             },
         );
-        let bad = self.alarm || !self.allowed();
+        let bad = self.sounding() || !self.allowed();
         svg.text(
             (8.0, 172.0),
             if bad {
@@ -1519,6 +1601,11 @@ impl Figure for Gas {
             (8.0, 220.0),
             "lf-tiny",
             "On an alarm, the document says to leave the room at once.",
+        );
+        svg.text(
+            (8.0, 234.0),
+            "lf-tiny",
+            "The figure's model sounds its evacuation alarm below 13.0%.",
         );
         svg.text(
             (8.0, 270.0),
@@ -1578,14 +1665,14 @@ impl Figure for Gas {
             tidy(f64::from(self.o2) / 10.0, 1),
             hours(self.inside),
             if self.exam { "with" } else { "without" },
-            if self.alarm { "sounding" } else { "quiet" },
+            if self.sounding() { "sounding" } else { "quiet" },
             self.headline(),
         )
     }
 
     fn reached(&self, goal: &str) -> bool {
         all_wanted(goal, |key, want| match key {
-            "leave" => flag(want, self.alarm),
+            "leave" => flag(want, self.sounding()),
             "allowed" => flag(want, self.allowed()),
             _ => false,
         })
@@ -1724,7 +1811,10 @@ mod tests {
 
     #[test]
     fn an_isolation_needs_every_step() {
-        let good = [NOTIFY, 2, 3, 4, 5, VERIFY, WORK, RESTORE];
+        let (ups, a, b) = (2, 3, 4);
+        let good = [
+            NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE,
+        ];
         let goal = "worked=1&safe=1&restored=1";
         let play = |seq: &[usize]| {
             let mut f = Loto::new(&fig("hall-loto"));
@@ -1735,8 +1825,8 @@ mod tests {
         };
         let f = play(&good);
         assert!(f.reached(goal));
-        assert!(f.readout().contains("8 steps"));
-        assert!(f.draw().contains("Restored"));
+        assert!(f.readout().contains("11 steps"));
+        assert!(f.draw().contains("Restored: area checked, people told"));
         // Leave any one out and it fails.
         for skip in 0..good.len() {
             let seq: Vec<usize> = good
@@ -1748,21 +1838,65 @@ mod tests {
             assert!(!play(&seq).reached(goal), "{skip}");
         }
         // A check before the locks and tags does not count; telling
-        // people after the first isolation does not either.
-        assert!(!play(&[NOTIFY, 2, 3, VERIFY, 4, 5, WORK, RESTORE]).reached(goal));
-        assert!(!play(&[2, NOTIFY, 3, 4, 5, VERIFY, WORK, RESTORE]).reached(goal));
+        // people or shutting down after the first isolation does not
+        // either; nor does telling people before the area is cleared.
+        assert!(
+            !play(&[
+                NOTIFY, SHUT, a, b, VERIFY, LOCK, TAG, WORK, CLEAR, NOTIFY, RESTORE
+            ])
+            .reached(goal)
+        );
+        assert!(
+            !play(&[
+                SHUT, a, NOTIFY, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE
+            ])
+            .reached(goal)
+        );
+        assert!(
+            !play(&[
+                NOTIFY, a, SHUT, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE
+            ])
+            .reached(goal)
+        );
+        let early = play(&[
+            NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, NOTIFY, CLEAR, RESTORE,
+        ]);
+        assert!(!early.reached(goal) && early.reached("worked=1&safe=1"));
+        assert!(early.draw().contains("Power came back before"));
+        // Live work anywhere fails the sequence: the fact-check's two.
+        for seq in [
+            vec![WORK, NOTIFY, a, b, LOCK, TAG, VERIFY, WORK, RESTORE],
+            vec![NOTIFY, a, WORK, b, LOCK, TAG, VERIFY, WORK, RESTORE],
+            vec![
+                WORK, NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE,
+            ],
+            vec![
+                NOTIFY, SHUT, a, WORK, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE,
+            ],
+        ] {
+            let f = play(&seq);
+            assert!(!f.reached(goal) && !f.reached("safe=1"), "{seq:?}");
+        }
+        let f = play(&[
+            WORK, NOTIFY, SHUT, a, b, LOCK, TAG, VERIFY, WORK, CLEAR, NOTIFY, RESTORE,
+        ]);
+        assert!(f.draw().contains("Work was done unsafely earlier"));
         // The UPS's input changes nothing at the rack.
-        let ups = play(&[NOTIFY, 1, 3, 4, 5, VERIFY, WORK]).run();
-        assert_eq!(ups.work.map(Judged::live), Some("a"));
-        let ups = play(&[NOTIFY, 1, 4, 5, WORK]).run();
-        assert_eq!(ups.work.map(Judged::live), Some("ab"));
-        // No sequence of five or fewer steps reaches the goal, and the
-        // omission is exactly feed A open and feed B closed at Work.
+        let run = play(&[NOTIFY, SHUT, ups, b, LOCK, TAG, VERIFY, WORK]).run();
+        assert_eq!(run.work.map(Judged::live), Some("a"));
+        let run = play(&[NOTIFY, SHUT, ups, LOCK, TAG, WORK]).run();
+        assert_eq!(run.work.map(Judged::live), Some("ab"));
+        // No sequence of five or fewer steps reaches the goal, none with
+        // an unsafe Work does, and the omission is exactly feed A open
+        // and feed B closed at the last Work.
         let mut seq = Vec::new();
         fn walk(seq: &mut Vec<usize>, goal: &str) {
             let run = Run::play(seq);
             let f = Loto { seq: seq.clone() };
             assert!(!f.reached(goal), "{seq:?}");
+            if run.unsafe_work {
+                assert!(!f.reached("safe=1"), "{seq:?}");
+            }
             let b_only = run.work.is_some_and(|j| !j.a_live && j.b_live);
             assert_eq!(f.reached("worked=1&live=b"), b_only, "{seq:?}");
             if seq.len() < 5 {
@@ -1775,7 +1909,7 @@ mod tests {
         }
         walk(&mut seq, goal);
         // The omission goal, with a check that finds feed B.
-        let f = play(&[NOTIFY, 2, 4, 5, VERIFY, WORK]);
+        let f = play(&[NOTIFY, SHUT, a, LOCK, TAG, VERIFY, WORK]);
         assert!(f.reached("worked=1&live=b"));
         assert!(f.draw().contains("voltage on feed B"));
         // Undo and clear, and the longest sequence.
@@ -1883,6 +2017,21 @@ mod tests {
         assert!(drawn.contains("At or above 85") && drawn.contains("Within the limit"));
         f.att = 0;
         assert!(f.draw().contains("Over the limit"));
+        // Exactly 80 is at the lower action value, not below it.
+        let f = Noise {
+            hot: 0,
+            cold: 32,
+            att: 0,
+        };
+        assert_eq!(tidy(f.bare(), 6), "80");
+        assert!(f.draw().contains("At or above 80"));
+        assert!(f.readout().contains("at or above the lower action value"));
+        let f = Noise {
+            hot: 5,
+            cold: 0,
+            att: 0,
+        };
+        assert!(f.draw().contains("Below 80"));
     }
 
     #[test]
@@ -1914,9 +2063,10 @@ mod tests {
                             _ => false,
                         };
                         assert_eq!(f.reached(goal), alarm && may);
-                        assert_eq!(f.reached("leave=1"), alarm);
-                        if alarm {
-                            assert!(f.headline().starts_with("Alarm"));
+                        // Below 13.0% a person inside always reads leave.
+                        assert_eq!(f.reached("leave=1"), alarm || o2 < 130);
+                        if alarm || o2 < 130 {
+                            assert!(f.headline().contains("leave the room at once"));
                         }
                     }
                 }
@@ -1932,6 +2082,14 @@ mod tests {
         f.act(&set("o2", 12.0));
         assert!(!f.reached(goal));
         assert!(f.draw().contains("outside the document"));
+        // At 10% with the switch off, the figure still says leave.
+        let mut low = Gas::new(&fig("hall-gas").set("o2", 10));
+        assert!(low.reached("leave=1") && !low.reached(goal));
+        assert!(low.draw().contains("Alarm: sounding (low oxygen)"));
+        assert!(low.readout().contains("alarm sounding"));
+        low.act(&set("o2", 13.0));
+        assert!(!low.reached("leave=1"));
+        assert!(low.draw().contains("18: NL Arbobesluit 3.5g"));
         f.act(&set("o2", 20.9));
         assert_eq!(f.o2, 209);
         assert!(f.reached(goal));
