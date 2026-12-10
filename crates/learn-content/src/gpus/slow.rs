@@ -632,7 +632,7 @@ fn occupancy(threads: u32, regs: u32, smem: u32) -> (u32, u32, &'static str) {
     let by_blocks = 16;
     let by_warps = 48 / warps;
     let per_warp = (regs * 32).div_ceil(256) * 256;
-    let by_regs = (65_536 / per_warp) / warps;
+    let by_regs = (65_536 / per_warp) / 4 * 4 / warps;
     let by_smem = if smem == 0 { u32::MAX } else { 100 * 1024 / (smem + 1024) };
     let mut best = (by_blocks, "blocks");
     for (n, why) in [(by_warps, "warps"), (by_regs, "registers"), (by_smem, "shared memory")] {
@@ -834,7 +834,7 @@ The rule as a program: `slowcpu.rs`, run on this server, counts the sectors of 3
         stride3 as f64,
         "sectors",
         &format!(
-            "{stride3}. The lanes read words 0, 3, 6, …, 93, bytes 0 to 375. A sector holds 8 words, and the words read run from sector 0 to sector ⌊93 ÷ 8⌋ = 11 with no sector skipped: a stride of 3 is less than 8, so every sector in that range has a word in it. 12 sectors, 384 bytes moved for 128 used: {}.\n\nThe tempting answer is 32 ÷ 3 ≈ 11, as if the efficiency were simply 1 ÷ 3; the count rounds up across the ends. From a stride of 8 words on, each lane has a sector of its own and the count stays at 32.",
+            "{stride3}. The lanes read words 0, 3, 6, …, 93, bytes 0 to 375. A sector holds 8 words, and the words read run from sector 0 to sector ⌊93 ÷ 8⌋ = 11 with no sector skipped: a stride of 3 is less than 8, so every sector in that range has a word in it. 12 sectors, 384 bytes moved for 128 used: {}.\n\nThe tempting answer is 11, from ⌊93 ÷ 8⌋ = 11 without counting sector 0 itself: the range from sector 0 to sector 11 is 12 sectors. From a stride of 8 words on, each lane has a sector of its own and the count stays at 32.",
             pct(128.0 / (32.0 * stride3 as f64)),
         ),
     )
@@ -878,7 +878,7 @@ The scatter is where the rule fails. It too touches 32 sectors a warp (`slowcpu.
 {RUN_LAYOUT}
 ```
 
-5.3 times slower for the array of structures. By the rule, its load of `p[i].x` touches 32 sectors a warp, the load of `p[i].vx` the same 32 again (`slowcpu.rs`: "64 sectors read"), and the structure of arrays 4 + 4. If each particle's 32 bytes cross once to be read and once to be written back, it moves 64 bytes for 12 useful: 180 × 12 ÷ 64 = 33.75 GB/s, against the 33.6 measured. That fits; that it is the reason is for the profiler's sector counts to confirm.
+5.3 times slower for the array of structures. By the rule, its load of `p[i].x` touches 32 sectors a warp, the load of `p[i].vx` the same 32 again (32 + 32 sectors, by the rule above), and the structure of arrays 4 + 4. If each particle's 32 bytes cross once to be read and once to be written back, it moves 64 bytes for 12 useful: 180 × 12 ÷ 64 = 33.75 GB/s, against the 33.6 measured. That fits; that it is the reason is for the profiler's sector counts to confirm.
 "#,
         tidy(predicted(2.0), 1),
         tidy(predicted(4.0), 1),
@@ -937,12 +937,14 @@ and CUDA reserves 1 KB of shared memory for each block (*GPU memory: global, sha
 ```
 blocks = min( 16,
               ⌊48 ÷ w⌋,
-              ⌊65 536 ÷ (w × ⌈32 × registers ÷ 256⌉ × 256)⌋,
+              ⌊⌊65 536 ÷ (⌈32 × registers ÷ 256⌉ × 256)⌋₄ ÷ w⌋,
               ⌊100 KB ÷ (shared a block + 1 KB)⌋ )
 occupancy = blocks × w ÷ 48
 ```
 
-The guide's own example, on compute capability 7.0 (64 warps): blocks of 128 threads at 37 registers give 75%; the formula with 7.0's limits agrees. On laptopone the Runtime API's `cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, kernel, threads, sharedBytes)` ("Returns occupancy for a device function") gave the formula's answer for every case tried: kernels capped with `__maxnreg__` at 32 to 64 registers, in blocks of 128, 256, 320 and 512 threads (`regs.cu`), and every kernel of `slow.cu`. Where the registers come from: `nvcc --resource-usage`, on laptopone:
+Here ⌊…⌋₄ rounds the warps the registers allow down to a multiple of 4. The guide does not state that rounding; it is the one that reproduces both of the guide's examples below and every answer of the Runtime API on laptopone.
+
+The guide's own example, on compute capability 7.0 (64 warps): blocks of 128 threads at 37 registers give 75%, 12 blocks, and blocks of 320 at the same 37 give 63%, because "only four 320-thread blocks can reside on a multiprocessor"; the formula with 7.0's limits gives both (without the rounding to 4 it would give five blocks of 320). On laptopone the Runtime API's `cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, kernel, threads, sharedBytes)` ("Returns occupancy for a device function") gave the formula's answer for every case tried: kernels capped with `__maxnreg__` (Programming Guide 5.4.3.3) at 32 to 64 registers, in blocks of 128, 256, 320 and 512 threads (`regs.cu`), and again in blocks of 96, 160, 192, 224, 288 and 352, where the rounding to 4 changes the answer (at 48 registers, 96 threads: 13 blocks, not 14; 192 threads: 6, not 7), and every kernel of `slow.cu`. Where the registers come from: `nvcc --resource-usage`, on laptopone:
 
 ```
 {RES_RUN}
@@ -978,7 +980,7 @@ The formula as `slowcpu.rs` runs it, for those kernels:
         "Bring this kernel, 256 threads a block and 48 registers a thread, to full occupancy by changing one thing.",
         fig("coal-occupancy"),
         "warps=48&threads=256&smem=0",
-        "Lower the registers to 40 or fewer. At 48 a block needs 8 × 1 536 = 12 288 registers and 5 blocks fit, 40 warps; at 40 a block needs 8 × 1 280 = 10 240 and 6 fit, 48 warps. Changing the block size does not get there: 128 threads at 48 registers is 10 blocks, 40 warps again, and 192 threads 7 blocks, 42.\n\nTwo ways to ask the compiler for 40: `-maxrregcount=40` for a file, or `__launch_bounds__` for one kernel (Best Practices 11.1, 11.1.1). The Programming Guide's warning (2.2.7): \"If the kernel needs more registers than this specified amount, the kernel is likely to spill to local memory\", which costs global memory's latency, though \"In some cases even though spilling occurs, limiting registers allows more thread blocks to be scheduled.\" Whether the trade pays is measured, not assumed.",
+        "Lower the registers to 40 or fewer. At 48 a block needs 8 × 1 536 = 12 288 registers and 5 blocks fit, 40 warps; at 40 a block needs 8 × 1 280 = 10 240 and 6 fit, 48 warps. Changing the block size does not get there: 128 threads at 48 registers is 10 blocks, 40 warps again, and 192 threads 6 blocks, 36.\n\nTwo ways to ask the compiler for 40: `-maxrregcount=40` for a file, or `__launch_bounds__` for one kernel (Best Practices 11.1, 11.1.1). The Programming Guide's warning (2.2.7): \"If the kernel needs more registers than this specified amount, the kernel is likely to spill to local memory\", which costs global memory's latency, though \"In some cases even though spilling occurs, limiting registers allows more thread blocks to be scheduled.\" Whether the trade pays is measured, not assumed.",
     )
     .hint("Watch which row binds. Only one of the three settings moves the register row.")
     .choice(
@@ -1013,7 +1015,7 @@ Every row agrees with the formula. From 64 threads up the time is flat within 1%
 {RUN_DIV}
 ```
 
-Sorted, whole warps agree and the time is the mean of the two sides, 0.424 to 0.425 ms in the three runs against (0.658 + 0.193) ÷ 2 = 0.4255. Interleaved, every warp runs both sides, and the masking model of that lesson predicts their sum, 0.851 ms. laptopone took 0.76 to 0.80 ms in the three runs: 1.8 times the sorted time, and less than the sum. The model is right about the direction and the size, not to the last 10%; this lesson did not find out why.
+Sorted, whole warps agree and the time is the mean of the two sides, 0.424 to 0.425 ms in the three runs against (0.658 + 0.193) ÷ 2 = 0.4255. Interleaved, every warp runs both sides, and the masking model of that lesson predicts their sum, 0.851 ms. laptopone took 0.76 to 0.80 ms in the three runs: 1.8 to 1.9 times the sorted time, and less than the sum. The model is right about the direction and the size, not to the last 10%; this lesson did not find out why.
 
 Atomics (*Writing and launching a kernel*): the histogram of 64 bins over 2²² elements, in 64 blocks of 256:
 
@@ -1091,7 +1093,7 @@ About 2 µs a launch, back to back, and the thousand small SAXPYs took the same 
 
 4.8 µs a call, 60 times the single call. The answer is fewer, larger launches: one kernel over the whole array, a loop inside the kernel (the histogram's `i += blockDim.x * gridDim.x`), fused operations, or batching the work as *Batching: static, dynamic, continuous* batched requests. And *Host and device: transfers and pinned memory* priced the other wait. laptopone's link is PCIe 3.0 ×8, 7.88 GB/s at its ceiling: copying SAXPY's 201 MB across it takes at least 25.6 ms, 23 times the kernel. A kernel that waits for a copy, or a loop that synchronises at every step to read one number back, is slow before any of the causes above.
 
-**What the library does that your kernel does not.** cuBLAS's `cublasSgemm` ran the product at 5.3 TFLOP/s, 7 times the tiled kernel. Its documentation (cuBLAS v13.2) says only how it chooses: the default algorithm will "Apply Heuristics to select the GEMM algorithm" (2.2.9), the library "may automatically make use of Tensor Core capabilities wherever possible" (2.1.11), and its default math mode "is the default and highest-performance mode" (2.2.10); it does not describe its kernels. Two practical points it does state: cuBLAS "uses column-major storage" (1.1), which is why `slow.cu` passes B before A to get the row-major C = AB, and the answer differed from the plain kernel by 4 × 10⁻⁶ at most, the size of a different order of float additions. When a library does the operation, the honest first step of tuning is to call it.
+**What the library does that your kernel does not.** cuBLAS's `cublasSgemm` ran the product at 5.3 TFLOP/s, 7 times the tiled kernel. Its documentation (cuBLAS v13.2) says only how it chooses: the default algorithm will "Apply Heuristics to select the GEMM algorithm" (2.2.9), the library "may automatically make use of Tensor Core capabilities wherever possible" (2.1.11), and its default math mode "is the default and highest-performance mode" (2.2.10), one that keeps "at least the same number of mantissa and exponent bits as requested", so this single-precision run did not use the Tensor Cores' TF32, which `CUBLAS_TF32_TENSOR_OP_MATH` turns on; it does not describe its kernels. Two practical points it does state: cuBLAS "uses column-major storage" (1.1), which is why `slow.cu` passes B before A to get the row-major C = AB, and the answer differed from the plain kernel by 4 × 10⁻⁶ at most, the size of a different order of float additions. When a library does the operation, the honest first step of tuning is to call it.
 "#
     ))
     .text(
@@ -1454,7 +1456,7 @@ fn limits_each(threads: u32, regs: u32, smem_bytes: u32) -> [Option<u32>; 4] {
     [
         Some(16),
         Some(48 / w),
-        Some(65_536 / (w * per_warp)),
+        Some(65_536 / per_warp / 4 * 4 / w),
         (smem_bytes > 0).then(|| 100 * 1024 / (smem_bytes + 1024)),
     ]
 }
@@ -2377,8 +2379,22 @@ mod tests {
         // The guide's example on 7.0 (64 warps, 32 blocks): 37 registers, 128 threads, 75%.
         let w = 4;
         let per_warp = (32 * 37_u32).div_ceil(256) * 256;
-        let blocks = (65_536 / (w * per_warp)).min(64 / w).min(32);
+        let blocks = (65_536 / per_warp / 4 * 4 / w).min(64 / w).min(32);
         assert_eq!(blocks * w * 100 / 64, 75);
+        // And its second: 320 threads at 37 registers, four blocks, 63%.
+        let blocks = (65_536 / per_warp / 4 * 4 / 10).min(64 / 10).min(32);
+        assert_eq!((blocks, (blocks * 10 * 100_u32).div_ceil(64)), (4, 63));
+        // What the occupancy API said on laptopone where the rounding to 4 matters.
+        for (t, r, b) in [
+            (96, 48, 13),
+            (192, 48, 6),
+            (224, 48, 5),
+            (352, 48, 3),
+            (160, 56, 7),
+            (224, 64, 4),
+        ] {
+            assert_eq!(limits(t, r, 0).0, b, "{t} {r}");
+        }
     }
 
     #[test]
