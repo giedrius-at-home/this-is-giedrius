@@ -10,12 +10,14 @@
 //! bounded slowdown = max(1, (wait + run) / max(run, threshold))
 //! ```
 //!
-//! with run = end − start, the time it really held its nodes. The
-//! threshold is 10 s, as in the literature: bounded slowdown is from
-//! Feitelson, Rudolph, Schwiegelshohn, Sevcik and Wong, "Theory and
-//! practice in parallel job scheduling" (JSSPP 1997), and thresholds of
-//! 10, 60 and 600 s have been used (Feitelson, "The effect of metrics and
-//! workloads on the evaluation of computer systems").
+//! with run = end − start, the time it really held its nodes, and a
+//! threshold of 10 s. The name and idea are from Feitelson, Rudolph,
+//! Schwiegelshohn, Sevcik and Wong, "Theory and practice in parallel job
+//! scheduling" (JSSPP 1997, LNCS 1291); the form with max(…, 1) and the
+//! 10 s threshold are from Feitelson, "Metrics for parallel job scheduling
+//! and their convergence" (JSSPP 2001, LNCS 2221), which tried 10 s, 1 min
+//! and 10 min, and 10 s is the threshold Mu'alem and Feitelson used (IEEE
+//! TPDS 12(6), 2001).
 //!
 //! For the run as a whole: the makespan, from the first submission to the
 //! last end, and the utilisation, the core-seconds the jobs held over the

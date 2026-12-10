@@ -172,7 +172,9 @@ fn fair_tree_merges_accounts_with_equal_level_fairshare() {
     // P (x, w) and Q (z), equal shares and equal usage: both LF 1, merged,
     // and their users sorted together: x (LF 0.5/0.25 = 2) first, then z
     // (1), then w (0.5/0.75 = 0.67). Not merged, P's users would both come
-    // before z or both after it.
+    // before z or both after it. The merge is `fair_tree.html`'s rule;
+    // `fair_tree.c` at tag `slurm-26-11-0-1` does not merge (see
+    // `priority::fair_tree`).
     let accounts = [
         Account::new("P", 1).user("x", 1).user("w", 1),
         Account::new("Q", 1).user("z", 1),
@@ -349,4 +351,31 @@ fn a_job_outside_the_tree_is_refused_and_classic_can_be_chosen() {
     // mobility used everything with half the shares: 2^(−1/0.5).
     assert!(close(sim.fairshare("mobility", "u1"), 0.25));
     assert!(close(sim.fairshare("vision", "u2"), 1.0));
+}
+
+#[test]
+fn the_weighted_sum_is_cut_not_rounded() {
+    // An hour of 7 days at an age weight of 1000: 1000 / 168 = 5.95.
+    let f = Factors {
+        age: priority::age_factor(HOUR, 7 * DAY),
+        ..Factors::default()
+    };
+    let w = Weights {
+        age: 1000,
+        ..Weights::default()
+    };
+    assert_eq!(priority::priority(&f, &w), 5);
+}
+
+#[test]
+fn an_account_with_no_shares_ranks_last_even_with_no_usage() {
+    // A has 0 shares and no usage: S = 0 makes its LF 0, before U = 0
+    // could make it infinite. B, which has used something, ranks first.
+    let accounts = [
+        Account::new("A", 0).user("a", 1),
+        Account::new("B", 1).user("b", 1),
+    ];
+    let f = priority::fair_tree(&accounts, &usage(&[("B", "b", 10.0)]));
+    assert_eq!(f[&("A".to_owned(), "a".to_owned())], 0.5);
+    assert_eq!(f[&("B".to_owned(), "b".to_owned())], 1.0);
 }

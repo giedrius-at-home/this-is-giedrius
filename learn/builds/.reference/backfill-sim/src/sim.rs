@@ -14,7 +14,8 @@
 //!
 //! The instants are the events' times, the multiples of `bf_interval`
 //! while a job waits, and the multiples of `PriorityCalcPeriod` while fair
-//! share is on. Slurm runs its main scheduler at events and its backfill
+//! share is on. Under `Conservative`, the start of every reservation a job
+//! is given is a wake too. Slurm runs its main scheduler at events and its backfill
 //! scheduler every `bf_interval`, independently; this simulator runs one
 //! pass of the configured policy at each such instant.
 //!
@@ -50,9 +51,11 @@
 //!   comes to a job that holds one, it removes it, asks again, and takes
 //!   the new earliest start, which can only be the same or sooner.
 //!
-//! The backfill policies test at most `bf_max_job_test` jobs, from the top
-//! of the queue; the rest wait for a later pass (a kept reservation stays
-//! as it is). A reservation holds its nodes over [t, r(t + limit)).
+//! The backfill policies test the first `bf_max_job_test` jobs of the
+//! queue; the rest wait for a later pass. `Conservative` also tests, past
+//! that depth, every job that holds a kept reservation, so that no kept
+//! reservation goes stale: a job given a reservation never starts later
+//! than it. A reservation holds its nodes over [t, r(t + limit)).
 //!
 //! A job that starts runs until start + min(run, limit). If its run is
 //! longer than its limit it ends at the limit as `Timeout`; a run equal to
@@ -152,6 +155,8 @@ pub struct Sim {
     fresh: BTreeMap<Assoc, f64>,
     last_calc: Time,
     passes: Vec<Time>,
+    /// The wakes queued at kept reservations' starts.
+    wakes: BTreeSet<Time>,
 }
 
 impl Sim {
@@ -171,6 +176,7 @@ impl Sim {
             fresh: BTreeMap::new(),
             last_calc: 0,
             passes: Vec::new(),
+            wakes: BTreeSet::new(),
         }
     }
 
@@ -375,8 +381,10 @@ impl Sim {
         self.now = self.now.max(t);
     }
 
-    /// Runs until no event is left and no job runs. A job that is still
-    /// waiting then can never start.
+    /// Runs until no event is left and no job runs. The cluster then stays
+    /// as it is, and the last pass tested the first `bf_max_job_test` jobs
+    /// and every job holding a kept reservation: a job still waiting then
+    /// waits for good.
     pub fn run(&mut self) {
         while !self.events.is_empty() || !self.running.is_empty() {
             self.step();
@@ -590,10 +598,15 @@ impl Sim {
         let mut closed: BTreeSet<usize> = BTreeSet::new();
         let mut reserved: BTreeSet<usize> = BTreeSet::new();
         for (k, &id) in order.iter().enumerate() {
-            if policy != Policy::Fcfs && k >= self.config.bf_max_job_test {
-                break;
-            }
             let e = &self.jobs[&id];
+            // Past the depth only a job that holds a kept reservation is
+            // tested (only `Conservative` keeps them).
+            if policy != Policy::Fcfs
+                && k >= self.config.bf_max_job_test
+                && e.record.planned.is_none()
+            {
+                continue;
+            }
             let part = e.admitted.partition;
             if closed.contains(&part) {
                 continue;
@@ -643,6 +656,13 @@ impl Sim {
                     r.planned = Some(t);
                     r.planned_nodes = nodes;
                     r.first_planned.get_or_insert(t);
+                    if policy == Policy::Conservative && self.wakes.insert(t) {
+                        self.events.push(Event {
+                            time: t,
+                            kind: Kind::Wake,
+                            job: 0,
+                        });
+                    }
                 }
                 None => {}
             }

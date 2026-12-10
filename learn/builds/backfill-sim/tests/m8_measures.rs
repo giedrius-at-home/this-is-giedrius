@@ -5,7 +5,8 @@ mod common;
 
 use backfill::squeue::{hostlist, start_table};
 use backfill::{
-    BSLD_THRESHOLD, Cluster, Config, Job, Partition, Policy, Sim, bounded_slowdown, summarise,
+    BSLD_THRESHOLD, Cluster, Config, Job, Partition, Policy, Reservation, Sim, bounded_slowdown,
+    summarise,
 };
 use common::*;
 
@@ -201,4 +202,64 @@ fn backfill_improves_on_fcfs_for_the_same_jobs() {
             fcfs.mean_wait
         );
     }
+}
+
+#[test]
+fn the_makespan_runs_from_the_first_submission() {
+    // Maintenance holds the only node over [0, 500); the job arrives at
+    // 10 and runs 50 s from 500: 550 − 10.
+    let mut sim = Sim::new(Cluster::uniform(1, 1, 0, 0), Config::exact(Policy::Fcfs));
+    sim.reserve(Reservation::new("maint", 0, 500, vec![0]))
+        .unwrap();
+    sim.submit(Job::new(1, 10, 1, 50, 50)).unwrap();
+    sim.run();
+    let s = summarise(&sim.records(), sim.cluster());
+    assert_eq!(s.makespan, 540);
+}
+
+#[test]
+fn the_means_are_over_the_jobs_that_ended() {
+    // Jobs 1 and 2 start at 0; job 3 waits for 3 nodes. At 60 only job 2
+    // has ended: its response, 50, is the mean. Job 1, still running, and
+    // job 3, still waiting, do not count.
+    let mut sim = sim_with(
+        Cluster::uniform(4, 1, 0, 0),
+        Config::exact(Policy::Fcfs),
+        vec![
+            Job::new(1, 0, 2, 200, 100),
+            Job::new(2, 0, 2, 200, 50),
+            Job::new(3, 10, 3, 200, 30),
+        ],
+    );
+    sim.run_until(60);
+    let s = summarise(&sim.records(), sim.cluster());
+    assert_eq!(s.mean_response, 50.0);
+}
+
+#[test]
+fn each_partitions_first_waiting_job_waits_for_resources() {
+    let cluster = Cluster::uniform(2, 1, 0, 0)
+        .partition(Partition::new("left", vec![0]))
+        .partition(Partition::new("right", vec![1]));
+    let mut sim = sim_with(
+        cluster,
+        Config::exact(Policy::Replan),
+        vec![
+            Job::new(1, 0, 1, 100, 100).partition("left"),
+            Job::new(2, 0, 1, 100, 100).partition("right"),
+            Job::new(3, 0, 1, 100, 100).partition("left"),
+            Job::new(4, 0, 1, 100, 100).partition("right"),
+        ],
+    );
+    sim.run_until(0);
+    let table = start_table(&sim, 0);
+    let reason = |id: &str| {
+        let line = table
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(id))
+            .unwrap();
+        line.split_whitespace().last().unwrap().to_owned()
+    };
+    assert_eq!(reason("3"), "(Resources)");
+    assert_eq!(reason("4"), "(Resources)", "{table}");
 }

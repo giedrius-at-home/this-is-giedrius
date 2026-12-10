@@ -5,7 +5,8 @@ with `priority/multifactor`: jobs arrive from a trace, wait in a queue
 ordered by a priority, and start on the nodes of a cluster by one of four
 policies. You write it in Rust with the standard library only, milestone by
 milestone, and the tests in `tests/` grade it on any machine, with no
-cluster.
+cluster. It was built and tested with Rust 1.99.1; the let chains need 1.88
+or later.
 
 Everything Slurm in this file is read in the documentation of Slurm 26.11
 (`slurm.conf`, `sched_config`, `priority_multifactor`, `fair_tree`,
@@ -69,8 +70,8 @@ happened or the second is a multiple of `bf_interval`.
   higher priority, then the earlier submit time, then the lower job id
   (the order of the `priority_multifactor` page's list, without preemption
   and `PriorityTier`);
-- nodes: a job takes the lowest-numbered nodes that fit, in the order of
-  its partition's node list;
+- nodes: a job takes the lowest-numbered nodes that fit, whatever order
+  the partition lists them in;
 - a job's earliest start: the earliest of now, every end in the profile and
   every reservation's end; nothing in between can be earlier.
 
@@ -88,10 +89,16 @@ limit completes.
   reservation; no other job does, and a lower job starts now if it fits and
   delays no reservation. In Slurm, `bf_job_part_count_reserve=1` asks for
   this: reserve resources "for the specified count of highest priority jobs
-  in each partition".
+  in each partition". The head job's reservation names its nodes, as
+  Slurm's does; Lifka's EASY counts nodes, so a long job may take any free
+  node as long as enough are left at the shadow time. A job the
+  literature's EASY would start can therefore wait here.
 - `conservative`: every job tested gets a reservation, and keeps it from
-  pass to pass; a pass may move a reservation sooner, never later. No job
-  starts later than the first reservation it was given; a test checks it.
+  pass to pass; a pass may move a reservation sooner, never later. A job
+  that holds a reservation is tested at every pass even when it is further
+  down the queue than `bf_max_job_test`, so that its reservation is never
+  left stale. No job starts later than the first reservation it was given;
+  tests check it.
 - `replan`: every job tested gets a reservation, made afresh at every pass,
   as Slurm's backfill does with its defaults (`bf_job_part_count_reserve=0`:
   "reserve resources for any pending job"). When a job ends early, a
@@ -111,9 +118,11 @@ limit completes.
   start down and its end up (`_set_slot_time` in `backfill.c`); the
   simulator rounds only ends, and its starts are always the profile's own
   times.
-- `bf_max_job_test=500`: the jobs a pass tests, from the top of the queue.
-  (`sched_config` still says 100; `slurm.conf` says 500. The simulator takes
-  `slurm.conf`'s.)
+- `bf_max_job_test=500`: the jobs a pass tests, from the top of the queue
+  ("The maximum number of jobs to attempt backfill scheduling for (i.e.
+  the queue depth)"), and under `conservative` also every job further down
+  that holds a reservation. (`sched_config` still says 100; `slurm.conf`
+  says 500. The simulator takes `slurm.conf`'s.)
 - `bf_interval=30` (seconds): the cadence of passes while jobs wait.
 
 **Priority.** `priority/multifactor` with the age, fair-share, job-size and
@@ -133,11 +142,16 @@ half-lives, as *Priority, fair share and backfill* shows.)
 **Fair share** comes two ways, for a tree of two levels, accounts and
 their users: the classic factor 2^(−UE / S) of `classic_fair_share`, with
 the effective usage UE of its two-level formula; and Fair Tree, the
-default, which ranks: every account and user gets LF = S / U, siblings are
-sorted by it, accounts with equal LF are merged, and a user's factor is its
-rank over the number of user associations. Ties share a rank, and the next
-user gets the rank it would have had without them (3, 3, 1), as
-`_calc_tree_fs` in `fair_tree.c` does.
+default, which ranks: every account and user gets LF = S / U, and siblings
+are sorted by it; `fair_tree.html` says "Sibling accounts with the same
+Level Fairshare have their children lists merged before descending", and
+the simulator does that. The source at tag `slurm-26-11-0-1` does not:
+`_count_tied_accounts` stops at the first account (`if (!next_assoc->user)
+break;`), so nothing is merged, and a tied account's first user instead
+shares the rank of the previous account's last user. A user's factor is
+its rank over the number of user associations. Users with equal LF share a
+rank, and the next user gets the rank it would have had without them (3,
+3, 1), as `_calc_tree_fs` does.
 
 **Advance reservations.** A window on a set of nodes, for named accounts
 or for no one (maintenance). Other jobs may not use the nodes in the
@@ -174,7 +188,17 @@ the start time can be reserved").
   simulator reserves what a job asks for on each node.
 - **Fair share of two levels,** accounts and users, no sub-accounts;
   `FairShareDampeningFactor` 1; usage charged to the running jobs at each
-  period, with the period's new usage decayed like the old.
+  period, and a job's last part, from the last period to its end, charged
+  when it ends (as Slurm does only when `AccountingStorageEnforce` includes
+  `limits`; without it that part is never charged); the period's new usage
+  decayed like the old (the source decays each job's new usage over its
+  own seconds since the last period).
+- **Reservations may not overlap and may not take a node a running job may
+  still hold:** Slurm's default. Its `OVERLAP` and `MAINT` flags, which let
+  a reservation overlap others, and `IGNORE_JOBS`, which lets it take nodes
+  running jobs may still hold, are not modelled. A job whose limit is
+  longer than its reservation is refused at submission, the simulator's
+  choice.
 - **Reservation windows are widened to `bf_resolution`** for the backfill
   policies (start down, end up). That is the simulator's choice; in the
   26.11 source the rounding at that place applies to licence reservations.
@@ -196,7 +220,8 @@ stranded by memory). Properties are checked on seeded random workloads:
 no node is ever given more than it has (worked out from the records alone,
 not from your profile), no job runs past its limit, no reservation overlaps
 another, and under conservative backfill no job starts after its first
-reservation. Traces are written by hand or by the generator; no extract of
+reservation, also when later arrivals push it further down the queue than
+`bf_max_job_test`. Traces are written by hand or by the generator; no extract of
 a real log is shipped.
 
 ## The program
@@ -222,9 +247,9 @@ and `share` take the measurements below.
 ## What to measure
 
 Predict each number before you run it, and write the prediction down. The
-course's numbers below are from the reference solution on one machine; the
-simulator reads no clock, so the same build gives the same numbers on
-yours.
+course's numbers below are from the reference solution, run on one of the
+course's laptops; the simulator reads no clock, so the same build gives
+the same numbers on any machine.
 
 **The policies on a generated workload.** Seed 42, 2 000 jobs on 32 nodes of
 64 cores, a mean gap of 40 minutes; passes at events only (`bf_interval=0`),
@@ -236,6 +261,7 @@ backfill-sim measure --seed 42 --jobs 2000
 ```
 
 ```text
+the jobs offer 78.9% of the cores' time from the first submission to the last
   limits        policy  mean wait s  mean bsld  utilisation  makespan s
   honest          fcfs       262772     144.71        74.0%     5145544
   honest          easy        15515       7.16        76.9%     4949953
@@ -243,61 +269,94 @@ backfill-sim measure --seed 42 --jobs 2000
   honest        replan        15488       7.34        76.9%     4949953
    given          fcfs       257441     142.26        74.0%     5135295
    given          easy        15927       8.19        76.4%     4974645
-   given  conservative        18103       7.72        76.3%     4978665
+   given  conservative        18372       8.02        76.3%     4978665
    given        replan        18160       8.61        76.1%     4993907
  doubled          fcfs       262772     144.71        74.0%     5145544
  doubled          easy        16748       9.53        77.4%     4919052
- doubled  conservative        17380       9.28        77.4%     4919052
+ doubled  conservative        17349       9.25        77.4%     4919052
  doubled        replan        16908       9.17        77.4%     4919052
 ```
 
-Mean waits in seconds; FCFS waits about three days on average, every
-backfill policy about four to five hours. FCFS gives the same numbers with
-honest and doubled limits: it never plans, so limits matter to it only
-through the jobs they cut short (the generator's 5% that run 10 minutes
-past their limit end at it when the limits are as given, and not when they
-are honest or doubled).
+Mean waits in seconds. The workload offers 79% of the cores; FCFS fills
+only 74%, so its queue grows to the end of the trace, and its mean wait
+depends on the trace's length: 254 328 s at 1 000 jobs, 426 776 s at 4 000
+(seed 42, honest limits). Every backfill policy waits about four to five
+hours.
+
+The order among EASY, conservative and replan is not a result: the three
+differ by a few per cent, within the run-to-run variation of a seed, and
+the order flips from seed to seed, while one policy's wait varies by up to
+twice from one seed to another. Honest limits, mean wait in seconds:
+
+```text
+  seed      fcfs   easy  conservative  replan
+    42    262772  15515         15785   15488
+    43    182139  16917         16152   16774
+    44    134840  13649         13803   13482
+    45    373226  29186         29190   28905
+```
+
+Doubled limits are not uniformly worse than the given ones: at seed 44,
+EASY and conservative wait less with doubled limits (13 330 s and
+13 104 s) than with the given ones (14 124 s and 14 762 s). FCFS gives the
+same numbers with honest and doubled limits: it never plans, so limits
+matter to it only through the jobs they cut short (the generator's 5% that
+run 10 minutes past their limit end at it when the limits are as given,
+and not when they are honest or doubled).
 
 **The policies on a real log.** The Parallel Workloads Archive
 (<https://www.cs.huji.ac.il/labs/parallel/workload/>) holds logs of real
 machines in SWF. Its pages state no licence for redistribution, so none is
 in this repository: download one yourself. The cleaned log of the KTH IBM
-SP2 (28 476 jobs on 100 processors, September 1996 to August 1997, about
-0.41 MB compressed), from the archive's table of logs, is small enough:
+SP2 (28 476 jobs on 100 processors, about 0.41 MB compressed; the file's
+header says `StartTime: Mon Sep 23 14:00:31 CEST 1996` and `EndTime: Fri
+Aug 29 10:55:01 CEST 1997`), from the archive's table of logs, is small
+enough:
 
 ```bash
 curl -O https://www.cs.huji.ac.il/labs/parallel/workload/l_kth_sp2/KTH-SP2-1996-2.1-cln.swf.gz
 gunzip KTH-SP2-1996-2.1-cln.swf.gz
+sha256sum KTH-SP2-1996-2.1-cln.swf
+# fba36494c4e4257f72182e8b629ebb0bcb054b3b82851ef957445bd627adcc87
 for p in fcfs easy conservative replan; do
   backfill-sim run --trace KTH-SP2-1996-2.1-cln.swf --nodes 100 --cores 1 --policy $p --interval 0
 done
 ```
 
-The course's run, with the cleaned log as downloaded on 10 December 2026:
+The course's run, with the cleaned log as downloaded on 10 December 2026
+(the `sha256sum` above):
 
 ```text
         policy  mean wait s  max wait s  mean bsld  utilisation
           fcfs       353943      946685    6825.67        69.7%
           easy         6555      246927      82.94        69.7%
-  conservative         7236      542041      82.67        69.7%
+  conservative         7300      542041      84.18        69.7%
         replan         7976      258960      94.54        69.7%
 ```
 
-Of the 28 476 records, one is skipped (job 27313, which the archive's page
-for the log says "was recorded as having requested and used 0
-processors"), and 475 end at their limit as `TIMEOUT`: the page says "475
-jobs got more runtime than they requested", and the simulator cuts them at
-the limit. The KTH machine itself ran EASY.
+Of the 28 476 records, one is skipped: job 27313, whose processors are -1
+(unknown) in the cleaned file; the archive's page for the log says it "was
+recorded as having requested and used 0 processors". 475 end at their
+limit as `TIMEOUT`: the page says "475 jobs got more runtime than they
+requested", and the simulator cuts them at the limit. The KTH machine
+itself ran EASY, and the log's own recorded waits average about 15 300 s,
+above the simulated EASY's, because the real machine was not 100 nodes all
+year ("the actual number of nodes available has fluctuated", says the
+page) and its limits changed with the time of day, neither of which the
+simulator models.
 
 The archive asks you to name the exact file you used, to refer to its page
 as the source, and to cite its paper, "Experience with using the Parallel
 Workloads Archive" (J. Parallel & Distributed Comput. 74(10), pp.
-2967-2982, October 2014).
+2967-2982, October 2014). The log's header names Lars Malinowsky under
+`Acknowledge:`, and its page says "If you use this log in your work,
+please use a similar acknowledgment" to its own: "The workload log from the
+KTH SP2 was graciously provided by Lars Malinowsky".
 
 **The share of a month.** Two accounts with equal shares; `g1` offers twice
 the work of `g2`, about 0.8 and 0.4 of what 16 nodes of 64 cores can do,
-for 30 days, under `replan`; Fair Tree, with an age weight of 1 000, without and with a
-fair-share weight of 10 000; at half-lives of 7 days (the default) and 1 day:
+for 30 days, under `replan`; Fair Tree, with an age weight of 1 000,
+without and with a fair-share weight of 10 000; at half-lives of 7 days (the default) and 1 day:
 
 ```bash
 backfill-sim share --half-life-days 7
@@ -314,15 +373,18 @@ half-life 1 d, fair share: g1 56.1%, g2 43.9% of the core-seconds used; the core
 
 Fair share cannot give `g2` more than it asks for, so `g1` keeps more than
 half; the shorter half-life forgets `g1`'s use sooner and lets it back
-ahead more often.
+ahead more often; and the fair-share order costs 5 points of utilisation
+in this run.
 
 **Bounded slowdown** is max(1, (wait + run) / max(run, 10 s)): slowdown
 with run times under 10 s counted as 10 s, so that a job of a second that
-waited a minute does not swamp the mean. It is from D. G. Feitelson, L.
-Rudolph, U. Schwiegelshohn, K. C. Sevcik and P. Wong, "Theory and practice
-in parallel job scheduling" (JSSPP 1997, LNCS 1291), and Feitelson's "The
-effect of metrics and workloads on the evaluation of computer systems"
-notes that thresholds of 10, 60 and 600 s have been used.
+waited a minute does not swamp the mean. The name and idea are from
+Feitelson, Rudolph, Schwiegelshohn, Sevcik and Wong, "Theory and practice
+in parallel job scheduling" (JSSPP 1997, LNCS 1291); the form with
+max(…, 1) and the 10 s threshold are from Feitelson, "Metrics for parallel
+job scheduling and their convergence" (JSSPP 2001, LNCS 2221), which tried
+10 s, 1 min and 10 min, and 10 s is the threshold Mu'alem and Feitelson
+used (IEEE TPDS 12(6), 2001).
 
 ## Optional: your own cluster (NOT RUN)
 

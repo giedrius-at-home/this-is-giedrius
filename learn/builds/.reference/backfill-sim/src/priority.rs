@@ -159,14 +159,18 @@ fn level_fs(shares: f64, all_shares: f64, used: f64, all_used: f64) -> f64 {
     }
 }
 
-/// Fair Tree, as `fair_tree.html` and `fair_tree.c` (tag
-/// `slurm-26-11-0-1`) give it, for a tree of two levels:
+/// Fair Tree, as `fair_tree.html` gives it, for a tree of two levels:
 ///
 /// - every account and every user gets a Level Fairshare, LF = S / U, with
 ///   S its shares over its siblings' (itself included) and U its usage
 ///   over its siblings' (0 when theirs is 0);
 /// - the accounts are sorted by LF, highest first; accounts with equal LF
-///   are merged, their users sorted together;
+///   are merged, their users sorted together. That is the documentation's
+///   rule ("Sibling accounts with the same Level Fairshare have their
+///   children lists merged before descending"); the source at tag
+///   `slurm-26-11-0-1` does not merge, since `_count_tied_accounts` in
+///   `fair_tree.c` stops at the first account, and a tied account's first
+///   user there shares the rank of the previous account's last user;
 /// - users are ranked in that order, the users of each account (or merged
 ///   accounts) sorted by their own LF, highest first. Ranks count down
 ///   from the number of user associations in the tree; a user whose LF

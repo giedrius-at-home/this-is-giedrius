@@ -14,7 +14,8 @@
 //!
 //! The instants are the events' times, the multiples of `bf_interval`
 //! while a job waits, and the multiples of `PriorityCalcPeriod` while fair
-//! share is on. Slurm runs its main scheduler at events and its backfill
+//! share is on. Under `Conservative`, the start of every reservation a job
+//! is given is a wake too. Slurm runs its main scheduler at events and its backfill
 //! scheduler every `bf_interval`, independently; this simulator runs one
 //! pass of the configured policy at each such instant.
 //!
@@ -50,9 +51,11 @@
 //!   comes to a job that holds one, it removes it, asks again, and takes
 //!   the new earliest start, which can only be the same or sooner.
 //!
-//! The backfill policies test at most `bf_max_job_test` jobs, from the top
-//! of the queue; the rest wait for a later pass (a kept reservation stays
-//! as it is). A reservation holds its nodes over [t, r(t + limit)).
+//! The backfill policies test the first `bf_max_job_test` jobs of the
+//! queue; the rest wait for a later pass. `Conservative` also tests, past
+//! that depth, every job that holds a kept reservation, so that no kept
+//! reservation goes stale: a job given a reservation never starts later
+//! than it. A reservation holds its nodes over [t, r(t + limit)).
 //!
 //! A job that starts runs until start + min(run, limit). If its run is
 //! longer than its limit it ends at the limit as `Timeout`; a run equal to
@@ -136,7 +139,8 @@ pub struct Sim {
     // the event queue, every job's record with what `admit` said of it,
     // which jobs wait and which run, the reservations, each
     // association's usage and what it used since the last
-    // `PriorityCalcPeriod`, and the instants of the passes.
+    // `PriorityCalcPeriod`, the instants of the passes, and the wakes
+    // queued at kept reservations' starts.
 }
 
 impl Sim {
@@ -187,8 +191,10 @@ impl Sim {
         todo!()
     }
 
-    /// Runs until no event is left and no job runs. A job that is still
-    /// waiting then can never start.
+    /// Runs until no event is left and no job runs. The cluster then stays
+    /// as it is, and the last pass tested the first `bf_max_job_test` jobs
+    /// and every job holding a kept reservation: a job still waiting then
+    /// waits for good.
     pub fn run(&mut self) {
         todo!()
     }

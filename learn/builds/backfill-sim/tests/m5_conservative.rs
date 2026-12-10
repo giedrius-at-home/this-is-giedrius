@@ -4,7 +4,7 @@
 
 mod common;
 
-use backfill::{Cluster, Config, Job, Policy, Sim};
+use backfill::{Cluster, Config, Job, Partition, Policy, PriorityConfig, Sim, Weights};
 use common::*;
 
 /// The plan at minute 0, (start in minutes, nodes), for J1 to J4.
@@ -289,5 +289,55 @@ fn a_kept_reservation_is_only_ever_moved_sooner() {
             .iter()
             .filter_map(|r| r.planned.map(|t| (r.job.id, t)))
             .collect();
+    }
+}
+
+/// One node in two partitions, `high` with twice the job factor, and a
+/// partition weight of 1000, so that `high` jobs go to the top of the
+/// queue; `bf_max_job_test` = 2. A (low, 100 s) runs; B (low, 10 s) is
+/// planned at 100; H1 and H2 (high, 10 s) arrive at 5 and push B to third.
+fn past_the_depth(bf_interval: u64) -> Sim {
+    let cluster = Cluster::new()
+        .nodes("n", 1, 1, 0, 0)
+        .partition(Partition::new("low", vec![0]))
+        .partition(Partition::new("high", vec![0]).job_factor(2));
+    let config = Config {
+        bf_max_job_test: 2,
+        bf_interval,
+        priority: PriorityConfig {
+            weights: Weights {
+                partition: 1000,
+                ..Weights::default()
+            },
+            ..PriorityConfig::default()
+        },
+        ..Config::exact(Policy::Conservative)
+    };
+    sim_with(
+        cluster,
+        config,
+        vec![
+            Job::new(1, 0, 1, 100, 100).partition("low"),
+            Job::new(2, 0, 1, 10, 10).partition("low"),
+            Job::new(3, 5, 1, 10, 10).partition("high"),
+            Job::new(4, 5, 1, 10, 10).partition("high"),
+        ],
+    )
+}
+
+#[test]
+fn a_kept_reservation_past_the_depth_is_still_tested_and_kept() {
+    for bf_interval in [0, 30] {
+        let mut sim = past_the_depth(bf_interval);
+        sim.run_until(5);
+        assert_eq!(sim.job(2).unwrap().planned, Some(100));
+        assert_eq!(sim.job(3).unwrap().planned, Some(110));
+        assert_eq!(sim.job(4).unwrap().planned, Some(120));
+        sim.run();
+        assert_eq!(
+            [started(&sim, 2), started(&sim, 3), started(&sim, 4)],
+            [100, 110, 120],
+            "bf_interval {bf_interval}"
+        );
     }
 }

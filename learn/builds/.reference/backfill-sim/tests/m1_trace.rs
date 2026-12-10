@@ -374,3 +374,28 @@ fn the_simulation_runs_to_the_end_and_counts_its_passes() {
     );
     check_capacity(&sim);
 }
+
+#[test]
+fn partial_executions_are_skipped_and_the_rest_kept_by_their_requests() {
+    // Status 2, 3 and 4 are lines of one partial execution each; the
+    // summary line of a job (status 0 or 1) is what a workload study
+    // uses. A job cancelled after it ran (status 5, run 30) and a job
+    // that completed in 0 s are kept. Job 1 asks for 4 processors and was
+    // given 8: the request counts.
+    let text = "\
+1 0 -1 10 8 -1 -1 4 60 -1 1 1 1 -1 -1 -1 -1 -1
+2 0 -1 30 4 -1 -1 4 60 -1 5 1 1 -1 -1 -1 -1 -1
+3 0 -1 0 4 -1 -1 4 60 -1 1 1 1 -1 -1 -1 -1 -1
+4 0 -1 20 4 -1 -1 4 60 -1 2 1 1 -1 -1 -1 -1 -1
+4 0 5 20 4 -1 -1 4 60 -1 3 1 1 -1 -1 -1 -1 -1
+5 0 -1 20 4 -1 -1 4 60 -1 4 1 1 -1 -1 -1 -1 -1
+5 0 -1 40 4 -1 -1 4 60 -1 0 1 1 -1 -1 -1 -1 -1
+";
+    let trace = swf::parse(text).unwrap();
+    let (jobs, skipped) = swf::to_jobs(&trace, 1);
+    assert_eq!(skipped, 3, "the three partial executions");
+    let ids: Vec<u64> = jobs.iter().map(|j| j.id).collect();
+    assert_eq!(ids, [1, 2, 3, 5]);
+    assert_eq!(jobs[0].nodes, 4, "requested, not allocated, processors");
+    assert_eq!((jobs[1].run, jobs[2].run, jobs[3].run), (30, 0, 40));
+}

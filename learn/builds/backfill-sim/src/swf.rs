@@ -118,8 +118,11 @@ pub fn parse(text: &str) -> Result<Trace, SwfError> {
 /// ceil(P / `cores_per_node`) nodes and ceil(P / nodes) cores on each. Its
 /// limit is the requested time if that is known and above 0, else none
 /// (the partition decides). A record is skipped when its submit time, run
-/// time or processors are unknown, when it has 0 processors, or when it
-/// was cancelled (status 5) with a run time of 0.
+/// time or processors are unknown, when it has 0 processors, when it was
+/// cancelled (status 5) with a run time of 0, or when it is one partial
+/// execution of a job (status 2, 3 or 4): the format's page says that "for
+/// workload studies, only the single-line summary of the job should be
+/// used, as identified by a code of 0 or 1".
 pub fn to_jobs(trace: &Trace, cores_per_node: u32) -> (Vec<Job>, usize) {
     todo!()
 }

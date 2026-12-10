@@ -190,3 +190,55 @@ fn no_backfilled_job_ever_delays_the_head_jobs_reservation() {
         check_capacity(&sim);
     }
 }
+
+#[test]
+fn the_heads_reservation_names_its_nodes_and_a_job_may_run_long_on_the_others() {
+    // Job 1 holds nodes 0 and 1 until 100. Job 2 needs 3 nodes: planned
+    // at 100 on 0, 1 and 2. Node 3 is not in its reservation, so job 3
+    // (1 node, 1000 s) starts now on it, though it ends long after 100.
+    let sim = run_all(
+        Cluster::uniform(4, 1, 0, 0),
+        Config::exact(Policy::Easy),
+        vec![
+            Job::new(1, 0, 2, 100, 100),
+            Job::new(2, 0, 3, 50, 50),
+            Job::new(3, 0, 1, 1000, 1000),
+        ],
+    );
+    assert_eq!(started(&sim, 3), 0);
+    assert_eq!(sim.job(3).unwrap().nodes, [3]);
+    assert_eq!(started(&sim, 2), 100);
+}
+
+#[test]
+fn a_head_beyond_bf_window_still_takes_its_partitions_only_reservation() {
+    // bf_window = 60 minutes. Jobs 1 and 2 start; job 3 needs both nodes,
+    // free at minute 100, past the window: no reservation. It is still
+    // the partition's first job that cannot start, so job 4 gets none
+    // either, though it could start at minute 30.
+    let config = Config {
+        bf_window: 60,
+        ..Config::exact(Policy::Easy)
+    };
+    let mut sim = sim_with(
+        Cluster::uniform(2, 1, 0, 0),
+        config,
+        vec![
+            Job::new(1, 0, 1, 100 * MIN, 100 * MIN),
+            Job::new(2, 0, 1, 30 * MIN, 30 * MIN),
+            Job::new(3, 0, 2, 10 * MIN, 10 * MIN),
+            Job::new(4, 0, 1, 200 * MIN, 200 * MIN),
+        ],
+    );
+    sim.run_until(0);
+    assert_eq!(
+        sim.job(3).unwrap().planned,
+        None,
+        "100 min is past the window"
+    );
+    assert_eq!(
+        sim.job(4).unwrap().planned,
+        None,
+        "only the head may hold one"
+    );
+}

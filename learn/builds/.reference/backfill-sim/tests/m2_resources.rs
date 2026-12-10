@@ -333,3 +333,16 @@ fn a_job_without_a_limit_runs_under_the_partitions_default() {
         (HOUR, Some(HOUR), State::Timeout)
     );
 }
+
+#[test]
+fn a_job_takes_the_lowest_numbered_nodes_whatever_the_partitions_order() {
+    let cluster = Cluster::new()
+        .nodes("n", 3, 1, 0, 0)
+        .partition(Partition::new("batch", vec![2, 0, 1]));
+    let sim = run_all(
+        cluster,
+        Config::exact(Policy::Fcfs),
+        vec![Job::new(1, 0, 1, 10, 10)],
+    );
+    assert_eq!(sim.job(1).unwrap().nodes, [0]);
+}

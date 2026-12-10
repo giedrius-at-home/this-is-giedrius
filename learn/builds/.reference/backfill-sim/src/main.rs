@@ -166,6 +166,19 @@ fn measure_command(o: &Options) -> Result<(), String> {
         "seed {seed}, {} jobs, {} nodes of {} cores, mean gap {} s; passes at events only (bf_interval=0), bf_resolution=60, bf_window=1440, bf_max_job_test=500",
         spec.jobs, spec.nodes, spec.cores, spec.mean_gap
     );
+    // The work offered: the jobs' core-seconds over the cluster's, from
+    // the first submission to the last.
+    let work: u64 = jobs
+        .iter()
+        .map(|j| u64::from(j.nodes) * u64::from(j.cores) * j.run)
+        .sum();
+    let first = jobs.iter().map(|j| j.submit).min().unwrap_or(0);
+    let last = jobs.iter().map(|j| j.submit).max().unwrap_or(0);
+    let span = (last - first).max(1) * cluster.total_cores();
+    println!(
+        "the jobs offer {:.1}% of the cores' time from the first submission to the last",
+        100.0 * work as f64 / span as f64
+    );
     println!(
         "{:>8} {:>13} {:>12} {:>10} {:>12} {:>11}",
         "limits", "policy", "mean wait s", "mean bsld", "utilisation", "makespan s"

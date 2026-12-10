@@ -68,7 +68,7 @@ Time is a whole number of seconds and nothing reads a clock, so a month of a clu
 
 The last step is optional and not tested: the same small trace of `sleep` jobs on the Slurm of your own laptops, the cluster of the title, with its `squeue --start` beside the simulator's plan.
 
-It is about 1 000 lines of Rust for you, in one crate with no dependencies.
+It is about 1 000 lines of Rust for you, in one crate with no dependencies. The reference was built and tested with Rust 1.99.1; the let chains need 1.88 or later.
 
 **Why it is worth building**
 
@@ -78,10 +78,10 @@ The lessons of the course are in it. *A job, a queue, a partition* is milestones
 
 **How to start**
 
-The starter is in this repository, in `learn/builds/backfill-sim`. Copy it into a new repository of your own, so that the build is yours from its first commit:
+The starter is in this repository, in `learn/builds/backfill-sim`. Copy it into a new repository of your own, so that the build is yours from its first commit; from the course repository's root:
 
 ```bash
-cp -r learn/builds/backfill-sim ~/code/backfill-sim
+mkdir -p ~/code && cp -r learn/builds/backfill-sim ~/code/backfill-sim
 ```
 
 ```bash
@@ -103,6 +103,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 
 - **One pass, not two loops.** Slurm runs its main scheduler at events and its backfill scheduler every `bf_interval`, each on its own. The simulator runs one pass of one policy at each instant: at every event, and every `bf_interval` while jobs wait.
 - **No topology, no preemption, no QOS.** No job arrays, dependencies or licences either; the association, QOS, TRES, site and nice terms of the priority are 0.
+- **Fair Tree as documented.** Accounts that tie are merged, as `fair_tree.html` describes; 26.11's source does not merge them.
 - **A limit over `MaxTime` is refused.** Slurm 26.11's default, `EnforcePartLimits=NO`, accepts such a job and leaves it pending for good with the reason `PartitionTimeLimit`.
 - **Its decisions are its own.** It follows the rules of Slurm's documentation as its README states them, and nothing claims that Slurm would decide the same. The only comparison is yours, on your own cluster, in the optional step.
 
@@ -124,7 +125,7 @@ backfill-sim measure --seed 42 --jobs 2000
 
 The starter's `README.md` gives the command for each measure and the course's own numbers.
 
-**The policies, and honest limits.** Predict the order of the four policies by mean wait, and what happens to it when the limits equal the run times and when they are doubled: Mu'alem and Feitelson's question about the IBM SP2, on your own simulator.
+**The policies, and honest limits.** Predict how far FCFS's mean wait is from the three backfill policies', and what happens to the waits when the limits equal the run times and when they are doubled: Mu'alem and Feitelson's question about the IBM SP2, on your own simulator. The order among EASY, conservative and replan is within the variation from one seed to another: try several seeds before you call one of them better.
 
 **A real log.** Predict whether the policies keep their order on the KTH SP2 log, a machine that ran EASY itself.
 
@@ -139,7 +140,7 @@ fn milestones() -> Vec<Milestone> {
             "Jobs, a trace and the first scheduler",
             "Write `swf::parse` and `swf::to_jobs`, the `EventQueue`, and the simulator with first come, first served. The reader takes the 18 fields of the Standard Workload Format, `-1` for unknown and `;Label: Value` header lines, rounds fractions half up, and answers every bad line with its number and its field, never panicking. The queue gives events back by time, then ends before wakes before arrivals, then by job id. First come, first served starts jobs in queue order on the lowest free nodes, and a job that does not fit closes its partition for the rest of the pass.
 
-The tests read a trace written by hand field by field, throw 20 000 random lines at the reader, turn records into jobs by the stated rules, and read the generator's own trace back as the same jobs. A small job waits behind a big one though nodes sit idle for 999 s, which is what backfill is for. Equal priorities go by submit time, then by job id, and a node is free in the very second its job ends.
+The tests read a trace written by hand field by field, throw 20 000 random lines at the reader, turn records into jobs by the stated rules, and read the generator's own trace back as the same jobs. A small job waits behind a big one though nodes sit idle for 999 s, which is what backfill is for. Equal priorities go by submit time, then by job id, and a node is free in the very second its job ends. A job's partial executions (status 2 to 4) are skipped, and its requested processors count, not the allocated ones.
 
 Afterwards you can read a log of a real machine and replay it. This is the queue of *A job, a queue, a partition*: first in, first out when every weight is 0.",
         ),
@@ -166,7 +167,7 @@ Afterwards you can draw the plan of a backfill pass by hand and check it. This i
             "EASY backfill",
             "Add the policy `Easy`: the first job of each partition that cannot start gets a reservation, and a lower job starts now if it fits and delays no reservation. A pass tests at most `bf_max_job_test` jobs from the top of the queue.
 
-The tests play the lesson's goal: J5 of 1 or 2 nodes backfills under EASY with any limit from 91 to 150 minutes, and not under Slurm's way; at 150 minutes and one second it would delay J1 by a second, and does not start. Then the classic case: with J5 backfilled, J3 loses the hole at 90 and waits until 270, while J1 still starts at 150. EASY protects the head of the queue only.
+The tests play the lesson's goal: J5 of 1 or 2 nodes backfills under EASY with any limit from 91 to 150 minutes, and not under Slurm's way; at 150 minutes and one second it would delay J1 by a second, and does not start. Then the classic case: with J5 backfilled, J3 loses the hole at 90 and waits until 270, while J1 still starts at 150. EASY protects the head of the queue only, on the nodes its reservation names: a job may run long on the others. A head whose start is beyond `bf_window` gets no reservation, and still no other job of its partition does.
 
 Afterwards you can say what EASY costs and to whom. This is EASY in *Priority, fair share and backfill*.",
         ),
@@ -175,14 +176,14 @@ Afterwards you can say what EASY costs and to whom. This is EASY in *Priority, f
             "Conservative backfill and Slurm's way",
             "Add `Conservative`, where every job gets a reservation and keeps it from pass to pass, moved only sooner, and `Replan`, Slurm's way, which plans every job again at every pass. Add the window, `bf_window` minutes ahead, beyond which a job gets no reservation, the resolution, and the cadence of `bf_interval`.
 
-The tests take the lesson's `bf-early`: B ends at minute 60 instead of 150. Replanning starts J1 at 90 and moves J3 from 90 to 240; conservative keeps J3 at 90 and J1 at 150. On random workloads no job starts after its first conservative reservation, and no reservation ever overlaps another. A job 50 minutes away is reserved with `bf_window=50` and starves with 49; at `bf_resolution=60` a job of 3650 s backfills where one of 3651 s waits.
+The tests take the lesson's `bf-early`: B ends at minute 60 instead of 150. Replanning starts J1 at 90 and moves J3 from 90 to 240; conservative keeps J3 at 90 and J1 at 150. On random workloads no job starts after its first conservative reservation, and no reservation ever overlaps another; a job that holds one is tested at every pass even when later arrivals push it below `bf_max_job_test`, and still starts on time. A job 50 minutes away is reserved with `bf_window=50` and starves with 49; at `bf_resolution=60` a job of 3650 s backfills where one of 3651 s waits.
 
 Afterwards you can read `SchedulerParameters` and say what each one changes. This is the backfill of *Priority, fair share and backfill*, with its settings from `slurm.conf`.",
         ),
         milestone(
             "m6_priority",
             "Multifactor priority and fair share",
-            "Write the factors, the weighted sum cut to a whole number and at least 1, and the decay of usage by `PriorityDecayHalfLife` every `PriorityCalcPeriod`, by elapsed time and not by event. Then fair share: the classic 2^(−UE / S) over a tree of accounts and users, and Fair Tree, which ranks by Level Fairshare, merges accounts that tie, and gives tied users one rank.
+            "Write the factors, the weighted sum cut to a whole number and at least 1, and the decay of usage by `PriorityDecayHalfLife` every `PriorityCalcPeriod`, by elapsed time and not by event. Then fair share: the classic 2^(−UE / S) over a tree of accounts and users, and Fair Tree, which ranks by Level Fairshare, merges accounts that tie, as `fair_tree.html` describes (26.11's source does not), and gives tied users one rank.
 
 The tests use the lesson's numbers: the sweep trial's 178.6 + 2500 + 19.5 = 2698.1 makes 2698, the fine-tune's 5043, the size factor 0.01953125; 10 000 core-hours decay to 2 500 in two half-lives; the two groups get 1.0 and 0.5 however close their usage. In the simulator a fair-share weight of 500 puts the fine-tune ahead of an older trial, and hundreds of other events in an hour leave the usage as it was.
 

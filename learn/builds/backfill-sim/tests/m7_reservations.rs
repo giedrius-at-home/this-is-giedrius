@@ -224,3 +224,19 @@ fn a_member_that_cannot_end_inside_the_window_never_starts() {
     let r = sim.job(2).unwrap();
     assert_eq!((r.state, r.start), (State::Pending, None));
 }
+
+#[test]
+fn a_running_job_that_will_end_early_still_blocks_by_its_limit() {
+    // Job 1 runs 200 s of a 1000 s limit: no scheduler knows it ends at
+    // 200, so [500, 600) on its node is refused.
+    let mut sim = sim_with(
+        Cluster::uniform(1, 1, 0, 0),
+        Config::exact(Policy::Replan),
+        vec![Job::new(1, 0, 1, 1000, 200)],
+    );
+    sim.run_until(100);
+    assert_eq!(
+        sim.reserve(Reservation::new("m", 500, 600, vec![0])),
+        Err(ResvError::Busy(1))
+    );
+}
