@@ -17,11 +17,11 @@
 //! and `src/rgw/rgw_zone_types.h`; and from the documentation's source, the
 //! `doc/` tree at the same tag. Where the documentation and the source
 //! disagree (a pool's `min_size` in an example, the meaning of
-//! `rgw_override_bucket_index_max_shards = 0`, whether 200 PGs per OSD is a
-//! default), the source is followed and the lesson says so. SeaweedFS is
+//! `rgw_override_bucket_index_max_shards = 0`), the source is followed and
+//! the lesson says so. SeaweedFS is
 //! from its README and source at tag 4.57. The placement in the figures is
 //! the model's, not CRUSH: it keeps straw2's draw and the failure domain and
-//! drops the per-replica retry, as the lesson states. Real CRUSH was run on
+//! drops the per-replica draws, as the lesson states. Real CRUSH was run on
 //! laptopthree with Ubuntu's Ceph 20.2.0 tools (Run 13 of the laptop runs).
 
 use std::fmt::Write as _;
@@ -239,7 +239,7 @@ rendezvous: 9047 of 100000 moved (9.05%)
 	return div64_s64(ln, weight);
 ```
 
-`x` is the PG, `y` the item, `z` the replica number r. The draw is ln(u) / weight with u in (0, 1]: an exponential race, in which item i wins with probability wᵢ / Σw, exactly its share of the weight. Change one item's weight and only that item's draws change, so data moves only to or from it. The documentation (CRUSH tunables, "hammer"): `straw2` "achieves the original goal of changing mappings only to or from the bucket item whose weight has changed", and "The `straw2` type is the default type for any newly created buckets."
+`x` is the PG's placement seed (`raw_pg_to_pps`, a hash of the PG number and the pool id), `y` the item, `z` the replica number r. The draw is ln(u) / weight with u in (0, 1]: an exponential race, in which item i wins with probability wᵢ / Σw, its share of the weight, up to rounding (u keeps 16 bits, and a tie goes to the earlier item). Change one item's weight and only that item's draws change, so data moves only to or from it. The documentation (CRUSH tunables, "hammer"): `straw2` "achieves the original goal of changing mappings only to or from the bucket item whose weight has changed", and "The `straw2` type is the default type for any newly created buckets."
 
 A rule also names a **failure domain**: no two copies in one host, or one rack. The default replicated rule, as `crushtool -d` printed it on laptopthree:
 
@@ -253,12 +253,12 @@ rule replicated_rule {
 }
 ```
 
-The figure's placement is a simplification of mine, not CRUSH. It keeps straw2's draw, ln(u) / weight with weights, and the failure domain. It drops two things: its hash is not Ceph's rjenkins, and it draws once per host for each PG and takes the hosts with the three largest draws, where Ceph draws again for each replica r and, when a draw lands on a host already chosen, retries with a larger r. That retry costs real CRUSH some extra movement, measured below.
+The figure's placement is a simplification of mine, not CRUSH. It keeps straw2's draw, ln(u) / weight with weights, and the failure domain. It drops two things: its hash is not Ceph's rjenkins, and it draws once per host for each PG and takes the hosts with the three largest draws, where Ceph draws again for each replica r and, when a draw lands on a host already chosen, retries with a larger r. Ceph's per-replica r, which also picks the OSD inside each host, costs real CRUSH some extra movement, measured below.
 "#,
         )
         .figure(
             fig("rados-crush"),
-            "6 400 objects hashed into 64 PGs (`pg_num` 64, a power of two, so the PG is the hash modulo 64), each PG placed on 3 OSDs by the model's straw2: every host draws ln(u) / weight for the PG, the three highest win, and in each the OSD with the highest draw holds the copy (or, with one copy per OSD, the three highest OSDs anywhere). OSDs weigh 1 except osd.0, whose weight you set. Press a host to fail it (its disks are gone), an OSD to mark it out or in, or add a host of three OSDs. An OSD marked out keeps its CRUSH weight in its host, as in Ceph, so the host still wins the same PGs and hands them to another of its OSDs; a host with no OSD in is skipped. The bars count the copies of objects that have moved since the start, for the model and for `hash mod n` over the OSDs that are in (an object on the OSD at its hash modulo n and the next two). The model assumes recovery finishes between presses; an object is lost when every copy of its PG was on a host that failed. Each box shows the PGs it holds.",
+            "6 400 objects hashed into 64 PGs (`pg_num` 64, a power of two, so the PG is the hash modulo 64), each PG placed on 3 OSDs by the model's straw2: every host draws ln(u) / weight for the PG, the three highest win, and in each the OSD with the highest draw holds the copy (or, with one copy per OSD, the three highest OSDs anywhere). OSDs weigh 1 except osd.0, whose weight you set. Press a host to fail it (its disks are gone), an OSD to mark it out or in, or add a host of three OSDs. An OSD marked out keeps its CRUSH weight in its host, as in Ceph; in the model the host still wins the same PGs and hands them to another of its OSDs, where Ceph retries the whole choice and about half of them land on other hosts. In the model a host with no OSD in is skipped. The bars count the copies of objects that have moved since the start, for the model and for `hash mod n` over the OSDs that are in (an object on the OSD at its hash modulo n and the next two). The model assumes recovery finishes between presses; an object is lost when every copy of its PG was on a host that failed. Each box shows the PGs it holds.",
         )
         .goal(
             "crushadd",
@@ -294,7 +294,7 @@ CRUSH rule 0 x 1 [12,8,2]
 CRUSH rule 0 x 2 [1,9,13]
 ```
 
-A short script compared the two files: of 30 000 copies, 7 519 moved (25.06%); 5 967 of them onto the new host (19.9%, its share of the weight) and 1 552 between old hosts (5.2%). Input 1 shows one: osd.12 of the new host took the first copy, and the third copy moved from osd.4 to osd.2. That is, in my reading of `crush_choose_firstn`, the retry the model drops: the new host now wins some draws for a later replica that it had already won for an earlier one, so CRUSH draws again with a larger r and lands somewhere new. Marking one OSD out instead (`osdmaptool --mark-out 4`, on the 768-PG pool) changed exactly the 175 PGs that had a copy on osd.4 and no other:
+A short script compared the two files: of 30 000 copies, 7 519 moved (25.06%); 5 967 of them onto the new host (19.9%, its share of the weight) and 1 552 to other OSDs of the old hosts (5.2%). That is, in my reading of `crush_choose_firstn`, the cost of choosing replicas one after another: when the new host wins an earlier replica's draw, the hosts after it are reached with different values of r, and `chooseleaf` picks the OSD inside a host with that r too. Input 1 shows it: osd.12 took the first copy, and host0, pushed out of the first place, came back for the third with r = 2, which picks osd.2 rather than osd.0. Of the 1 552, a port of CRUSH to Python made for this lesson's fact-check (the checker's count, not a run of Ceph) counts 1 334 moves to another OSD of a host that already held a copy and 218 to an old host that had none. Marking one OSD out instead (`osdmaptool --mark-out 4`, on the 768-PG pool) changed exactly the 175 PGs that had a copy on osd.4 and no other:
 
 ```
 $ grep -P "^1\.a5\t" in.dump out.dump
@@ -304,7 +304,7 @@ out.dump:1.a5<tab>[1,8,3]<tab>1
 
 (`in.dump` and `out.dump` are `--test-map-pgs-dump` before and after; the last number is the primary.)
 
-PG 1.a5 lost osd.4 and gained osd.3, on the same host: `chooseleaf` picked the host again and then another OSD in it. So real CRUSH moves about the share that changed, a little more when a host joins, against the {}% that `hash mod n` moves when 12 OSDs become 15.
+PG 1.a5 lost osd.4 and gained osd.3, on the same host: CRUSH retried with a larger r, which happened to pick host1 again and then another OSD in it. In this pool 83 of the 175 PGs stayed in osd.4's host and 92 went to other hosts (counted with the fact-check's Python port of CRUSH, which reproduces these runs; not a run of Ceph). So real CRUSH moves about the share that changed, a little more when a host joins, against the {}% that `hash mod n` moves when 12 OSDs become 15.
 "#,
             tidy(add.mod_moved * 100.0, 0),
         )
@@ -315,7 +315,7 @@ PG 1.a5 lost osd.4 and gained osd.3, on the same host: `chooseleaf` picked the h
             fig("rados-crush"),
             "domain=osd&lost_over=0",
             &format!(
-                "Pick one copy per OSD, then fail host{lost_host}. With that rule CRUSH picks any three OSDs, and some PGs get two or all three copies on one host: here {} on host{lost_host} has all three, so its {} objects are lost when that host dies. Failing any other one host alone loses nothing, which is the trap: the rule looks safe until the wrong host fails.\n\nWith one copy per host, no single host's failure loses anything, since every PG has its copies on three different hosts; the figure's tests fail each host in turn to check. This is why Ceph's default rule says `chooseleaf ... type host`, and why a site with racks on separate power names the rack as the failure domain. Its cost: a domain must have room. With 3 copies per host and only 3 hosts, one dead host leaves PGs that cannot be fully placed until it returns.",
+                "Pick one copy per OSD, then fail host{lost_host}. With that rule CRUSH picks any three OSDs, and some PGs get two or all three copies on one host: here {} on host{lost_host} has all three, so its {} objects are lost when that host dies. Failing any other one host alone loses nothing, which is the trap: the rule looks safe until the wrong host fails.\n\nWith one copy per host, no single host's failure loses anything, since every PG has its copies on three different hosts; the figure's tests fail each host in turn to check. This is why Ceph's default rule says `chooseleaf ... type host`, and why a site with racks on separate power names the rack as the failure domain. Its cost: a domain must have room. With 3 copies, one per host, and only 3 hosts, one dead host leaves every PG a copy short with nowhere to put it until the host returns; with `min_size` 2 they stay active, but undersized.",
                 counted(lost_pgs, "PG", "PGs"),
                 grouped(u128::try_from(lost_objects).unwrap_or(0)),
             ),
@@ -323,11 +323,11 @@ PG 1.a5 lost osd.4 and gained osd.3, on the same host: `chooseleaf` picked the h
         .hint("Switch the rule to one copy per OSD, then try failing each host in turn.")
         .text(
             r#"
-**Recovery and backfill.** An OSD that stops answering is marked `down` by the monitors, and after `mon_osd_down_out_interval` ("mark any OSD 'out' that has been 'down' for this long (seconds)", default `10_min`) it is marked `out`: its weight in the map becomes zero and CRUSH re-places its PGs. The survivors then copy the missing data. Ceph has two words for that copying. **Recovery** brings a PG's copies up to date from its log, after an OSD that was briefly down comes back. **Backfill** copies whole PGs to OSDs that newly hold them: "When a new OSD joins the cluster, CRUSH will reassign PGs from OSDs that are already in the cluster to the newly added OSD", and a cluster that changed its map moves PGs by backfill. `osd_max_backfills` limits it "to and from an OSD" (default 1).
+**Recovery and backfill.** An OSD that stops answering is marked `down` by the monitors, and after `mon_osd_down_out_interval` ("mark any OSD 'out' that has been 'down' for this long (seconds)", default `10_min`) it is marked `out`: its weight in the map becomes zero and CRUSH re-places its PGs. The survivors then copy the missing data. Ceph has two words for that copying. **Recovery** brings a PG's copies up to date from its log, after an OSD that was briefly down comes back. **Backfill** copies whole PGs to OSDs that newly hold them: "When a new OSD joins the cluster, CRUSH will reassign PGs from OSDs that are already in the cluster to the newly added OSD", and a cluster that changed its map moves PGs by backfill. `osd_max_backfills` limits it "to and from an OSD" (default 1); with the mClock scheduler, the default, recovery speed is set by its profile instead.
 
 The difference from lesson 3's RAID rebuild is who does the work. A RAID group rebuilds one disk from its few partners onto one spare. In Ceph a dead OSD's PGs are scattered: the documentation's example has 10 OSDs and 512 PGs of 3 copies, "each OSD hosts ... ~150 PGs", and after one fails "Each remaining OSD is therefore likely to send copies of objects to all other OSDs and also likely to receive some new objects". Reading and writing are spread over the whole cluster, like lesson 3's declustered layout. And "Ceph populates data into the new PGs before removing it from the old PGs", so a backfill never lowers the number of copies.
 
-The OSDs also **scrub**: compare copies of each PG, "usually performed daily", and deep scrub, "comparing the data in objects, bit-for-bit, against their checksums", which finds what lesson 3 called latent sector errors before a failure makes them matter.
+The OSDs also **scrub**: compare copies of each PG, "usually performed daily", and deep scrub, "comparing the data in objects, bit-for-bit, against their checksums", which finds what lesson 3 called unreadable sectors (the "latent sector errors" of the paper it cited) before a failure makes them matter.
 "#,
         )
         .about(
@@ -337,7 +337,7 @@ The OSDs also **scrub**: compare copies of each PG, "usually performed daily", a
             0.05,
             "h",
             &format!(
-                "About {} hours. 20 × 10¹² bytes over 47 × 100 × 10⁶ bytes a second is {} s. Lesson 3's RAID rebuild of the same 20 TB disk onto one spare at 200 MB/s took {} hours: the replacement disk's write speed was the limit, and here no single disk is.\n\nThe tempting 55.6 hours puts all 20 TB through one OSD at 100 MB/s. In a real cluster `osd_max_backfills` (1 by default), the network and client traffic slow it, and the time grows as OSDs hold fewer PGs each: the documentation warns that with 200 OSDs of about 7 PGs each, recovery \"will happen across at most\" about 21 OSDs (7 × 3). A good spread needs many PGs, the next question.",
+                "About {} hours. 20 × 10¹² bytes over 47 × 100 × 10⁶ bytes a second is {} s. Lesson 3's RAID rebuild of the same 20 TB disk onto one spare at 200 MB/s took {} hours: the replacement disk's write speed was the limit, and here no single disk is.\n\nThe tempting 55.6 hours puts all 20 TB through one OSD at 100 MB/s. In a real cluster the recovery limits (the mClock scheduler's profile by default, or `osd_max_backfills`), the network and client traffic slow it, and the time grows as OSDs hold fewer PGs each: the documentation warns that with 200 OSDs of about 7 PGs each, recovery \"will happen across at most\" about 21 OSDs (7 × 3). A good spread needs many PGs, the next question.",
                 tidy(rehours, 2),
                 tidy(rehours * 3600.0, 0),
                 tidy(one_disk, 1),
@@ -346,9 +346,9 @@ The OSDs also **scrub**: compare copies of each PG, "usually performed daily", a
         .hint("Total bytes over the summed rate of the 47 readers, then seconds to hours.")
         .text(
             r#"
-**How many PGs?** CRUSH spreads PGs, not bytes, so few PGs spread badly: with 64 PGs on 12 OSDs, each OSD holds about 16 PG copies and one more or less is 6% of its data. The documentation: "Performance and even data distribution across OSDs weigh in favor of a higher number of PGs. Conserving CPU resources and minimizing memory usage weigh in favor of a lower number of PGs", because "Every PG in the cluster imposes memory, network, and CPU demands upon OSDs and Monitors". Its baseline for one pool is Total PGs = OSDs × 100 / pool size.
+**How many PGs?** CRUSH spreads PGs, not bytes, so few PGs spread badly: with 64 PGs on 12 OSDs, each OSD holds about 16 PG copies and one more or less is 6% of its data. The documentation: "Performance and even data distribution across OSDs weigh in favor of a higher number of PGs. Conserving CPU resources and minimizing memory usage weigh in favor of a lower number of PGs", because "Every PG in the cluster imposes memory, network, and CPU demands upon OSDs and Monitors". Its baseline for one pool, given for clusters of more than 50 OSDs, is Total PGs = OSDs × 100 / pool size.
 
-The numbers in the v21.2.0 source: `mon_target_pg_per_osd` is 200 ("Target number of PG replicas per OSD", what the autoscaler aims for); the documentation calls 200 "the suggested (but not default) target", but the source's default is 200, so it is the default. `mon_max_pg_per_osd` is 500, and the monitor refuses a `pg_num` that would pass it on average: `check_pg_num` divides the projected PG copies by the OSDs the rule can use and fails with "... cumulative PGs per OSD ... which exceeds the mon_max_pg_per_osd value of 500". New pools start small: "When 'on', the autoscaler assigns 1 pg to new pools unless the user specifies a value", and grows them as they fill.
+The numbers in the v21.2.0 source: `mon_target_pg_per_osd` is 200 ("Target number of PG replicas per OSD"), what the autoscaler aims for once pools are full or marked `bulk`; the documentation adds that with the balancer and default values a new cluster starts at roughly 50-70 PG replicas per OSD, which is why it calls 200 "suggested (but not default)". `mon_max_pg_per_osd` is 500, and the monitor refuses a `pg_num` that would pass it on average: `check_pg_num` divides the projected PG copies by the OSDs the rule can use and fails with "... cumulative PGs per OSD ... which exceeds the mon_max_pg_per_osd value of 500". New pools start small: "When 'on', the autoscaler assigns 1 pg to new pools unless the user specifies a value", and grows them as they fill.
 
 Real CRUSH on laptopthree, 768 PGs of 3 copies on 12 equal OSDs, 192 copies each on average (the last lines of `osdmaptool om --mark-up-in --test-map-pgs --pool 1`):
 
@@ -372,7 +372,7 @@ The fullest holds 215, 12% above the mean. The cluster is full when its fullest 
             fig("rados-pg").set("pgs", 2),
             "smallest_within=10&disks=mixed",
             &format!(
-                "1024. There the fullest OSD is at {}% of the mean fill; at 512 it is at {}%. Every OSD then holds 256 PG copies on average and the largest, a 12 TB disk, {}: well under `mon_max_pg_per_osd`. At 2048 the average would be 512, over 500, and the monitor would refuse the change.\n\nThe weights did their job: the 12 TB OSDs hold three times the PGs of the 4 TB ones, so all fill alike on average, and what is left is the luck of the draw, which only more PGs smooth. With all disks 8 TB, 512 is not enough either ({}%), and that is luck too: a different hash would give a different 512. The documentation's baseline for 12 OSDs and 3 copies is 12 × 100 / 3 = 400; the next power of two, 512, is here not quite enough.",
+                "1024. There the fullest OSD is at {}% of the mean fill; at 512 it is at {}%. Every OSD then holds 256 PG copies on average and the largest, a 12 TB disk, {}: well under `mon_max_pg_per_osd`. At 2048 the average would be 512, over 500, and the monitor would refuse the change.\n\nThe weights did their job: the 12 TB OSDs hold three times the PGs of the 4 TB ones, so all fill alike on average, and what is left is the luck of the draw, which only more PGs smooth. With all disks 8 TB, 512 is not enough either ({}%), and that is luck too: a different hash would give a different 512. The documentation's baseline (its formula for more than 50 OSDs) applied to 12 OSDs and 3 copies is 12 × 100 / 3 = 400; the next power of two, 512, is here not quite enough.",
                 tidy(pg1024.fullest_ratio * 100.0, 1),
                 tidy(pg512.fullest_ratio * 100.0, 1),
                 pg1024.max_pgs,
@@ -393,9 +393,9 @@ If an OSD fails mid-write, the PG **peers**: its surviving OSDs compare their lo
             r#"
 **A write to an erasure-coded pool.** Lesson 3's codes, applied per object. The default profile in the v21.2.0 source, `osd_pool_default_erasure_code_profile`, is `plugin=isa technique=reed_sol_van k=2 m=2`, as lesson 3 said. `OSDMonitor::prepare_pool_size` sets an EC pool's `size` to k + m and its `min_size` to k + min(1, m − 1): 3 for 2 + 2, 5 for 4 + 2, in line with the documentation's advice that `min_size` "be K+1 or greater to prevent loss of writes and loss of data".
 
-"By default, erasure-coded pools work only with operations that perform full RADOS object writes, for example, RGW", the S3 gateway below; `ceph osd pool set ec_pool allow_ec_overwrites true` enables partial writes, which block devices and CephFS need, and since Tentacle `allow_ec_optimizations` makes small writes cheaper. An object store's whole-object PUT is the easy case, which is one reason object stores use erasure codes widely.
+"By default, erasure-coded pools work only with operations that perform full RADOS object writes, for example, RGW", the S3 gateway below; `ceph osd pool set ec_pool allow_ec_overwrites true` enables partial writes, which block devices and CephFS need, and since Tentacle `allow_ec_optimizations` makes small writes cheaper. It is off for new pools in v21.2.0 (`osd_pool_default_flag_ec_optimizations` is false), so the write and its rollback below are the default path; pools with it on were not examined for this lesson. An object store's whole-object PUT is the easy case, which is one reason object stores use erasure codes widely.
 
-The write: "the primary OSD in the up set receives all write operations. It is responsible for encoding the payload into K+M chunks and sends them to the other OSDs", and the write is acknowledged when "the chunks are acknowledged on each OSD in the acting set". The documentation's example of a failure mid-write ends with the new version's divergent log entry "discarded": the PG goes back to the old version. That is the "oldest for ec_pool" of `find_best_info`: a replicated PG keeps the newest write any survivor holds, an EC PG the oldest every survivor holds, since a version whose chunks did not reach every survivor may not be decodable. The figure plays both, with the model's order of events.
+The write: "the primary OSD in the up set receives all write operations. It is responsible for encoding the payload into K+M chunks and sends them to the other OSDs", and, as for a replicated pool, `PrimaryLogPG::eval_repop` answers the client only `if (repop->all_committed)`. The documentation's example of a failure mid-write ends with the new version's divergent log entry "discarded": the PG goes back to the old version. That is the "oldest for ec_pool" of `find_best_info`: a replicated PG keeps the newest write any survivor holds, an EC PG the oldest every survivor holds, since a version whose chunks did not reach every survivor may not be decodable. The figure plays both, with the model's order of events.
 "#,
         )
         .figure(
@@ -426,9 +426,9 @@ The write: "the primary OSD in the up set receives all write operations. It is r
         .hint("Which rule does peering use for an EC pool: the newest log, or the oldest?")
         .text(&format!(
             r#"
-**S3 on RADOS, and its metadata problem.** RGW, the RADOS Gateway, speaks S3: an object you PUT becomes one or more RADOS objects in a data pool. Listing a bucket needs what RADOS lacks, an index of names. RGW keeps it beside the data (`doc/radosgw/layout.rst`): "The bucket index holds a key-value map attached to RADOS objects. By default it is a single RADOS object per bucket, but it is possible since Hammer to shard that map over multiple RADOS objects. The map itself is kept in omap", a key-value store inside the object. Every PUT and DELETE updates an index entry, so one bucket's index object is one PG's primary doing every update: the metadata server of lesson 4, back again, one per shard.
+**S3 on RADOS, and its metadata problem.** RGW, the RADOS Gateway, speaks S3: an object you PUT becomes one or more RADOS objects in a data pool. Listing a bucket needs what RADOS lacks, an index of names. RGW keeps it beside the data (`doc/radosgw/layout.rst`): "The bucket index holds a key-value map attached to RADOS objects. (...) The map itself is kept in omap", a key-value store inside the object. Every PUT and DELETE updates an index entry, so one bucket's index object is one PG's primary doing every update: the metadata server of lesson 4, back again, one per shard.
 
-The defaults in the v21.2.0 source: a new bucket gets the zone's `default_bucket_index_max_shards = 11` shards. The option `rgw_override_bucket_index_max_shards` defaults to 0, which its own description says "indicates there is no sharding"; the source (`RGWRados::init_complete`) reads 0 as "use the zone's value", 11. **Dynamic resharding** (`rgw_dynamic_resharding`, true) queues a bucket when its objects pass `rgw_max_objs_per_shard` (100 000) times its shards, and `calculate_preferred_shards` asks for twice the objects over 100 000, then the next prime ("When possible, the process chooses a prime number of shards"), up to `rgw_max_dynamic_shards`, 1999. A versioned bucket divides the 100 000 by 3. While a bucket is resharded, "Writes to the target bucket can be blocked briefly during resharding process, but reads are not." The course's training set as 10 million objects in one bucket would pass, if the check ran after every object, through {chain_text} shards.
+The defaults in the v21.2.0 source: a new bucket gets the zone's `default_bucket_index_max_shards = 11` shards. The option `rgw_override_bucket_index_max_shards` defaults to 0, which its own description says "indicates there is no sharding"; the source (`RGWRados::init_complete`) reads 0 as "use the zone's value", 11. **Dynamic resharding** (`rgw_dynamic_resharding`, true) queues a bucket when its objects pass `rgw_max_objs_per_shard` (100 000) times its shards, and `calculate_preferred_shards`, in a single-zone setup, asks for twice the objects over 100 000 (eight times when the zone logs data for multisite), then the next prime ("When possible, the process chooses a prime number of shards"), up to `rgw_max_dynamic_shards`, 1999. A versioned bucket divides the 100 000 by 3. The source also shrinks an index (`rgw_dynamic_resharding_may_reduce`, true): below 1 000 objects a shard it queues a reduction, done after `rgw_dynamic_resharding_reduction_wait` (120 hours) if still due, and never below 11 shards. While a bucket is resharded, "Writes to the target bucket can be blocked briefly during resharding process, but reads are not." The course's training set as 10 million objects in one bucket would pass, if the check ran after every object, through {chain_text} shards.
 "#,
         ))
         .number(
@@ -443,11 +443,11 @@ The defaults in the v21.2.0 source: a new bucket gets the zone's `default_bucket
         .hint("Twice the objects over 100 000, then the smallest prime at least that.")
         .text(
             r#"
-**A second design: SeaweedFS** (4.57, released 7 December 2026, Apache License 2.0 by its `LICENSE` file). Its README: "The blob store started from Facebook's Haystack" (Beaver et al., "Finding a needle in Haystack", OSDI 2010). A **master** places nothing by hash: it "track[s] which volume lives on which volume server and hand[s] out file ids", and "The master tracks volumes, not files. A cluster with billions of files has a few thousand volumes". **Volume servers** "store blobs in append-only volume files, keep a 16-byte in-memory index per blob", with "40 bytes of metadata per file on disk. Small files are packed into append-only volume files, so there is no per-file inode". In the source a volume is at most 30 GiB by default (`DefaultVolumeSizeLimitMB = 30 * KiByte`), and the 16 bytes are `NeedleMapEntrySize = NeedleIdSize + OffsetSize + SizeSize`. So a read is one lookup in memory and one disk read: the small-file problem of lesson 4 solved by packing, the way the course's training set is packed into shards. Its README compares itself with Ceph in its own words: "Ceph uses CRUSH hashing to automatically manage data placement", while "SeaweedFS places data by assigning them to any writable volumes". It trades a computed placement for a small central table, of volumes rather than of files.
+**A second design: SeaweedFS** (4.57, released 7 December 2026, Apache License 2.0 by its `LICENSE` file). Its README: "The blob store started from Facebook's Haystack" (Beaver et al., "Finding a needle in Haystack", OSDI 2010). A **master** places nothing by hash: it "track[s] which volume lives on which volume server and hand[s] out file ids", and "The master tracks volumes, not files. A cluster with billions of files has a few thousand volumes". **Volume servers** "store blobs in append-only volume files, keep a 16-byte in-memory index per blob", with "40 bytes of metadata per file on disk. Small files are packed into append-only volume files, so there is no per-file inode". In the source a volume is at most 30 GiB by default (`DefaultVolumeSizeLimitMB = 30 * KiByte`), and in the default build the 16 bytes are `NeedleMapEntrySize = NeedleIdSize + OffsetSize + SizeSize` (`offset_4bytes.go`, `//go:build !5BytesOffset`; the build for larger volumes, with 5-byte offsets, has 17). So a read is one lookup in memory and one disk read: the small-file problem of lesson 4 solved by packing, the way the course's training set is packed into shards. Its README compares itself with Ceph in its own words: "Ceph uses CRUSH hashing to automatically manage data placement", while "SeaweedFS places data by assigning them to any writable volumes". It trades a computed placement for a small central table, of volumes rather than of files.
 
 MinIO, long the usual S3 server to run yourself, has its community repository on GitHub archived (read-only; its last push was 24 April 2026).
 
-**LUMI-O**, the object store of the European LUMI machine. Its operator's page (read 10 December 2026): "LUMI-O offers a total of 30 PB storage space", "By default 150 TB of storage space is allocated per LUMI project", "One bucket can contain up to 500k objects"; it does not name the software. LUMI's training material (not the operator's documentation) says "LUMI-O is an object storage system (based on Ceph)", "each object is spread over 11 so-called storage nodes, spread over at least 6 racks, with never more than 2 storage nodes in a single rack", and "only 8 storage nodes of an object are needed to recover the data". The arithmetic from those words is mine: the raw space is 11 / 8 = 1.375 times the data, against 3 for three copies; any 3 of the 11 can be lost; a rack holds at most 2 of them, so a whole rack can go, as the material says, and a rack and one more node too. The material does not name the code, so this lesson does not call it 8 + 3.
+**LUMI-O**, the object store of the European LUMI machine. Its operator's page (read 10 December 2026): "LUMI-O offers a total of 30 PB storage space", "By default 150 TB of storage space is allocated per LUMI project", "One bucket can contain up to 500k objects"; it does not name the software. LUMI's training material (the December 2024 course, `2day-20241210/10-ObjectStorage`, re-read 10 December 2026; not the operator's documentation) says "LUMI-O is an object storage system (based on Ceph)", "each object is spread over 11 so-called storage nodes, spread over at least 6 racks, with never more than 2 storage nodes in a single rack", and "only 8 storage nodes of an object are needed to recover the data". The arithmetic from those words is mine: the raw space is 11 / 8 = 1.375 times the data, against 3 for three copies; any 3 of the 11 can be lost; a rack holds at most 2 of them, so a whole rack can go, as the material says, and a rack and one more node too. The material does not name the code, so this lesson does not call it 8 + 3.
 "#,
         )
         .number(
@@ -455,7 +455,7 @@ MinIO, long the usual S3 server to run yourself, has its community repository on
             "The course's training set as 10 million blobs in SeaweedFS: how many MB of the volume servers' memory does the index take, at 16 bytes a blob? (1 MB = 10⁶ bytes.)",
             160.0,
             "MB",
-            "160 MB: 10 000 000 × 16 bytes = 160 000 000 bytes, spread over the volume servers that hold the blobs. Each entry is a needle id (8 bytes), an offset (4) and a size (4). On disk the same set fills about 32 volumes of 30 GiB (1 TB / 30 GiB is 31.04), the master tracks those 32, not 10 million files, and each blob costs 40 bytes of headers there.\n\nThe tempting 16 MB slips a factor of ten; 1.6 GB mixes in the blobs' 100 KB size, which stays on disk. That is the point of Haystack's design: the index of every object fits in memory, so a read is one disk access, where a local filesystem would first read an inode.",
+            "160 MB: 10 000 000 × 16 bytes = 160 000 000 bytes, spread over the volume servers that hold the blobs. Each entry, in the default build, is a needle id (8 bytes), an offset (4) and a size (4). On disk the same set fills at least 32 volumes of 30 GiB (1 TB / 30 GiB is 31.04), the master tracks those, not 10 million files, and each blob costs 40 bytes of headers there.\n\nThe tempting 16 MB and 1.6 GB each slip a factor of ten, in the count of blobs or in the conversion to MB; the blobs' data stays on disk. That is the point of Haystack's design: the index of every object fits in memory, so a read is one disk access, where a local filesystem would first read an inode.",
         )
         .hint("Entries times bytes per entry.")
         .text(
@@ -463,7 +463,7 @@ MinIO, long the usual S3 server to run yourself, has its community repository on
 
 - Say what an object store gives up (in-place writes, rename, a namespace) and why whole-object writes let it place and move objects freely.
 - Name RADOS's parts (OSDs on BlueStore, monitors agreeing by Paxos, pools and placement groups) and compute an object's PG with `ceph_stable_mod`.
-- Predict what moves when a server joins or leaves: about the changed share under CRUSH, rendezvous or consistent hashing, a little more for real CRUSH's retries, and almost everything under `hash mod n`.
+- Predict what moves when a server joins or leaves: about the changed share under CRUSH, rendezvous or consistent hashing, a little more for real CRUSH's per-replica draws, and almost everything under `hash mod n`.
 - Choose a failure domain and a PG count, and say what too few and too many PGs cost.
 - Follow a write to a replicated and an erasure-coded pool, say when it is acknowledged, and what peering keeps of a write that was not.
 - Size an RGW bucket's index shards and a SeaweedFS volume server's index.
@@ -1662,6 +1662,12 @@ mod tests {
         // The real run's PG spread.
         assert!((215.0_f64 / 192.0 - 1.12).abs() < 0.001);
         assert_eq!(768 * 3 / 12, 192);
+        // The fact-check's counts from its Python port of CRUSH: the old
+        // hosts' extra moves, and osd.4's PGs after it is marked out.
+        assert_eq!(1334 + 218, 1552);
+        assert_eq!(83 + 92, 175);
+        // The reduction threshold: min(10 000, ceil(100 000 / 100)).
+        assert_eq!(10_000_u64.min(100_000_u64.div_ceil(100)), 1000);
     }
 
     /// The claim of the text: adding a host moves about its share under
