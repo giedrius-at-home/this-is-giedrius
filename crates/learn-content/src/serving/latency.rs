@@ -515,6 +515,8 @@ vllm download-kernels
 vllm serve HuggingFaceTB/SmolLM2-360M-Instruct
 ```
 
+Allow time and disk for this. When the lab did it on laptopone over weak Wi-Fi (10 December 2026), the install took about 98 minutes, `vllm download-kernels` another 64, and the first `vllm serve` 21 minutes to download the weights; the virtual environment came to 19 GB. On a good connection it is the same bytes, faster.
+
 When it listens on port 8000, in a second terminal, in the same folder:
 
 ```bash

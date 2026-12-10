@@ -581,7 +581,7 @@ source .venv/bin/activate
 vllm serve HuggingFaceTB/SmolLM2-360M-Instruct
 ```
 
-Find the line "GPU KV cache size: … tokens, Maximum concurrency for 8,192 tokens per request: …x". Multiply the tokens by 40 960 bytes: that is the memory vLLM found for the cache; compare it with the figure's guess of 2.3 GiB, and check that the concurrency is the tokens ÷ 8 192. Then load it with one shared prefix of 600 tokens, from a second terminal:
+Find the line "GPU KV cache size: … tokens, Maximum concurrency for 8,192 tokens per request: …x". Multiply the tokens by 40 960 bytes: that is the memory vLLM found for the cache; compare it with the figure's guess of 2.3 GiB, and check that the concurrency is the tokens ÷ 8 192. (When the lab ran this on laptopone, on 10 December 2026 with vLLM 0.34.0, the line said 29 440 tokens, 1.12 GiB, about half the guess: the server found 2.73 GiB available and committed part of it. With `--max-num-seqs 1` it said 42 560 tokens, so the size also depends on the batch limit.) Then load it with one shared prefix of 600 tokens, from a second terminal:
 
 ```bash
 source .venv/bin/activate
