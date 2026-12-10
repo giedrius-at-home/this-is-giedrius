@@ -63,6 +63,8 @@ jobs:
           cargo test --locked --manifest-path learn/builds/.reference/batch-server/Cargo.toml -- --include-ignored
           cargo test --locked --manifest-path learn/builds/.reference/grad-average/Cargo.toml -- --include-ignored
           cargo test --locked --manifest-path learn/builds/.reference/cuda-kernels/Cargo.toml -- --include-ignored
+          cargo test --locked --manifest-path learn/builds/.reference/statevector/Cargo.toml
+          cargo test --locked --manifest-path learn/builds/.reference/platform/Cargo.toml
 
   supply-chain:
     runs-on: [self-hosted, linux, ARM64]

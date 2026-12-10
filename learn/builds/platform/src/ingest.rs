@@ -1,0 +1,131 @@
+//! Milestone 3: the ingest loop, arrow (2) and (3): from the log to the
+//! table, effectively once.
+//!
+//! The data lesson's writer: poll a batch from a partition, check its
+//! records, drop the check-ins a gate sent twice, and commit the rest with
+//! the writer id of the partition and, as the sequence, the next offset not
+//! yet read. The table is where the position lives: a writer that starts,
+//! or starts again after a crash at any point, reads each partition's
+//! sequence from the table and goes on from there. No consumer offset is
+//! needed for correctness. A batch that was committed but whose answer was
+//! lost is not read again; a batch that was not committed is.
+
+use std::collections::BTreeMap;
+
+use crate::error::Error;
+use crate::log::{EventLog, partition_for};
+use crate::record::{CheckIn, Kind, TimeRange};
+use crate::table::{Batch, Commit, Table};
+
+/// How far back in event time a key is remembered to drop a check-in sent
+/// twice: an hour, the data lesson's choice, since a gate retries within
+/// minutes.
+pub const WINDOW_S: i64 = 3600;
+
+/// The writer id of `partition`: `drukte-writer/checkins/<partition>`.
+pub fn writer_id(partition: u32) -> String {
+    todo!()
+}
+
+/// A record that failed the schema check, kept with where it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quarantined {
+    pub partition: u32,
+    pub offset: u64,
+    pub reason: String,
+}
+
+/// What one step did: one batch of one partition.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    /// The partition read, or `None` if every partition was caught up.
+    pub partition: Option<u32>,
+    /// Records read: always `rows.len() + duplicates + quarantined.len()`,
+    /// the data lesson's count against the offsets.
+    pub read: u64,
+    /// The rows this step committed, in offset order.
+    pub rows: Vec<CheckIn>,
+    /// Check-ins dropped because their key was seen within the window.
+    pub duplicates: u64,
+    pub quarantined: Vec<Quarantined>,
+    /// The table's version after the step (unchanged for a step that read
+    /// nothing).
+    pub version: u64,
+}
+
+/// The writer between the log and the table.
+///
+/// It holds, for each partition, the next offset to read, and the keys of
+/// the check-ins committed at event times of at least that partition's
+/// newest event time less [`WINDOW_S`] (the edge included): the window is
+/// measured from the newest committed event time, not from the incoming
+/// record's. Both are rebuilt from the table by [`Ingest::start`], so a
+/// crashed writer is replaced by starting a new one.
+#[derive(Debug)]
+pub struct Ingest {
+    // Your fields.
+}
+
+impl Ingest {
+    /// A writer that reads batches of at most `batch` records (at least 1),
+    /// starting each partition of `log` at the sequence the table holds for
+    /// its writer id, or at 0. The window of keys is rebuilt from the rows
+    /// of the table's newest snapshot.
+    pub fn start<L: EventLog + ?Sized, T: Table + ?Sized>(
+        log: &L,
+        table: &T,
+        batch: usize,
+    ) -> Result<Ingest, Error> {
+        todo!()
+    }
+
+    /// The next offset to read in each partition.
+    pub fn positions(&self) -> &[u64] {
+        todo!()
+    }
+
+    /// Records in the log not yet read: the sum over the partitions of the
+    /// end offset minus the position. The lag of the data lesson, in
+    /// records.
+    pub fn lag<L: EventLog + ?Sized>(&self, log: &L) -> Result<u64, Error> {
+        todo!()
+    }
+
+    /// One batch: the first partition with records to read, looking from
+    /// the one after the partition of the last step, round the partitions.
+    /// Find it with `read` alone: a running writer's step makes no other
+    /// call to the log or the table before its commit (milestone 8's drill
+    /// counts on it).
+    /// Read at most `batch` records from its position; quarantine those
+    /// that fail [`CheckIn::decode`]; drop and count a check-in whose
+    /// [`CheckIn::key`] was committed, or comes earlier in this batch,
+    /// within the window; commit the rest as one [`Batch`] of
+    /// [`writer_id`] with the sequence one past the last offset read and
+    /// the time `now_ms`. Only after the commit succeeds (or is skipped,
+    /// because it was in already) do the position and the window move.
+    ///
+    /// An error from the log or the table is returned as it is, and leaves
+    /// the writer as it was before the step; the caller may step again, or
+    /// drop the writer and start a new one.
+    pub fn step<L: EventLog + ?Sized, T: Table + ?Sized>(
+        &mut self,
+        log: &L,
+        table: &mut T,
+        now_ms: i64,
+    ) -> Result<Step, Error> {
+        todo!()
+    }
+
+    /// Step until every partition is read to its end offset, at most
+    /// `max_steps` steps, and return the steps that read something. Stops
+    /// at the first error.
+    pub fn catch_up<L: EventLog + ?Sized, T: Table + ?Sized>(
+        &mut self,
+        log: &L,
+        table: &mut T,
+        now_ms: i64,
+        max_steps: usize,
+    ) -> Result<Vec<Step>, Error> {
+        todo!()
+    }
+}
