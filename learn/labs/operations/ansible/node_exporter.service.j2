@@ -1,0 +1,13 @@
+# managed by Ansible: edits here are overwritten
+[Unit]
+Description=Prometheus node_exporter {{ ne_version }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=node_exporter
+ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ listen }} --collector.textfile.directory=/var/lib/node_exporter
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

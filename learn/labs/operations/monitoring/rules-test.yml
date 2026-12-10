@@ -1,0 +1,56 @@
+# promtool test rules rules-test.yml: rules.yml checked in virtual time,
+# 15 s between samples and between evaluations, as in lesson 3.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      # Up for 4 samples (0 to 45 s), down for 31 (60 s to 8m30s), then up.
+      - series: 'up{job="node", node="n1"}'
+        values: '1x3 0x30 1x20'
+      # 100 bytes free of 100, then 4 from 60 s on.
+      - series: 'node_filesystem_avail_bytes{fstype="ext4", mountpoint="/scratch", node="n1"}'
+        values: '100x3 4x40'
+      - series: 'node_filesystem_size_bytes{fstype="ext4", mountpoint="/scratch", node="n1"}'
+        values: '100x44'
+    alert_rule_test:
+      # Pending from 60 s; for: 5m is met at the first evaluation 5 minutes
+      # later, 6m.
+      - eval_time: 5m45s
+        alertname: NodeDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              job: node
+              node: n1
+            exp_annotations:
+              summary: "n1 has not answered a scrape for 5 minutes"
+      # Up again at 8m45s; keep_firing_for: 2m holds it until 10m45s.
+      - eval_time: 10m30s
+        alertname: NodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              job: node
+              node: n1
+            exp_annotations:
+              summary: "n1 has not answered a scrape for 5 minutes"
+      - eval_time: 11m
+        alertname: NodeDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DiskAlmostFull
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              fstype: ext4
+              mountpoint: /scratch
+              node: n1
+            exp_annotations:
+              summary: "/scratch on n1 has under 5% left"

@@ -1,0 +1,100 @@
+# Make the laptops alike: chrony, two project groups, a user, and
+# node_exporter 1.13.1 from its release tarball as a systemd unit.
+# This one changes the system: packages, groups, users, /opt, /usr/local
+# and a unit in /etc/systemd/system. Run it with --check --diff first.
+# In check mode nothing is installed, so a task that needs what an earlier
+# task would have made fails; those tasks ignore errors in check mode only.
+- name: Make the laptops alike
+  hosts: nodes
+  become: true
+  vars:
+    ne_version: "1.13.1"
+    ne_sha256: "5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477"
+    ne_dir: "/opt/node_exporter-{{ ne_version }}.linux-amd64"
+  tasks:
+    - name: Chrony is installed
+      ansible.builtin.package:
+        name: chrony
+        state: present
+
+    - name: Chrony runs and starts at boot
+      ansible.builtin.systemd_service:
+        name: chrony
+        state: started
+        enabled: true
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: The project groups exist
+      ansible.builtin.group:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - proj-vision
+        - proj-speech
+
+    - name: The lab's user is in one of them
+      ansible.builtin.user:
+        name: labuser
+        groups: proj-vision
+        append: true
+        shell: /bin/bash
+
+    - name: node_exporter has a system user of its own
+      ansible.builtin.user:
+        name: node_exporter
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The release tarball, checked against its checksum
+      ansible.builtin.get_url:
+        url: "https://github.com/prometheus/node_exporter/releases/download/v{{ ne_version }}/node_exporter-{{ ne_version }}.linux-amd64.tar.gz"
+        dest: "/opt/node_exporter-{{ ne_version }}.linux-amd64.tar.gz"
+        checksum: "sha256:{{ ne_sha256 }}"
+        mode: "0644"
+
+    - name: Unpacked
+      ansible.builtin.unarchive:
+        src: "/opt/node_exporter-{{ ne_version }}.linux-amd64.tar.gz"
+        dest: /opt
+        remote_src: true
+        creates: "{{ ne_dir }}/node_exporter"
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: The binary in place
+      ansible.builtin.copy:
+        src: "{{ ne_dir }}/node_exporter"
+        dest: /usr/local/bin/node_exporter
+        remote_src: true
+        mode: "0755"
+      notify: Restart node_exporter
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: The folder for the textfile collector
+      ansible.builtin.file:
+        path: /var/lib/node_exporter
+        state: directory
+        mode: "0755"
+
+    - name: Its unit
+      ansible.builtin.template:
+        src: node_exporter.service.j2
+        dest: /etc/systemd/system/node_exporter.service
+        mode: "0644"
+      notify: Restart node_exporter
+
+    - name: node_exporter runs and starts at boot
+      ansible.builtin.systemd_service:
+        name: node_exporter
+        state: started
+        enabled: true
+        daemon_reload: true
+      ignore_errors: "{{ ansible_check_mode }}"
+
+  handlers:
+    - name: Restart node_exporter
+      ansible.builtin.systemd_service:
+        name: node_exporter
+        state: restarted
+        daemon_reload: true
+      ignore_errors: "{{ ansible_check_mode }}"

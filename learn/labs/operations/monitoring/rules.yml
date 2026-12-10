@@ -1,0 +1,66 @@
+# The lab's alerting rules with production values, in the form of lesson 3
+# (Prometheus 3.16.0), for a scrape and evaluation interval of 15 s. The
+# thresholds and durations are this lab's choices, not a standard.
+# lab-rules.yml has the same rules with lab values.
+groups:
+  - name: node
+    rules:
+      - alert: NodeDown
+        expr: up{job="node"} == 0
+        for: 5m
+        keep_firing_for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.node }} has not answered a scrape for 5 minutes"
+      - alert: DiskWillFill
+        expr: predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}[6h], 24 * 3600) < 0 and node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes < 0.2
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.node }} fills within a day at the last 6 hours' pace"
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes < 0.05
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.node }} has under 5% left"
+      - alert: MemoryPressure
+        expr: rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "some task on {{ $labels.node }} waited for memory {{ $value | humanizePercentage }} of the time"
+      - alert: ClockOffset
+        expr: abs(node_timex_offset_seconds) > 0.05
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.node }}'s clock is {{ $value }} s off"
+      - alert: ClockNotSynchronised
+        expr: node_timex_sync_status == 0
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.node }}'s clock is not synchronised"
+  - name: gpu
+    rules:
+      - alert: GpuHot
+        expr: lab_gpu_temperature_celsius > 85
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "GPU {{ $labels.gpu }} on {{ $labels.node }} at {{ $value }} C"
+      - alert: GpuClockLow
+        expr: lab_gpu_sm_clock_hertz < 0.9 * lab_gpu_sm_clock_max_hertz and lab_gpu_utilization_ratio > 0.5
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "GPU {{ $labels.gpu }} on {{ $labels.node }} is busy below 90% of its clock"

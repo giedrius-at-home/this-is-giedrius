@@ -1,0 +1,10 @@
+[    0.967660] r8169 0000:03:00.0 eth0: RTL8168h/8111h, (removed), XID 541, IRQ 57
+[    2.442706] NVRM: loading NVIDIA UNIX Open Kernel Module for x86_64  595.112.07  Release Build
+[ 4210.118230] NVRM: Xid (PCI:0000:3b:00): 13, pid 4101
+[ 5021.334211] I/O error, dev sdb, sector 81920 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0
+[ 6100.000101] NVRM: Xid (PCI:0000:3b:00): 94, pid 4101
+[ 6230.551002] critical medium error, dev sdb, sector 81920 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0
+[ 6230.551188] I/O error, dev sdb, sector 81928 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0
+[ 7002.000000] NVRM: Xid (0000:03:00): 14, Channel 00000001
+[ 7301.904410] NVRM: Xid (PCI:0000:af:00): 79, GPU has fallen off the bus.
+[ 7302.112000] NVRM: Xid (PCI:0000:af:00): 154, GPU recovery action changed from 0x0 (none) to 0x2 (node Reboot Required)

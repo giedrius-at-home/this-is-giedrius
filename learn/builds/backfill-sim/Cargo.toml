@@ -1,0 +1,26 @@
+[package]
+name = "backfill-sim"
+version = "0.1.0"
+edition = "2024"
+description = "A discrete-event simulator of a batch scheduler in the manner of Slurm's sched/backfill with priority/multifactor: FCFS, EASY and conservative backfill, fair share and advance reservations, tested in simulated time"
+publish = false
+
+[lib]
+name = "backfill"
+
+# The program that reads a trace, runs it under a policy and takes the
+# measurements.
+[[bin]]
+name = "backfill-sim"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Numbers, lists and text are all this needs, and the standard library
+# offers them safely.
+[lints.rust]
+unsafe_code = "forbid"

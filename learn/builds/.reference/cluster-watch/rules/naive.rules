@@ -1,0 +1,30 @@
+# GIVEN: a naive set of rules, a threshold on each metric and no `for`, for
+# `watch measure false` to compare with yours. Do not use it as a model.
+
+alert: NodeDown
+expr: up == 0
+labels: severity=page
+
+alert: MemoryLeak
+expr: node_memory_available_bytes / node_memory_total_bytes < 0.3
+labels: severity=page
+
+alert: DiskFilling
+expr: node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.35
+labels: severity=ticket
+
+alert: GpuThrottled
+expr: gpu_temperature_celsius > 85
+labels: severity=page
+
+alert: LinkFlapping
+expr: increase(node_network_carrier_changes_total[15m]) > 0
+labels: severity=page
+
+alert: GpuEccErrors
+expr: increase(gpu_xid_errors_total[10m]) > 0
+labels: severity=page
+
+alert: ClockDrift
+expr: node_timex_offset_seconds * node_timex_offset_seconds > 0.000004
+labels: severity=ticket

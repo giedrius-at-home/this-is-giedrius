@@ -1,0 +1,8 @@
+# Starts learn-scrape.service at the start of every minute.
+# Started with "systemctl --user start", never enabled: it ends at logout.
+[Unit]
+Description=Scrape the lab's exporter every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s

@@ -1,0 +1,9 @@
+# Milestone 7: the rules that watch the simulated cluster.
+#
+# The drill evaluates these every minute. Each fault must page its alert
+# (by alertname, on the right node) within its deadline, and twenty
+# healthy days must page nothing. Selectors may name only the cluster's
+# metrics (src/cluster.rs, METRICS), up, scrape_duration_seconds and the
+# series these rules record.
+#
+# Your rules go here, one block each, separated by blank lines.

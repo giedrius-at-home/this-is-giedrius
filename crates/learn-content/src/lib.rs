@@ -6,6 +6,7 @@
 
 pub mod bits;
 pub mod capstone;
+pub mod datacentre;
 pub mod dataflow;
 pub mod formats;
 pub mod gpus;
@@ -14,12 +15,16 @@ pub mod lakehouse;
 pub mod links;
 pub mod linux;
 pub mod map;
+pub mod networks;
+pub mod operations;
 pub mod parallel;
 pub mod performance;
 pub mod quantum;
 pub mod query;
 pub mod rust;
+pub mod schedulers;
 pub mod serving;
+pub mod storage;
 pub mod streaming;
 pub mod training;
 
@@ -43,6 +48,11 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         gpus::figure,
         quantum::figure,
         capstone::figure,
+        networks::figure,
+        schedulers::figure,
+        storage::figure,
+        operations::figure,
+        datacentre::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))

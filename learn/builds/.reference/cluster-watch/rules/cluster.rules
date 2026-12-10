@@ -1,0 +1,69 @@
+# Milestone 7: the rules that watch the simulated cluster.
+#
+# The drill evaluates these every minute. Each fault must page its alert
+# (by alertname, on the right node) within its deadline, and twenty
+# healthy days must page nothing. Selectors may name only the cluster's
+# metrics (src/cluster.rs, METRICS), up, scrape_duration_seconds and the
+# series these rules record.
+
+# A node that does not answer. One missed scrape in 500 is normal and never
+# two in a row: three minutes of `up` 0 is not that.
+alert: NodeDown
+expr: up{job="node"} == 0
+for: 3m
+labels: severity=page
+
+# The controller's view, which comes five minutes after the node stopped.
+# Inhibited by NodeDown on the same node.
+alert: SlurmNodeNotResponding
+expr: slurm_node_responding == 0
+for: 2m
+labels: severity=page
+
+# Averages over a window ride over one missed scrape; an instant selector
+# would lose the series for that minute and start `for` again.
+record: node:memory_available:ratio
+expr: avg_over_time(node_memory_available_bytes[5m])
+  / avg_over_time(node_memory_total_bytes[5m])
+
+# Jobs use up to 72% of memory; a leak goes past that and never comes back.
+alert: MemoryLeak
+expr: node:memory_available:ratio < 0.2
+for: 5m
+labels: severity=page
+
+# The purge keeps 30% free; bursts write 4% an hour. Full within four hours
+# at the last half hour's pace is a job filling the disk.
+alert: DiskFilling
+expr: predict_linear(node_filesystem_avail_bytes[30m], 4 * 3600) < 0
+for: 10m
+labels: severity=ticket
+
+# Throttled more than half the time for five minutes, not one hot reading.
+alert: GpuThrottled
+expr: rate(gpu_throttle_seconds_total{reason="thermal"}[5m]) > 0.5
+for: 5m
+labels: severity=page
+
+# A flap is two carrier changes; one in 20 days is noise, more than three
+# in a quarter of an hour is not.
+alert: LinkFlapping
+expr: increase(node_network_carrier_changes_total[15m]) > 6
+for: 5m
+labels: severity=page
+
+# Xid 48 is a double-bit ECC error (WORKFLOW_XID_DBE): page at once. Xid 63
+# (a row remapping) asks for a GPU reset at the next available opportunity
+# (RESET_GPU_DEFERRED): a ticket, not a page. 94 is a contained error
+# (RESTART_APP): the application restarts, the GPU goes on.
+alert: GpuEccErrors
+expr: increase(gpu_xid_errors_total{xid="48"}[10m]) > 0
+labels: severity=page
+
+# The offset squared: a drift either way. 10 ms on average over five
+# minutes; the daemon's corrected steps stay under 3 ms.
+alert: ClockDrift
+expr: avg_over_time(node_timex_offset_seconds[5m])
+  * avg_over_time(node_timex_offset_seconds[5m]) > 0.0001
+for: 5m
+labels: severity=ticket

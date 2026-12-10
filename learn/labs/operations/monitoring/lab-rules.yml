@@ -1,0 +1,59 @@
+# The rules of rules.yml with LAB values, so that each fires within the
+# lab's minutes at a 5 s scrape and evaluation interval: shorter for:,
+# shorter windows, and a GPU threshold a short load reaches. Each comment
+# gives the production value from rules.yml. Do not page anyone with these.
+groups:
+  - name: node
+    rules:
+      - alert: NodeDown
+        expr: up{job="node"} == 0
+        for: 30s # production 5m, keep_firing_for 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.node }} has not answered a scrape for 30 s"
+      - alert: DiskFillingFast
+        # production: DiskWillFill, [6h] and a day ahead, for 1h
+        expr: predict_linear(node_filesystem_avail_bytes{mountpoint=~".*/opslab/mnt"}[1m], 300) < 0
+        for: 15s
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.node }} fills within 5 minutes at the last minute's pace"
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{mountpoint=~".*/opslab/mnt"} / node_filesystem_size_bytes < 0.05
+        for: 15s # production 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.node }} has under 5% left"
+      - alert: MemoryPressure
+        expr: rate(node_pressure_memory_waiting_seconds_total[30s]) > 0.05 # production [5m], 0.1
+        for: 15s # production 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "some task on {{ $labels.node }} waited for memory {{ $value | humanizePercentage }} of the time"
+      - alert: ClockOffset
+        expr: abs(node_timex_offset_seconds) > 0.05
+        for: 30s # production 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.node }}'s clock is {{ $value }} s off"
+  - name: gpu
+    rules:
+      - alert: GpuHot
+        expr: lab_gpu_temperature_celsius > 60 # production 85
+        for: 15s # production 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "GPU {{ $labels.gpu }} on {{ $labels.node }} at {{ $value }} C"
+      - alert: GpuClockLow
+        expr: lab_gpu_sm_clock_hertz < 0.9 * lab_gpu_sm_clock_max_hertz and lab_gpu_utilization_ratio > 0.5
+        for: 15s # production 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "GPU {{ $labels.gpu }} on {{ $labels.node }} is busy below 90% of its clock"

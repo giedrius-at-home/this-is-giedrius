@@ -30,37 +30,6 @@ pub struct StageDef {
     pub courses: Vec<CourseDef>,
 }
 
-fn none() -> Vec<Lesson> {
-    Vec::new()
-}
-
-fn no_reading() -> Vec<Reading> {
-    Vec::new()
-}
-
-/// A course that is planned and not written.
-const fn planned(
-    id: &'static str,
-    title: &'static str,
-    about: &'static str,
-    hours: u32,
-    build: (&'static str, &'static str),
-    topics: &'static [&'static str],
-) -> CourseDef {
-    CourseDef {
-        id,
-        title,
-        about,
-        hours,
-        outcomes: &[],
-        topics,
-        build,
-        lessons: none,
-        project: None,
-        reading: no_reading,
-    }
-}
-
 /// Every stage, in order.
 pub fn stages() -> Vec<StageDef> {
     vec![
@@ -103,107 +72,11 @@ pub fn stages() -> Vec<StageDef> {
             title: "Infrastructure",
             about: "The cluster itself: who gets which machine, how machines talk, where data lives, and keeping it all running.",
             courses: vec![
-                planned(
-                    "schedulers",
-                    "Schedulers: Slurm and Kubernetes",
-                    "How a cluster decides who runs where, first as a user and then as the one who runs it.",
-                    45,
-                    (
-                        "A cluster on your own laptops, and a backfill simulator",
-                        "Slurm installed across real machines, with accounting and GPU scheduling; and your own simulator that reproduces its backfill decisions.",
-                    ),
-                    &[
-                        "A job, a queue, a partition",
-                        "Priority, fair share and backfill",
-                        "Resources: cores, memory, GPUs, cgroups",
-                        "Slurm from the inside: daemons and their state",
-                        "Kubernetes: pods, the scheduler, the control loop",
-                        "GPUs in Kubernetes",
-                        "Batch on Kubernetes: Kueue and Volcano",
-                        "Software stacks: modules, Spack, EasyBuild",
-                        "Containers on a cluster: Apptainer",
-                    ],
-                ),
-                planned(
-                    "networks",
-                    "Networks and interconnects",
-                    "From an Ethernet frame to RDMA: why a training cluster's network is not an office network.",
-                    40,
-                    (
-                        "A reliable transport over UDP, then RDMA",
-                        "Your own sequencing, acknowledgement and congestion window; then the same transfer with RDMA verbs over software RoCE.",
-                    ),
-                    &[
-                        "Frames, packets, segments: the layers with real bytes",
-                        "TCP: reliability and congestion control",
-                        "Where the kernel costs time: copies and interrupts",
-                        "RDMA: bypassing the kernel",
-                        "InfiniBand and RoCE",
-                        "Topologies: fat tree, dragonfly, and why",
-                        "Measuring a network: latency, bandwidth, jitter",
-                    ],
-                ),
-                planned(
-                    "storage",
-                    "Storage systems",
-                    "Disks, filesystems and the parallel filesystems that feed a cluster.",
-                    35,
-                    (
-                        "A parallel filesystem, deployed and benchmarked",
-                        "BeeGFS or Lustre on virtual machines: metadata and storage servers, striping, and a benchmark that finds its limits.",
-                    ),
-                    &[
-                        "Disks and flash: what the device does",
-                        "A filesystem on one machine",
-                        "RAID and erasure coding",
-                        "Parallel filesystems: metadata and data apart",
-                        "Striping and I/O patterns",
-                        "Object storage",
-                        "Checkpoints and burst buffers",
-                        "Benchmarking storage without lying",
-                    ],
-                ),
-                planned(
-                    "operations",
-                    "Operating a cluster",
-                    "Bringing machines from bare metal to a working cluster, and knowing when one is unwell.",
-                    45,
-                    (
-                        "Provision, monitor, break, repair",
-                        "Network-boot provisioning, configuration as code, Prometheus and Grafana, and a set of injected failures to find from the signals alone.",
-                    ),
-                    &[
-                        "Booting over the network",
-                        "Images and configuration as code",
-                        "Metrics, logs and alerts",
-                        "GPU health: errors, temperatures, throttling",
-                        "Failure: what breaks, how often, how to tell",
-                        "Upgrades without stopping the cluster",
-                        "Security on a shared machine",
-                        "Capacity, accounting and users",
-                    ],
-                ),
-                planned(
-                    "datacentre",
-                    "Datacentre and hardware",
-                    "The physical side: what is in a server, a rack and a hall, and working on it with your hands.",
-                    30,
-                    (
-                        "Diagnose and repair your own machines",
-                        "Open, inventory, flash and stress real hardware; then find planted faults from the management interface and the logs.",
-                    ),
-                    &[
-                        "Inside a server: board, CPUs, memory, drives, cards",
-                        "Inside a GPU server",
-                        "Power: from the grid to the rail",
-                        "Cooling: air, liquid, and what limits density",
-                        "Racks, cabling and optics",
-                        "Remote management: BMC, IPMI, Redfish",
-                        "Firmware and burn-in",
-                        "Reading hardware errors: memory, disks, GPUs",
-                        "Working safely in a hall",
-                    ],
-                ),
+                crate::schedulers::course(),
+                crate::networks::course(),
+                crate::storage::course(),
+                crate::operations::course(),
+                crate::datacentre::course(),
             ],
         },
         StageDef {

@@ -1,0 +1,10 @@
+#!ipxe
+# Load Ubuntu 26.04's netboot kernel and initrd over HTTP and boot them,
+# with the arguments of Ubuntu's own netboot/amd64/pxelinux.cfg/default:
+# the installer then downloads the live-server ISO (about 2.9 GB) into memory.
+# In QEMU's user-mode network the host is 10.0.2.2; on the cable, use
+# 10.42.0.1. The files come from releases.ubuntu.com/26.04/netboot/amd64/.
+dhcp
+kernel http://10.0.2.2:8080/linux root=/dev/ram0 ramdisk_size=1500000 ip=dhcp iso-url=https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso console=ttyS0 ---
+initrd http://10.0.2.2:8080/initrd
+boot

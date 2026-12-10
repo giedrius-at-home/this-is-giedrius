@@ -1,0 +1,16 @@
+# A playbook that changes only files inside its own folder, so that it can
+# be run for real: one configuration file per host, from a template.
+- name: Keep one file as the template says
+  hosts: nodes
+  tasks:
+    - name: The output folder exists
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/out"
+        state: directory
+        mode: "0755"
+
+    - name: The node's file, from its template
+      ansible.builtin.template:
+        src: node.conf.j2
+        dest: "{{ playbook_dir }}/out/{{ inventory_hostname }}.conf"
+        mode: "0644"

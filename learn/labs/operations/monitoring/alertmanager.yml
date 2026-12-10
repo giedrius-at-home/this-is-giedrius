@@ -1,0 +1,22 @@
+# The lab's Alertmanager (0.35.1), on laptopone, 127.0.0.1:19093. Every
+# notification goes to webhook.py on 127.0.0.1:19095, which prints it.
+# Lab values for the timers; 0.35.1's defaults are in the comments.
+route:
+  receiver: webhook
+  group_by: [alertname, node]
+  group_wait: 10s # default 30s
+  group_interval: 30s # default 5m
+  repeat_interval: 1h # default 4h
+
+receivers:
+  - name: webhook
+    webhook_configs:
+      - url: http://127.0.0.1:19095/
+        send_resolved: true
+
+# A node that is down mutes its own other alerts, not other nodes', and
+# not its own NodeDown.
+inhibit_rules:
+  - source_matchers: [alertname="NodeDown"]
+    target_matchers: [severity=~"page|ticket", alertname!="NodeDown"]
+    equal: [node]

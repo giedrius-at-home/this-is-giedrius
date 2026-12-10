@@ -1,0 +1,32 @@
+[package]
+name = "cluster-watch"
+version = "0.1.0"
+edition = "2024"
+description = "A small monitoring system in the manner of Prometheus and Alertmanager: the text format, a Gorilla-compressed store, PromQL's rate and quantiles, alerting rules and grouping, tested against faults injected into a simulated cluster"
+publish = false
+
+[lib]
+name = "watch"
+
+# The program that scrapes over HTTP, runs rules in real time and takes the
+# measurements.
+[[bin]]
+name = "watch"
+path = "src/main.rs"
+
+[dependencies]
+
+# The drill of milestone 7 simulates weeks of a cluster; optimised code runs
+# it in seconds instead of minutes. Debug assertions and overflow checks stay
+# on.
+[profile.dev]
+opt-level = 2
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Text, bits and sockets are all this needs, and the standard library offers
+# them safely.
+[lints.rust]
+unsafe_code = "forbid"
