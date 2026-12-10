@@ -98,7 +98,7 @@ Take the lid off a two-socket server and you see, from front to back: the **driv
 
 One real example, from Lenovo's product guide for the ThinkSystem SR665 V3 (Lenovo Press LP1608, updated 7 December 2026): a "2U rack" server for two AMD EPYC processors, with "24 DIMM slots with two processors (12 DIMM slots per processor)", "Up to 20x 3.5-inch or 40x 2.5-inch hot-swap drive bays", a "dedicated industry-standard OCP 3.0 small form factor (SFF) slot, with a PCIe 5.0 x16 interface" for the network card, and "Up to two hot-swap redundant AC power supplies" of 750 W to 2 600 W. **U** is the rack unit of height that 1U, 2U and 4U servers are named by; lesson 5 measures one. Several small servers can also share one chassis as **sleds**, each its own node.
 
-The course's running example is the training cluster of the networks and storage courses made physical: 16 GPU nodes of 4 GPUs, each the same **model server** (the course's, not a product): two sockets of 12 DDR5-6400 memory channels, four 700 W GPUs, four 400 Gb/s NICs, four NVMe drives, two 2.7 kW power supplies of which one may fail, and about 4 kW at the wall under load. This lesson finds out where that machine's memory bandwidth and its lanes run out.
+The course's running example is the training cluster of the networks and storage courses made physical: 16 GPU nodes of 4 GPUs, each the same **model server** (the course's, not a product): two sockets of 12 DDR5-6400 memory channels, four 700 W GPUs, four 400 Gb/s NICs, four NVMe drives, four 2.6 kW power supplies, two on each of two feeds so that either feed alone carries the node (N+N), and about 4 kW at the wall under load. This lesson finds out where that machine's memory bandwidth and its lanes run out.
 "##
     )
     .text(&format!(

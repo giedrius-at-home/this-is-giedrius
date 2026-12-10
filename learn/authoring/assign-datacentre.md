@@ -234,7 +234,9 @@ The running example is the training cluster of the networks and storage
 outlines made physical: **16 GPU nodes of 4 GPUs**, each the outline's model
 server, stated once and used everywhere (the model's, not a product): two
 sockets of 12 DDR5-6400 channels, four 700 W GPUs, four 400 Gb/s NICs, four
-NVMe drives, two 2.7 kW PSUs at N+1, about 4 kW at the wall under load; in a
+NVMe drives, four 2.6 kW PSUs at N+N, two on each of feeds A and B (5.2 kW
+from one feed), about 4 kW at the wall under load (the model's; Lenovo's SR675
+V3, LP1611, lists four 2 600 W supplies at N+N for four GPUs); in a
 rented hall near Amsterdam whose air-cooled racks are limited to 20 kW (the
 model's). Beside it, real products with their vendors' numbers: the DGX B300
 (14.5 kW, 10U, 168 kg) and the GB200 NVL72 rack (about 120 kW, liquid). The
@@ -337,7 +339,8 @@ Figures: `pwr-chain` (grid to rail as labelled stages, each efficiency
 adjustable in a stated range; watts lost per stage and the share reaching the
 transistors; the model's default 0.99, 0.97, 0.995, 0.96, 0.90 gives 82.6%;
 goals: the stage whose improvement is worth most; 80% end to end with one
-change); `pwr-feeds` (a rack's PSUs on A and B from two UPSs, N, N+1 or 2N; he
+change); `pwr-feeds` (a rack's PSUs on A and B from two UPSs, N, N+1 or 2N,
+the model node's four PSUs at N+N among them; he
 trips a breaker, fails a UPS, pulls a PSU; what stays up, what loses
 redundancy, and whether the surviving feed overloads when the rack draws more
 than half the two feeds' rating; goal: a rack that looks fine on both feeds and
@@ -347,7 +350,8 @@ load below which standby saves energy); `pwr-pue` (IT load, cooling, UPS and
 lighting losses, heat sold; PUE and energy reused; goal: a change that improves
 the balance and worsens PUE).
 Calculations: end-to-end efficiency; three-phase kW of a feed; current at 12 V
-against 48 V for 1 kW and the loss ratio; PSUs for N+1 and 2N; PUE from stated
+against 48 V for 1 kW and the loss ratio; PSUs for N+1 and 2N (the model
+node's four PSUs at N+N); PUE from stated
 meters.
 Run here: nothing; the VM has no powercap. The lab measures his laptops.
 Next: where the heat goes.

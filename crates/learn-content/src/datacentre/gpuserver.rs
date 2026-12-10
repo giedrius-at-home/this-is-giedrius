@@ -17,7 +17,12 @@
 //! the Open Compute Project's post "NVIDIA Contributes H100 Tensor Core
 //! based HGX Baseboard Physical Spec to OCP OAI Project" (31 May 2022)
 //! and its OAI wiki page; Forschungszentrum Jülich's JUPITER technical
-//! page (last updated 26 June 2026). PCI-SIG's pages could not be read
+//! page (last updated 26 June 2026); NVIDIA's developer blog posts on
+//! ConnectX-8 (18 May 2025) and "Inside NVIDIA Blackwell Ultra" (22
+//! August 2025) and its DGX B300 product page; Supermicro's NVIDIA
+//! accelerators page; Lenovo Press LP1611 (SR675 V3, updated 8 December 2026)
+//! and LP1608 (SR665 V3, updated 7 December 2026); Linux v7.0's
+//! drivers/pci/pci.c and probe.c. PCI-SIG's pages could not be read
 //! from this machine. The laptop output is Run 11 of laptop-runs.md
 //! (10 December 2026). Every power split, fan count, switch count,
 //! wiring of PSUs to feeds and coolant property inside a figure that is
@@ -44,9 +49,11 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn Figure>> {
 
 // The numbers of the text.
 
-/// kW one DGX B300 PSU gives (NVIDIA's power specification table).
-const PSU_KW: f64 = 3.3;
-/// The DGX B300's maximum and typical power, kW (NVIDIA).
+/// kW one DGX B300 PSU gives (NVIDIA's specification summary; its power
+/// table's 3.3 kW cannot be had at 200 V and 16 A).
+const PSU_KW: f64 = 3.2;
+/// The DGX B300's maximum and its power consumption, kW (NVIDIA), which
+/// the lesson reads as its typical draw.
 const NODE_MAX_KW: f64 = 15.0;
 const NODE_TYPICAL_KW: f64 = 14.5;
 /// The DGX B300's airflow at 70% PWM, PSU version (NVIDIA).
@@ -170,19 +177,19 @@ Lesson 1 ended with the model node's four GPUs competing with its NICs and drive
 
 A card's slot gives little of that. Lenovo's documentation for the ThinkSystem SR665: "If your GPU adapter TDP is equal to or lower than 75 watts, the adapter can be powered directly by the riser slot. An extra power cable is needed for powering GPU adapters with TDP higher than 75 watts." So a 600 W card takes {} W or more through a cable. PCI-SIG's card specification names that cable's connector (12V-2x6, by its name in the press); PCI-SIG's pages could not be read from here, so its rating is not given in this lesson. A baseboard brings power to each module through the board itself.
 
-The Open Compute Project has an open counterpart. Its post of 31 May 2022: the **OAM** specification "defines the common mezzanine form factor specification for an accelerator module", and the OAI group "will develop and define UBB (Universal Base Board) v2.0 physical design specifications based on the HGX specification", after NVIDIA contributed the "HGX-H100 GPU baseboard physical specification". Its wiki lists the OAM and UBB base specifications R2.0 v1.0 of September 2023.
+The Open Compute Project has an open counterpart. Its post of 31 May 2022: the **OAM** specification "defines the common mezzanine form factor specification for an accelerator module", and the OAI group "will develop and define UBB (Universal Base Board) v2.0 physical design specifications based on the HGX specification", after NVIDIA contributed the "HGX-H100 GPU baseboard physical specification". Its wiki lists the OAM and UBB base specifications R2.0 v1.0, of 19 September 2023 by their file names.
 "##,
         tidy(600.0 - 75.0, 0),
     ))
     .text(&format!(
         r##"
-**What the baseboard joins.** Each GPU has two kinds of link. **NVLink** joins it to the other GPUs, through **NVSwitch** chips on the baseboard, so that every GPU reaches every other at the same rate; *More than one GPU in a machine* in *GPUs* is about them, and here they are only names. NVIDIA's HGX table gives HGX B300 and HGX B200 "Fifth generation" NVLink, "NVLink GPU-to-GPU bandwidth" of "1.8 TB/s" and "Total NVLink bandwidth" of "14.4 TB/s", which is 8 × 1.8. Lenovo's LP2247 lists the B200 at 900 GB/s of NVLink. My reading, which neither page states, is that one counts a direction and the other both. The H200 card joins only "2- or 4-way" with an "NVIDIA NVLink bridge".
+**What the baseboard joins.** Each GPU has two kinds of link. **NVLink** joins it to the other GPUs, through **NVSwitch** chips on the baseboard, so that every GPU reaches every other at the same rate; *More than one GPU in a machine* in *GPUs* is about them, and here they are only names. NVIDIA's HGX table gives HGX B300 and HGX B200 "Fifth generation" NVLink, "NVLink GPU-to-GPU bandwidth" of "1.8 TB/s" and "Total NVLink bandwidth" of "14.4 TB/s", which is 8 × 1.8. Lenovo's LP2247 lists the B200 at 900 GB/s of NVLink. NVIDIA's developer blog on Blackwell Ultra (22 August 2025) says what the 1.8 TB/s counts: "1.8 TB/s bidirectional (18 links x 100 GB/s)". Lenovo's 900 GB/s is then one direction, though LP2247 does not say so; and the same 900 GB/s on NVIDIA's H200 page ("NVIDIA NVLink™: 900GB/s") is Hopper's figure for both directions, as that blog's interconnect table, in bidirectional GB/s, gives it. Always ask which a number counts. The H200 card joins only "2- or 4-way" with an "NVIDIA NVLink bridge".
 
 The other link is **PCIe**, to the host and to the NICs. NVIDIA lists the H200's as "PCIe Gen5: 128GB/s": twice the raw 64 GB/s of a Gen 5 x16, so both directions, against the {} GB/s each way after encoding that lesson 1 computed. Lenovo's SR680a V3 with eight B200 (LP2247, 29 September 2026) puts **PCIe switches** between them: its eight lower slots, for the network adapters, "connect to the processors and to the GPUs via a PCIe switch", and its rear fans cool "the GPUs, drive bays, and PCIe switches". A GPU and its NIC behind one switch talk without touching a processor, so the 192 GB/s link between the sockets of lesson 1's model (three xGMI links, theoretical, on a composite board) carries none of it; that is my reading of why the switches are there.
 
-NVIDIA's DGX B300 goes further: "ConnectX-8 networking connects directly to GPUs via PCIe Gen6." A ConnectX-8 port runs at 800 Gb/s, {} GB/s each way, more than a Gen 5 x16's {} and less than the {} that Linux counts for Gen 6 x16.
+NVIDIA's DGX B300 goes further: "ConnectX-8 networking connects directly to GPUs via PCIe Gen6." A ConnectX-8 port runs at 800 Gb/s, {} GB/s each way, more than a Gen 5 x16's {} and less than the {} that Linux counts for Gen 6 x16. In that generation the switch moves into the NIC: NVIDIA's developer blog of 18 May 2025 says each ConnectX-8 integrates "48 lanes of PCIe Gen6 connectivity with an integrated PCIe Gen6 switch", and that "The optimized design replaces dedicated PCIe switches with ConnectX-8 SuperNICs", naming HGX B300 among the systems that have them. The tray figure below keeps Lenovo's separate switches, the B200 generation's.
 
-A European machine shows the same plan at four GPUs. Jülich's page for JUPITER's Booster (updated 26 June 2026): "Each Booster node features four GH200 superchips, i.e. four GPUs each closely attached to a partner CPU"; "In a node, all GPUs are connected via NVLink 4"; "one GPU can transmit data to any other GPU in a node with 150 GB/s per direction"; and "Four latest-generation InfiniBand NDR HCAs are available in a node, each with 200 Gbit/s bandwidth": one network adapter for each GPU, by count.
+A European machine shows the same plan at four GPUs. Jülich's page for JUPITER's Booster (updated 26 June 2026): "Each Booster node features four GH200 superchips, i.e. four GPUs each closely attached to a partner CPU"; "In a node, all GPUs are connected via NVLink 4"; "one GPU can transmit data to any other GPU in a node with 150 GB/s per direction"; and "Four latest-generation InfiniBand NDR HCAs are available in a node, each with 200 Gbit/s bandwidth"; and "A further PCIe Gen 5 connection exists per CPU towards its associated InfiniBand adapter (HCA)". So one network adapter for each GPU by count, reached through the GPU's partner CPU rather than through a PCIe switch.
 "##,
         tidy(x16_gbs(false), 2),
         tidy(NIC_GBPS / 8.0, 0),
@@ -205,28 +212,27 @@ A European machine shows the same plan at four GPUs. Jülich's page for JUPITER'
     .hint("Look at what NVIDIA's table gives the two forms of the H200 alike, and what it gives them differently.")
     .text(
         r##"
-**One real machine: the DGX B300.** NVIDIA's DGX B300 User Guide, "Introduction to NVIDIA DGX B300 System" (last updated 10 November 2026), lists it as "8 x NVIDIA B300 Blackwell Ultra GPUs" with "8 x 288 GB = 2.3 TB total"; "2 x Intel® Xeon® Platinum 6776P processors"; "2 TB default (up to 4 TB)" of memory; "8 x OSFP ports provide connectivity to 8 x NVIDIA® ConnectX®-8 cards (cluster network)", "8 x 800 Gb/s InfiniBand/Ethernet"; "2 x dual-port NVIDIA® BlueField®-3 DPUs (storage and management networks)"; "8 x E1.S 3.84 TB NVMe self-encrypting drives" and "2 x 1.92 TB M.2 NVMe" for boot; "10 RU"; and a BMC on "A new, replaceable DC-SCM (Datacenter-ready Secure Control Module)", which lesson 6 talks to. (NVIDIA's HGX table gives the HGX B300's "Total Memory" as "2.1 TB": 8 × 288 GB is 2 304 GB, which is 2.1 TiB, so my reading is that the two pages use different units.)
+**One real machine: the DGX B300.** NVIDIA's DGX B300 User Guide, "Introduction to NVIDIA DGX B300 System" (last updated 10 November 2026), lists it as "8 x NVIDIA B300 Blackwell Ultra GPUs" with "8 x 288 GB = 2.3 TB total"; "2 x Intel® Xeon® Platinum 6776P processors"; "2 TB default (up to 4 TB)" of memory; "8 x OSFP ports provide connectivity to 8 x NVIDIA® ConnectX®-8 cards (cluster network)", "8 x 800 Gb/s InfiniBand/Ethernet"; "2 x dual-port NVIDIA® BlueField®-3 DPUs (storage and management networks)"; "8 x E1.S 3.84 TB NVMe self-encrypting drives" and "2 x 1.92 TB M.2 NVMe" for boot; "10 RU"; and a BMC on "A new, replaceable DC-SCM (Datacenter-ready Secure Control Module)", which lesson 6 talks to. (NVIDIA's own pages disagree: the user guide gives 8 × 288 GB = 2.3 TB, while the HGX table and the DGX B300 product page give "2.1 TB". It is not TB against TiB, for the same table gives the HGX B200 "1.4 TB", which is 8 × 180 GB in decimal units. NVIDIA does not say what its 2.1 TB counts; this lesson quotes the guide's figure and names it.)
 
-One ConnectX-8 a GPU is the plan of *Topologies* in *Networks and interconnects*: NIC n of every server goes to the leaf of rail n, so that GPU n of one server reaches GPU n of another in one hop. The two BlueField-3 DPUs (data processing units, network cards with their own processors) keep storage and management traffic off those rails.
+One ConnectX-8 a GPU is the plan of *Topologies* in *Networks and interconnects*: NIC n of every server goes to the leaf of rail n, so that GPU n of one server reaches GPU n of another in one hop within a scalable unit. The two BlueField-3 DPUs (data processing units, network cards with their own processors) keep storage and management traffic off those rails.
 
-**Power at N+N.** The guide: "Equipped with 12 power supplies for N+N power redundancy"; "The minimum number of required PSUs is six"; "The system only boots if at least three PSUs are operational. If fewer than three are operational, only the BMC is available"; and "Do not operate the system with PSUs depopulated." The machine draws "14.5 kW" ("Power consumption") and "15 kW system max". The rating of one PSU is given twice: "12 x 3.2 kW" in the specification summary, and "3.3 kW @ 200-240 V, 16 A" in the power specification table; this lesson uses the table's 3.3 kW and says so where it matters. **N+N** means that half the supplies can carry the machine alone. That the halves are two separate feeds, A and B, from two separate power paths, is how N+N is usually wired, and my reading of the guide; lesson 3 follows those paths. Lenovo's SR680a V3 has "Eight hot-swap redundant AC power supplies with up to N+N redundancy" of 3 200 W, for "Eight NVIDIA B200 1000W GPUs".
+**Power at N+N.** The guide: "Equipped with 12 power supplies for N+N power redundancy"; "The minimum number of required PSUs is six"; "The system only boots if at least three PSUs are operational. If fewer than three are operational, only the BMC is available"; and "Do not operate the system with PSUs depopulated." The machine's "Power consumption" is "14.5 kW", against a "15 kW system max"; this lesson reads the 14.5 kW as its typical draw (NVIDIA's product page says "~14 kW"). The rating of one PSU is given twice: "12 x 3.2 kW" in the specification summary, and "3.3 kW @ 200-240 V, 16 A" in the power specification table. At 200 V, 16 A is 3.2 kVA, so 3.3 kW cannot be had at the bottom of that range, and the summary's 3.2 kW is the number this lesson budgets on. **N+N** means that half the supplies can carry the machine alone. That the halves are two separate feeds, A and B, from two separate power paths, is how N+N is usually wired, and my reading of the guide; lesson 3 follows those paths. Lenovo's SR680a V3 has "Eight hot-swap redundant AC power supplies with up to N+N redundancy" of 3 200 W, for "Eight NVIDIA B200 1000W GPUs".
 "##,
     )
     .about(
         "headroom",
-        "With one feed lost, six of the DGX B300's PSUs remain. How many kW of headroom do they give above its 15 kW maximum, at the power table's 3.3 kW a PSU?",
+        "With one feed lost, six of the DGX B300's PSUs remain. How many kW of headroom do they give above its 15 kW maximum, at the summary's 3.2 kW a PSU?",
         nn - NODE_MAX_KW,
         0.05,
         "kW",
         &format!(
-            "{} kW. Six PSUs at 3.3 kW give {} kW; less the 15 kW maximum, {} kW, about a third more than the machine can draw. With the summary's 3.2 kW it is {} − 15 = {} kW: the two tables of one guide differ by {} kW at six PSUs.
-\nThe tempting {} kW takes the 14.5 kW typical draw, not the maximum; a promise of redundancy is made against the most the machine can draw. And booting on three is not running on three: three PSUs give {} kW, less than the typical draw, which is why the guide asks for six and forbids running with any pulled.",
+            "{} kW. Six PSUs at 3.2 kW give {} kW; less the 15 kW maximum, {} kW, more than a quarter above what the machine can draw.
+\nThe tempting {} kW takes the power table's 3.3 kW, {} kW from six, which a 16 A supply cannot give at 200 V. The tempting {} kW takes the 14.5 kW typical draw, not the maximum; a promise of redundancy is made against the most the machine can draw. And booting on three is not running on three: three PSUs give {} kW, less than the draw. The guide gives no reason for its six, but that is reason enough, and it forbids running with any pulled.",
             tidy(nn - NODE_MAX_KW, 1),
             tidy(nn, 1),
             tidy(nn - NODE_MAX_KW, 1),
-            tidy(6.0 * 3.2, 1),
-            tidy(6.0 * 3.2 - NODE_MAX_KW, 1),
-            tidy(6.0 * (PSU_KW - 3.2), 1),
+            tidy(6.0 * 3.3 - NODE_MAX_KW, 1),
+            tidy(6.0 * 3.3, 1),
             tidy(nn - NODE_TYPICAL_KW, 1),
             tidy(3.0 * PSU_KW, 1),
         ),
@@ -234,7 +240,7 @@ One ConnectX-8 a GPU is the plan of *Topologies* in *Networks and interconnects*
     .hint("Six times one PSU's rating, less the maximum draw.")
     .figure(
         fig("hgx-board"),
-        "An eight-GPU tray as a model, a composite. NVIDIA's DGX B300 gives its twelve 3.3 kW PSUs at N+N, its 15 kW maximum and 14.5 kW typical draw, its 1 500 CFM (at 70% PWM) and its 800 Gb/s ConnectX-8 NICs, one a GPU. Lenovo's SR680a V3 gives the PCIe switches between processors, GPUs and network slots. The model's own: PSUs A1 to A6 on feed A and B1 to B6 on feed B; four PCIe switches, each with two GPUs and their two NICs below it and a x16 link up to one CPU; twelve fans sharing the 1 500 CFM equally and not speeding up when one is pulled; and the power of each part in training, which adds up to NVIDIA's 14.5 kW typical (NVIDIA publishes no split; pulling a fan or a NIC takes its share off). N+N holds while either feed alone gives the 15 kW maximum. A GPU's network is its switch's working NICs shared equally between the switch's two GPUs; a switch with no NIC leaves its GPUs none, since sending through another switch is not modelled. Pick Inspect to read a part, Pull to take one out or put it back.",
+        "An eight-GPU tray as a model, a composite. NVIDIA's DGX B300 gives its twelve 3.2 kW PSUs at N+N, its 15 kW maximum and 14.5 kW power consumption (read as typical), its 1 500 CFM (at 70% PWM) and its 800 Gb/s ConnectX-8 NICs, one a GPU. Lenovo's SR680a V3, a B200 machine, gives the PCIe switches between processors, GPUs and network slots; in the B300 generation NVIDIA moves them into the ConnectX-8s, so the separate switches here are the model's. The model's own: PSUs A1 to A6 on feed A and B1 to B6 on feed B; four PCIe switches, each with two GPUs and their two NICs below it and a x16 link up to one CPU; twelve fans sharing the 1 500 CFM equally and not speeding up when one is pulled (a real BMC speeds the others up, so the rise barely changes and the fan power climbs by lesson 4's cube law); and the power of each part in training, which adds up to NVIDIA's 14.5 kW typical (NVIDIA publishes no split; pulling a fan or a NIC takes its share off). N+N holds while either feed alone gives the 15 kW maximum. A GPU's network is its switch's working NICs shared equally between the switch's two GPUs; a switch with no NIC leaves its GPUs none, since sending through another switch is not modelled. Pick Inspect to read a part, Pull to take one out or put it back.",
     )
     .goal(
         "pullpsu",
@@ -249,7 +255,7 @@ One ConnectX-8 a GPU is the plan of *Topologies* in *Networks and interconnects*
             tidy(10.0 * PSU_KW, 1),
         ),
     )
-    .hint("How many 3.3 kW PSUs does one feed need for 15 kW?")
+    .hint("How many 3.2 kW PSUs does one feed need for 15 kW?")
     .goal(
         "halfnet",
         "Pull one NIC so that GPU 5's share of the network is halved.",
@@ -296,11 +302,11 @@ NVIDIA's guide gives the DGX B300's airflow at 70% fan speed (PWM): "PSU: 1500 C
     .hint("Convert 1 500 cubic feet a minute to cubic metres a second first, then to kilograms a second.")
     .text(&format!(
         r##"
-**Where the watts go.** No vendor quoted here splits its machine's power by part, so the next figure's split is the model's, chosen so that training adds up to the DGX B300's 14.5 kW typical draw: 8 GPUs at 1 200 W, {} W for the NVSwitch chips and PCIe switches, {} W for the processors and memory, {} W for NICs and DPUs, {} W for drives and {} W for fans. Inference asks less of each, {} W in all, and idle {} W.
+**Where the watts go.** No vendor quoted here splits its machine's power by part, so the next figure's split is the model's, chosen so that training adds up to the DGX B300's 14.5 kW typical draw: 8 GPUs at 1 200 W (Supermicro rates an HGX B300 GPU at 1 100 W, its 8U air-cooled system having "eight 1100W HGX B300 GPUs", and NVIDIA's blog gives Blackwell Ultra "Up to 1,400W"; the model's 1 200 W is its own), {} W for the NVSwitch chips and PCIe switches, {} W for the processors and memory, {} W for NICs and DPUs, {} W for drives and {} W for fans. Inference asks less of each, {} W in all, and idle {} W.
 
-Lesson 1's model node has the same question in small: "two 2.7 kW power supplies of which one may fail, and about 4 kW at the wall under load". With one failed, one 2.7 kW supply is left for 4 kW. The promise holds only while the node draws 2.7 kW or less; under load a lost supply must be met by drawing less.
+Lesson 1's model node makes the same promise in small: four 2.6 kW power supplies, two on each feed, and about 4 kW at the wall under load. With a feed lost, two supplies give 5.2 kW and the node runs on. That is the model's, after Lenovo's SR675 V3 (LP1611, updated 8 December 2026), a 3U server with "Up to four 1U hot-swap CFFv4 AC power supplies", whose table lists four 2600 W supplies at N+N; the same table needs three of them even at N+0 for its 700 W SXM5 model, so "about 4 kW" is a draw under load, not a maximum. With only two supplies, as many 2U servers ship (Lenovo's 2U SR665 V3, LP1608, has "Up to two hot-swap redundant AC power supplies"), one 2.6 kW supply could not carry 4 kW, and a lost supply would have to be met by drawing less.
 
-That is what GPUs are built to do. `nvidia-smi --help-query-gpu` describes a clock reason "HW Power Brake Slowdown (reducing the core clocks by a factor of 2 or more)", "an indicator of External Power Brake Assertion being triggered (e.g. by the system power supply)", and a software one: "SW Power Scaling algorithm is reducing the clocks below requested clocks because the GPU is consuming too much power". The figure does not model the brake's halving; it caps the GPUs to what the PSUs that are left can give, all eight alike, and leaves the rest of the node its power.
+That is what GPUs are built to do. `nvidia-smi --help-query-gpu` describes a clock reason "HW Power Brake Slowdown (reducing the core clocks by a factor of 2 or more)", "an indicator of External Power Brake Assertion being triggered (e.g. by the system power supply)", and a software one: "SW Power Scaling algorithm is reducing the clocks below requested clocks because the GPU is consuming too much power". The figure does not model the brake's halving; it caps the GPUs to what the PSUs that are left can give, all eight alike, and leaves the rest of the node its power. Real machines differ: some assert the power brake and halve the clocks, some cap through the BMC, and a supply pushed past its rating may shut down. The guide says none of this for the DGX B300, and Lenovo's LP1611 says of the SR675 V3 that "Power capping is not a supported feature"; the figure's even cap is the model's. Its GPU limit runs to NVIDIA's 1 400 W; a real limit is set by software such as `nvidia-smi`, and only between the `Min Power Limit` and `Max Power Limit` that `nvidia-smi -q` gives the GPU (laptopone's, below, are 1.00 W and 60.00 W).
 "##,
         watts(REST[0].1[2]),
         watts(REST[1].1[2]),
@@ -312,7 +318,7 @@ That is what GPUs are built to do. `nvidia-smi --help-query-gpu` describes a clo
     ))
     .figure(
         fig("hgx-power"),
-        "A node's power by component, the model's split (the text gives it), against what its PSUs give. NVIDIA's numbers: 3.3 kW a PSU, from the DGX B300's power table. The model's: PSUs installed in pairs, half on feed A and half on feed B; the GPU power limit (as `nvidia-smi --power-limit` sets one); and the rule that when the PSUs left cannot give what is asked, the eight GPUs are capped alike to what is left after everything else, which keeps its power. N+N promises the draw from one feed; N+1 from all PSUs but one. Losing feed B takes half the PSUs away.",
+        "A node's power by component, the model's split (the text gives it), against what its PSUs give. NVIDIA's numbers: 3.2 kW a PSU, from the DGX B300's specification summary. The model's: PSUs installed in pairs, half on feed A and half on feed B (with fewer than twelve PSUs this is not a DGX B300, which the guide forbids running depopulated, but a node with its supplies); the GPU power limit (as `nvidia-smi --power-limit` sets one); and the rule that when the PSUs left cannot give what is asked, the eight GPUs are capped alike to what is left after everything else, which keeps its power (real machines may brake, cap through the BMC or lose a supply instead). N+N promises the draw from one feed; N+1 from all PSUs but one. Losing feed B takes half the PSUs away.",
     )
     .goal(
         "feedcap",
@@ -320,15 +326,15 @@ That is what GPUs are built to do. `nvidia-smi --help-query-gpu` describes a clo
         fig("hgx-power"),
         "psus=8&load=2&lost=1&capped=0&highest=1",
         &format!(
-            "1 000 W. Four PSUs are left, {} W. The rest of the node takes {} W in training, so the GPUs can have ({} − {}) / 8 = {} W each. At a limit of 1 000 W the node asks {} W and gets it; at 1 050 W it asks {} W, more than the PSUs give, and the GPUs are capped to {} W.
+            "950 W. Four PSUs are left, {} W. The rest of the node takes {} W in training, so the GPUs can have ({} − {}) / 8 = {} W each. At a limit of 950 W the node asks {} W and gets it; at 1 000 W it asks {} W, more than the PSUs give, and the GPUs are capped to {} W.
 \nThe tempting {} W divides all of the {} W among the GPUs and forgets the fans, processors and switches, which take {} W of it. And at the model's 1 200 W demand the node asks {} W, which 8 PSUs promise at N+1 ({} W) but not at N+N ({} W): with this node, a feed lost is a training run slowed. It takes 10 PSUs, {} W from one feed, to keep that promise.",
             watts(4.0 * PSU_KW * 1000.0),
             watts(rest_w(2)),
             watts(4.0 * PSU_KW * 1000.0),
             watts(rest_w(2)),
             watts1(cap8),
+            watts(8.0 * 950.0 + rest_w(2)),
             watts(8.0 * 1000.0 + rest_w(2)),
-            watts(8.0 * 1050.0 + rest_w(2)),
             watts1(cap8),
             watts(4.0 * PSU_KW * 1000.0 / 8.0),
             watts(4.0 * PSU_KW * 1000.0),
@@ -408,9 +414,13 @@ $ nvidia-smi -q
         Average Power Draw                             : 14.26 W
         Instantaneous Power Draw                       : 14.52 W
         Current Power Limit                            : 60.00 W
+        Requested Power Limit                          : 60.00 W
+        Default Power Limit                            : 60.00 W
+        Min Power Limit                                : 1.00 W
+        Max Power Limit                                : 60.00 W
 ```
 
-Lesson 1 found this GPU's link at 8 GT/s x8 with sysfs claiming 16 GT/s x16 and LnkCap 8 GT/s x16, and could not settle why from that output. `nvidia-smi -q` separates the two ends: `Device Max` is 4, the GPU's own Gen 4 (16 GT/s, the sysfs maximum), and `Host Max` is 3, the root port's Gen 3; the link runs at the lower. The width, `16x` at most and `8x` now, stays as lesson 1 read it. And before `nvidia-smi` ran, sysfs gave the GPU's `power_state` as `D3cold`: powered off while idle, and woken by `nvidia-smi` (`D0` after), while the link files read the same in both states.
+Lesson 1 found this GPU's link at 8 GT/s x8 with sysfs claiming 16 GT/s x16 and LnkCap 8 GT/s x16, and could not settle why from that output. `nvidia-smi -q` separates the two ends: `Device Max` is 4, the GPU's own Gen 4 (16 GT/s, the sysfs maximum), and `Host Max` is 3, the root port's Gen 3; the link runs at the lower. That explains the sysfs maximum, not LnkCap. Linux (v7.0, `pcie_get_supported_speeds` in drivers/pci/pci.c) takes `max_link_speed` from the device's Supported Link Speeds Vector, ignoring speeds above its Link Capabilities' maximum, as it found them when it set the device up; `lspci` reads Link Capabilities as they are now. That LnkCap now says 8 GT/s suggests the GPU lowered its advertised maximum to its host's after boot: my reading, not documented. The width, `16x` at most and `8x` now, stays as lesson 1 read it. And before `nvidia-smi` ran, sysfs gave the GPU's `power_state` as `D3cold`: powered off while idle, and woken by `nvidia-smi` (`D0` after). The link files, read in the same command just after, gave 8 GT/s x8 both times; a link is down while its device is in D3cold, so the output does not say whether reading them woke the GPU.
 "##,
     )
     .text(
@@ -445,7 +455,7 @@ $ nvidia-smi -q
         Current Power Limit                            : 5001.00 W
 ```
 
-The help text of laptoptwo's driver (580.196.07) for these fields, lines cut where marked:
+The help text of laptoptwo's driver (580.196.07) for these fields, read four minutes later (00:43 UTC, recorded in laptop-runs.md after Run 12), lines cut where marked:
 
 ```
 $ nvidia-smi --help-query-gpu | grep -A3 -E "^\"pcie.link|^\"power.draw\"|^\"power.limit\"|hw_power_brake_slowdown\"|^\"clocks_event_reasons.hw_slowdown\"|^\"clocks_event_reasons.sw_power_cap\""
@@ -466,9 +476,15 @@ The current PCI-E link width. These may be reduced when the GPU is not in use.
 ...
 "clocks_event_reasons.hw_power_brake_slowdown" or "clocks_throttle_reasons.hw_power_brake_slowdown"
 HW Power Brake Slowdown (reducing the core clocks by a factor of 2 or more) is engaged. This is an indicator of External Power Brake Assertion being triggered (e.g. by the system power supply)
+...
+"power.draw"
+The last measured power draw for the entire board, in watts. On Ampere or newer devices, returns average power draw over 1 sec. On older devices, returns instantaneous power draw. Only available if power management is supported. This reading is accurate to within +/- 5 watts.
+...
+"power.limit" or "gpu.power.requested_limit"
+The software power limit in watts. Set by software like nvidia-smi. On Kepler devices Power Limit can be adjusted using [-pl | --power-limit=] switches.
 ```
 
-The GPU was idle, so its link had dropped to Gen 1, `(downgraded)` in `lspci`'s words. No tool that puts a load on a GPU is installed on either laptop, so the link was not read under load; the help text says it "may be reduced when the GPU is not in use". And `5001.00 W` is no MX150's limit, though `nvidia-smi -q` gives it as the `Current Power Limit`, beside an `Average Power Draw` of `N/A`. My reading is that this GPU does not measure its own power and the number is a placeholder. On a server, the same fields and `HW Power Brake Slowdown` are where a lost PSU shows from Linux; the BMC's view of the same event is lesson 6's.
+The GPU was idle, so its link had dropped to Gen 1, `(downgraded)` in `lspci`'s words. No tool that puts a load on a GPU is installed on either laptop, so the link was not read under load; the help text says it "may be reduced when the GPU is not in use". And `5001.00 W` is no MX150's limit, though `nvidia-smi -q` gives it as the `Current Power Limit`, beside an `Average Power Draw` of `N/A`. The help says of `power.draw`: "Only available if power management is supported." My reading is that this GPU does not measure its own power and the number is a placeholder. On a server, the same fields and `HW Power Brake Slowdown` are where a lost PSU shows from Linux; the BMC's view of the same event is lesson 6's.
 "##,
     )
     .choice(
@@ -482,7 +498,7 @@ The GPU was idle, so its link had dropped to Gen 1, `(downgraded)` in `lspci`'s 
         ],
         0,
         "Read it again under load. NVIDIA's own help says of the current generation and width: \"These may be reduced when the GPU is not in use\", and the MX150 was idle at the time (`P8`, 139 MHz). A link that stays below its maximum while the GPU works is worth a ticket; one that drops at idle is saving power. Then compare the ends, as laptopone showed: `pcie.link.gen.max` is \"possible with this GPU and system configuration\", while `gpumax` and `hostmax` name each side.
-\nReseating is the tempting answer, because `lspci` itself prints `(downgraded)`; but a link that comes back up under load is no fault. The maximum is not the slot's: laptoptwo's `Device Max`, 3, is the GPU's own. And the driver does not set the generation a link can reach.",
+\nReseating is the tempting answer, because `lspci` itself prints `(downgraded)`; but a link that comes back up under load is no fault. The maximum is not the slot's: laptoptwo's `Device Max`, 3, is the GPU's own. And no driver update raises a link above the lower of its two ends' maxima.",
     )
     .hint("What was the GPU doing when it was read?")
     .text(
@@ -498,7 +514,7 @@ So an NVL72 is liquid where the DGX B300 is air, and one rack where the DGX B300
         8.0 * 33.0 / 2.0,
         "kW",
         &format!(
-            "{} kW. Eight shelves of six 5.5 kW PSUs are {} kW installed, 33 kW a shelf as NVIDIA's input figure says; N+N promises the load from half of them, {} kW, {} kW above the rack's approximate 120 kW.
+            "{} kW. Eight shelves of six 5.5 kW PSUs, 33 kW a shelf, the figure NVIDIA gives as each shelf's required input and the lesson takes as what a shelf delivers, are {} kW installed; N+N promises the load from half of them, {} kW, {} kW above the rack's approximate 120 kW.
 \nThe tempting {} kW is all that is installed: what the rack has with nothing lost. The tempting {} kW takes N+1, one shelf spare, which is not what NVIDIA promises.",
             tidy(8.0 * 33.0 / 2.0, 0),
             tidy(8.0 * 33.0, 0),
@@ -511,7 +527,7 @@ So an NVL72 is liquid where the DGX B300 is air, and one rack where the DGX B300
     .hint("Shelves × PSUs a shelf × kW a PSU, then half of it.")
     .figure(
         fig("hgx-tray"),
-        "An NVL72 rack as a model. NVIDIA's numbers: 18 compute trays and 9 NVLink switch trays, about 120 kW, eight power shelves of 33 kW at N+N, cold plates on the CPUs and GPUs and air for the rest. The model's: all eight shelves feed one busbar, so the rack is carried while the working shelves give 120 kW or more; the liquid carries 85% of the rack's heat (NVIDIA gives no split); the coolant is water at 4 180 J/(kg K) and 1 kg a litre, and its outlet temperature is the inlet plus the liquid's heat over flow × specific heat, the balance lesson 4 builds on. Press a shelf to fail it or bring it back.",
+        "An NVL72 rack as a model. NVIDIA's numbers: 18 compute trays and 9 NVLink switch trays, about 120 kW, eight power shelves of six 5.5 kW PSUs at N+N, 33 kW each, the figure NVIDIA gives as each shelf's required input (the model takes it as what a shelf delivers), cold plates on the CPUs and GPUs and air for the rest. The model's: all eight shelves feed one busbar, so the rack is carried while the working shelves give 120 kW or more; the liquid carries 85% of the rack's heat (NVIDIA gives no split); the coolant is water at 4 180 J/(kg K) and 1 kg a litre, and its outlet temperature is the inlet plus the liquid's heat over flow × specific heat, the balance lesson 4 builds on. Press a shelf to fail it or bring it back.",
     )
     .goal(
         "shelves",
@@ -651,7 +667,7 @@ impl Board {
     fn info(part: &str, i: usize) -> String {
         match part {
             "psu" => format!(
-                "PSU {}: 3.3 kW (NVIDIA's), on feed {}.",
+                "PSU {}: 3.2 kW (NVIDIA's), on feed {}.",
                 psu_name(i),
                 if i < 6 { "A" } else { "B" }
             ),
@@ -1217,7 +1233,7 @@ impl Figure for Power {
             (8.0, 268.0),
             "lf-tiny lf-muted",
             &format!(
-                "GPU limit {} W; each PSU 3.3 kW (NVIDIA's DGX B300 figure)",
+                "GPU limit {} W; each PSU 3.2 kW (NVIDIA's DGX B300 figure)",
                 watts(f64::from(self.limit))
             ),
         );
@@ -1307,7 +1323,8 @@ impl Figure for Power {
 // The NVL72: hgx-tray.
 
 const SHELVES: usize = 8;
-/// kW one shelf gives: six 5.5 kW PSUs (NVIDIA's 33 kW).
+/// kW one shelf gives: six 5.5 kW PSUs, 33 kW, NVIDIA's required input
+/// for a shelf, which the model takes as its output.
 const SHELF_KW: f64 = 33.0;
 /// The rack's power, NVIDIA's approximate figure.
 const RACK_KW: f64 = 120.0;
@@ -1554,20 +1571,19 @@ mod tests {
     #[test]
     fn the_numbers_of_the_text() {
         // Power at N+N.
-        assert_eq!(tidy(6.0 * PSU_KW, 1), "19.8");
-        assert_eq!(tidy(6.0 * PSU_KW - NODE_MAX_KW, 1), "4.8");
-        assert_eq!(tidy(6.0 * 3.2, 1), "19.2");
-        assert_eq!(tidy(6.0 * 3.2 - NODE_MAX_KW, 1), "4.2");
-        assert_eq!(tidy(6.0 * (PSU_KW - 3.2), 1), "0.6");
-        assert_eq!(tidy(6.0 * PSU_KW - NODE_TYPICAL_KW, 1), "5.3");
-        assert_eq!(tidy(3.0 * PSU_KW, 1), "9.9");
-        assert_eq!(tidy(5.0 * PSU_KW, 1), "16.5");
-        assert_eq!(tidy(4.0 * PSU_KW, 1), "13.2");
-        assert_eq!(tidy(10.0 * PSU_KW, 1), "33");
+        assert_eq!(tidy(6.0 * PSU_KW, 1), "19.2");
+        assert_eq!(tidy(6.0 * PSU_KW - NODE_MAX_KW, 1), "4.2");
+        assert_eq!(tidy(6.0 * 3.3, 1), "19.8");
+        assert_eq!(tidy(6.0 * 3.3 - NODE_MAX_KW, 1), "4.8");
+        assert_eq!(tidy(6.0 * PSU_KW - NODE_TYPICAL_KW, 1), "4.7");
+        assert_eq!(tidy(3.0 * PSU_KW, 1), "9.6");
+        assert_eq!(tidy(5.0 * PSU_KW, 1), "16");
+        assert_eq!(tidy(4.0 * PSU_KW, 1), "12.8");
+        assert_eq!(tidy(10.0 * PSU_KW, 1), "32");
+        // 16 A at 200 V.
+        assert_eq!(tidy(200.0 * 16.0 / 1000.0, 1), "3.2");
         assert_eq!(168 - 123, 45);
         assert_eq!(600 - 75, 525);
-        // Units of memory: 2 304 GB in TiB.
-        assert_eq!(tidy(8.0 * 288e9 / 2_f64.powi(40), 1), "2.1");
         // PCIe and the NIC.
         assert_eq!(tidy(x16_gbs(false), 2), "63.02");
         assert_eq!(tidy(x16_gbs(true), 0), "128");
@@ -1604,10 +1620,16 @@ mod tests {
                 && (GPU_TRAIN_W - GPU_W[2]).abs() < 1e-9
         );
         // A lost feed with 8 PSUs.
-        assert_eq!(tidy((13_200.0 - 4_900.0) / 8.0, 1), "1037.5");
+        assert_eq!(watts(4.0 * PSU_KW * 1000.0), "12\u{202f}800");
+        assert_eq!(tidy((12_800.0 - 4_900.0) / 8.0, 1), "987.5");
+        assert_eq!(watts1((12_800.0 - 4_900.0) / 8.0), "987.5");
+        assert_eq!(watts(8.0 * 950.0 + rest_w(2)), "12\u{202f}500");
         assert_eq!(watts(8.0 * 1000.0 + rest_w(2)), "12\u{202f}900");
-        assert_eq!(watts(8.0 * 1050.0 + rest_w(2)), "13\u{202f}300");
-        assert_eq!(watts(13_200.0 / 8.0), "1\u{202f}650");
+        assert_eq!(watts(12_800.0 / 8.0), "1\u{202f}600");
+        assert_eq!(watts(7.0 * PSU_KW * 1000.0), "22\u{202f}400");
+        assert_eq!(watts(5.0 * PSU_KW * 1000.0), "16\u{202f}000");
+        // Lesson 1's model node: two 2.6 kW supplies from one feed.
+        assert_eq!(tidy(2.0 * 2.6, 1), "5.2");
         // The NVL72.
         assert_eq!(tidy(6.0 * 5.5, 0), "33");
         assert_eq!(tidy(8.0 * 33.0, 0), "264");
@@ -1641,7 +1663,7 @@ mod tests {
         let mut f = Board::new(&fig("hgx-board"));
         f.act(&hit("psu:0"));
         assert!(f.psu[0]);
-        assert!(f.said.contains("PSU A1: 3.3 kW"));
+        assert!(f.said.contains("PSU A1: 3.2 kW"));
         f.act(&hit("gpu:3"));
         assert!(f.said.contains("PCIe switch 1"));
         f.act(&hit("nvs"));
@@ -1732,8 +1754,8 @@ mod tests {
         let f = Power::new(&fig("hgx-power"));
         assert!(!f.capped());
         assert_eq!(watts(f.drawn()), "14\u{202f}500");
-        assert_eq!(watts(f.nn()), "19\u{202f}800");
-        assert_eq!(watts(f.n1()), "36\u{202f}300");
+        assert_eq!(watts(f.nn()), "19\u{202f}200");
+        assert_eq!(watts(f.n1()), "35\u{202f}200");
         assert!(f.draw().contains("Drawn: 14\u{202f}500 W"));
         // 10 PSUs are the fewest for N+N in training; 6 and 8 hold only N+1,
         // and 4 neither.
@@ -1750,15 +1772,15 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_feed_caps_above_1000_w() {
+    fn a_lost_feed_caps_above_950_w() {
         let goal = "psus=8&load=2&lost=1&capped=0&highest=1";
         let mut f = Power::new(&fig("hgx-power"));
         assert!(!f.reached(goal));
         f.act(&set("psus", 8.0));
         f.act(&press("lost"));
         assert!(f.capped());
-        assert_eq!(tidy(f.gpu_gets(), 1), "1037.5");
-        assert!(f.draw().contains("GPUs capped at 1\u{202f}038 W"));
+        assert_eq!(tidy(f.gpu_gets(), 1), "987.5");
+        assert!(f.draw().contains("GPUs capped at 988 W"));
         let mut hits = Vec::new();
         for step in 8..=28 {
             f.act(&set("limit", f64::from(step * 50)));
@@ -1766,9 +1788,9 @@ mod tests {
                 hits.push(f.limit);
             }
         }
-        assert_eq!(hits, vec![1000]);
-        f.act(&set("limit", 1000.0));
-        assert!(f.readout().contains("draws 12\u{202f}900 W"));
+        assert_eq!(hits, vec![950]);
+        f.act(&set("limit", 950.0));
+        assert!(f.readout().contains("draws 12\u{202f}500 W"));
         // Inference with the feed lost is never capped.
         f.act(&choose("load", 1));
         f.act(&set("limit", 1400.0));
