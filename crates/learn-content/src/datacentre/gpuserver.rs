@@ -455,7 +455,7 @@ $ nvidia-smi -q
         Current Power Limit                            : 5001.00 W
 ```
 
-The help text of laptoptwo's driver (580.196.07) for these fields, read four minutes later (00:43 UTC, recorded in laptop-runs.md after Run 12), lines cut where marked:
+The help text of laptoptwo's driver (580.196.07) for these fields, read four minutes later (00:43 UTC), lines cut where marked:
 
 ```
 $ nvidia-smi --help-query-gpu | grep -A3 -E "^\"pcie.link|^\"power.draw\"|^\"power.limit\"|hw_power_brake_slowdown\"|^\"clocks_event_reasons.hw_slowdown\"|^\"clocks_event_reasons.sw_power_cap\""
