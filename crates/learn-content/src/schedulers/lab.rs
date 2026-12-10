@@ -50,7 +50,7 @@ You need three Linux machines on one network that reach each other by name, sudo
 
 The course's cluster is laptopthree (8 CPUs, 32 GB, no GPU: the controller, slurmdbd, MariaDB, and a node), laptopone (16 CPUs, 16 GB, an RTX 3050 Ti with 4 GB) and laptoptwo (8 CPUs, 8 GB, an MX150 with 2 GB), all with Ubuntu 26.04 and its own packages: Slurm 25.11.2, MUNGE 0.5.16, MariaDB 11.8.6. The lessons cite Slurm's 26.11 documentation; where 25.11 differs, the task says so.
 
-**Tasks 1 to 4 were not run as an installation**, and neither was task 12, taking it down. The course's cluster had been installed before this lab was written, and was not installed again for it. Those tasks are written from Slurm's 25.11 documentation and the MUNGE man pages, and quote the installed cluster's real output, read without changing anything. Your first run of them is their test. **Tasks 5 to 11 were run** on that cluster on 10 December 2026, as `learn`, from a work folder with the lab's material in it, with the configuration changes they describe made on all three machines and undone afterwards. Their output is quoted as it came, cut where you see `...`; tailnet addresses and GPU UUIDs show as `(removed)`. laptopthree's fan was reading 0 rpm, so the course's computing jobs name laptopone or laptoptwo with `-w`; on your cluster any node will do."#,
+**Tasks 1 to 4 were not run as an installation**, and neither was task 12, taking it down. The course's cluster had been installed before this lab was written, and was not installed again for it. Those tasks are written from Slurm's 25.11 documentation and the MUNGE man pages, and quote the installed cluster's real output, read without changing anything. Your first run of them is their test. **Tasks 5 to 11 were run** on that cluster on 10 December 2026, as `learn`, from a work folder with the lab's material in it, with the configuration changes they describe made on all three machines and undone afterwards. Their output is quoted as it came, cut where you see `...`; tailnet addresses and GPU UUIDs show as `(removed)`, and one user name, an account on one of the laptops, shows as `other`. laptopthree's fan was reading 0 rpm, so the course's computing jobs name laptopone or laptoptwo with `-w`; on your cluster any node will do."#,
     )
     .task(
         r##"**Task 1, not run as an install: the plan and the packages.** Each machine must reach the others by the names you will put in `slurm.conf`, keep the same time, and know `learn` by the same uid. On each machine:
@@ -59,7 +59,7 @@ The course's cluster is laptopthree (8 CPUs, 32 GB, no GPU: the controller, slur
 getent hosts laptopone laptoptwo laptopthree
 ```
 
-You should see one address for each name, and the same three on every machine. If a name is missing, add it to `/etc/hosts` on every machine, or give each node line in `slurm.conf` a `NodeAddr=` (the course's cluster does that). On Ubuntu, `/etc/hosts` maps the machine's own name to `127.0.1.1` (laptopthree's has `127.0.1.1 laptopthree`), which is why the course's `slurm.conf` names each node's address.
+You should see one address for each name, and the same three on every machine. If a name is missing, add it to `/etc/hosts` on every machine, or give each node line in `slurm.conf` a `NodeAddr=` and the controller its address in `SlurmctldHost=laptopthree(address)`. On Ubuntu, `/etc/hosts` maps the machine's own name to `127.0.1.1` (laptopthree's has `127.0.1.1 laptopthree`), which is why the course's own `slurm.conf` names each node's address, its tailnet address. The material's `slurm.conf` has those lines commented out, with placeholder addresses to replace with yours.
 
 ```bash
 timedatectl show -p NTPSynchronized
@@ -73,7 +73,21 @@ id learn
 
 laptopthree printed `uid=2000(learn) gid=2000(learn) groups=2000(learn)`, and so must the others: a job runs on a node as the uid the controller sends. If the uid differs, stop and make it the same before going on.
 
-**What installing does, before you do it.** `munge` makes a key in `/etc/munge/munge.key` if there is none, and starts `munged`: every machine then has a key of its own, different from the others', until task 2. `slurm-wlm` depends on `slurmd`, `slurmctld` and `slurm-client`, so every machine gets all three daemons, and their units are enabled (`enabled; preset: enabled` on the course's machines). `slurmctld.service` has `ConditionPathExists=/etc/slurm/slurm.conf`, so it does not start until a `slurm.conf` exists; `slurmd.service` has that line commented out (`#ConditionPathExists=/etc/slurm/slurm.conf`), so slurmd starts at once and fails for want of a configuration, which does no harm. `mariadb-server` starts MariaDB, listening only on `127.0.0.1` (`bind-address = 127.0.0.1` in Ubuntu's `50-server.cnf`). The packages pull in many plugins; one of them is AMD's GPU library, which explains a line you will see below. On laptopone and laptoptwo:
+**What installing does, before you do it.** `munge` makes a key in `/etc/munge/munge.key` if there is none, and starts `munged`: every machine then has a key of its own, different from the others', until task 2. `slurm-wlm` depends on `slurmd`, `slurmctld` and `slurm-client`, so every machine gets all three daemons, and their units are enabled (`enabled; preset: enabled` on the course's machines). `slurmctld.service` has `ConditionPathExists=/etc/slurm/slurm.conf`, so it does not start until a `slurm.conf` exists; `slurmd.service` has that line commented out (`#ConditionPathExists=/etc/slurm/slurm.conf`), so slurmd starts at once and fails for want of a configuration, which does no harm (both lines read in the units' files on the course's machines; not in its run record). `mariadb-server` starts MariaDB, listening only on `127.0.0.1` (Ubuntu's packaging puts `bind-address = 127.0.0.1` in `50-server.cnf`; from the packaging, not in the course's run record). The packages also make the system users `slurm` and `munge`, and the directories `/etc/munge`, `/var/lib/munge`, `/var/log/munge`, `/var/log/slurm` and `/var/lib/slurm`. From then on slurmd starts at every boot, and slurmctld too once a `slurm.conf` exists, listening on all interfaces, slurmctld on port 6817 and slurmd on 6818: a laptop that leaves your network takes them with it (the users, directories and ports are from the packaging and the documentation, not checked on the course's machines). The packages pull in many plugins; one of them is AMD's GPU library, which explains a line you will see below. Task 12 undoes all of this.
+
+**Before installing, record what is there and what apt would do.** On every machine, the packages of these names you have now:
+
+```bash
+dpkg -l | grep -E 'slurm|munge|mariadb|mysql' > ~/before-lab-packages.txt
+```
+
+Keep the file until task 12: it is how you will know which packages the lab added and may remove. An empty file means none were there. Then ask apt what the install would do, without doing it:
+
+```bash
+sudo apt-get install --simulate slurm-wlm munge
+```
+
+On the controller, `sudo apt-get install --simulate slurm-wlm slurmdbd munge mariadb-server`. `Inst` lines are what it would add; if it would remove or replace any package (a `Remv` line), stop and find out why before going on. The course did not run the record or the simulation: its packages were installed before the lab. On laptopone and laptoptwo:
 
 ```bash
 sudo apt install slurm-wlm munge
@@ -101,7 +115,7 @@ UpTime=0-10:53:41
 
 The first line comes from that AMD library on a machine with no AMD GPU, and nothing failed after it. The second is the node line `slurm.conf` wants. `RealMemory` is in MB; the course's `slurm.conf` gives laptopthree 28000 of its 31749, laptopone 14000 of 15313 and laptoptwo 6500 of 7784, to leave room for the system (and on laptopthree the database). Set it too high and the node is drained: `gres.html`, "Nodes which are found to have fewer resources than configured will be placed in a DRAIN state."
 
-**Only one machine.** Slurm can emulate several nodes on one host. The FAQ ("Can Slurm emulate a larger cluster?") gives two ways and calls one `slurmd` per emulated node "the best method for most conditions"; this lab chooses it, not containers. It needs Slurm built with `--enable-multiple-slurmd`, and Ubuntu's package is: the course's `scontrol show config` prints `MULTIPLE_SLURMD = yes`. In `slurm.conf`, name the nodes and give each its own port: `NodeName=node[1-3] NodeHostname=yourhost NodeAddr=127.0.0.1 Port=[6001-6003] CPUs=2 RealMemory=2000`, with `%n` in `SlurmdLogFile`, `SlurmdPidFile` and `SlurmdSpoolDir` (each "replaced with the Slurm node name"), and start each with its name, `sudo slurmd -N node1`. MUNGE then has one key on one clock, so task 2's test is trivial, and what one machine cannot show is a node that really disappears: stopping one slurmd in task 11 still works, but the network, the clocks and the GPUs are shared. This was not run."##,
+**Only one machine.** Slurm can emulate several nodes on one host. The FAQ ("Can Slurm emulate a larger cluster?") gives two ways and calls one `slurmd` per emulated node "the best method for most conditions"; this lab chooses it, not containers. It needs Slurm built with `--enable-multiple-slurmd`, and Ubuntu's package is: the course's `scontrol show config` prints `MULTIPLE_SLURMD = yes`. In `slurm.conf`, name the nodes and give each its own port: `NodeName=node[1-3] NodeHostname=yourhost NodeAddr=127.0.0.1 Port=[6001-6003] CPUs=2 RealMemory=2000`, with `%n` in `SlurmdLogFile`, `SlurmdPidFile` and `SlurmdSpoolDir` (each "replaced with the Slurm node name"): `SlurmdPidFile=/run/slurm/slurmd-%n.pid`, after `sudo install -d -m 755 /run/slurm`, made again after each reboot because `/run` is in memory. Stop the packaged slurmd first, `sudo systemctl disable --now slurmd`: it would run as the machine's own name, which is no node of this cluster. Then start each with its name, `sudo slurmd -N node1`. MUNGE then has one key on one clock, so task 2's test is trivial, and what one machine cannot show is a node that really disappears: stopping one slurmd in task 11 still works, but the network, the clocks and the GPUs are shared. The "nodes" share the machine's CPUs and memory, so the timings the course quotes mean nothing there. Tasks 2, 6, 7 and 11 say what changes, under **One machine (not run).** None of this was run."##,
     )
     .choice(
         "munge",
@@ -130,7 +144,15 @@ sudo md5sum /etc/munge/munge.key
 
 You should see three different sums: each package made its own key. The sum is of a secret: compare it, and paste it nowhere.
 
-**Before you run `munge-key.sh`.** It runs on the controller and copies the controller's key to the machines you name over ssh, so each must let you in by key and run `sudo` without a password. On each machine it keeps the old key as `munge.key.before-lab`, installs the new one with owner `munge` and mode 600, and restarts `munged`. It deletes nothing. If a machine already runs jobs, they lose MUNGE until its key matches again. On laptopthree:
+**Before you run `munge-key.sh`.** It runs on the controller and copies the controller's key to the machines you name over ssh, so each must let you in by key and run `sudo` without a password. It keeps each machine's first key as `munge.key.before-lab` and never overwrites that copy: a second run leaves it alone, and a machine where the copy cannot be made gets no new key. It then installs the new key with owner `munge` and mode 600, and restarts `munged`. If a machine already runs jobs, they lose MUNGE until its key matches again.
+
+If `sudo` asks you for a password on a node, give yourself a rule for the time of the script, in a file of its own, on that node:
+
+```bash
+sudo visudo -f /etc/sudoers.d/lab-munge-key
+```
+
+with the one line `yourname ALL=(ALL) NOPASSWD: ALL`, your user name in place of `yourname`; `visudo` checks the line before it saves it. The course's machines did not need it, and this was not run. On laptopthree:
 
 ```bash
 sh munge-key.sh laptopone laptoptwo
@@ -155,7 +177,13 @@ MAC:             sha256 (5)
 ...
 ```
 
-If a node prints `Invalid credential (14)`, its key differs: run the script again for it. `Expired` or `Rewound` is its clock: fix NTP, do not raise the TTL.
+If a node prints `Invalid credential (14)`, its key differs: run the script again for it. `Expired` or `Rewound` is its clock: fix NTP, do not raise the TTL. When every node decodes, remove the rule on each node you gave one:
+
+```bash
+sudo rm /etc/sudoers.d/lab-munge-key
+```
+
+**One machine (not run).** Skip `munge-key.sh`: there is one key already. Test with `munge -n | unmunge`.
 
 **Break it safely (not run).** A credential is good for one decode within its TTL. Make one and keep it:
 
@@ -172,7 +200,7 @@ unmunge < cred.txt; unmunge < cred.txt
 The first should succeed and the second print `Replayed credential (17)`. Wait six minutes and decode it again: `Expired credential (15)`, the question's clock skew without touching a clock. Then `rm cred.txt`. The course did not run this, because the cluster's MUNGE was not the lab's to change; changing a key or a clock on a running cluster stops every message to and from that machine."##,
     )
     .task(
-        r##"**Task 3, not run as an install: the configuration and the database.** The material holds the course's four files, every line commented. Replace the node lines of `slurm.conf` with your `slurmd -C` lines, lower `RealMemory`, and keep the file the same on every machine. Two directories the files name are not made by the packages: on the course's cluster, `/var/log/slurm` belongs to the packages and `/var/spool/slurmctld` to none (`dpkg -S` finds no package for it). On laptopthree:
+        r##"**Task 3, not run as an install: the configuration and the database.** The material holds the course's four files, every line commented. Replace the node lines of `slurm.conf` with your `slurmd -C` lines, lower `RealMemory`, and keep the file the same on every machine. Two directories the files name are not made by the packages: on the course's cluster, `/var/log/slurm` belongs to the packages and `/var/spool/slurmctld` to none (`dpkg -S` found no package for it, a reading on the course's machine that is not in its run record). On laptopthree:
 
 ```bash
 sudo install -d -o slurm -g slurm -m 755 /var/spool/slurmctld
@@ -181,13 +209,15 @@ sudo install -d -o slurm -g slurm -m 755 /var/spool/slurmctld
 On every machine:
 
 ```bash
-sudo install -m 644 slurm.conf cgroup.conf /etc/slurm/
+sudo install -b -m 644 slurm.conf cgroup.conf /etc/slurm/
 ```
+
+`-b` keeps a file already there as `slurm.conf~` (and `cgroup.conf~`), so a configuration of yours is not lost; `sudo mv` puts it back. Checked with Ubuntu 26.04's `install` on the course's build server, not on the laptops.
 
 On the two GPU machines only:
 
 ```bash
-sudo install -m 644 gres.conf /etc/slurm/
+sudo install -b -m 644 gres.conf /etc/slurm/
 ```
 
 ```bash
@@ -196,16 +226,29 @@ md5sum /etc/slurm/slurm.conf
 
 The same sum on all three. The course's cluster: `6d41a780bec4c29c80f9c9295f2206bc` on each. A node whose file differs logs a mismatch and may disagree with the controller about what it has.
 
-**The database.** `accounting.html` (25.11) gives the grant; put your own password in place of `CHANGE-ME`, here and in `slurmdbd.conf`:
+**The database.** `accounting.html` (25.11) gives the grant. Choose a password without `#`: slurmdbd.conf(5), under `StoragePass`, "The '#' character is not permitted in a password." Type it at MariaDB's prompt, not on a command line, where your shell's history would keep it:
 
 ```bash
-sudo mariadb -e "create user 'slurm'@'localhost' identified by 'CHANGE-ME'; grant all on slurm_acct_db.* TO 'slurm'@'localhost';"
+sudo mariadb
 ```
 
-The 26.11 page adds a setting the 25.11 page does not have: with MariaDB 11.6.2 and later `innodb_snapshot_isolation` is `ON` by default, and "If it is ON, a locking read or a write to a row fails with the ER_CHECKREAD error when a different transaction changes that row. MariaDB then rolls back the whole transaction. The slurmdbd cannot recover from this failure and stops." Its fix is `innodb_snapshot_isolation=OFF` under `[mariadbd]` in a file of `/etc/mysql/mariadb.conf.d/`, then `sudo systemctl restart mariadb`. The course's MariaDB 11.8.6 has it `ON`, and it was not changed for this lab; on yours, set it.
+and at the prompt, with your password in place of `CHANGE-ME`, then `exit`:
+
+```
+create user 'slurm'@'localhost' identified by 'CHANGE-ME';
+grant all on slurm_acct_db.* TO 'slurm'@'localhost';
+```
+
+The 26.11 page adds a setting the 25.11 page does not have: with MariaDB 11.6.2 and later `innodb_snapshot_isolation` is `ON` by default, and "If it is ON, a locking read or a write to a row fails with the ER_CHECKREAD error when a different transaction changes that row. MariaDB then rolls back the whole transaction. The slurmdbd cannot recover from this failure and stops." Its fix is `innodb_snapshot_isolation=OFF` under `[mariadbd]` in a file of `/etc/mysql/mariadb.conf.d/`, then `sudo systemctl restart mariadb`. By that page the course's MariaDB 11.8.6 has it `ON` (from the documentation; the course's own reading of it is not in its run record), and it was not changed for this lab; on yours, set it.
 
 ```bash
-sudo install -o slurm -g slurm -m 600 slurmdbd.conf /etc/slurm/
+sudo install -b -o slurm -g slurm -m 600 slurmdbd.conf /etc/slurm/
+```
+
+Now put the password into the installed copy, which only `slurm` and root can read, and not into the work folder's, which anyone can:
+
+```bash
+sudo -e /etc/slurm/slurmdbd.conf
 ```
 
 ```bash
@@ -304,7 +347,7 @@ The course's:
    homelab       root       root                    1               normal      2
    homelab        lab                               1               normal      3
    homelab        lab      learn                    1               normal      5
-   homelab        lab     rafael                    1               normal      4
+   homelab        lab      other                    1               normal      4
 ```
 
 Each line is an **association**: a user in an account on a cluster, the thing shares, usage and limits hang on. `root` is made by slurmdbd."##,
@@ -419,7 +462,7 @@ Each task is a job with an id of its own, and the last one takes the array's. If
     )
     .choice(
         "swap",
-        "`oom.sh` asks for 50 MB and runs `hog.py 200`, which takes 200 MiB and touches every page. It runs on a node whose `cgroup.conf` has `ConstrainRAMSpace=yes` and no `ConstrainSwapSpace` line, and which has a 4 GB swap file. What happens?",
+        "As the course ran it, on its laptopone: `oom.sh` asks for 50 MB and runs `hog.py 200`, which takes 200 MiB and touches every page. The node's `cgroup.conf` has `ConstrainRAMSpace=yes` and no `ConstrainSwapSpace` line (unlike the material's), and the node has a 4 GB swap file (`swapon --show` lists it). What happens?",
         &[
             "The job runs to the end: about 50 MiB stays in RAM and the rest goes to swap",
             "The kernel kills Python at 50 MiB and the job ends OUT_OF_MEMORY",
@@ -427,10 +470,10 @@ Each task is a job with an id of its own, and the last one takes the array's. If
             "Python gets a MemoryError at 50 MiB and exits with an error",
         ],
         0,
-        "`ConstrainRAMSpace` sets `memory.max`, a limit on RAM. `ConstrainSwapSpace` is off by default, so `memory.swap.max` is left at `max`, and when the group reaches its RAM limit the kernel reclaims by swapping its pages out. Nothing is killed; the job only slows. With `ConstrainSwapSpace=yes` and `AllowedSwapSpace=0` the group may not swap either, reclaim fails, and the OOM killer kills the largest process: `OUT_OF_MEMORY`. Python never sees an error: its allocations succeed, and the limit acts later, when the kernel must find pages. Slurm's accounting only samples (`JobAcctGatherFrequency=10`) and enforces nothing here.",
+        "`ConstrainRAMSpace` sets `memory.max`, a limit on RAM. `ConstrainSwapSpace` is off by default, so `memory.swap.max` is left at `max`, and when the group reaches its RAM limit the kernel reclaims by swapping its pages out. Nothing is killed; the job only slows. With `ConstrainSwapSpace=yes` and `AllowedSwapSpace=0`, as in the material's `cgroup.conf`, `memory.swap.max` is 0, the group may not swap either, reclaim fails, and the OOM killer kills the largest process: `memory.events` shows `oom_kill 1` and `sacct` `OUT_OF_MEMORY`. A node with no swap device ends the same way. Python never sees an error: its allocations succeed, and the limit acts later, when the kernel must find pages. Slurm's accounting only samples (`JobAcctGatherFrequency=10`) and enforces nothing here.",
     )
     .task(
-        r##"**Task 6: what a job may use, memory and cores.** laptopone's `cgroup.conf` constrains cores, RAM and devices but not swap, as the question supposes; laptopthree's adds `ConstrainSwapSpace=yes` and `AllowedSwapSpace=0`, as the material's file does. Run the hog where swap is free:
+        r##"**Task 6: what a job may use, memory and cores.** The course's laptopone had an older `cgroup.conf` without the two swap lines, the node of the question; laptopthree's had them. With the material's file, which you installed everywhere, this job is killed: `memory.events` shows `oom_kill 1` and `sacct` `OUT_OF_MEMORY` (from the source, where `memory.swap.max` is set to 0, and from the earlier run quoted below; not run with `oom.sh`). To see the swap case, remove the two swap lines on one node that has swap (`swapon --show`), `sudo systemctl restart slurmd` there, run the job there with `-w`, and put them back. `scontrol show config` will not tell you which a node has: its cgroup section is the controller's reading of its own `cgroup.conf`; read `/etc/slurm/cgroup.conf` on the node. The course's laptopone, without the lines:
 
 ```bash
 sbatch -w laptopone oom.sh
@@ -490,7 +533,9 @@ With two CPUs, eight processes shared CPUs 0 and 1, about a second each in 4 s; 
 timeout 10 srun -w laptopone -c 2 --mem=50M -t 1 grep -E 'Cpus_allowed_list' /proc/self/status
 ```
 
-`Cpus_allowed_list:	0-1`. The `queued and waiting` lines mean srun waited for its CPUs: `sacct` shows the previous job ending at 09:04:44 and job 36 starting at 09:04:45."##,
+`Cpus_allowed_list:	0-1`. The `queued and waiting` lines are not about CPUs (14 of 16 were free): a job that names its node with `-w` waits while a job on that node is still completing. `sacct` shows the previous job ending at 09:04:44 and job 36 starting at 09:04:45.
+
+**One machine (not run).** Run `oom.sh` with `-w node1`. `-c 8` does not fit an emulated node of 2 CPUs: run `threads.py` with `-w node1 -c 2` only."##,
     )
     .choice(
         "shard",
@@ -527,13 +572,13 @@ No devices found.
 
 `ConstrainDevices=yes` hides the GPU from a job that did not ask for it. Two GPU jobs on one GPU: the second (`gpuB`) waited `(Resources)` and started at 09:05:29, the moment `gpuA` ended.
 
-**Types and shards** (changed on all three machines; keep copies first, `sudo cp -p /etc/slurm/slurm.conf /etc/slurm/slurm.conf.before-lab`, and the same for `gres.conf`). In `slurm.conf`, `GresTypes=gpu,shard` and the node lines `Gres=gpu:rtx3050ti:1,shard:2` and `Gres=gpu:mx150:1,shard:2`; in `gres.conf`, the material's four commented lines in place of the two untyped ones (a type, and `Name=shard Count=2 File=/dev/nvidia0`). A change to `Gres` needs the daemons restarted, the controller first:
+**Types and shards** (changed on all three machines; keep copies first, `sudo cp -p /etc/slurm/slurm.conf /etc/slurm/slurm.conf.before-lab`, and the same for `gres.conf`). In `slurm.conf`, `GresTypes=gpu,shard` and the node lines `Gres=gpu:rtx3050ti:1,shard:2` and `Gres=gpu:mx150:1,shard:2`; in `gres.conf`, the material's four commented lines in place of the two untyped ones (a type, and `Name=shard Count=2 File=/dev/nvidia0`). A change to `Gres` needs the daemons restarted, in this order: stop slurmd on every node, `sudo systemctl stop slurmd`, then on the controller
 
 ```bash
 sudo systemctl restart slurmctld
 ```
 
-then `sudo systemctl restart slurmd` on each node. The course restarted laptoptwo's slurmd last, and found:
+then `sudo systemctl start slurmd` on each node. The course did not stop them first: it restarted the controller, then each slurmd, laptoptwo's last, and found:
 
 ```
 laptoptwo 8 6500 gpu:mx150:1,shard:mx150:2 drained gres/gpu type ((null)) reported but not configured
@@ -545,7 +590,9 @@ Its old slurmd, with the old untyped `gres.conf`, had registered with the new co
 sudo scontrol update nodename=laptoptwo state=resume
 ```
 
-`idle`. To avoid it, stop slurmd on the nodes before you restart the controller, then start them.
+`idle`. At its restore the course stopped the nodes' slurmd first, and no node was drained.
+
+**One machine (not run).** Give the GPU to one emulated node only: in `gres.conf` `NodeName=node1 Name=gpu File=/dev/nvidia0`, and in `slurm.conf` a node line of node1's own with `Gres=gpu:1`. Two emulated nodes naming the same device would both hand it out.
 
 ```bash
 timeout 20 srun --gres=gpu:mx150:1 --mem=100M -t 1 bash -c 'echo $(hostname) CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES'
@@ -621,29 +668,29 @@ root                                                71      1.000000
  root                      root          1           0      0.000000
  lab                                     1          71      1.000000
   lab                     learn          1          71      1.000000
-  lab                    rafael          1           0      0.000000
+  lab                     other          1           0      0.000000
 ```
 
-18 s × 2 CPUs × 2 jobs is 72, shown as 71: the 18 s up to the pass. Their last 7 s each were never charged. Then a 20-second job between passes, on laptopthree because it only sleeps:
+18 s × 2 CPUs × 2 jobs is 72, the 18 s up to the pass: a hair under 72 after the 7-day decay, which `sshare` prints as 71. Their last 7 s each were never charged. Then a 20-second job between passes, on laptopthree because it only sleeps:
 
 ```bash
 sbatch -w laptopthree -c 2 --mem=50M -t 1 -J short -o /dev/null --wrap 'sleep 20'
 ```
 
-It ran from 09:08:21 to 09:08:41, and after the pass of 09:09:17 `RawUsage` was still 71. Now make the controller charge each job's end: `AccountingStorageEnforce=associations,limits` in `slurm.conf` on all three (slurm.conf(5): `limits` "will also set associations"; the change also makes every job need a valid association and enforces any limits you set on one), then:
+It ran from 09:08:21 to 09:08:41, and after the pass of 09:09:17 `RawUsage` was still 71. Now make the controller charge each job's end: `AccountingStorageEnforce=associations,limits` in `slurm.conf` on all three (slurm.conf(5): `limits` "Implies associations"; the change also makes every job need a valid association and enforces any limits you set on one), then:
 
 ```bash
 sudo scontrol reconfigure
 ```
 
-25.11's `reconfigure` restarts slurmctld in place. The same job again ran from 09:10:59 to 09:11:20, with no pass between (09:10:56 and 09:11:56), and `RawUsage` went from 71 to 113: 21 s × 2 CPUs = 42, charged at its end. That is the cause of the zeros, from the source at `slurm-25-11-2-1`, and 26.11 (`slurm-26-11-0-1`) has the same test. If your `sshare` stays at 0, look at `AccountingStorageEnforce` first."##,
+`reconfigure` restarts slurmctld in place: scontrol(1), "Starting in 23.11, this command operates by creating new processes for the daemons". The same job again ran from 09:10:59 to 09:11:20, with no pass between (09:10:56 and 09:11:56), and `RawUsage` went from 71 to 113: 21 s × 2 CPUs = 42, charged at its end. That is the cause of the zeros, from the source at `slurm-25-11-2-1`, and 26.11 (`slurm-26-11-0-1`) has the same test. If your `sshare` stays at 0, look at `AccountingStorageEnforce` first."##,
     )
     .number(
         "fairtree",
-        "Two accounts, `mobility` and `vision`, 50 shares each, with `learn` in both; `lab` has 1 share with `learn` and `rafael`; `root` has the user `root`. That is five user associations. `vision` has just used the whole cluster for 30 s, `mobility` much less, `rafael` and `root` nothing. Fair Tree ranks the users root/root, mobility/learn, vision/learn, lab/rafael, lab/learn. With `PriorityWeightFairshare=1000`, what fair-share priority does a job of `mobility`'s `learn` get?",
+        "Two accounts, `mobility` and `vision`, 50 shares each, with `learn` in both; `lab` has 1 share with `learn` and `other`; `root` has the user `root`. That is five user associations. `vision` has just used the whole cluster for 30 s, `mobility` much less, `other` and `root` nothing. Fair Tree ranks the users root/root, mobility/learn, vision/learn, lab/other, lab/learn. With `PriorityWeightFairshare=1000`, what fair-share priority does a job of `mobility`'s `learn` get?",
         800.0,
         "",
-        "800. Fair Tree's page: \"The FairShare value is the user's rank divided by the total number of user associations. The highest ranked user receives a 1.0 fairshare value.\" Ranks count down from 5: root 5/5, mobility's learn 4/5 = 0.8, vision's 0.6, rafael 0.4, lab's learn 0.2; times the weight, 800. The order comes from each level's Level FS, shares over usage among siblings: `mobility`'s is higher than `vision`'s because it used less of the same share, so every user under it ranks above every user under `vision`. How much less does not matter, only the order.",
+        "800. Fair Tree's page: \"The FairShare value is the user's rank divided by the total number of user associations. The highest ranked user receives a 1.0 fairshare value.\" Ranks count down from 5: root 5/5, mobility's learn 4/5 = 0.8, vision's 0.6, other 0.4, lab's learn 0.2; times the weight, 800. The order comes from each level's Level FS, shares over usage among siblings: `mobility`'s is higher than `vision`'s because it used less of the same share, so every user under it ranks above every user under `vision`. How much less does not matter, only the order.",
     )
     .task(
         r##"**Task 9: two accounts and Fair Tree.** For a fair share that moves within minutes, four more lines in `slurm.conf` on all three: `PriorityDecayHalfLife=10` and `PriorityMaxAge=10` (minutes), `PriorityWeightAge=100` and `PriorityWeightFairshare=1000`; then `sudo scontrol reconfigure`. Fair Tree is the default (`PriorityFlags` is empty). Two accounts with `learn` in each:
@@ -709,14 +756,14 @@ root                                              3881
  root                      root          1           0        inf   1.000000
  lab                                     1        2720   0.013987
   lab                     learn          1        2720   0.500000   0.200000
-  lab                    rafael          1           0        inf   0.400000
+  lab                     other          1           0        inf   0.400000
  mobility                               50         193   9.837838
   mobility                learn          1         193   1.000000   0.800000
  vision                                 50         967   1.966838
   vision                  learn          1         967   1.000000   0.600000
 ```
 
-`vision`'s Level FS is its normalized shares, 50 of the 102 shares at its level (0.490), over its part of the usage, 967 of 3881 (0.249). With the 10-minute half-life, `vision`'s 967 at the pass of 09:15:08 had become 608 at the pass of 09:24:36, including `visjob`'s 192 CPU-seconds: 967 × 0.5^(568 ⁄ 600) + 192 × 0.5^(503 ⁄ 600) is about 609. With the default 7 days, the same burst would weigh on `vision` for weeks. If two accounts' jobs come out in submission order, look at `sprio`: a factor of 0 means no pass has computed it yet, or its weight is 0."##,
+`vision`'s Level FS is its normalized shares, 50 of the 102 shares at its level (0.490), over its part of the usage, 967 of 3881 (0.249). With the 10-minute half-life, `vision`'s 967 at the pass of 09:15:08 had become 608 at the pass of 09:24:36, including `visjob`'s 192 CPU-seconds: 967 × 0.5^(568 ⁄ 600) + 192 × 0.5^(503 ⁄ 600) is about 609. With the default 7 days, the same burst would weigh on `vision` for weeks. The 10-minute half-life is for the lab only: task 12 puts the default back. If two accounts' jobs come out in submission order, look at `sprio`: a factor of 0 means no pass has computed it yet, or its weight is 0."##,
     )
     .choice(
         "backfill",
@@ -780,7 +827,7 @@ scontrol show job 59
 ...
 ```
 
-`Scheduler=Backfill`; `wide` and `toolong` read `Scheduler=Backfill:*`, planned by backfill and not yet started. `wide`'s expected start, 09:19:13, is R1's time limit, not R1's real end: R1 slept 150 s of its 3 minutes and ended at 09:18:45, and `wide` ran at 09:18:46. `toolong` ran at 09:18:57, after `wide`. The scheduler's own counters:
+`Scheduler=Backfill`; `wide` and `toolong` read `Scheduler=Backfill:*`: last evaluated by the backfill scheduler, in its latest pass. `wide`'s expected start, 09:19:13, is R1's time limit, not R1's real end: R1 slept 150 s of its 3 minutes and ended at 09:18:45, and `wide` ran at 09:18:46. `toolong` ran at 09:18:57, after `wide`. The scheduler's own counters:
 
 ```bash
 sdiag
@@ -823,7 +870,7 @@ Cycle times are in microseconds: a pass over three jobs on three nodes took unde
 sbatch -A lab -w laptoptwo --mem=100M -t 5 -J victim -o /dev/null --wrap 'sleep 280'
 ```
 
-On laptopthree, a loop that prints laptoptwo's state and the job's whenever they change (the course ran the same loop from a script for 230 s; stop it with Ctrl-C):
+On laptopthree, a loop that prints laptoptwo's state and the job's whenever they change (the course ran the same loop from a script under `timeout 240`; stop it with Ctrl-C):
 
 ```bash
 while sleep 1; do s="$(sinfo -h -n laptoptwo -o '%T|%E') ; job: $(squeue -h -n victim -o '%i|%T|%r|%N' | tr '\n' ' ')"; [ "$s" != "$p" ] && echo "$(date +%T) $s"; p=$s; done
@@ -869,7 +916,7 @@ JobID           JobName      State               Start                 End      
 61               victim    PENDING             Unknown             Unknown   None assigned
 ```
 
-`scontrol show job 61` said `Requeue=1 Restarts=1` and `StartTime=2026-12-10T09:24:20`, 121 s after the requeue. Put the node back:
+`scontrol show job 61` said `Requeue=1 Restarts=1` and `StartTime=2026-12-10T09:24:20`, 121 s after the requeue: `requeue_delay`, by default the credential lifetime of 120 s, plus one second. Put the node back:
 
 ```bash
 sudo scontrol update nodename=laptoptwo state=resume
@@ -901,13 +948,35 @@ sacct: error: Problem talking to the database: Connection refused
 sudo systemctl start slurmdbd
 ```
 
-Within half a minute of the start the queue was back to `DBD Agent queue size: 0`, and `sacct -X -j 62` showed the job that ran meanwhile, `COMPLETED 2026-12-10T09:24:45 2026-12-10T09:24:55`. Nothing was lost, because the controller held the records (*Slurm from the inside* computes how long it can). Put `SlurmdTimeout` and `ReturnToService` back afterwards."##,
+Within half a minute of the start the queue was back to `DBD Agent queue size: 0`, and `sacct -X -j 62` showed the job that ran meanwhile, `COMPLETED 2026-12-10T09:24:45 2026-12-10T09:24:55`. Nothing was lost, because the controller held the records (*Slurm from the inside* computes how long it can). Put `SlurmdTimeout` and `ReturnToService` back afterwards.
+
+**One machine (not run).** Stop one emulated node's slurmd by its pid file, `sudo kill $(cat /run/slurm/slurmd-node2.pid)`, never with `pkill slurmd`, which stops every node; start it again with `sudo slurmd -N node2`."##,
     )
     .task(
-        r##"**Task 12, not run: taking it down, and what the course's run left.** The course restored its cluster rather than removing it: both files back from the copies (md5 `6d41a780bec4c29c80f9c9295f2206bc` for `slurm.conf` again on all three), slurmd stopped on the nodes, the controller restarted, slurmd started, three nodes `idle` in `lab`, `squeue` empty. Removing accounts that have run jobs does not erase them:
+        r##"**Task 12, not run: taking it down, and what the course's run left.** If you keep the cluster, put back what the lab changed. Task 7's copies hold `slurm.conf` and `gres.conf` as they were before it, without `PriorityCalcPeriod=1`, the 10-minute half-life, `AccountingStorageEnforce`, `bf_interval=5`, the changed timeouts and the typed GPUs. The short half-life was for the lab only: on a cluster you use, it forgets a week's usage in an hour. On every machine:
+
+```bash
+sudo cp -p /etc/slurm/slurm.conf.before-lab /etc/slurm/slurm.conf
+```
+
+and on the two GPU machines the same for `gres.conf`. Compare each with its copy; `cmp` prints nothing when they are the same:
+
+```bash
+sudo cmp /etc/slurm/slurm.conf /etc/slurm/slurm.conf.before-lab
+```
+
+Then restart in task 7's order: slurmd stopped on every node, the controller restarted, slurmd started. The course did this, with copies of another name: `slurm.conf` back to md5 `6d41a780bec4c29c80f9c9295f2206bc` on all three, slurmd stopped on the nodes, the controller restarted, slurmd started, three nodes `idle` in `lab`, `squeue` empty, then the copies removed. It restored its cluster rather than removing it. Removing accounts that have run jobs does not erase them; the course took `learn` out of both accounts, then the accounts:
+
+```bash
+sudo sacctmgr -i delete user name=learn account=mobility
+```
 
 ```bash
 sudo sacctmgr -i delete user name=learn account=vision
+```
+
+```bash
+sudo sacctmgr -i delete account name=mobility
 ```
 
 ```bash
@@ -923,7 +992,7 @@ sacctmgr -n -P show assoc WithDeleted format=id,account,user,share
 2|root|root|1
 3|lab||1
 5|lab|learn|1
-4|lab|rafael|1
+4|lab|other|1
 6|mobility||1
 8|mobility|learn|1
 7|vision||1
@@ -950,19 +1019,27 @@ The database and its user, if nothing else uses them:
 sudo mariadb -e "drop database slurm_acct_db; drop user 'slurm'@'localhost';"
 ```
 
-**Before purging the packages**, note what was there before the lab (`dpkg -l | grep -E 'slurm|munge|mariadb'`): `apt purge` removes the packages you name, and `apt autoremove` then offers the libraries and plugins they pulled in. 26.11's `quickstart_admin.html`: "apt is willing to automatically remove Slurm packages due to dependency conflicts after the transaction. Always read through the transaction summary before instructing it to continue." On each machine:
+**Before purging the packages**, copy anything you want from `/etc/slurm` and `/etc/munge`. Purging `slurm-wlm-basic-plugins` (which `apt autoremove --purge` does) removes `/etc/slurm` entirely, whoever wrote the files in it, and purging `munge` removes `/etc/munge/munge.key`, `/var/lib/munge`, `/var/log/munge` and the `munge` user. That is from Debian's packaging scripts (their `postrm`); Ubuntu's own were not read for this lab.
+
+Then purge only what the lab added: the packages not in `~/before-lab-packages.txt`, the record of task 1. On each machine, this prints for each package whether it was there before:
 
 ```bash
-sudo apt purge slurm-wlm slurmd slurmctld slurm-client munge
+for p in slurm-wlm slurmd slurmctld slurm-client slurmdbd munge mariadb-server; do if awk -v p="$p" '$2 == p || index($2, p ":") == 1 {f = 1} END {exit !f}' ~/before-lab-packages.txt; then echo "keep $p"; else echo "purge $p"; fi; done
 ```
 
-and on the controller `slurmdbd` and `mariadb-server` as well, if you installed them for this. Files you wrote by hand are not the packages' to remove, and may stay:
+(checked on the course's build server against a made-up record, not on the laptops). Purge each `purge` package on its own, munge and mariadb-server included, for example:
+
+```bash
+sudo apt purge munge
+```
+
+A package that was never installed on that machine (`slurmdbd` on a node) makes apt say so and do nothing. Read apt's summary before you answer yes: `quickstart_admin.html`, on upgrades, in 25.11 and 26.11 alike, warns that "apt is willing to automatically remove Slurm packages due to dependency conflicts after the transaction. Always read through the transaction summary before instructing it to continue.", and the same reading keeps a purge to what you meant. The course ran neither this purge nor task 1's record and simulation. Then see what is left:
 
 ```bash
 ls -la /etc/slurm /etc/munge /var/spool/slurmctld /var/spool/slurmd /var/log/slurm
 ```
 
-Remove what is still there by its full name, after reading the list. Then the work folder: `rm -r ~/learn-infra/schlab`."##,
+Remove what is still there by its full name, after reading the list. Then the work folder, `rm -r ~/learn-infra/schlab`, and the record, `rm ~/before-lab-packages.txt`."##,
     )
     .text(
         "**What you can do now**
@@ -1159,6 +1236,9 @@ mod tests {
         let start = 59 - 60; // 09:06:59, in seconds after 09:07:00
         assert_eq!((pass - start) * 2 * 2, 72);
         assert_eq!(24 - pass, 7);
+        assert!(all.contains("a hair under 72 after the 7-day decay, which `sshare` prints as 71"));
+        // The requeued job's start: requeue_delay, 120 s, plus one second.
+        assert!(all.contains("121 s after the requeue: `requeue_delay`"));
         assert_eq!((20 - 59 + 60) * 2, 42); // 09:10:59 to 09:11:20
         assert_eq!(71 + 42, 113);
         assert!(all.contains("from 71 to 113: 21 s × 2 CPUs = 42"));
@@ -1222,6 +1302,132 @@ mod tests {
         assert!(all.contains("Scheduler=Backfill\n"));
         assert!(all.contains("Orphan JobId=61"));
         assert!(all.contains("Requeue=1 Restarts=1"));
+    }
+
+    fn task(n: u32) -> String {
+        let name = format!("**Task {n}");
+        lab()
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                Step::Do { body }
+                    if body.starts_with(&name) && body[name.len()..].starts_with([':', ',']) =>
+                {
+                    Some(body.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no task {n}"))
+    }
+
+    #[test]
+    fn a_learners_machine_is_kept_safe() {
+        let all = tasks();
+        // What is installed before the lab is recorded, and apt's plan
+        // read, before the first install; the take-down purges by that record.
+        let record = all
+            .find("dpkg -l | grep -E 'slurm|munge|mariadb|mysql' > ~/before-lab-packages.txt")
+            .unwrap();
+        let simulate = all
+            .find("sudo apt-get install --simulate slurm-wlm munge")
+            .unwrap();
+        let install = all.find("sudo apt install").unwrap();
+        assert!(record < simulate && simulate < install);
+        let down = task(12);
+        assert!(down.contains("~/before-lab-packages.txt"));
+        assert!(
+            down.find("before-lab-packages.txt").unwrap() < down.find("sudo apt purge").unwrap()
+        );
+        assert!(down.contains("removes `/etc/slurm` entirely"));
+        assert!(!down.contains("sudo apt purge slurm-wlm"));
+        // The copies of task 7 are put back and compared.
+        assert!(down.contains("sudo cp -p /etc/slurm/slurm.conf.before-lab /etc/slurm/slurm.conf"));
+        assert!(down.contains("sudo cmp /etc/slurm/slurm.conf /etc/slurm/slurm.conf.before-lab"));
+        // Both accounts are deleted before the deleted lines are shown.
+        for account in ["mobility", "vision"] {
+            let user = format!("sudo sacctmgr -i delete user name=learn account={account}");
+            let gone = format!("sudo sacctmgr -i delete account name={account}");
+            assert!(down.find(&user).unwrap() < down.find("WithDeleted format").unwrap());
+            assert!(down.find(&gone).unwrap() < down.find("WithDeleted format").unwrap());
+        }
+        // Installing keeps what was there as name~.
+        for line in [
+            "sudo install -b -m 644 slurm.conf cgroup.conf /etc/slurm/",
+            "sudo install -b -m 644 gres.conf /etc/slurm/",
+            "sudo install -b -o slurm -g slurm -m 600 slurmdbd.conf /etc/slurm/",
+        ] {
+            assert!(all.contains(line), "{line}");
+        }
+        assert!(!all.contains("sudo install -m 644") && !all.contains("sudo install -o slurm"));
+        // The MUNGE script never overwrites its copy, nor goes on without one.
+        let script = MATERIAL[5];
+        assert!(
+            script.contains("[ -e $key.before-lab ] || sudo cp -p $key $key.before-lab || exit 1;")
+        );
+        assert!(!script.contains("2>/dev/null;"));
+        // Secrets: the sudo rule goes, the password stays off command lines
+        // and out of the work folder, and has no '#'.
+        let two = task(2);
+        assert!(
+            two.find("sudo visudo -f /etc/sudoers.d/lab-munge-key")
+                .unwrap()
+                < two.find("sudo rm /etc/sudoers.d/lab-munge-key").unwrap()
+        );
+        let three = task(3);
+        assert!(!three.contains("mariadb -e"));
+        assert!(three.contains("The '#' character is not permitted in a password."));
+        assert!(
+            three.find("slurmdbd.conf /etc/slurm/").unwrap()
+                < three.find("sudo -e /etc/slurm/slurmdbd.conf").unwrap()
+        );
+        // slurmctld runs as slurm: its pid file is in its own directory.
+        let conf = MATERIAL[1];
+        assert!(conf.contains("SlurmctldPidFile=/run/slurmctld/slurmctld.pid"));
+        assert!(!conf.contains("SlurmctldPidFile=/run/slurmctld.pid"));
+        assert!(conf.contains("SlurmdPidFile=/run/slurmd.pid"));
+        assert!(conf.contains("#NodeName=laptopone NodeAddr="));
+        assert!(MATERIAL[2].contains("ConstrainSwapSpace=yes"));
+    }
+
+    #[test]
+    fn the_swap_story_and_one_machine_hold_together() {
+        // The course's laptopone had no swap lines; the material's file has
+        // them, and the task names both outcomes.
+        let six = task(6);
+        assert!(six.contains("hog.py ended with status 0"));
+        assert!(six.contains("oom_kill 1") && six.contains("OUT_OF_MEMORY"));
+        assert!(six.contains("swapon --show"));
+        let question = format!(
+            "{:?}",
+            lab()
+                .questions()
+                .find(|q| q.id == "schedulers.lab.swap")
+                .unwrap()
+        );
+        assert!(question.contains("As the course ran it") && question.contains("oom_kill 1"));
+        // The one-machine way is carried through.
+        assert!(task(1).contains("**Only one machine.**"));
+        assert!(task(1).contains("sudo systemctl disable --now slurmd"));
+        for n in [2, 6, 7, 11] {
+            assert!(task(n).contains("**One machine (not run).**"), "task {n}");
+        }
+        assert!(task(11).contains("sudo kill $(cat /run/slurm/slurmd-node2.pid)"));
+        // Task 7 says the safe order before what the course's order did.
+        let seven = task(7);
+        assert!(
+            seven.find("stop slurmd on every node").unwrap()
+                < seven.find("drained gres/gpu").unwrap()
+        );
+        // The user name of a laptop shows as `other`.
+        let all = tasks();
+        for line in [
+            "   homelab        lab      other                    1               normal      4",
+            "  lab                     other          1           0      0.000000",
+            "  lab                     other          1           0        inf   0.400000",
+            "4|lab|other|1",
+        ] {
+            assert!(all.contains(line), "{line}");
+        }
     }
 
     #[test]

@@ -14,8 +14,8 @@ the ordinary user `learn`, which exists with the same uid on all three.
 | `slurm.conf` | The cluster: controller, nodes, one partition `lab`, cgroups, backfill, multifactor priority, accounting through slurmdbd. The same file on every machine. |
 | `cgroup.conf` | What slurmd constrains: cores, memory, devices, and swap (none allowed). The same file on every node. |
 | `gres.conf` | Which device file is each laptop's GPU; commented lines give the typed GPUs and shards of the GPU task. On the two GPU laptops only. |
-| `slurmdbd.conf` | The accounting daemon, on the controller only. Put your own database password in it; owned by `slurm`, mode 600. |
-| `munge-key.sh` | Copies the controller's MUNGE key to the machines you name, keeping each one's old key as `munge.key.before-lab`, and prints a checksum from each so that you can see they are the same. Needs ssh and sudo without a password on the others. Never deletes a key. Not run by the course: its cluster's key was set up by hand. |
+| `slurmdbd.conf` | The accounting daemon, on the controller only. Install it as it is, owned by `slurm`, mode 600, then put your own database password into the installed copy, not this one (task 3); no `#` in it. |
+| `munge-key.sh` | Copies the controller's MUNGE key to the machines you name, keeping each one's first key as `munge.key.before-lab` and never overwriting that copy (it stops for a machine where the copy cannot be made), and prints a checksum from each so that you can see they are the same. Needs ssh and sudo without a password on the others: remove that sudo rule afterwards (task 2). Not run by the course: its cluster's key was set up by hand. |
 | `hello.sh` | A batch job on three nodes: one `srun` step on all of them, one on the first. |
 | `array.sh` | A job array of six tasks, two at a time, each sleeping 20 s. |
 | `oom.sh` | A batch job that asks for 50 MB and runs `hog.py 200`. |

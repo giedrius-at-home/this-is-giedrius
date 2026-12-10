@@ -4,7 +4,8 @@
 #     sh munge-key.sh laptopone laptoptwo
 # Each must be reachable by ssh and let you use sudo without a password
 # (ssh cannot pass a password prompt through here). It keeps each machine's
-# old key as munge.key.before-lab, never deletes one, and prints a checksum
+# first key as munge.key.before-lab and never overwrites that copy (a
+# re-run leaves it alone), and prints a checksum
 # of the key on every machine: they must all be the same. The checksum is of
 # a secret: compare it, do not paste it anywhere.
 set -eu
@@ -19,10 +20,16 @@ fi
 echo "here: $(sudo md5sum "$key" | cut -d' ' -f1)"
 
 for host in "$@"; do
-    # Keep the old key, write the new one owned by munge with mode 600,
-    # restart munged there, and print the checksum it now has.
-    sudo cat "$key" | ssh "$host" "sudo cp -p $key $key.before-lab 2>/dev/null; \
-        sudo install -o munge -g munge -m 600 /dev/stdin $key && \
+    # Keep the first key (once: never overwrite that copy; stop if it cannot
+    # be made), write the new one beside it with mode 600, put it in place
+    # owned by munge, restart munged there, and print the checksum it now has.
+    # (Ubuntu 26.04's install, from uutils, fails with "No such file or
+    # directory" when it copies /dev/stdin over a file that exists, so the
+    # key goes through munge.key.lab-new.)
+    sudo cat "$key" | ssh "$host" "[ -e $key.before-lab ] || sudo cp -p $key $key.before-lab || exit 1; \
+        sudo sh -c 'umask 077; cat > $key.lab-new' && \
+        sudo install -o munge -g munge -m 600 $key.lab-new $key && \
+        sudo rm $key.lab-new && \
         sudo systemctl restart munge && \
         echo \"$host: \$(sudo md5sum $key | cut -d' ' -f1)\""
 done
