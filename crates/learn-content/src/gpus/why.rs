@@ -159,7 +159,7 @@ c_cpu and c_gpu are the time an element takes on each side (as in the roofline: 
 n* = t_fixed ÷ (c_cpu − b ÷ B_link − c_gpu)
 ```
 
-and if the bracket is zero or negative they never cross: per element, the copies alone cost as much as the CPU's whole work.
+and if the bracket is zero or negative they never cross: per element, the copies and the GPU's own work together cost at least as much as the CPU's whole work.
 
 t_cpu(n) is not quite a straight line either. A SAXPY (`y[i] += a * x[i]` on `f32`, the first kernel of this course's build), timed on this server, one thread, the best of three runs at each size:
 
@@ -179,7 +179,7 @@ The time an element took rose from 0.15 ns to 0.44 ns as the arrays outgrew the 
     .about(
         "copyms",
         &format!(
-            "A SAXPY on {} `f32` starts and ends in the CPU's memory. To run it on a GPU, x and y must go over and y come back. How many milliseconds do the copies take at least, over a PCIe 4.0 ×16 link at its ceiling of 31.5 GB/s?",
+            "A SAXPY on {} `f32` starts and ends in the CPU's memory. To run it on a GPU, x and y must go over and y come back. How many milliseconds do the copies take, one after the other, over a PCIe 4.0 ×16 link at its ceiling of 31.5 GB/s in each direction?",
             grouped(COPY_N as u128),
         ),
         copy_ms,
@@ -233,7 +233,7 @@ The time an element took rose from 0.15 ns to 0.44 ns as the arrays outgrew the 
         fig("gpu-breakeven"),
         "never=1",
         &format!(
-            "Three settings do it. SAXPY on PCIe 4.0: its copies cost 12 ÷ 31.5 = {} ns an element against the CPU's whole {} ns. The blur on PCIe 4.0: {} against {}. And the polynomial on PCIe 3.0: 8 ÷ 15.75 = {} against {}, by a hair. The fixed cost does not matter here: it moves the crossing, and \"never\" is a matter of the slopes.\n\nPick \"on GPU\" and every kernel wins at some n. That is the Best Practices Guide's rule in a figure: \"Data should be kept on the device as long as possible\", and \"Even a relatively slow kernel may be advantageous if it avoids one or more transfers between host and device memory.\" A training step does this: the weights stay on the GPU for the whole run, and only each batch crosses.",
+            "Five settings do it. SAXPY and the blur on PCIe 3.0 or 4.0: on 4.0 SAXPY's copies cost 12 ÷ 31.5 = {} ns an element against the CPU's whole {} ns, and the blur's {} against {}; on PCIe 3.0 both are worse. And the polynomial on PCIe 3.0: 8 ÷ 15.75 = {} against {}, by a hair. The fixed cost does not matter here: it moves the crossing, and \"never\" is a matter of the slopes.\n\nPick \"on GPU\" and every kernel wins at some n. That is the Best Practices Guide's rule in a figure: \"Data should be kept on the device as long as possible\", and \"Even a relatively slow kernel may be advantageous if it avoids one or more transfers between host and device memory.\" A training step does this: the weights stay on the GPU for the whole run, and only each batch crosses.",
             sig(copy_slope(&KERNELS[0], 1)),
             sig(cpu_slope(&KERNELS[0])),
             sig(copy_slope(&KERNELS[1], 1)),
@@ -264,7 +264,7 @@ And what does not suit: **serial** work, one chain in which each step needs the 
         fig("gpu-suit"),
         "right=6",
         &format!(
-            "The matrix multiply and the blur go to the GPU. The multiply does 8 192 FLOP for each of its 12 bytes an output: the model gives the CPU {} and the GPU {}, copies included. The blur's data is already on the GPU, so nothing crosses: {} on the CPU, {} on the GPU.\n\nNewton's method is serial, and the hash lookups branchy: each lookup walks its own chain, so neighbouring lookups neither take the same path nor read neighbouring addresses. The two vector additions are no gain: 1 000 elements take the CPU {} and cost the GPU its fixed 10 µs before it starts, and the SAXPY on 100 million numbers in RAM takes the CPU {} and the GPU {}, nearly all of it copying.\n\nThe rules are this lesson's simplification. GPU libraries do hash tables and some branchy work well when there are millions of independent pieces of it; what the rules capture is the price such work pays, which the next lessons show from the hardware.",
+            "The matrix multiply and the blur go to the GPU. The multiply does 8 192 FLOP for each of its 12 bytes an output: the model gives the CPU {} and the GPU {}, copies included. The blur's data is already on the GPU, so nothing crosses: {} on the CPU, {} on the GPU.\n\nNewton's method is serial, and the hash lookups branchy: each lookup walks its own chain, so neighbouring lookups neither take the same path nor read neighbouring addresses. The two vector additions are no gain: 1 000 elements take the CPU {} and cost the GPU its fixed 10 µs before it starts, and the SAXPY on 100 million numbers in RAM takes the CPU {} and the GPU {}, nearly all of it copying.\n\nThe rules are this lesson's simplification. GPU libraries do some branchy and irregular work well when there are millions of independent pieces of it; what the rules capture is the price such work pays, which the next lessons show from the hardware.",
             dur(suit.times(0).0),
             dur(suit.times(0).1),
             dur(suit.times(1).0),
@@ -329,7 +329,7 @@ A PySpark job that decodes Parquet on the CPU, scores the rows on a GPU and writ
     )
     .text(&format!(
         r#"
-**The roofline of a GPU.** *The roofline: compute bound or memory bound* gave a machine two ceilings, its peak arithmetic rate and its memory bandwidth, and a loop one number, its operations per byte; the ridge, peak ÷ bandwidth, divides the loops into memory bound and compute bound. A GPU has the same picture with larger numbers. NVIDIA's product page for the A100 (read 10 December 2026) gives, for the A100 80GB SXM, 19.5 TFLOPS in FP32, 312 TFLOPS on its tensor cores in FP16 or BF16 (624 with sparsity), and a memory bandwidth of 2 039 GB/s. (The roofline lesson used the 40 GB card's 1 555 GB/s from NVIDIA's data sheet; the product page now lists only the 80 GB cards.) So the FP32 ridge is
+**The roofline of a GPU.** *The roofline: compute bound or memory bound* gave a machine two ceilings, its peak arithmetic rate and its memory bandwidth, and a loop one number, its operations per byte; the ridge, peak ÷ bandwidth, divides the loops into memory bound and compute bound. A GPU has the same picture with larger numbers. NVIDIA's product page for the A100 (read 10 December 2026) gives, for the A100 80GB SXM, 19.5 TFLOPS in FP32, 312 TFLOPS on its tensor cores in FP16 or BF16 (624 with sparsity), and a memory bandwidth of 2 039 GB/s. (The roofline lesson used the 40 GB card's 1 555 GB/s; the product page now lists only the 80 GB cards.) So the FP32 ridge is
 
 ```
 I* = 19 500 ÷ 2 039 ≈ {} FLOP per byte
@@ -337,7 +337,7 @@ I* = 19 500 ÷ 2 039 ≈ {} FLOP per byte
 
 Both ceilings are far above a CPU's, and the GPU changes nothing about which loops sit under which ceiling. SAXPY's 2 FLOP for 12 bytes is {} FLOP per byte, {} times left of the ridge, and so is every elementwise kernel: an activation, a normalisation, an optimiser's update. They run at the memory's speed, {} × 2 039 ≈ {} GFLOP/s at most, {} of the FP32 peak. Only work whose operations grow faster than its bytes, the matrix multiply above all, gets near the roof.
 
-And laptopone? NVIDIA's page of GeForce RTX 30 series laptops gives the RTX 3050 Ti Laptop GPU 2 560 CUDA cores, a boost clock of 1 035 to 1 695 MHz (the laptop's maker chooses where in that range) and 4 GB of GDDR6, but neither a FLOP rate nor a bandwidth. You will measure its bandwidth with a kernel of your own and a profiler later in this course, rather than take a number from memory.
+And laptopone? NVIDIA's page of GeForce RTX 30 series laptops gives the RTX 3050 Ti Laptop GPU 2 560 CUDA cores, a boost clock of 1 035 to 1 695 MHz (the page gives a range, not one figure) and 4 GB of GDDR6, but neither a FLOP rate nor a bandwidth. You will measure its bandwidth with a kernel of your own and a profiler later in this course, rather than take a number from memory.
 "#,
         tidy(ridge, 2),
         tidy(saxpy_i, 3),
@@ -414,7 +414,7 @@ The rules that join the layers, from the CUDA 13.2 release notes, the Best Pract
     )
     .goal(
         "stack",
-        "On laptoptwo: PyTorch 2.15 for CUDA 13.2, a 580 driver, and the MX150, which reports compute capability 6.1. Press the layer that refuses.",
+        "On laptoptwo: PyTorch 2.15 for CUDA 13.2, a 580 driver, and the MX150, a Pascal GPU that reports compute capability 6.1 (NVIDIA's lists of compute capabilities do not include it). Press the layer that refuses.",
         fig("gpu-stack").set("driver", 1).set("gpu", 1),
         "fw=215&driver=580&gpu=mx150&blame=wheel",
         "The wheel. The 580 driver still supports a pre-Turing GPU, and it runs a program built with CUDA 13.2 by minor version compatibility, although `nvidia-smi` says 13.0: that is the tempting wrong answer. But the wheel has kernels for compute capability 7.5 and up, and none of major version 6, and a cubin runs only within its own major version. PyTorch's source at v2.15.0 checks this when CUDA starts (`_check_capability` in `torch/cuda/__init__.py`) and warns with a message built from \"Your installed torch=={version} does not include kernels for this GPU.\" or \"No published PyTorch CUDA builds for release {torch.__version__} support this GPU.\"\n\nThe way out is the wheel, not the driver. PyTorch's notice: \"PyTorch 2.14 is the last release to ship any CUDA 12.x wheels\", and its CUDA 12.6 build has kernels for Pascal 6.0, which run on 6.1 by the cubin rule. Keep the 580 driver: a 590 or later one does not support the MX150 at all.",
@@ -431,7 +431,7 @@ python3 -c "import torch; print(torch.cuda.get_device_name(0), torch.cuda.get_de
 nvcc --version
 ```
 
-Write down, layer by layer: the driver version and the CUDA version in `nvidia-smi`'s header (595.112.07 and 13.2 on laptopone when this course was written); PyTorch's version and the CUDA release it was built with; the GPU's name and compute capability, and whether `sm_86` is in the list; and that `nvcc` is not found. The driver is installed and the CUDA Toolkit is not: *Writing and launching a kernel* installs it. `nvidia-smi --help-query-gpu` lists every field you can ask it for by name.
+Write down, layer by layer: the driver's version and its CUDA version in `nvidia-smi`'s header (from driver 595 on, its documentation names them KMD Version and CUDA UMD Version; 595.112.07 and 13.2 on laptopone when this course was written); PyTorch's version and the CUDA release it was built with; the GPU's name and compute capability, and whether `sm_86` is in the list; and that `nvcc` is not found. The driver is installed and the CUDA Toolkit is not: *Writing and launching a kernel* installs it. `nvidia-smi --help-query-gpu` lists every field you can ask it for by name.
 
 On laptoptwo run `nvidia-smi` alone and note the driver's branch, the first three digits of its version: 580 or below is a branch that still supports the MX150. On laptopthree there is no Nvidia GPU, and on the Mac no CUDA: there `torch.cuda.is_available()` prints `False`.
 
@@ -442,9 +442,9 @@ None of this was run for the lesson; the output is yours to read.
         r#"
 **Other accelerators.** CUDA is NVIDIA's. AMD's GPUs are programmed with **HIP**, on AMD's **ROCm** software stack; LUMI's GPU partition is built on them. LUMI's documentation (read 10 December 2026) gives each of its 2 978 LUMI-G nodes four AMD MI250X modules of two dies each, and HIP and Slurm count each die as a GPU, so a node shows 8 GPUs with 64 GB each. PyTorch 2.15 has a ROCm 7.14 build beside its CUDA ones (its `RELEASE.md`). Intel's GPUs and Apple's have their own interfaces, and two open standards, **SYCL** and **OpenCL**, are written to run on more than one vendor's devices. The kernels and profilers of this course are CUDA's; the ideas carry over.
 
-**What the large machines have.** JUPITER at Jülich is a GPU machine: JSC's page on its building blocks (last modified 26 June 2026) gives its booster 5 884 nodes, each with four NVIDIA GH200 superchips, a Grace CPU and a Hopper GPU with 96 GB of HBM3 at 4 TB/s. Snellius, the Dutch national machine at SURF, has GPU partitions with NVIDIA A100 SXM4 40GB and H100 SXM5 94GB, by its entries on the TOP500 list of November 2026.
+**What the large machines have.** JUPITER at Jülich is a GPU machine: JSC's *JUPITER Technical Overview* (last modified 26 June 2026) gives its booster 5 884 nodes, each with four NVIDIA GH200 superchips, a Grace CPU and a Hopper GPU with 96 GB of HBM3 at 4 TB/s. Snellius, the Dutch national machine at SURF, has GPU partitions with NVIDIA A100 SXM4 40GB and H100 SXM5 94GB, by its entries on the TOP500 list of November 2026.
 
-**Energy is why.** On the Green500 list of November 2026 all ten most energy-efficient systems have accelerators; the first, KAIROS at CALMIP in Toulouse, gives 73.3 GFLOP/s a watt on NVIDIA GH200. And at one site: Snellius's H100 partition gives 13.64 PFLOP/s on the TOP500 benchmark at 295.67 kW, {} GFLOP/s a watt, and its CPU partition (AMD EPYC 9654) 5.40 PFLOP/s at 799 kW, {} GFLOP/s a watt, about {} times less arithmetic for each joule. That benchmark solves a dense system of equations: compute bound, the best case for a GPU. A memory-bound pipeline gains less.
+**Energy is why.** On the Green500 list of November 2026 all ten most energy-efficient systems have accelerators; the first, KAIROS at CALMIP in Toulouse, gives 73.3 GFLOP/s a watt on NVIDIA GH200. And at one site: Snellius's H100 partition (Phase 3, 2024) gives 13.64 PFLOP/s on the TOP500 benchmark at 295.67 kW, {} GFLOP/s a watt, and its CPU partition (AMD EPYC 9654) 5.40 PFLOP/s at 799 kW, {} GFLOP/s a watt, about {} times less arithmetic for each joule. That benchmark solves a dense system of equations: compute bound, the best case for a GPU. A memory-bound pipeline gains less.
 "#,
         tidy(snel_gpu, 1),
         tidy(snel_cpu, 1),
