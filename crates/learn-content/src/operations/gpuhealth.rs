@@ -1135,8 +1135,25 @@ struct Outcome {
     through: usize,
     /// Drains for an application's own fault (Xid 13, 31, 43).
     app: usize,
-    /// Xid 63s with no reset.
+    /// Xid 63s with no reset in their burst.
     owed: usize,
+}
+
+/// The strongest response a table gives the burst of event `i`: every
+/// event on the same node in the same hour, which the site handles once.
+fn burst_response(table: &[usize; 8], i: usize) -> usize {
+    let (hour, node, _) = WEEK[i];
+    WEEK.iter()
+        .filter(|e| e.0 == hour && e.1 == node)
+        .map(|e| table[e.2])
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether event `i` is the first of its burst (where its hours are paid).
+fn opens_burst(i: usize) -> bool {
+    let (hour, node, _) = WEEK[i];
+    WEEK[..i].iter().all(|e| e.0 != hour || e.1 != node)
 }
 
 fn outcome(table: &[usize; 8]) -> Outcome {
@@ -1147,9 +1164,12 @@ fn outcome(table: &[usize; 8]) -> Outcome {
         app: 0,
         owed: 0,
     };
-    for (_, _, kind) in WEEK {
+    for (i, (_, _, kind)) in WEEK.into_iter().enumerate() {
         let r = table[kind];
-        o.hours += RESPONSES[r].1;
+        let burst = burst_response(table, i);
+        if opens_burst(i) {
+            o.hours += RESPONSES[burst].1;
+        }
         let need = NEEDED[kind];
         if need == 1 && r == 0 {
             o.lost += 1;
@@ -1160,7 +1180,7 @@ fn outcome(table: &[usize; 8]) -> Outcome {
         if kind <= 1 && r >= 2 {
             o.app += 1;
         }
-        if kind == 4 && r < 2 {
+        if kind == 4 && burst < 2 {
             o.owed += 1;
         }
     }
@@ -1170,8 +1190,10 @@ fn outcome(table: &[usize; 8]) -> Outcome {
 /// Node-hours out of service for each of the 16 nodes.
 fn per_node(table: &[usize; 8]) -> [f64; 16] {
     let mut out = [0.0; 16];
-    for (_, node, kind) in WEEK {
-        out[node - 1] += RESPONSES[table[kind]].1;
+    for (i, (_, node, _)) in WEEK.into_iter().enumerate() {
+        if opens_burst(i) {
+            out[node - 1] += RESPONSES[burst_response(table, i)].1;
+        }
     }
     out
 }
@@ -1310,13 +1332,14 @@ impl Figure for Policy {
     }
 }
 
-/// The fewest node-hours of any safe table, as `cheapest` finds it.
+/// The fewest node-hours of any safe table, as a sweep of every table finds
+/// it (each burst paid once, at its strongest response).
 const CHEAPEST: f64 = 78.0;
 
-/// The fewest node-hours of any safe table, by trying all 5⁸.
+/// Every table of the 5⁸, with what it does to the week.
 #[cfg(test)]
-fn cheapest() -> f64 {
-    let mut best = f64::INFINITY;
+fn every_table() -> Vec<([usize; 8], Outcome)> {
+    let mut out = Vec::with_capacity(5usize.pow(8));
     let mut table = [0usize; 8];
     for code in 0..5usize.pow(8) {
         let mut c = code;
@@ -1324,12 +1347,9 @@ fn cheapest() -> f64 {
             *slot = c % 5;
             c /= 5;
         }
-        let o = outcome(&table);
-        if safe(&o) {
-            best = best.min(o.hours);
-        }
+        out.push((table, outcome(&table)));
     }
-    best
+    out
 }
 
 // The lesson.
@@ -1372,12 +1392,12 @@ fn gpuhealth() -> Lesson {
 
 This lesson decides what to *do* with a node once one of them speaks: leave it, restart a job, drain it, reset a GPU, reboot, or send a part back. Decoding the records themselves, from the GPU's and the BMC's side, is *Reading hardware errors: memory, disks, GPUs* in the next course.
 
-**Why the clock is not higher.** NVML answers with a bit mask, `nvmlDeviceGetCurrentClocksEventReasons` (`nvml.h` of NVML 13.5.37, as vendored in NVIDIA's go-nvml at tag v0.13.5-0). Its bits:
+**Why the clock is not higher.** NVML answers with a bit mask, `nvmlDeviceGetCurrentClocksEventReasons` (`nvml.h` of NVML 13.5.37, as vendored in NVIDIA's go-nvml at tag v0.13.5-0). Its bits, among others:
 
 - `0x1` GPU idle: "Nothing is running on the GPU and the clocks are dropping to Idle state";
 - `0x4` SW power cap: "The clocks have been optimized to ensure not to exceed currently set power limits";
 - `0x8` HW slowdown: "reducing the core clocks by a factor of 2 or more", for "temperature being too high", an "External Power Brake Assertion" or power "too high";
-- `0x10` sync boost, `0x20` SW thermal slowdown (keeping the GPU under its "GPU Max Operating Temperature"), `0x40` HW thermal slowdown, `0x80` HW power brake slowdown, `0x200` board limit, `0x400` reliability; `0x0`: "No clock throttling".
+- `0x10` sync boost, `0x20` SW thermal slowdown (keeping the GPU under its "GPU Max Operating Temperature"), `0x40` HW thermal slowdown, `0x80` HW power brake slowdown, `0x100` display clock setting, `0x200` board limit, `0x400` reliability; `0x0`: "No clock throttling".
 
 The old name was *throttle* reasons: `nvmlDeviceGetCurrentClocksThrottleReasons` is marked `DEPRECATED(13.0)` in that header. `nvidia-smi --help-query-gpu` on both laptops (drivers 595.112.07 and 580.196.07) accepts either name, for example `"clocks_event_reasons.active" or "clocks_throttle_reasons.active"`, and prints the new one in its header whichever you asked for.
 "##,
@@ -1430,7 +1450,7 @@ Zero, after 20 s at the cap. Persistence mode is `Disabled` on this laptop, and 
             "power cap",
         ],
         "**SW Power Cap**, bit `0x4`, `nvmlClocksEventReasonSwPowerCap`: \"The clocks have been optimized to ensure not to exceed currently set power limits\". The power column agrees: from the second loaded sample on, 59.84 to 60.01 W against a 60 W limit, at 1 695 to 1 717 MHz. The two samples after the load stopped, still at a high clock, read `0x0` at 1 965 and 1 972 MHz; my reading of those two samples is that the cap, not the silicon, held the clock some 250 to 280 MHz down.
-\nThe tempting answers misread the mask. `0x1` is the idle bit the GPU showed before and after. `0x8` is HW Slowdown, the hardware's cut by \"a factor of 2 or more\", and the clock here sat 13 to 14% under 1 965 MHz, not half. A power cap is not a fault: a GPU working at its limit is doing what it was set to do, and on a server the same bit is what a lowered power limit shows.",
+\nThe tempting answers misread the mask. `0x1` is the idle bit the GPU showed before and after. `0x8` is HW Slowdown, the hardware's cut by \"a factor of 2 or more\", and the clock here sat 12.6 to 13.7% under 1 965 MHz, not half. A power cap is not a fault: a GPU working at its limit is doing what it was set to do, and on a server the same bit is what a lowered power limit shows.",
     )
     .hint("Write the mask in binary: which bit is set? nvml.h lists them from 0x1 upwards.")
     .text(
@@ -1453,7 +1473,7 @@ Zero, after 20 s at the cap. Persistence mode is `Disabled` on this laptop, and 
 
 DCGM has the same as fields, `DCGM_FI_DEV_GPU_TEMP_SLOWDOWN_CELSIUS` and `DCGM_FI_DEV_GPU_TEMP_SHUTDOWN_CELSIUS`, both commented out in dcgm-exporter 4.10.0's default counters, so a site that wants them must switch them on.
 
-So a GPU defends itself in steps: software lowers the clock to hold a target, hardware cuts it by half or more at the slowdown temperature, and it turns off at shutdown. The MX150 went from 43 °C to 87 °C in 20 s of the same load, and its clock from 1 746 to 1 695 MHz, 2.9% down, while `clocks_event_reasons.active` read `0x0000000000000000` the whole time: a clock that falls as the chip warms, with no reason named. My reading is that the GPU's boost picks a lower clock when hot and NVML does not call that a limit; the documentation quoted here does not say.
+So a GPU defends itself in steps. In the model, software lowers the clock to hold a target temperature (NVML's SW thermal slowdown holds the GPU under its "GPU Max Operating Temperature"; laptopone reports that as 105 C, above its shutdown at 100 C, so on this part the readings do not order the steps), hardware cuts the clock by half or more at the slowdown temperature, and the GPU turns off at shutdown. The MX150 went from 43 °C to 87 °C in 20 s of the same kind of load, and its clock from 1 746 to 1 695 MHz, 2.9% down, while `clocks_event_reasons.active` read `0x0000000000000000` the whole time: a clock that falls as the chip warms, with no reason named. My reading is that the GPU's boost picks a lower clock when hot and NVML does not call that a limit; the documentation quoted here does not say.
 "##,
     )
     .figure(
@@ -1467,7 +1487,7 @@ So a GPU defends itself in steps: software lowers the clock to hold a target, ha
         "belowbase=1",
         &format!(
             "{base_fan}%. There the fan carries away {} W per kelvin, so at the 85 °C target, 55 K over the inlet, {} W leave the GPU, and the controller settles where power matches it: 80 + 620 × s³ = {} gives s = {}, {} MHz, under the base. The model averages {} MHz over its last ten minutes, stepping by whole percent. At {}% it settles at {} MHz, above the base.
-\nThe tempting answer is 65%, the highest speed at which the clock leaves its maximum: everything from there down is throttled, but only from {base_fan}% down is it below base, where NVML's `GPU_MAX` threshold says the GPU \"can be throttled below base clock\". Note what the temperature does all along: it sits at the target. A throttled GPU is not a hot GPU.",
+\nThe tempting answer is 65%, the highest speed at which the clock leaves its maximum: everything from there down is throttled, but only from {base_fan}% down is it below base. The model's 85 °C target plays the role of NVML's `GPU_MAX` threshold, the temperature at which the GPU \"can be throttled below base clock\". Note what the temperature does all along: it sits at the target. A throttled GPU is not a hot GPU.",
             num(g20, 3),
             num(out20, 1),
             num(out20, 1),
@@ -1538,16 +1558,16 @@ An alert on clock against peers, as a Prometheus rule (written for this lesson; 
 NVRM: Xid (0000:03:00): 14, Channel 00000001
 ```
 
-In NVIDIA's reading of it, `0000:03:00` is the GPU's PCI bus, device and function, `14` the Xid, and what follows is data particular to that Xid. Grep for the whole prefix. On both laptops `sudo dmesg | grep -i -E 'NVRM|Xid'` found no Xid, and printed (Run 19; the MAC address replaced):
+In NVIDIA's reading of it, `0000:03:00` is the GPU's PCI bus, device and function, `14` the Xid, and what follows is data particular to that Xid. NVIDIA's pages show the bus id both bare and as `PCI:0000:…` (the catalogue's decode worksheet writes `Xid (PCI:0000:BB:DF): <Xid Number> …`); matching `NVRM: Xid` catches either. `sudo dmesg | grep -i -E 'NVRM|Xid'` found no Xid on either laptop; on laptopone it printed (Run 19; the MAC address replaced):
 
 ```
 [    0.967660] r8169 0000:03:00.0 eth0: RTL8168h/8111h, (removed), XID 541, IRQ 57
 [    2.442706] NVRM: loading NVIDIA UNIX Open Kernel Module for x86_64  595.112.07  Release Build  (dvs-builder@U22-I3-AL23-31-2)  Tue Oct 20 09:16:38 UTC 2026
 ```
 
-The first line is the Realtek network driver naming its chip's version, `XID 541`: a health check that counts lines matching `Xid` would have drained this laptop. Match `NVRM: Xid`.
+The first line is the Realtek network driver naming its chip's version, `XID 541`: a health check that matches `xid` regardless of case, as the `grep -i` above did, would have drained this laptop. Match `NVRM: Xid`, as NVIDIA's page says: "Grep for “NVRM: Xid” to find all the Xid messages."
 
-**The catalogue** ("Analyzing Xid Errors with the Xid Catalog", same date; it names no single driver branch, and its Xid 154 column cites R565 to R590) gives each Xid a mnemonic, the products it applies to (A100, H-x00, B-x00, GB-x00, Rubin), a **Tenant In-Operation Action** (what to do now) and a **Tenant Investigatory Action** (what to do next), from a fixed list: `RESTART_APP`, "The application should be restarted"; `IGNORE`, "No Action required"; `RESET_GPU_DEFERRED`, "Reset the GPU at the next available opportunity"; `RESET_GPU` (with prerequisites in NVIDIA's reset documentation); `RESTART_BM`, "Restart bare metal, system should be restarted"; `CONTACT_SUPPORT`, "Please contact your support organization for further investigation"; `XID_154`, "Follow XID 154 reported guidance"; and workflows. The rows this lesson uses, as code, description, in-operation and investigatory action:
+**The catalogue** ("Analyzing Xid Errors with the Xid Catalog", same date; it names no single driver branch, and its Xid 154 column cites R565 to R575) gives each Xid a mnemonic, the products it applies to (A100, H-x00, B-x00, GB-x00, Rubin), a **Tenant In-Operation Action** (what to do now) and a **Tenant Investigatory Action** (what to do next), from a fixed list: `RESTART_APP`, "The application should be restarted"; `IGNORE`, "No Action required"; `RESET_GPU_DEFERRED`, "Reset the GPU at the next available opportunity"; `RESET_GPU` (with prerequisites in NVIDIA's reset documentation); `RESTART_BM`, "Restart bare metal, system should be restarted"; `CONTACT_SUPPORT`, "Please contact your support organization for further investigation"; `XID_154`, "Follow XID 154 reported guidance"; and workflows. The rows this lesson uses, as code, description, in-operation and investigatory action:
 
 - 13 "Graphics Engine Exception", `RESTART_APP`, `WORKFLOW_XID_13`; 31 "GPU memory page fault", `RESTART_APP`, `WORKFLOW_XID_31`; 43 "GPU stopped processing", `IGNORE`, `REPORT_ISSUE`. Of 43: "The GPU remains in a healthy state."
 - 48 "Double Bit ECC Error", `WORKFLOW_XID_DBE` for both; 92 "High single-bit ECC error rate", `IGNORE`, `CONTACT_SUPPORT`.
@@ -1587,7 +1607,7 @@ The laptops have none of it: `ECC Mode` `N/A`, `Retired Pages` `N/A` and `Remapp
     .hint("Find the first line whose immediate action needs the GPU empty or the node down.")
     .text(
         r##"
-**Who acts.** Slurm 26.11 (`slurm.conf.5` at tag slurm-26-11-0-1): `HealthCheckProgram` is a "Fully qualified pathname of a script to execute as user root periodically on all compute nodes that are **not** in the NOT_RESPONDING state"; "Any action to be taken must be explicitly performed by the program (e.g. execute "scontrol update NodeName=foo State=drain Reason=tmp_file_system_full" to drain a node)". `HealthCheckInterval`: "The default value is zero, which disables execution." It also runs "when the slurmd daemon is first started and before it registers", so a sick node never joins. The same page says the program "will be killed if it does not terminate normally within 60 seconds", and defines `HealthCheckTimeout`, "The default value is 60": the first sentence holds only for the default. `scontrol.1` at the tag: `DRAIN` "Indicates that no new jobs may be started on this node. Existing jobs are allowed to run to completion"; `DOWN` will "Stop all running and suspended jobs". New in 26.11, one GPU can be drained and the rest of the node kept, the node then `DEGRADED`; its own example:
+**Who acts.** Slurm 26.11 (`slurm.conf.5` at tag slurm-26-11-0-1): `HealthCheckProgram` is a "Fully qualified pathname of a script to execute as user root periodically on all compute nodes that are **not** in the NOT_RESPONDING state"; "Any action to be taken must be explicitly performed by the program (e.g. execute "scontrol update NodeName=foo State=drain Reason=tmp_file_system_full" to drain a node)". `HealthCheckInterval`: "The default value is zero, which disables execution." It also runs "when the slurmd daemon is first started and before it registers", so a node the program drains takes no job from its first registration. The same page says the program "will be killed if it does not terminate normally within 60 seconds", and defines `HealthCheckTimeout`, "The default value is 60": the first sentence holds only for the default. `scontrol.1` at the tag: `DRAIN` "Indicates that no new jobs may be started on this node. Existing jobs are allowed to run to completion"; `DOWN` will "Stop all running and suspended jobs". New in 26.11, one GPU can be drained and the rest of the node kept, the node then `DEGRADED`; its own example:
 
 ```
 scontrol update TresName=gres/gpu NodeName=tux1 Index=3 Action=Drain Reason=bad_gpu
@@ -1595,7 +1615,7 @@ scontrol update TresName=gres/gpu NodeName=tux1 Index=3 Action=Drain Reason=bad_
 
 A ready-made program is LBNL Node Health Check (github.com/mej/nhc, 1.5.1 of 19 November 2026), configured in its README with `HealthCheckProgram=/usr/sbin/nhc` and `HealthCheckInterval=300`. Its `scripts/csc_nvidia_smi.nhc` was written at CSC in Finland (its header, 2015): it turns `nvidia-smi`'s exit codes into reasons, 15 into "The GPU has fallen off the bus or has otherwise become inaccessible".
 
-**Kubernetes 1.37.** *GPUs in Kubernetes* showed the kubelet lowering a node's allocatable GPUs when the device plugin reports one unhealthy. What makes it unhealthy, in NVIDIA's k8s-device-plugin at v0.20.2 (`internal/rm/health.go`): it registers for NVML's Xid, double-bit and single-bit ECC events, then logs "Skipping non-nvmlEventTypeXidCriticalError event" for all but Xids; it ignores Xids 13, 31, 43, 45, 68 and 109 as "Application errors: the GPU should still be healthy" (more with `DP_DISABLE_HEALTHCHECKS`); every other Xid marks the GPU unhealthy. Nothing in that file marks a GPU healthy again (my reading of the file). node-problem-detector (v1.37.0) watches the kernel log, but its shipped `kernel-monitor.json` has no `NVRM` rule; you write one, and it only reports a condition: its README leaves acting to "remedy systems".
+**Kubernetes 1.37.** *GPUs in Kubernetes* showed the kubelet lowering a node's allocatable GPUs when the device plugin reports one unhealthy. What makes it unhealthy, in NVIDIA's k8s-device-plugin at v0.20.2 (`internal/rm/health.go`): it registers for NVML's Xid, double-bit and single-bit ECC events, then logs "Skipping non-nvmlEventTypeXidCriticalError event" for all but Xids; it ignores Xids 13, 31, 43, 45, 68 and 109 as "Application errors: the GPU should still be healthy" (more with `DP_DISABLE_HEALTHCHECKS`); every other Xid marks the GPU unhealthy. Where `internal/plugin/server.go` marks it, the code says "FIXME: there is no way to recover from the Unhealthy state."; devices start healthy again only when the plugin restarts. Its list differs from the catalogue both ways: 109 is ignored, though the catalogue's action for it is `XID_154_EVAL`, not an application's restart. node-problem-detector (v1.37.0) watches the kernel log, but its shipped `kernel-monitor.json` has no `NVRM` rule; you write one, and it only reports a condition: its README leaves acting to "remedy systems".
 "##,
     )
     .choice(
@@ -1608,7 +1628,7 @@ A ready-made program is LBNL Node Health Check (github.com/mej/nhc, 1.5.1 of 19 
             "Drains the whole node through the kubelet, so that all its pods are moved",
         ],
         0,
-        "It marks GPU 2 unhealthy. 94 is not in the plugin's list of ignored Xids (13, 31, 43, 45, 68, 109), and any Xid not in it marks the device unhealthy; the kubelet then lowers the node's allocatable count, and the GPU stays out of new pods while the plugin runs. NVIDIA's catalogue says of 94: \"All other applications running at the time of the Xid are unaffected\", and asks for the restart of one application and a reset \"when convenient\". The plugin is stricter than the catalogue, which costs a GPU, not a wrong answer.
+        "It marks GPU 2 unhealthy. 94 is not in the plugin's list of ignored Xids (13, 31, 43, 45, 68, 109), and any Xid not in it marks the device unhealthy; the kubelet then lowers the node's allocatable count, and the GPU stays out of new pods while the plugin runs. NVIDIA's catalogue says of 94: \"All other applications running at the time of the Xid are unaffected\", and asks for the restart of one application and a reset \"when convenient\". For 94 the plugin is stricter than the catalogue, which costs a GPU, not a wrong answer (for 109, which it ignores, it is laxer).
 \nIt is not ignored: the list is in the code, and 94 is a memory error, not the application's bug. The plugin resets nothing and drains nothing: it only reports. Resets, drains and returns are the operator's, or a remedy system's, to do.",
     )
     .hint("The plugin's ignore list is short and fixed in health.go; is 94 on it?")
@@ -1678,12 +1698,12 @@ The model for the next figure: a step computes for 0.9 s on a GPU at full clock 
         r##"
 **From signals to a table.** A site writes down, per signal, what it does, and its health check carries it out: per Xid by the catalogue's immediate action; per counter (remapping pending, remapping failed, a clock under its peers for a minute) by a threshold the site chooses. DCGM gives a check two tools. Health watches run in the background while jobs do: `dcgmi health --set pmi --group 1`, the documentation's example, picks the systems to watch by letter (`t` is "Thermal and power health."), and `dcgmi health --check` will "Evaluate watched systems and report incidents." Diagnostics, `dcgmi diag -r 1` to `-r 4`, are active tests, "invasive, requiring exclusive access to the target GPUs", from "< 2.5 Seconds" at level 1 to "< 2.25 hours on 8 GPU systems" at level 4: a check for a drained node, never for a busy one. DCGM's installation page supports "All NVIDIA Maxwell™ and newer non-datacenter GPUs", but "On non-datacenter GPUs, some DCGM functionality is unavailable": diagnostics at level 1, higher levels only where explicitly supported, and "Policy registration and notification are restricted to datacenter GPUs". Not run here: no DCGM is installed on the laptops.
 
-How often the table fires, in published numbers: in the Llama 3 paper's table of 419 unexpected interruptions in a 54-day snapshot on "up to 16K H100 GPUs", the rows the paper files under GPU (faulty GPU 148, HBM3 memory 72, SRAM memory 19, GPU system processor 17, silent data corruption 6, thermal interface and sensor 6) add up to 268, 64.0% by my sum. The paper's text says 58.7%, which is the sum of its percentage column, whose first entry, 30.1%, does not match 148 of 419 (35.3%); the counts and the percentages disagree, and the paper does not say which is wrong. A study of the Delta system's 1 056 A100s and H100s (arXiv 2503.11901; 11.7 million GPU hours over 2.5 years) found its H100s' memory with "3.2x lower per-GPU MTBE for memory errors" than its A100s' (MTBE, mean time between errors). *Failure*, next, turns such counts into rates.
+How often the table fires, in published numbers: in the Llama 3 paper's table of 419 unexpected interruptions in a 54-day snapshot on "up to 16K H100 GPUs", the rows the paper files under GPU (faulty GPU 148, HBM3 memory 72, SRAM memory 19, GPU system processor 17, silent data corruption 6, thermal interface and sensor 6) add up to 268, 64.0% by my sum. The paper's text says 58.7%, which is the sum of its percentage column, whose first entry, 30.1%, does not match 148 of 419 (35.3%); the counts sum to 419 and every other row's percentage down to 1.4% matches its count, so the 30.1% looks like the slip (my inference); the paper does not say. A study of the Delta system's 1 056 A100s and H100s (arXiv 2503.11901; 11.7 million GPU hours over 2.5 years) found its H100s' memory with "3.2x lower per-GPU MTBE for memory errors" than its A100s' (MTBE, mean time between errors). *Failure*, next, turns such counts into rates.
 "##,
     )
     .figure(
         fig("gpuh-policy"),
-        "A site's decision table, run against a scripted week of 23 events on 16 nodes (all the model's). Press a row, then pick its response. Each response keeps the node out for the model's hours: a GPU reset 2, a reboot 4, holding the node for support 72. The model scores a response against NVIDIA's immediate action: `RESTART_APP` needs at least the job requeued (or the job is left dead); `RESET_GPU` needs at least a drain and a reset, and `CONTACT_SUPPORT` holding the node (or the fault is let through, and the next job there fails); a drain for Xid 13, 31 or 43 is a drain for the application's own fault. An Xid 63 without a reset is counted as owed, not let through: its action is deferred.",
+        "A site's decision table, run against a scripted week of 23 events on 16 nodes (all the model's). Press a row, then pick its response. Each response keeps the node out for the model's hours: a GPU reset 2, a reboot 4, holding the node for support 72. The model scores a response against NVIDIA's immediate action: `RESTART_APP` needs at least the job requeued (or the job is left dead); `RESET_GPU` needs at least a drain and a reset, and `CONTACT_SUPPORT` holding the node (or the fault is let through, and the next job there fails); a drain for Xid 13, 31 or 43 is a drain for the application's own fault. Events on the same node in the same hour are one burst, handled once, as the catalogue's parsing policy reads a burst: the node is out for the strongest response among them, not for each. An Xid 63 whose burst has no reset is counted as owed, not let through: its action is deferred.",
     )
     .goal(
         "safe",
@@ -1691,7 +1711,7 @@ How often the table fires, in published numbers: in the Llama 3 paper's table of
         fig("gpuh-policy"),
         "safe=1",
         &format!(
-            "Requeue the job for Xid 13 and 31 (no less, or jobs are left dead; no more, or a node is drained for the application's fault); at least a requeue for 94; anything short of a drain for 43; at least a reset for 95 and 64; and holding the node for support on 79. 92 and 63 may take anything. The cheapest such table keeps nodes out for {} node-hours: two 95s and one 64 at 2 hours each and the one 79 at 72. Resetting for the two Xid 63s costs 4 more and pays off the resets they owe; NVIDIA asks for that \"at the next available opportunity\", so a site often waits for a node's next drain.
+            "Requeue the job for Xid 13 and 31 (no less, or jobs are left dead; no more, or a node is drained for the application's fault); at least a requeue for 94; anything short of a drain for 43; at least a reset for 95 and 64; and holding the node for support on 79. 92 and 63 may take anything. The cheapest such table keeps nodes out for {} node-hours: two 95s and one 64 at 2 hours each and the one 79 at 72. Twelve tables cost that, differing only in the rows that may take anything, and none owes a reset: each 63 this week came with a 95 on the same node in the same hour, and the reset done for the 95 is the one the 63 asks for \"at the next available opportunity\". Giving the 63 row its own reset changes nothing here; a 63 on its own, with no drain coming, is where a site chooses between a reset now and waiting for the node's next drain.
 \nThe tempting table drains on every memory error, 94 and 92 included: safe, but it takes nodes out for faults the catalogue says leave other work \"unaffected\" or need no action now. The other tempting one requeues on 95: the job restarts on a GPU that \"must be reset before applications can restart\", and fails again.",
             num(cheap, 0)
         ),
@@ -2010,14 +2030,52 @@ mod tests {
         assert_eq!(none.lost, 12);
         assert_eq!(none.app, 0);
         assert_eq!(none.owed, 2);
-        assert!((cheapest() - CHEAPEST).abs() < 1e-9);
         let best = [1, 0, 0, 1, 0, 2, 2, 4];
         let o = outcome(&best);
         assert!(safe(&o) && (o.hours - 78.0).abs() < 1e-9);
         // Draining on every memory error is safe but dearer.
         let wide = [1, 0, 2, 2, 2, 2, 2, 4];
         let o = outcome(&wide);
-        assert!(safe(&o) && o.hours > 78.0 && o.owed == 0);
+        assert!(safe(&o) && (o.hours - 88.0).abs() < 1e-9 && o.owed == 0);
+        // A reset on the 63 row adds nothing: its burst's 95 pays it.
+        let mut both = best;
+        both[4] = 2;
+        assert_eq!(outcome(&both), outcome(&best));
+        assert_eq!(outcome(&best).owed, 0);
+        // The sweep: no table pays twice for one burst, no safe table owes
+        // a reset, and twelve safe tables cost the least.
+        let all = every_table();
+        for (table, o) in &all {
+            let mut once = 0.0;
+            let mut seen: Vec<(u32, usize)> = Vec::new();
+            for (hour, node, _) in WEEK {
+                if !seen.contains(&(hour, node)) {
+                    seen.push((hour, node));
+                    once += WEEK
+                        .iter()
+                        .filter(|e| e.0 == hour && e.1 == node)
+                        .map(|e| RESPONSES[table[e.2]].1)
+                        .fold(0.0, f64::max);
+                }
+            }
+            assert!((o.hours - once).abs() < 1e-9, "{table:?}");
+            if safe(o) {
+                assert_eq!(o.owed, 0, "{table:?}");
+                assert!((per_node(table).iter().sum::<f64>() - o.hours).abs() < 1e-9);
+            }
+        }
+        assert_eq!(all.iter().filter(|(_, o)| safe(o)).count(), 1800);
+        let cheapest = all
+            .iter()
+            .filter(|(_, o)| safe(o))
+            .map(|(_, o)| o.hours)
+            .fold(f64::INFINITY, f64::min);
+        assert!((cheapest - CHEAPEST).abs() < 1e-9);
+        let least = all
+            .iter()
+            .filter(|(_, o)| safe(o) && (o.hours - CHEAPEST).abs() < 1e-9)
+            .count();
+        assert_eq!(least, 12);
         // Requeueing on 95 lets it through.
         let mut soft = best;
         soft[5] = 1;
