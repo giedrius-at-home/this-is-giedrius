@@ -1,0 +1,26 @@
+[package]
+name = "statevector"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A parallel statevector simulator: gates on a vector of 2^n amplitudes, in place, on every core"
+publish = false
+
+[lib]
+name = "statevector"
+
+# The program that runs a circuit written in OpenQASM 3.
+[[bin]]
+name = "qsim"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# The parallel kernel needs no more than `chunks_mut`, `split_at_mut` and
+# `std::thread::scope`, which the standard library offers safely.
+[lints.rust]
+unsafe_code = "forbid"

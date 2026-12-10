@@ -1,0 +1,25 @@
+[package]
+name = "container-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "The reference solution of the container runtime build: it proves the starter's tests can pass"
+default-run = "box"
+publish = false
+
+[lib]
+name = "container_runtime"
+
+# The runtime itself. `src/bin/hog.rs` and `src/bin/burn.rs` are the two
+# small programs the measurements and some tests run inside a container.
+[[bin]]
+name = "box"
+path = "src/main.rs"
+
+[dependencies]
+# The system calls Rust's standard library does not offer: unshare, mount,
+# pivot_root, sethostname, prctl, and waiting for any child or any signal.
+libc = "0.2"
+
+# This crate stands alone, whatever workspace the folders above it hold.
+[workspace]

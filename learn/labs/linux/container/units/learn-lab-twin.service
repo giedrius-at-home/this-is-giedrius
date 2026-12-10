@@ -1,0 +1,7 @@
+[Unit]
+Description=Learn lab: a second server on a port that is taken
+
+[Service]
+ExecStart=%h/container-lab/target/release/hello 127.0.0.1:28080
+Restart=on-failure
+RestartSec=1

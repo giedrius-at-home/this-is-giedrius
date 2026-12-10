@@ -1,0 +1,5 @@
+# What the lab's steps make. `trips/` itself is part of the material.
+.venv
+__pycache__
+fresh
+rs-trips

@@ -69,12 +69,15 @@ A figure is a plain struct with `new(spec: &FigureSpec)` and
 randomness (use a small fixed generator if a sequence must look random),
 no dependency beyond `learn-types`.
 
-- **Id**: kebab-case, starting with its lesson's name (`float-bits`,
-  `cache-sim`), unique in the course. Parameters in the spec set how it
-  starts, so one figure serves several steps.
+- **Id**: kebab-case, starting with its lesson's prefix (`float-bits`,
+  `cache-sim`). Ids are looked up across every course, so a prefix
+  belongs to one lesson in the whole app; the lesson's brief names it.
+  Parameters in the spec set how it starts, so one figure serves several
+  steps.
 - **Size**: at most 400 units wide, and about 340 high. On a phone 400
   units are about 340 px, so nothing smaller than `lf-tiny`, and little
-  of that.
+  of that. Use the width: a drawing that keeps to the middle 250 units
+  is small on a phone for no reason.
 - **Looks**: only the `lf-…` classes listed at the top of `kit.rs`. No
   colours, no inline styles, no new CSS. Colour never carries meaning
   alone: the state is also in the drawing's text or the readout.

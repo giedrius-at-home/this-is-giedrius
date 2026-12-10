@@ -1,0 +1,24 @@
+# The lab of the course "Performance engineering": ten experiments to run
+# on your own machines. It stands outside the repository's workspace, so
+# the folder can be copied anywhere and built there.
+[package]
+name = "perf-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+# Experiment 3 builds one program with this profile: optimised like a
+# release build, and with debug information, so that a profiler can name
+# source lines and inlined functions. The frame pointers come from the
+# command line:
+#
+#     RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling --bin e3_hot
+[profile.profiling]
+inherits = "release"
+debug = true
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

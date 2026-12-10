@@ -1,0 +1,27 @@
+[package]
+name = "heat-solver"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "The heat equation on a plate by Jacobi iteration: serial, on threads, and on ranks that exchange halos over a message layer of its own, with a scaling study"
+publish = false
+
+[lib]
+name = "heat_solver"
+
+# The program that runs the scaling study, and starts the ranks as
+# processes that talk over TCP.
+[[bin]]
+name = "heat-study"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Threads, channels and sockets are all this needs, and the standard
+# library offers them safely.
+[lints.rust]
+unsafe_code = "forbid"

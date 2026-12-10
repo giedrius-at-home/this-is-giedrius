@@ -1,0 +1,26 @@
+[package]
+name = "parquet-reader"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A reader for Parquet files, written from the specification with the standard library alone"
+publish = false
+
+[lib]
+name = "parquet_reader"
+
+# The program that reads files by hand and takes the measurements.
+[[bin]]
+name = "parquet-reader"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Bytes and files are all this needs, and the standard library offers them
+# safely.
+[lints.rust]
+unsafe_code = "forbid"

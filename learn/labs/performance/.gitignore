@@ -1,0 +1,6 @@
+target
+# What the lab's steps make.
+sums.s
+perf.data
+perf.data.old
+*.trace

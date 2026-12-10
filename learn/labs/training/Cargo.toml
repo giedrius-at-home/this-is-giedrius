@@ -1,0 +1,19 @@
+# The lab of the course "Distributed training": the course's toy model
+# trained step by step, a data loader in miniature, gradients averaged by
+# ranks over TCP on 127.0.0.1, the ring and the tree all-reduce with their
+# counts, a simulated slow link, a run that is killed and resumed, and half
+# precision emulated with integer operations. It stands outside the
+# repository's workspace, so the folder can be copied anywhere and built
+# there. The standard library only.
+[package]
+name = "training-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

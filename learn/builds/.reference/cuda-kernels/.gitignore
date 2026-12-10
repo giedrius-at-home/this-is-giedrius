@@ -1,0 +1,10 @@
+target
+/data/
+*.nsys-rep
+*.sqlite
+*.ncu-rep
+__pycache__/
+cuda/saxpy
+cuda/matmul
+cuda/conv2d
+.venv/

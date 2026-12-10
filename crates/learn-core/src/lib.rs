@@ -18,6 +18,8 @@ use learn_types::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod tutor;
+
 type Res<T> = Result<T, String>;
 
 fn db<T>(result: rusqlite::Result<T>) -> Res<T> {
@@ -109,6 +111,8 @@ impl Service {
         if version < 1 {
             db(conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")))?;
         }
+        // The tutor's tables: made when missing, whatever the version.
+        db(conn.execute_batch(tutor::SCHEMA))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -653,8 +657,16 @@ mod tests {
         assert!(course.ready && course.lessons[0].done && !course.lessons[1].done);
         assert_eq!(course.stage, "Foundation");
         assert!(s.reach("bits.nothing", 1, "2026-12-08").is_err());
-        let planned = s.course("linux").expect("planned");
-        assert!(!planned.ready && !planned.topics.is_empty() && planned.build.is_some());
+        // A course that is not written yet shows its plan. Which one that
+        // is moves on as courses are written, so the map is asked.
+        let unwritten = learn_content::map::stages()
+            .into_iter()
+            .flat_map(|stage| stage.courses)
+            .find(|course| (course.lessons)().is_empty());
+        if let Some(course) = unwritten {
+            let planned = s.course(course.id).expect("planned");
+            assert!(!planned.ready && !planned.topics.is_empty() && planned.build.is_some());
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -1,0 +1,23 @@
+[package]
+name = "runtime-parts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "The reference solution of the runtime-parts build: it proves the starter's tests can pass"
+publish = false
+
+[lib]
+name = "runtime_parts"
+
+[dependencies]
+
+# This crate stands alone, whatever workspace the folders above it hold.
+[workspace]
+
+# `unsafe` is allowed here, under one rule: every block says why it is
+# sound. Clippy refuses a block that has no `// SAFETY:` comment.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,23 @@
+[package]
+name = "runtime-parts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Three parts of a runtime: allocators, a thread pool and lock-free queues"
+
+[lib]
+name = "runtime_parts"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# `unsafe` is allowed here, under one rule: every block says why it is
+# sound. Clippy refuses a block that has no `// SAFETY:` comment.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

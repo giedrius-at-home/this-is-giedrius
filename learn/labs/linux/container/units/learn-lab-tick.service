@@ -1,0 +1,6 @@
+[Unit]
+Description=Learn lab: ask the web server whether it is there
+
+[Service]
+Type=oneshot
+ExecStart=%h/container-lab/tick.sh

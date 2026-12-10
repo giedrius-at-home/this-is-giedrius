@@ -5,14 +5,47 @@
 //! only [`figure`], so a lesson's words are not shipped with the app.
 
 pub mod bits;
+pub mod capstone;
+pub mod dataflow;
+pub mod formats;
+pub mod gpus;
 pub mod kit;
+pub mod lakehouse;
+pub mod links;
+pub mod linux;
 pub mod map;
+pub mod parallel;
+pub mod performance;
+pub mod quantum;
+pub mod query;
+pub mod rust;
+pub mod serving;
+pub mod streaming;
+pub mod training;
 
 use learn_types::{Build, FigureSpec, Lesson};
 
 /// The figure `spec` names, started as it says.
 pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
-    bits::figure(spec)
+    [
+        bits::figure,
+        linux::figure,
+        rust::figure,
+        performance::figure,
+        formats::figure,
+        query::figure,
+        dataflow::figure,
+        streaming::figure,
+        lakehouse::figure,
+        parallel::figure,
+        serving::figure,
+        training::figure,
+        gpus::figure,
+        quantum::figure,
+        capstone::figure,
+    ]
+    .into_iter()
+    .find_map(|course| course(spec))
 }
 
 /// The lesson `id` (`course.name`), with the lesson after it.
@@ -80,6 +113,52 @@ mod tests {
             );
             assert!(course.hours > 0);
         }
+    }
+
+    /// The app shows these lines as they are written, so markup in one
+    /// would reach the reader as stray signs.
+    #[test]
+    fn plain_lines_carry_no_markup() {
+        let mut plain: Vec<(String, String)> = Vec::new();
+        let mut add = |place: &str, text: &str| plain.push((place.to_owned(), text.to_owned()));
+        for stage in map::stages() {
+            add("a stage", stage.title);
+            add("a stage", stage.about);
+            for course in stage.courses {
+                add(course.id, course.title);
+                add(course.id, course.about);
+                add(course.id, course.build.0);
+                add(course.id, course.build.1);
+                for line in course.outcomes.iter().chain(course.topics) {
+                    add(course.id, line);
+                }
+                for lesson in (course.lessons)() {
+                    add(&lesson.id, &lesson.title);
+                    add(&lesson.id, &lesson.summary);
+                }
+                for reading in (course.reading)() {
+                    add(course.id, &reading.title);
+                    add(course.id, &reading.by);
+                    add(course.id, &reading.why);
+                }
+                if let Some(build) = course.project.map(|p| p()) {
+                    add(&build.id, &build.title);
+                    add(&build.id, &build.about);
+                    for milestone in &build.milestones {
+                        add(&build.id, &milestone.title);
+                    }
+                    for measure in &build.measures {
+                        add(&build.id, &measure.label);
+                        add(&build.id, &measure.unit);
+                    }
+                }
+            }
+        }
+        let marked: Vec<_> = plain
+            .iter()
+            .filter(|(_, text)| text.contains('`') || text.contains("**"))
+            .collect();
+        assert!(marked.is_empty(), "markup in plain lines: {marked:#?}");
     }
 
     #[test]

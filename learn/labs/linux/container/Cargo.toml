@@ -1,0 +1,15 @@
+# The second lab of the course "Fluent Linux": three small programs to run
+# as a service, behind a network address and inside a cgroup. It stands
+# outside the repository's workspace, so the folder can be copied anywhere
+# and built there.
+[package]
+name = "container-lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

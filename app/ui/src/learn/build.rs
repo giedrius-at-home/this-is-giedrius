@@ -2,11 +2,13 @@
 //! check passes on the owner's machine), what the owner measured on it,
 //! and where it was published.
 
+use learn_types::tutor::Spot;
 use learn_types::{Build, Measure, Milestone, number, plain};
 use leptos::prelude::*;
 use serde_json::json;
 
 use super::rich::Rich;
+use super::tutor::TutorPanel;
 use super::{Back, Place, Unavailable, send, state};
 use crate::api::load;
 use crate::dates::day_label;
@@ -16,7 +18,7 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Checkbox, Field, Heading, Icon, Input,
-    Lucide, Size, Skeleton, Variant,
+    Lucide, Select, Size, Skeleton, Variant,
 };
 
 /// The best entry of a measure, as it is shown.
@@ -32,6 +34,16 @@ fn best(measure: &Measure) -> Option<String> {
             .trim()
             .to_owned(),
     )
+}
+
+/// The milestone the owner is on: the first not ticked, or the last.
+fn next_milestone(milestones: &[Milestone]) -> String {
+    milestones
+        .iter()
+        .find(|m| m.done_at.is_empty())
+        .or(milestones.last())
+        .map(|m| m.id.clone())
+        .unwrap_or_default()
 }
 
 fn milestone_view(
@@ -230,6 +242,14 @@ pub fn BuildPage(id: String) -> impl IntoView {
                 .count();
             let total = build.milestones.len();
             let id = StoredValue::new(build.id.clone());
+            // The tutor starts at the milestone the owner is on.
+            let asked_about = RwSignal::new(next_milestone(&build.milestones));
+            let milestone_names: Vec<(String, String)> = build
+                .milestones
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.id.clone(), format!("{}. {}", i + 1, m.title)))
+                .collect();
             view! {
                 <Back to=Place::Course(build.course.clone()) label=build.course_title.clone() />
                 <header class="grid gap-2">
@@ -265,6 +285,15 @@ pub fn BuildPage(id: String) -> impl IntoView {
                     </ol>
                     {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
                 </Card>
+                {(total > 0).then(|| view! {
+                    <Field label="The tutor is asked about" id="tutor-milestone" class="max-w-md">
+                        <Select value=asked_about options=milestone_names.clone() id="tutor-milestone" />
+                    </Field>
+                    <TutorPanel spot=Signal::derive(move || Spot::Build {
+                        build: id.get_value(),
+                        milestone: asked_about.get(),
+                    }) />
+                })}
                 {(!build.measures.is_empty()).then(|| view! {
                     <Card>
                         <CardHeader>
@@ -319,5 +348,25 @@ mod tests {
         assert_eq!(best(&measure).as_deref(), Some("30 ms"));
         measure.entries.clear();
         assert_eq!(best(&measure), None);
+    }
+
+    #[test]
+    fn the_tutor_starts_at_the_milestone_the_owner_is_on() {
+        let milestone = |id: &str, done_at: &str| Milestone {
+            id: id.into(),
+            done_at: done_at.into(),
+            ..Milestone::default()
+        };
+        let mut all = vec![
+            milestone("m1", "2026-12-01"),
+            milestone("m2", ""),
+            milestone("m3", ""),
+        ];
+        assert_eq!(next_milestone(&all), "m2");
+        for m in &mut all {
+            m.done_at = "2026-12-02".into();
+        }
+        assert_eq!(next_milestone(&all), "m3");
+        assert_eq!(next_milestone(&[]), "");
     }
 }

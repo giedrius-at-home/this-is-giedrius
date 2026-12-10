@@ -249,7 +249,8 @@ pub fn QuestionView(
                 Stand::Again(why) => view! {
                     <div role="status" class=cn([INSET, "flex items-start gap-2.5 text-sm"])>
                         <span class="mt-0.5 text-warning-fg"><Lucide icon=Icon::Lightbulb size=15 /></span>
-                        <span>{why}</span>
+                        // A hint is lesson markup too: it may name code.
+                        <div class="min-w-0 flex-1"><Rich text=why class="!text-sm" /></div>
                     </div>
                 }
                 .into_any(),

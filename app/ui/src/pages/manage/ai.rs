@@ -1,12 +1,12 @@
 //! Manage → Settings → "AI": the Mistral key (categories, Gisel's emails
 //! and his daily brief), which model proposes categories (off, Mistral or
-//! TypeSafe "Jev"), research and automatic approval. Keys go to the secret
-//! store and never come back.
+//! TypeSafe "Jev"), which model Learn's tutor asks, research and automatic
+//! approval. Keys go to the secret store and never come back.
 
 use leptos::html::Input as InputElement;
 use leptos::prelude::*;
 use serde::Serialize;
-use this_is_giedrius_types::ai::{AiSettings, AiStatus, Classifier};
+use this_is_giedrius_types::ai::{AiSettings, AiStatus, Classifier, TutorModel};
 
 use super::ui::{ERROR, FEEDBACK, Ops};
 use crate::api::{NoArgs, load};
@@ -35,6 +35,20 @@ fn classifier_value(c: Classifier) -> &'static str {
     }
 }
 
+fn tutor_value(t: TutorModel) -> &'static str {
+    match t {
+        TutorModel::Mistral => "mistral",
+        TutorModel::Gemini => "gemini",
+    }
+}
+
+fn tutor_model(value: &str) -> TutorModel {
+    match value {
+        "gemini" => TutorModel::Gemini,
+        _ => TutorModel::Mistral,
+    }
+}
+
 /// The form's editable copy of the settings.
 #[derive(Clone, Copy)]
 struct Draft {
@@ -44,6 +58,7 @@ struct Draft {
     typesafe_model: RwSignal<String>,
     research: RwSignal<bool>,
     auto_apply: RwSignal<bool>,
+    tutor: RwSignal<String>,
     batch: u32,
 }
 
@@ -56,12 +71,14 @@ impl Draft {
             typesafe_model: RwSignal::new(String::new()),
             research: RwSignal::new(false),
             auto_apply: RwSignal::new(false),
+            tutor: RwSignal::new("mistral".into()),
             batch: 20,
         }
     }
 
     fn fill(&mut self, s: &AiSettings) {
         self.classifier.set(classifier_value(s.classifier).into());
+        self.tutor.set(tutor_value(s.tutor).into());
         self.model.set(s.mistral_model.clone());
         self.embeddings.set(s.embeddings);
         self.typesafe_model.set(s.typesafe_model.clone());
@@ -83,6 +100,7 @@ impl Draft {
             research: self.research.get_untracked(),
             auto_apply: self.auto_apply.get_untracked(),
             batch_size: self.batch,
+            tutor: tutor_model(&self.tutor.get_untracked()),
         }
     }
 }
@@ -263,6 +281,14 @@ pub fn AiSuggestions() -> impl IntoView {
                 <Field label="Mistral model" id="ai-model" hint="mistral-small-latest is cheap and good at this; mistral-medium-latest is sharper.">
                     <Input id="ai-model" value=d.model disabled=Signal::derive(move || busy.get()) />
                 </Field>
+                <Field label="Learn's tutor" id="ai-tutor" hint="Mistral uses the key and the model above. Gemini has no key yet.">
+                    <Select
+                        id="ai-tutor"
+                        value=d.tutor
+                        options=Signal::derive(|| options(&[("mistral", "Mistral"), ("gemini", "Gemini (no key yet)")]))
+                        disabled=Signal::derive(move || busy.get())
+                    />
+                </Field>
                 <Show when=is("typesafe")>
                     <Field label="TypeSafe model" id="ai-ts-model">
                         <Input id="ai-ts-model" value=d.typesafe_model disabled=Signal::derive(move || busy.get()) />
@@ -360,5 +386,18 @@ pub fn AiSuggestions() -> impl IntoView {
                 (!e.is_empty()).then(|| view! { <p role="alert" class=cn([ERROR, "mt-4"])>{e}</p> })
             }}
         </Card>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tutors_model_reads_back() {
+        for model in [TutorModel::Mistral, TutorModel::Gemini] {
+            assert_eq!(tutor_model(tutor_value(model)), model);
+        }
+        assert_eq!(tutor_model(""), TutorModel::Mistral);
     }
 }

@@ -1,0 +1,26 @@
+[package]
+name = "mini-mapreduce"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A small map-reduce: a driver and workers over TCP, with a sort-based shuffle on disk"
+publish = false
+
+[lib]
+name = "mini_mapreduce"
+
+# The program that starts a driver or a worker as a real process.
+[[bin]]
+name = "mini-mapreduce"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Threads, sockets and files are all this needs, and the standard library
+# offers them safely.
+[lints.rust]
+unsafe_code = "forbid"

@@ -2,6 +2,7 @@
 //! a question holds the way until it is answered, and what was reached is
 //! kept on the server so the lesson opens where it was left.
 
+use learn_types::tutor::Spot;
 use learn_types::{Lesson, LessonKind, Step};
 use leptos::prelude::*;
 use serde_json::json;
@@ -9,6 +10,7 @@ use serde_json::json;
 use super::figure::FigureView;
 use super::question::QuestionView;
 use super::rich::Rich;
+use super::tutor::TutorPanel;
 use super::{Back, Place, Unavailable, send, state};
 use crate::api::load;
 use crate::browser;
@@ -94,10 +96,11 @@ fn Player(lesson: Lesson) -> impl IntoView {
             Step::Text { body } => view! { <Rich text=body /> }.into_any(),
             Step::Figure { figure, caption } => view! {
                 <div class="grid gap-4 rounded-xl bg-card-muted px-2 py-4 sm:p-6">
-                    <p class="flex items-start gap-2 px-2 text-sm font-medium sm:px-0">
+                    <div class="flex items-start gap-2 px-2 sm:px-0">
                         <span class="mt-0.5 text-accent"><Lucide icon=Icon::Sparkles size=15 /></span>
-                        <span>{caption}</span>
-                    </p>
+                        // A caption is lesson markup too: it may name code.
+                        <div class="min-w-0 flex-1"><Rich text=caption class="!text-sm font-medium" /></div>
+                    </div>
                     <FigureView spec=figure />
                 </div>
             }
@@ -212,6 +215,11 @@ fn Player(lesson: Lesson) -> impl IntoView {
                     </Show>
                 </div>
             </Show>
+            // The tutor, about the step in front of the owner.
+            <TutorPanel spot=Signal::derive(move || Spot::Lesson {
+                lesson: id.get_value(),
+                step: u32::try_from(shown.get().saturating_sub(1)).unwrap_or(0),
+            }) />
             <Show when=move || finished.get()>
                 <div id="lesson-end" class="scroll-mt-24">
                     <Card tone=CardTone::Contrast class="grid gap-4">
