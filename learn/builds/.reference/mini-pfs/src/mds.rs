@@ -21,11 +21,16 @@
 //! message (a storage request, a reply) is `Error(Invalid)`. A `Create`
 //! chooses the layout with [`Layout::choose`] from the cursor and moves
 //! the cursor on by the layout's width, only if the file is created.
+//!
+//! Given, marked GIVEN: the fields and the dispatch of each request to the
+//! namespace. Yours: the server's creation and the `Create`, with its
+//! cursor.
 
-use crate::layout::Layout;
+use crate::layout::{Layout, LayoutSpec};
 use crate::namespace::Namespace;
 use crate::wire::{FsError, Msg};
 
+// GIVEN: the server's fields.
 /// The metadata server.
 #[derive(Clone, Debug)]
 pub struct Mds {
@@ -49,6 +54,16 @@ impl Mds {
         &self.namespace
     }
 
+    /// A `Create`: the layout chosen from the cursor, the file created, and
+    /// the cursor moved on, only if it was.
+    fn create(&mut self, path: &str, spec: LayoutSpec) -> Result<u64, FsError> {
+        let layout = Layout::choose(spec, self.cursor, self.targets)?;
+        let inode = self.namespace.create(path, layout)?;
+        self.cursor = ((u32::from(self.cursor) + spec.width()) % u32::from(self.targets)) as u16;
+        Ok(inode)
+    }
+
+    // GIVEN
     /// The reply to one request.
     pub fn handle(&mut self, msg: Msg) -> Msg {
         match self.answer(msg) {
@@ -57,6 +72,7 @@ impl Mds {
         }
     }
 
+    // GIVEN
     fn attr(&self, inode: u64) -> Msg {
         Msg::Attr(
             self.namespace
@@ -65,6 +81,7 @@ impl Mds {
         )
     }
 
+    // GIVEN
     fn answer(&mut self, msg: Msg) -> Result<Msg, FsError> {
         let ns = &mut self.namespace;
         Ok(match msg {
@@ -73,10 +90,7 @@ impl Mds {
                 self.attr(inode)
             }
             Msg::Create { path, spec } => {
-                let layout = Layout::choose(spec, self.cursor, self.targets)?;
-                let inode = ns.create(&path, layout)?;
-                let width = spec.width();
-                self.cursor = ((u32::from(self.cursor) + width) % u32::from(self.targets)) as u16;
+                let inode = self.create(&path, spec)?;
                 self.attr(inode)
             }
             Msg::Lookup { path } => {

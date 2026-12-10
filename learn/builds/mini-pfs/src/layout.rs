@@ -31,6 +31,9 @@
 //! number of targets in the cluster, and the cursor moves on by `w`. A
 //! layout wider than the cluster is refused. ([`Layout::choose`] computes
 //! the targets; the metadata server keeps the cursor.)
+//!
+//! Given, marked GIVEN: [`LayoutSpec::check`], with the constructors and
+//! `width` before it. Yours: all of [`Layout`]'s arithmetic.
 
 use crate::wire::FsError;
 
@@ -105,6 +108,7 @@ impl LayoutSpec {
         }
     }
 
+    // GIVEN
     /// Whether the spec makes sense on its own: a stripe size that is a
     /// positive multiple of [`STRIPE_UNIT`] and at most
     /// [`MAX_STRIPE_SIZE`]; a count of at least 1; for an erasure code,
@@ -112,7 +116,20 @@ impl LayoutSpec {
     /// distinct elements of GF(2⁸) the code's matrix needs. Otherwise
     /// [`FsError::Invalid`].
     pub fn check(&self) -> Result<(), FsError> {
-        todo!()
+        let size_ok = self.stripe_size >= STRIPE_UNIT
+            && self.stripe_size.is_multiple_of(STRIPE_UNIT)
+            && self.stripe_size <= MAX_STRIPE_SIZE;
+        let code_ok = match self.redundancy {
+            Redundancy::Erasure { k, m } => {
+                k >= 1 && m >= 1 && self.count == u16::from(k) && self.width() <= 256
+            }
+            _ => true,
+        };
+        if size_ok && self.count >= 1 && code_ok {
+            Ok(())
+        } else {
+            Err(FsError::Invalid)
+        }
     }
 }
 

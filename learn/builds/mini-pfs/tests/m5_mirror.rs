@@ -157,6 +157,7 @@ fn a_returning_target_is_resynced_before_it_is_read() {
             files: 1,
             bytes: 2 * MIB,
             lost: 0,
+            unprotected: 0,
         }))
     );
     // Target 1 goes: target 0 alone must have the new bytes.
@@ -182,13 +183,14 @@ fn a_replaced_disk_is_filled_again() {
     c.fault(Fault::Replace(0));
     c.run();
     // Object 0 of the mirror: stripes 0 and 4, 2 MiB. The striped file
-    // cannot be rebuilt.
+    // cannot be rebuilt, and does not keep the target from being online.
     assert_eq!(
         last_rebuild(&c),
         Ok(Answer::Rebuilt(Rebuilt {
             files: 1,
             bytes: 2 * MIB,
-            lost: 1,
+            lost: 0,
+            unprotected: 1,
         }))
     );
     assert_eq!(c.state(0), TargetState::Online);
@@ -259,4 +261,143 @@ fn a_target_dropped_at_every_step_of_a_write() {
         }
         assert!(after >= 5, "the write took only {after} events");
     }
+}
+
+/// A mirrored file of one object on targets 0 and 1, written and closed.
+fn pair(c: &mut Cluster, bytes: &[u8]) -> u64 {
+    let f = create(c, 0, "/m", LayoutSpec::mirrored(MIB, 1));
+    assert_eq!(f.layout.unwrap().targets, [0, 1]);
+    write(c, 0, f.inode, 0, bytes);
+    close(c, 0, f.inode);
+    f.inode
+}
+
+#[test]
+fn a_stale_copy_is_never_brought_back_online() {
+    let mut c = common::cluster(8, 2);
+    let (old, new) = (data(MIB, 30), data(MIB, 31));
+    let inode = pair(&mut c, &old);
+    // Target 0 misses the new bytes; then target 1, which has them, drops.
+    c.fault(Fault::Drop(0));
+    common::open(&mut c, 0, "/m");
+    write(&mut c, 0, inode, 0, &new);
+    close(&mut c, 0, inode);
+    c.fault(Fault::Drop(1));
+    c.fault(Fault::Restore(0));
+    c.run();
+    assert_eq!(
+        last_rebuild(&c),
+        Ok(Answer::Rebuilt(Rebuilt {
+            files: 0,
+            bytes: 0,
+            lost: 1,
+            unprotected: 0,
+        })),
+        "the rebuild of target 0 had no source"
+    );
+    assert_eq!(c.state(0), TargetState::NeedsResync);
+    common::open(&mut c, 1, "/m");
+    assert_eq!(
+        read(&mut c, 1, inode, 0, MIB),
+        Err(FsError::Unavailable),
+        "a read must not give the old bytes of a stale copy"
+    );
+    // The newer copy comes back: it is kept, and target 0 resynced from it.
+    c.fault(Fault::Restore(1));
+    c.run();
+    assert_eq!(c.state(1), TargetState::Online);
+    assert_eq!(c.state(0), TargetState::Online, "resynced once 1 was back");
+    assert_holds(&c, 0, inode, 0, &new);
+    assert_holds(&c, 1, inode, 0, &new);
+    assert_eq!(read(&mut c, 1, inode, 0, MIB).unwrap(), new);
+}
+
+#[test]
+fn a_resync_before_close_copies_what_the_servers_hold() {
+    let mut c = common::cluster(8, 1);
+    let f = create(&mut c, 0, "/m", LayoutSpec::mirrored(MIB, 1));
+    c.fault(Fault::Drop(0));
+    // Not closed: the metadata server still says size 0.
+    let bytes = data(2 * MIB, 32);
+    write(&mut c, 0, f.inode, 0, &bytes);
+    c.fault(Fault::Restore(0));
+    c.run();
+    assert_eq!(
+        last_rebuild(&c),
+        Ok(Answer::Rebuilt(Rebuilt {
+            files: 1,
+            bytes: 2 * MIB,
+            lost: 0,
+            unprotected: 0,
+        })),
+        "the rebuild sizes the object from its other copy"
+    );
+    assert_eq!(c.state(0), TargetState::Online);
+    assert_eq!(
+        read(&mut c, 0, f.inode, 0, 2 * MIB).unwrap(),
+        bytes,
+        "before close"
+    );
+    close(&mut c, 0, f.inode);
+    common::open(&mut c, 0, "/m");
+    assert_eq!(
+        read(&mut c, 0, f.inode, 0, 2 * MIB).unwrap(),
+        bytes,
+        "after close"
+    );
+    c.fault(Fault::Drop(1));
+    assert_eq!(
+        read(&mut c, 0, f.inode, 0, 2 * MIB).unwrap(),
+        bytes,
+        "target 0 alone"
+    );
+}
+
+#[test]
+fn a_write_during_a_resync_reaches_the_syncing_copy() {
+    let mut c = common::cluster(8, 2);
+    let first = data(8 * MIB, 33);
+    let inode = pair(&mut c, &first);
+    c.fault(Fault::Drop(0));
+    c.fault(Fault::Restore(0));
+    // Let the rebuild learn the object's length, then write past it.
+    let now = c.now();
+    c.run_until(now + std::time::Duration::from_millis(2));
+    assert_eq!(
+        c.state(0),
+        TargetState::Syncing,
+        "the rebuild is still running"
+    );
+    common::open(&mut c, 1, "/m");
+    let more = data(MIB, 34);
+    write(&mut c, 1, inode, 8 * MIB, &more);
+    c.run();
+    assert_eq!(c.state(0), TargetState::Online);
+    let mut whole = first.clone();
+    whole.extend_from_slice(&more);
+    assert_holds(&c, 0, inode, 0, &whole);
+}
+
+#[test]
+fn a_replaced_disk_with_its_other_copy_down_is_lost() {
+    let mut c = common::cluster(8, 1);
+    let inode = pair(&mut c, &data(MIB, 35));
+    c.fault(Fault::Drop(1));
+    c.fault(Fault::Replace(0));
+    c.run();
+    assert_eq!(
+        last_rebuild(&c),
+        Ok(Answer::Rebuilt(Rebuilt {
+            files: 0,
+            bytes: 0,
+            lost: 1,
+            unprotected: 0,
+        }))
+    );
+    assert_eq!(c.state(0), TargetState::NeedsResync);
+    // Target 1 comes back with the only copy, and target 0 is filled from it.
+    c.fault(Fault::Restore(1));
+    c.run();
+    assert_eq!(c.state(0), TargetState::Online);
+    assert_holds(&c, 0, inode, 0, &data(MIB, 35));
 }

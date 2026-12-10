@@ -4,7 +4,9 @@ mod common;
 
 use common::{KIB, assert_holds, close, create, data, read, write};
 use mini_pfs::erasure::{gf_exp, gf_inv, gf_log, gf_mul, invert};
-use mini_pfs::{Answer, BlockKey, Cluster, Code, Fault, FsError, Layout, LayoutSpec, Op, Rebuilt};
+use mini_pfs::{
+    Answer, BlockKey, Cluster, Code, Fault, FsError, Layout, LayoutSpec, Op, Rebuilt, TargetState,
+};
 
 /// Multiplication the slow way: carry-less, then reduced by 0x11D.
 fn slow_mul(a: u8, b: u8) -> u8 {
@@ -300,7 +302,8 @@ fn a_rebuild_reads_k_units_for_each_unit_it_writes() {
             Rebuilt {
                 files: 1,
                 bytes: 8 * S,
-                lost: 0
+                lost: 0,
+                unprotected: 0,
             },
             "shard {t}"
         );
@@ -332,7 +335,8 @@ fn a_corrupt_survivor_costs_one_more_read_and_is_not_used() {
         Rebuilt {
             files: 1,
             bytes: 8 * S,
-            lost: 0
+            lost: 0,
+            unprotected: 0,
         }
     );
     assert_eq!(
@@ -365,5 +369,65 @@ fn a_mirror_and_four_plus_two_rebuild_with_different_costs() {
     assert!(
         (4 * m_sent - 4 * KIB..4 * m_sent + 4 * KIB).contains(&ec_sent),
         "{ec_sent} against {m_sent}"
+    );
+}
+
+#[test]
+fn a_write_with_three_shards_down_fails() {
+    let (mut c, inode, _, _) = ec_file(1, 1);
+    for t in [0, 2, 4] {
+        c.fault(Fault::Drop(t));
+    }
+    assert_eq!(
+        c.call(
+            0,
+            Op::Write {
+                inode,
+                offset: 4 * S,
+                data: data(4 * S, 50),
+            }
+        ),
+        Err(FsError::Unavailable)
+    );
+}
+
+#[test]
+fn a_corrupt_survivor_with_too_few_others_is_corrupt() {
+    let (mut c, inode, _, _) = ec_file(4, 1);
+    assert!(c.disk_mut(1).damage(
+        BlockKey {
+            inode,
+            object: 1,
+            block: 0
+        },
+        8
+    ));
+    c.fault(Fault::Drop(4));
+    c.fault(Fault::Drop(5));
+    // Unit 0 of shard 1 fails its CRC, and only shards 0, 2 and 3 are left.
+    assert_eq!(read(&mut c, 0, inode, S, S), Err(FsError::Corrupt));
+}
+
+#[test]
+fn a_syncing_shard_is_not_read() {
+    // 32 rows, so that the rebuild runs long enough to read beside it.
+    let (mut c, inode, _, _) = ec_file(32, 2);
+    c.fault(Fault::Drop(0));
+    // Every row written again while shard 0 is down: its units, as long
+    // as the new ones, are stale.
+    let new = data(32 * 4 * S, 51);
+    write(&mut c, 0, inode, 0, &new);
+    close(&mut c, 0, inode);
+    c.fault(Fault::Restore(0));
+    // Shard 0 is back and its rebuild has begun, far from the last rows: a
+    // read of them must not take its stale units, but decode from 1 to 5.
+    let now = c.now();
+    c.run_until(now + std::time::Duration::from_millis(2));
+    assert_eq!(c.state(0), TargetState::Syncing);
+    common::open(&mut c, 1, "/ec");
+    let last = 30 * 4 * S;
+    assert_eq!(
+        read(&mut c, 1, inode, last, 8 * S).unwrap(),
+        new[last as usize..]
     );
 }

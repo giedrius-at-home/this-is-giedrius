@@ -38,9 +38,26 @@
 //! heartbeat takes to miss. [`Fault::Restore`] powers it on again with its
 //! disk as it was, and [`Fault::Replace`] with a new, empty disk. Either
 //! way it comes back [`TargetState::Syncing`] and the driver gives client
-//! [`ClusterConfig::repair_client`] an [`Op::Rebuild`] of it; when that
-//! succeeds the target is [`TargetState::Online`] again. The metadata
+//! [`ClusterConfig::repair_client`] an [`Op::Rebuild`] of it. The metadata
 //! server and the clients do not fail.
+//!
+//! **Resyncs.** A rebuild that succeeds with nothing lost
+//! ([`crate::client::Rebuilt::lost`] 0) makes the target
+//! [`TargetState::Online`]. One that loses a file, or fails, makes it
+//! [`TargetState::NeedsResync`]: no client reads it, writes it or rebuilds
+//! from it, and it stays so through a drop and a restore (it comes back
+//! `NeedsResync`, not `Syncing`) until a rebuild of it loses nothing.
+//! Whenever a target becomes online, every target that needs a resync is
+//! given a rebuild again: the newer copy it waited for may be back.
+//!
+//! The driver keeps, for each target, the time it was last online, and
+//! whether its disk was replaced since. A rebuild's `older` is every other
+//! target that is not online and was last online no later than this one,
+//! or whose disk was replaced: their copies hold nothing this target's
+//! copy lacks, since a client writes only to targets that are up, and a
+//! target is current only while it is online. A target whose own disk was
+//! replaced gets no `older`. (BeeGFS's primary target keeps the time it
+//! last reached its secondary, for the same reason.)
 //!
 //! Nothing here reads a clock or a random number not drawn from the seed,
 //! so a run is the same on every machine.
@@ -231,6 +248,14 @@ pub struct Cluster {
     done: BTreeMap<OpId, usize>,
     log: Vec<Finished>,
     syncs: BTreeMap<OpId, u16>,
+    /// When each target was last online (now, for one that is).
+    online_until: Vec<Time>,
+    /// Whether each target's disk was replaced since it was last online.
+    replaced: Vec<bool>,
+    /// Whether each target's last rebuild lost a file.
+    needs_resync: Vec<bool>,
+    /// Faults to apply once so many operations have finished.
+    after_ops: Vec<(usize, Fault)>,
     rng: Rng,
     stats: Stats,
     processed: u64,
@@ -263,6 +288,10 @@ impl Cluster {
             done: BTreeMap::new(),
             log: Vec::new(),
             syncs: BTreeMap::new(),
+            online_until: vec![Time::ZERO; targets],
+            replaced: vec![false; targets],
+            needs_resync: vec![false; targets],
+            after_ops: Vec::new(),
             rng: Rng::new(config.seed),
             stats: Stats::default(),
             processed: 0,
@@ -368,6 +397,13 @@ impl Cluster {
     /// Something happens to a target at a time to come.
     pub fn fault_at(&mut self, at: Time, fault: Fault) {
         self.schedule(at, Event::Fault(fault));
+    }
+
+    /// Something happens to a target as soon as `ops` operations in all
+    /// have finished ([`Cluster::log`] holds that many): between two
+    /// operations of a run that this test cannot step through.
+    pub fn fault_after_ops(&mut self, ops: usize, fault: Fault) {
+        self.after_ops.push((ops, fault));
     }
 
     /// Runs until nothing is left to do.
@@ -512,11 +548,8 @@ impl Cluster {
         match step {
             Step::Done(result) => {
                 self.slots[usize::from(client)].running = None;
-                if let Some(target) = self.syncs.remove(&id)
-                    && result.is_ok()
-                    && self.states[usize::from(target)] == TargetState::Syncing
-                {
-                    self.states[usize::from(target)] = TargetState::Online;
+                if let Some(target) = self.syncs.remove(&id) {
+                    self.synced(target, &result);
                 }
                 self.done.insert(id, self.log.len());
                 self.log.push(Finished {
@@ -528,6 +561,16 @@ impl Cluster {
                     result,
                 });
                 self.schedule(self.now, Event::Start(client));
+                let ops = self.log.len();
+                let due: Vec<Fault> = self
+                    .after_ops
+                    .iter()
+                    .filter(|(n, _)| *n == ops)
+                    .map(|(_, f)| *f)
+                    .collect();
+                for fault in due {
+                    self.apply(fault);
+                }
             }
             Step::Send(requests) => {
                 assert!(
@@ -715,6 +758,7 @@ impl Cluster {
             Fault::Replace(t) => {
                 self.drop_target(t);
                 self.disks[usize::from(t)].wipe();
+                self.replaced[usize::from(t)] = true;
                 self.restore(t);
             }
         }
@@ -724,6 +768,9 @@ impl Cluster {
         let t = usize::from(target);
         if self.states[t] == TargetState::Offline {
             return;
+        }
+        if self.states[t] == TargetState::Online {
+            self.online_until[t] = self.now;
         }
         self.states[t] = TargetState::Offline;
         self.incarnations[t] += 1;
@@ -750,8 +797,59 @@ impl Cluster {
             return;
         }
         self.storages[t] = Storage::new(target);
-        self.states[t] = TargetState::Syncing;
-        let id = self.submit(self.config.repair_client, Op::Rebuild { target });
+        self.states[t] = if self.needs_resync[t] {
+            TargetState::NeedsResync
+        } else {
+            TargetState::Syncing
+        };
+        self.resync(target);
+    }
+
+    /// Gives the repair client a rebuild of `target`.
+    fn resync(&mut self, target: u16) {
+        let t = usize::from(target);
+        let older = if self.replaced[t] {
+            Vec::new()
+        } else {
+            (0..self.config.targets)
+                .filter(|&u| {
+                    let u = usize::from(u);
+                    u != t
+                        && self.states[u] != TargetState::Online
+                        && (self.replaced[u] || self.online_until[u] <= self.online_until[t])
+                })
+                .collect()
+        };
+        let id = self.submit(self.config.repair_client, Op::Rebuild { target, older });
         self.syncs.insert(id, target);
+    }
+
+    /// A rebuild of `target` is over.
+    fn synced(&mut self, target: u16, result: &Result<Answer, FsError>) {
+        let t = usize::from(target);
+        if !matches!(
+            self.states[t],
+            TargetState::Syncing | TargetState::NeedsResync
+        ) {
+            return; // it dropped while it was rebuilt
+        }
+        if let Ok(Answer::Rebuilt(r)) = result
+            && r.lost == 0
+        {
+            self.states[t] = TargetState::Online;
+            self.needs_resync[t] = false;
+            self.replaced[t] = false;
+            // The copies a target needing a resync waited for may be back.
+            for u in 0..self.config.targets {
+                if self.states[usize::from(u)] == TargetState::NeedsResync
+                    && !self.syncs.values().any(|&s| s == u)
+                {
+                    self.resync(u);
+                }
+            }
+        } else {
+            self.states[t] = TargetState::NeedsResync;
+            self.needs_resync[t] = true;
+        }
     }
 }

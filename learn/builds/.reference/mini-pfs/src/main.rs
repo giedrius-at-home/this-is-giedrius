@@ -186,8 +186,12 @@ fn creates() -> Result<(), String> {
 /// The network bytes and the time to rebuild a replaced target, under
 /// mirroring and under 4 + 2.
 fn rebuild() -> Result<(), String> {
-    println!("one 64 MiB file in 1 MiB stripes over 8 targets; target 0 replaced by an empty one");
-    println!("layout        on target 0   network bytes   bytes read by the rebuild   seconds");
+    println!(
+        "one 64 MiB file in 1 MiB stripes over 8 targets (mirror) or 6 (4 + 2); target 0 replaced by an empty one"
+    );
+    println!(
+        "layout        on target 0   network bytes   network MiB   storage to client   seconds"
+    );
     for (name, spec) in [
         ("mirror, 4x2", LayoutSpec::mirrored(MIB, 4)),
         ("4 + 2", LayoutSpec::erasure(MIB, 4, 2)),
@@ -224,10 +228,12 @@ fn rebuild() -> Result<(), String> {
             Ok(Answer::Rebuilt(r)) => *r,
             other => return Err(format!("rebuild: {other:?}")),
         };
+        let network = after.network_bytes() - before.network_bytes();
         println!(
-            "{name:<12}  {:>11}   {:>13}   {:>25}   {:.4}",
+            "{name:<12}  {:>11}   {:>13}   {:>11.2}   {:>17}   {:.4}",
             report.bytes,
-            after.network_bytes() - before.network_bytes(),
+            network,
+            network as f64 / MIB as f64,
             after.storage_to_client - before.storage_to_client,
             (rebuilt.finished - start).as_secs_f64()
         );

@@ -53,6 +53,10 @@
 //! The answer is the three phases, each with `ops` = clients × files and
 //! `bytes` 0. [`FsError::Invalid`] for no client or more than the cluster
 //! has.
+//!
+//! Given, marked GIVEN: [`pattern`], and `timed` and `untimed`, which
+//! submit a phase's operations, run the cluster and collect the results.
+//! Yours: [`ior`] and [`mdtest`].
 
 use crate::client::{Answer, Op};
 use crate::cluster::{Cluster, OpId};
@@ -126,6 +130,7 @@ pub fn pattern(client: u16, offset: u64, len: u64) -> Vec<u8> {
         .collect()
 }
 
+// GIVEN
 /// Submits each client's operations at once, runs them all, and gives the
 /// phase they make, or the first error.
 fn timed(
@@ -164,6 +169,7 @@ fn timed(
     ))
 }
 
+// GIVEN
 /// Runs operations untimed; the first error stops it.
 fn untimed(cluster: &mut Cluster, work: Vec<(u16, Op)>) -> Result<Vec<Answer>, FsError> {
     let ids: Vec<OpId> = work
@@ -182,6 +188,7 @@ fn untimed(cluster: &mut Cluster, work: Vec<(u16, Op)>) -> Result<Vec<Answer>, F
         .collect()
 }
 
+// GIVEN
 fn inode_of(answer: &Answer) -> Result<u64, FsError> {
     match answer {
         Answer::Attr(attr) => Ok(attr.inode),

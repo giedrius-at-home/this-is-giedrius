@@ -32,7 +32,7 @@ pub fn project() -> Build {
             ),
             measure(
                 "rebuild",
-                "Network bytes to rebuild a replaced target holding 16 MiB of a 64 MiB file, under a mirror and under 4 + 2",
+                "Network bytes, in MiB, to rebuild a replaced target holding 16 MiB of a 64 MiB file over 8 targets (mirror) or 6 (4 + 2), under a mirror and under 4 + 2",
                 "MiB",
                 true,
             ),
@@ -55,7 +55,7 @@ The servers and the client are state machines that never read a clock or touch a
 
 Part two is optional and not graded: your servers over real sockets, and BeeGFS deployed on your own laptops and measured with the real IOR and mdtest, beside your simulator's numbers.
 
-It is about 1 900 lines of Rust for you, and about 60 more for part two's sockets, in one crate with no dependencies.
+It is about 1 300 lines of Rust for you, and about 60 more for part two's sockets, in one crate with no dependencies. The plumbing comes finished, marked GIVEN, so that what you write is the design: the wire's field-by-field reader and writer, the dispatch of each request and each operation, and the benchmark's running of a phase.
 
 **Why it is worth building**
 
@@ -65,10 +65,10 @@ Every lesson of the course has its place in it. *Parallel filesystems: metadata 
 
 **How to start**
 
-The starter is in this repository, in `learn/builds/mini-pfs`. Copy it into a new repository of your own, so that the build is yours from its first commit:
+The starter is in this repository, in `learn/builds/mini-pfs`. Copy it into a new repository of your own, so that the build is yours from its first commit. From the course repository's root:
 
 ```bash
-cp -r learn/builds/mini-pfs ~/code/mini-pfs
+mkdir -p ~/code && cp -r learn/builds/mini-pfs ~/code/mini-pfs
 ```
 
 ```bash
@@ -90,16 +90,16 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 
 - **One metadata server, which never fails.** Nor do the clients. Only storage servers drop, are restored or are replaced.
 - **No locks and no client cache.** Clients writing the same bytes at once race, and the benchmark gives each client its own range of a shared file.
-- **The size is learnt at close.** Until a close the metadata server knows the old size, and a glimpse asks the storage servers, as Lustre's does.
-- **A resync is a full rebuild** of the returning target, from the sizes the metadata server knows, and unlinked objects are left on the disks.
-- **Erasure-coded files take whole rows only**, a write starting on a row and padded to whole rows, as Ceph's erasure-coded pools do unless overwrites are turned on; and the parity is not rotated among the targets.
+- **The size is learnt at close.** Until a close the metadata server knows the old size, and a glimpse asks the storage servers, as Lustre's does. In Lustre every stat glimpses the objects (the lesson's count); here only `Glimpse` does, and `Open` gives the metadata server's size.
+- **A resync is a full rebuild** of the returning target, each object as long as its source holds it, and unlinked objects are left on the disks. A target whose rebuild lost a file waits, never read, until the newer copy returns and its resync runs from that.
+- **Erasure-coded files take whole rows only**: a write must start on a row and is padded with zeros to whole rows, so it also overwrites the rest of its last row. Ceph's erasure-coded pools without `allow_ec_overwrites` are stricter still: whole-object writes and appends only (Ceph's documentation, Tentacle). The parity is not rotated among the targets.
 
 **What to measure**
 
 The program comes with the starter and runs your benchmark and the measures. Its numbers are in virtual seconds, so they do not depend on your machine:
 
 ```bash
-cargo build --release && alias mini-pfs=target/release/mini-pfs
+cargo build --release && alias mini-pfs=\"$PWD/target/release/mini-pfs\"
 ```
 
 ```bash
@@ -112,7 +112,7 @@ The starter's `README.md` gives the command for each measure and the course's ow
 
 **Creates against the clients.** Predict from *Parallel filesystems: metadata and data apart*: one client waits a round trip and the server's 20 µs for each create, 1 / (2 × 90 µs + 20 µs) = 5 000 a second, until the server's 50 000. Find the knee.
 
-**The bytes of a rebuild.** Predict from *RAID and erasure coding*: a mirror reads the lost data once and a 4 + 2 code four times, and both write it once.
+**The bytes of a rebuild.** Predict from *RAID and erasure coding*: a mirror reads the lost data once and a 4 + 2 code four times, and both write it once. The program prints the bytes and the MiB (bytes divided by 1 048 576); record the MiB.
 
 **A file each against a shared file.** Predict from *Striping and I/O patterns* which targets each pattern uses, and what a transfer misaligned by one byte costs.";
 
@@ -121,16 +121,16 @@ fn milestones() -> Vec<Milestone> {
         milestone(
             "m1_wire",
             "The wire",
-            "Write `crc32`, and `encode` and `decode` for the 18 messages of the protocol: the metadata server's requests, the storage servers' reads and writes, and the replies with their typed errors. A frame is the body's length and its CRC-32, both big-endian, then the body: a kind byte and the fields in a stated order, strings and byte strings with their lengths, layouts and attributes laid out to the byte. The CRC is zlib's, CRC-32/ISO-HDLC: reflected, starting from all ones and inverted at the end. A decoder refuses every malformed frame with a reason, in a stated order, and never panics or allocates more than the frame could hold.
+            "Write `crc32`, and `encode` and `decode` for the 18 messages of the protocol: the metadata server's requests, the storage servers' reads and writes, and the replies with their typed errors. A frame is the body's length and its CRC-32, both big-endian, then the body: a kind byte and the fields in a stated order, strings and byte strings with their lengths, layouts and attributes laid out to the byte. The CRC is zlib's, CRC-32/ISO-HDLC: reflected, starting from all ones and inverted at the end. A decoder refuses every malformed frame with a reason, in a stated order, and never panics or allocates more than the frame could hold. The reader and the writer of single fields come given; the frame, the order of the checks and every message's fields are yours.
 
-The tests ask for the check value, the CRC of `123456789`, `cbf43926`, and five values from Python's `zlib.crc32`; a CRC without the reflection or the final inversion fails at once. Every message must come back as it went, frames are compared with ones laid out by hand, 500 random messages round-trip, every single-bit flip of a frame is refused for the right reason, and 20 000 random inputs must not make the decoder panic.
+The tests ask for the check value, the CRC of `123456789`, `cbf43926`, and five values from Python's `zlib.crc32`; a CRC without the reflection or the final inversion fails at once. One test shows an error of 15 bits that the CRC misses. Every message must come back as it went, frames are compared with ones laid out by hand, 500 random messages round-trip, every single-bit flip of a frame is refused for the right reason, and 20 000 random inputs must not make the decoder panic.
 
 Afterwards you can lay out a protocol to the byte and say what a CRC catches and what it does not. This is the messages between client, metadata server and storage servers of *Parallel filesystems: metadata and data apart*.",
         ),
         milestone(
             "m2_namespace",
             "The namespace",
-            "Write `Namespace` and the metadata server. Directories are tables of names to inode numbers, numbered from 2 and never reused; a path is looked up from the root one name at a time; readdir gives the names in byte order. Unlink removes a file or an empty directory. Rename is atomic: it checks everything before it changes anything, replaces a file by a file or an empty directory by a directory, and refuses to move a directory under itself. The metadata server answers each request with one reply and chooses each new file's layout round robin.
+            "Write `Namespace` and the metadata server. Directories are tables of names to inode numbers, numbered from 2 and never reused; a path is looked up from the root one name at a time; readdir gives the names in byte order. Unlink removes a file or an empty directory. Rename is atomic: it checks everything before it changes anything, replaces a file by a file or an empty directory by a directory, and refuses to move a directory under itself. The metadata server answers each request with one reply and chooses each new file's layout round robin. Given: the namespace's fields, the check of a path's names, its listings, and the server's dispatch of each request; yours are the walk, every change and the cursor.
 
 The tests take a sample tree through every case of rename and ask that every failed rename leaves the namespace exactly as it was and takes no inode number. Then eight seeds of 400 random operations are checked step by step against a `BTreeMap` model of every path.
 
@@ -139,7 +139,7 @@ Afterwards you can say what a rename costs a metadata server and why it is one r
         milestone(
             "m3_layout",
             "Layouts",
-            "Write `Layout`: the stripe size S and the stripe count C, and the arithmetic that puts byte o of a file in stripe o / S, object (o / S) mod C, at ((o / S) / C) × S + o mod S in that object. A byte range becomes one piece for each object it touches, in the order of its first byte in the file; the inverse gives a byte of an object back its place in the file, and the objects' sizes give the file's size. Targets are chosen round robin from a cursor that moves on by each layout's width.
+            "Write `Layout`: the stripe size S and the stripe count C, and the arithmetic that puts byte o of a file in stripe o / S, object (o / S) mod C, at ((o / S) / C) × S + o mod S in that object. A byte range becomes one piece for each object it touches, in the order of its first byte in the file; the inverse gives a byte of an object back its place in the file, and the objects' sizes give the file's size. Targets are chosen round robin from a cursor that moves on by each layout's width. The check of a spec comes given.
 
 The tests take the lesson's worked offsets: byte 10 MiB + 5 of a file in 1 MiB stripes over 4 objects is in stripe 10, object 2, at 2 MiB + 5. Every range in small layouts is checked byte by byte, ranges at a stripe boundary are asserted piece by piece, and no range shorter than (C − 2) × S + 2 bytes touches every object.
 
@@ -148,7 +148,7 @@ Afterwards you can say on which servers any byte of a file lies. This is *Stripi
         milestone(
             "m4_data",
             "Data",
-            "Write the storage server, and the client's writes, reads, glimpse and close. A storage server keeps each object in blocks of 64 KiB, each followed by its CRC-32, reads a block it covers only in part before it writes it back whole, writes all the blocks of a request in one disk write, and answers only when that write is done. The client cuts a range into pieces and sends them all at once; a read is clipped to the size the client knows, holes read as zeros, and the size reaches the metadata server at close.
+            "Write the storage server, and the client's writes, reads, glimpse and close. A storage server keeps each object in blocks of 64 KiB, each followed by its CRC-32, reads a block it covers only in part before it writes it back whole, writes all the blocks of a request in one disk write, and answers only when that write is done. The client cuts a range into pieces and sends them all at once; a read is clipped to the size the client knows, holes read as zeros, and the size reaches the metadata server at close. The client's dispatch of each operation, its namespace operations and its close come given; its writes, reads and glimpse are yours. A storage server refuses a range near 2⁶⁴ or a read too large for a frame, and never panics.
 
 The tests read the disks themselves: the blocks and their CRCs, every block durable at the moment the client hears its write is done, a damaged block refused. One- and two-byte reads at every stripe boundary, a short read at the end of the file, random writes and reads against a model, a write over four targets more than twice as fast as over one, and a second client that sees the old size until the close and the true one by a glimpse.
 
@@ -157,16 +157,16 @@ Afterwards you know why `stat` on a parallel filesystem can cost a request to ev
         milestone(
             "m5_mirror",
             "Mirrors",
-            "Mirrored layouts keep each object on two targets. A write is done when every piece is on at least one copy; a read takes the first copy that is online and fails over to the other; a target that comes back is resynced before it is read again. The driver drops targets, restores them and replaces their disks, and runs the resync as a rebuild on one of your clients.
+            "Mirrored layouts keep each object on two targets. A write is done when every piece is on at least one copy; a read takes the first copy that is online and fails over to the other; a target that comes back is resynced before it is read again, each object copied as long as the other copy holds it. A target whose rebuild found no source waits, never read, until the newer copy is back; the driver keeps that state and says which copies are older, and the rebuild, which copies what and from where, is yours. The driver drops targets, restores them and replaces their disks, and runs the resync as a rebuild on one of your clients.
 
-The tests drop a target while a read is on its way, ask that nothing more is sent to a target known to be down, and read during a resync. One scripted write is run again and again with a target dropped after each of its events in turn, each of the four copies: every time the write must succeed, the resync must complete, and the resynced copy alone must hold every byte.
+The tests drop a target while a read is on its way, ask that nothing more is sent to a target known to be down, and read during a resync. Both copies are dropped in turn: the stale one must never be read, and must be resynced from the newer one when it returns. One scripted write is run again and again with a target dropped after each of its events in turn, each of the four copies: every time the write must succeed, the resync must complete, and the resynced copy alone must hold every byte.
 
 Afterwards you can say what a mirror survives and what its resync costs. This is mirroring in *RAID and erasure coding*.",
         ),
         milestone(
             "m6_erasure",
             "Erasure coding",
-            "Write GF(2⁸) on the polynomial 0x11D with its exp and log tables, Gauss-Jordan inversion in the field, and a k + m Reed-Solomon code whose matrix is Plank and Ding's: the Vandermonde matrix times the inverse of its top k rows. The client writes whole rows only, encodes their parity and writes every shard at once; a read whose data shards fail decodes from any k that answer; a rebuild reads k units for each unit it writes.
+            "Write GF(2⁸) on the polynomial 0x11D with its exp and log tables, Gauss-Jordan inversion in the field, and a k + m Reed-Solomon code whose matrix is Plank and Ding's: the Vandermonde matrix times the inverse of its top k rows. The client writes whole rows only, encodes their parity and writes every shard at once; a read whose data shards fail decodes from any k that answer, with the given `Gather` collecting them; a rebuild reads k units for each unit it writes.
 
 The tests check the field against multiplication done the slow way for all 65 536 pairs, the lesson's 4 + 2 parity rows, `1b 1c 12 14` and `1c 1b 14 12`, and its \"Learn RAID well!\". Every combination of losses decodes for seven codes up to 10 + 4, reads survive any two of six targets lost, a rebuild of each shard reads exactly 4 units for each of its 8, and a corrupt survivor costs exactly one read more and is never used.
 
@@ -175,7 +175,7 @@ Afterwards you can price a rebuild in bytes before you start it. This is Reed-So
         milestone(
             "m7_bench",
             "The benchmark",
-            "Write `ior` and `mdtest`: many clients at once, a file each or one shared file, writes then reads in transfers of a stated size, or creates, stats and removes; each phase timed from its first operation to its last, in virtual seconds, and every byte read checked. `mini-pfs bench` runs them with flags.
+            "Write `ior` and `mdtest`: many clients at once, a file each or one shared file, writes then reads in transfers of a stated size, or creates, stats and removes; each phase timed from its first operation to its last, in virtual seconds, and every byte read checked. Running a phase on the cluster comes given. `mini-pfs bench` runs them with flags.
 
 The tests assert what holds for any correct design: the phases' times come from the operations, the pattern is where IOR puts it, read bandwidth grows with the stripe count and stays under the disks' ceiling, a misaligned transfer touches two objects, and creates run at 5 000 a second for one client and climb to the metadata server's 50 000, never past it.
 
@@ -352,8 +352,9 @@ mod tests {
             "mini-pfs measure creates\n",
             "mini-pfs measure rebuild\n",
             "mini-pfs measure patterns\n",
-            "alias mini-pfs=target/release/mini-pfs",
+            "alias mini-pfs=\"$PWD/target/release/mini-pfs\"",
             "cargo test --test p2_tcp",
+            "PFS_ALLOW_NO_SOCKET=1",
         ] {
             assert!(
                 readme.contains(command),
@@ -403,12 +404,15 @@ mod tests {
                 "the reference's src/{file} is not finished"
             );
             // The documentation is the specification, and it is the same
-            // in both: every line of it in the starter is in the
-            // reference too.
+            // in both; and what the starter gives, marked GIVEN, is the
+            // reference's own: every line of the starter but its `todo!()`
+            // and its comments is in the reference too.
             let documented = read(&reference, file);
             for line in read(&starter, file).lines() {
                 let line = line.trim();
-                if line.starts_with("///") || line.starts_with("//!") {
+                let comment = line.starts_with("//") && !line.starts_with("///");
+                let kept = line.starts_with("///") || line.starts_with("//!") || !comment;
+                if kept && line != "todo!()" && !line.starts_with("#![allow(") {
                     assert!(
                         documented.contains(line),
                         "src/{file}: the reference does not say {line:?}"
@@ -512,7 +516,7 @@ mod tests {
         for needed in [
             "learn/builds/mini-pfs",
             "cargo test --test m1_wire",
-            "cargo build --release && alias mini-pfs=target/release/mini-pfs",
+            "cargo build --release && alias mini-pfs=\"$PWD/target/release/mini-pfs\"",
             "**Write it yourself.**",
             "**The tests are the specification.**",
             "**Predict, then measure, and record both here.**",
@@ -662,9 +666,37 @@ mod tests {
         assert!(readme.contains("16 MiB once") && readme.contains("80 MiB in all"));
         assert_eq!((16 + 16, 4 * 16 + 16), (32, 80));
 
-        // The honest count of the lines the starter leaves to write.
-        assert!(build.brief.contains("about 1 900 lines of Rust for you"));
-        assert!(readme.contains("about 1 900 lines of Rust"));
+        // The honest count of the lines the starter leaves to write: the
+        // reference's lines of code, not blank and not comments, less the
+        // starter's, in every module but `lib.rs`.
+        let code = |root: &Path, file: &str| {
+            std::fs::read_to_string(root.join("src").join(file))
+                .unwrap()
+                .lines()
+                .filter(|line| {
+                    let line = line.trim();
+                    !line.is_empty() && !line.starts_with("//")
+                })
+                .count()
+        };
+        let reference = reference();
+        let lines = |file: &str| code(&reference, file) - code(&starter, file);
+        let sockets = lines("tcp.rs");
+        let yours: usize = SOURCES[1..]
+            .iter()
+            .filter(|file| **file != "tcp.rs")
+            .map(|file| lines(file))
+            .sum();
+        assert!(
+            yours + sockets <= 1_500,
+            "{yours} lines and {sockets} for the sockets: more than 1 500"
+        );
+        assert!((1_250..=1_350).contains(&yours), "{yours} lines to write");
+        assert!((40..=80).contains(&sockets), "{sockets} lines of sockets");
+        assert!(build.brief.contains("about 1 300 lines of Rust for you"));
+        assert!(readme.contains("about 1 300 lines of Rust"));
+        let client = lines("client.rs");
+        assert!((400..=500).contains(&client) && readme.contains("about 470."));
     }
 
     #[test]

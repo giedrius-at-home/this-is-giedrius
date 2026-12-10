@@ -39,6 +39,13 @@
 //! ([`DecodeError::Trailing`]). It never panics, and it never allocates
 //! more than the frame could hold: a count of four billion names in a
 //! frame of 20 bytes is [`DecodeError::Truncated`], not an out-of-memory.
+//!
+//! Given, marked GIVEN: `Out` and `In`, a body being written and being
+//! read, field by field, with every refusal of a field (a field past the
+//! end, a count larger than the bytes left, an enumerated byte out of its
+//! values, a str that is not UTF-8). Yours: the frame around the body,
+//! the checks of [`decode`] in their order, and the fields of each
+//! message.
 
 use std::fmt;
 
@@ -273,4 +280,180 @@ pub fn encode(msg: &Msg) -> Vec<u8> {
 /// The message in a frame, or why there is none.
 pub fn decode(frame: &[u8]) -> Result<Msg, DecodeError> {
     todo!()
+}
+
+// GIVEN
+/// A body being written.
+struct Out(Vec<u8>);
+
+// GIVEN
+impl Out {
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+
+    fn u16(&mut self, v: u16) {
+        self.0.extend_from_slice(&v.to_be_bytes());
+    }
+
+    fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_be_bytes());
+    }
+
+    fn u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_be_bytes());
+    }
+
+    fn count(&mut self, n: usize) {
+        self.u32(u32::try_from(n).expect("more than 4 billion entries"));
+    }
+
+    fn str(&mut self, s: &str) {
+        self.u16(u16::try_from(s.len()).expect("a str of more than 65 535 bytes"));
+        self.0.extend_from_slice(s.as_bytes());
+    }
+
+    fn bytes(&mut self, b: &[u8]) {
+        self.count(b.len());
+        self.0.extend_from_slice(b);
+    }
+
+    fn spec(&mut self, spec: &LayoutSpec) {
+        self.u64(spec.stripe_size);
+        self.u16(spec.count);
+        match spec.redundancy {
+            Redundancy::None => self.u8(0),
+            Redundancy::Mirror => self.u8(1),
+            Redundancy::Erasure { k, m } => {
+                self.u8(2);
+                self.u8(k);
+                self.u8(m);
+            }
+        }
+    }
+
+    fn attr(&mut self, attr: &Attr) {
+        self.u64(attr.inode);
+        self.u8(match attr.kind {
+            Kind::File => 1,
+            Kind::Dir => 2,
+        });
+        self.u64(attr.size);
+        match &attr.layout {
+            None => self.u8(0),
+            Some(layout) => {
+                self.u8(1);
+                self.spec(&layout.spec);
+                self.u16(u16::try_from(layout.targets.len()).expect("more than 65 535 targets"));
+                for &t in &layout.targets {
+                    self.u16(t);
+                }
+            }
+        }
+    }
+}
+
+// GIVEN
+/// A body being read: what is left of it.
+struct In<'a>(&'a [u8]);
+
+// GIVEN
+impl In<'_> {
+    fn take(&mut self, n: usize) -> Result<&[u8], DecodeError> {
+        if self.0.len() < n {
+            return Err(DecodeError::Truncated);
+        }
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn u8(&mut self) -> Result<u8, DecodeError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> Result<u16, DecodeError> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+
+    fn u32(&mut self) -> Result<u32, DecodeError> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn u64(&mut self) -> Result<u64, DecodeError> {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(self.take(8)?);
+        Ok(u64::from_be_bytes(b))
+    }
+
+    /// A count of entries, each of which takes at least one byte: more
+    /// than the bytes left cannot be right.
+    fn count(&mut self) -> Result<usize, DecodeError> {
+        let n = self.u32()? as usize;
+        if n > self.0.len() {
+            return Err(DecodeError::Truncated);
+        }
+        Ok(n)
+    }
+
+    fn str(&mut self) -> Result<String, DecodeError> {
+        let n = self.u16()? as usize;
+        let bytes = self.take(n)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| DecodeError::BadUtf8)
+    }
+
+    fn bytes(&mut self) -> Result<Vec<u8>, DecodeError> {
+        let n = self.u32()? as usize;
+        Ok(self.take(n)?.to_vec())
+    }
+
+    fn spec(&mut self) -> Result<LayoutSpec, DecodeError> {
+        let stripe_size = self.u64()?;
+        let count = self.u16()?;
+        let redundancy = match self.u8()? {
+            0 => Redundancy::None,
+            1 => Redundancy::Mirror,
+            2 => Redundancy::Erasure {
+                k: self.u8()?,
+                m: self.u8()?,
+            },
+            other => return Err(DecodeError::BadValue(other)),
+        };
+        Ok(LayoutSpec {
+            stripe_size,
+            count,
+            redundancy,
+        })
+    }
+
+    fn attr(&mut self) -> Result<Attr, DecodeError> {
+        let inode = self.u64()?;
+        let kind = match self.u8()? {
+            1 => Kind::File,
+            2 => Kind::Dir,
+            other => return Err(DecodeError::BadValue(other)),
+        };
+        let size = self.u64()?;
+        let layout = match self.u8()? {
+            0 => None,
+            1 => {
+                let spec = self.spec()?;
+                let n = self.u16()? as usize;
+                let mut targets = Vec::new();
+                for _ in 0..n {
+                    targets.push(self.u16()?);
+                }
+                Some(Layout { spec, targets })
+            }
+            other => return Err(DecodeError::BadValue(other)),
+        };
+        Ok(Attr {
+            inode,
+            kind,
+            size,
+            layout,
+        })
+    }
 }

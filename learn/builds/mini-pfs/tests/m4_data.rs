@@ -516,3 +516,86 @@ fn damaged_frames_are_refused_and_sent_again() {
     assert_eq!(stats.caught, stats.damaged, "every damaged frame refused");
     assert_eq!(stats.missed, 0);
 }
+
+#[test]
+fn a_hostile_range_is_refused_not_a_panic() {
+    let mut server = Storage::new(0);
+    let mut disk = Disk::new(DiskConfig::default());
+    let t = Time::ZERO;
+    let invalid = Msg::Error(FsError::Invalid);
+    for (offset, len) in [
+        (u64::MAX - 3, 10),
+        (u64::MAX - 3, 2),
+        (u64::MAX - BLOCK + 1, 1),
+    ] {
+        let write = Msg::Write {
+            inode: 1,
+            object: 0,
+            offset,
+            data: vec![7; len],
+        };
+        assert_eq!(
+            server.handle(write, t, &mut disk),
+            (invalid.clone(), t),
+            "a write at {offset}"
+        );
+        let read = Msg::Read {
+            inode: 1,
+            object: 0,
+            offset,
+            len: len as u32,
+        };
+        assert_eq!(
+            server.handle(read, t, &mut disk),
+            (invalid.clone(), t),
+            "a read at {offset}"
+        );
+    }
+    // A reply that would not fit in a frame.
+    for len in [mini_pfs::wire::MAX_BODY + 1, u32::MAX] {
+        let read = Msg::Read {
+            inode: 1,
+            object: 0,
+            offset: 0,
+            len,
+        };
+        assert_eq!(
+            server.handle(read, t, &mut disk),
+            (invalid.clone(), t),
+            "a read of {len}"
+        );
+    }
+    assert!(disk.keys().is_empty(), "nothing reached the disk");
+}
+
+#[test]
+fn a_piece_written_nowhere_fails_the_write() {
+    let mut c = common::cluster(8, 1);
+    let f = create(&mut c, 0, "/r0", LayoutSpec::striped(MIB, 4));
+    let id = c.submit(
+        0,
+        Op::Write {
+            inode: f.inode,
+            offset: 0,
+            data: data(4 * MIB, 40),
+        },
+    );
+    c.step();
+    c.step();
+    assert!(c.finished(id).is_none(), "the write is on its way");
+    c.fault(mini_pfs::Fault::Drop(2));
+    c.run();
+    assert_eq!(c.finished(id).unwrap().result, Err(FsError::Unavailable));
+}
+
+#[test]
+fn a_glimpse_asks_an_online_copy() {
+    let mut c = common::cluster(8, 1);
+    let f = create(&mut c, 0, "/m", LayoutSpec::mirrored(MIB, 2));
+    write(&mut c, 0, f.inode, 0, &data(3 * MIB, 41));
+    c.fault(mini_pfs::Fault::Drop(0));
+    assert_eq!(
+        c.call(0, Op::Glimpse { inode: f.inode }),
+        Ok(Answer::Size(3 * MIB))
+    );
+}

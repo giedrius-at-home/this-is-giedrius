@@ -53,6 +53,10 @@
 //! The answer is the three phases, each with `ops` = clients × files and
 //! `bytes` 0. [`FsError::Invalid`] for no client or more than the cluster
 //! has.
+//!
+//! Given, marked GIVEN: [`pattern`], and `timed` and `untimed`, which
+//! submit a phase's operations, run the cluster and collect the results.
+//! Yours: [`ior`] and [`mdtest`].
 
 use crate::client::{Answer, Op};
 use crate::cluster::{Cluster, OpId};
@@ -124,6 +128,72 @@ pub fn pattern(client: u16, offset: u64, len: u64) -> Vec<u8> {
             (x >> 56) as u8
         })
         .collect()
+}
+
+// GIVEN
+/// Submits each client's operations at once, runs them all, and gives the
+/// phase they make, or the first error.
+fn timed(
+    cluster: &mut Cluster,
+    name: &'static str,
+    work: Vec<(u16, Vec<Op>)>,
+    bytes: u64,
+) -> Result<(Phase, Vec<OpId>), FsError> {
+    let started = cluster.now();
+    let mut ids = Vec::new();
+    for (client, ops) in work {
+        for op in ops {
+            ids.push(cluster.submit(client, op));
+        }
+    }
+    cluster.run();
+    let mut finished = started;
+    for &id in &ids {
+        let done = cluster
+            .finished(id)
+            .expect("the cluster ran every operation");
+        if let Err(e) = &done.result {
+            return Err(*e);
+        }
+        finished = finished.max(done.finished);
+    }
+    Ok((
+        Phase {
+            name,
+            ops: ids.len() as u64,
+            bytes,
+            started,
+            finished,
+        },
+        ids,
+    ))
+}
+
+// GIVEN
+/// Runs operations untimed; the first error stops it.
+fn untimed(cluster: &mut Cluster, work: Vec<(u16, Op)>) -> Result<Vec<Answer>, FsError> {
+    let ids: Vec<OpId> = work
+        .into_iter()
+        .map(|(c, op)| cluster.submit(c, op))
+        .collect();
+    cluster.run();
+    ids.iter()
+        .map(|&id| {
+            cluster
+                .finished(id)
+                .expect("the cluster ran every operation")
+                .result
+                .clone()
+        })
+        .collect()
+}
+
+// GIVEN
+fn inode_of(answer: &Answer) -> Result<u64, FsError> {
+    match answer {
+        Answer::Attr(attr) => Ok(attr.inode),
+        _ => Err(FsError::Invalid),
+    }
 }
 
 /// Runs IOR; gives the phases `write` and `read`.

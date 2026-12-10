@@ -496,3 +496,39 @@ fn random_bytes_never_make_the_decoder_panic() {
         }
     }
 }
+
+#[test]
+fn a_header_of_exactly_max_body_is_not_too_large() {
+    // The largest length allowed: what follows is checked against it.
+    let mut frame = MAX_BODY.to_be_bytes().to_vec();
+    frame.extend_from_slice(&[0; 4]);
+    frame.extend_from_slice(&[12; 10]);
+    assert_eq!(
+        decode(&frame),
+        Err(DecodeError::Length {
+            declared: MAX_BODY,
+            actual: 10
+        })
+    );
+}
+
+#[test]
+fn a_fifteen_bit_error_can_pass_the_crc() {
+    // The generator x³² + x²⁶ + … + 1, its 33 bits in the reflected order
+    // the CRC takes them: 15 terms, so no factor x + 1, and an error of
+    // exactly this shape, anywhere, leaves the CRC as it was.
+    let generator: u64 = 0x1_DB71_0641;
+    assert_eq!(generator.count_ones(), 15);
+    let message: Vec<u8> = (0..64u8).map(|b| b.wrapping_mul(37)).collect();
+    for shift in 0..(64 * 8 - 33) {
+        let mut damaged = message.clone();
+        for bit in 0..33 {
+            if generator >> bit & 1 == 1 {
+                let at = shift + bit;
+                damaged[at / 8] ^= 1 << (at % 8);
+            }
+        }
+        assert_ne!(damaged, message);
+        assert_eq!(crc32(&damaged), crc32(&message), "shifted by {shift}");
+    }
+}

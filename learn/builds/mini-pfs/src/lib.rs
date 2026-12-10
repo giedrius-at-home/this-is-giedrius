@@ -35,7 +35,12 @@
 //! (virtual time), [`rng`] (a seeded generator), [`network`] (the
 //! simulated network), [`disk`] (the simulated disk of each storage
 //! server), [`cluster`] (the driver that runs a whole cluster) and
-//! `src/main.rs` (the program). Read them; do not change them.
+//! `src/main.rs` (the program). Read them; do not change them. In your
+//! modules too, some items come finished, each marked `// GIVEN` above it:
+//! the plumbing (a body's fields read and written one by one, a client's
+//! dispatch of each operation, the benchmark's running of a phase) so
+//! that what you write is the design. Each module's documentation says
+//! which.
 //!
 //! # No `unsafe`
 //!

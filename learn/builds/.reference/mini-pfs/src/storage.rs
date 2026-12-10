@@ -23,8 +23,12 @@
 //! | `Read { inode, object, offset, len }` | the object's bytes there, holes and anything past the end as zeros | `Data`, exactly `len` bytes |
 //! | `ObjectSize { inode, object }` | one past the object's last byte, 0 for none | `Size` |
 //!
-//! A `Write` of no bytes and a `Read` of none answer at once, touching no
-//! disk. Otherwise:
+//! A request may come from anyone, so its range is checked first: a range
+//! whose end, `offset` plus its length, does not fit in a `u64` or lies in
+//! the last [`BLOCK`] bytes below 2⁶⁴, or a `Read` of more than
+//! [`MAX_BODY`] bytes (its reply would not fit in a frame), is
+//! `Error(Invalid)` at once, touching no disk. Then a `Write` of no bytes
+//! and a `Read` of none answer at once, touching no disk. Otherwise:
 //!
 //! - **Write.** The blocks the write covers are written in **one** disk
 //!   write, consecutive blocks from the first. A block the write covers
@@ -45,12 +49,20 @@
 use crate::crc::crc32;
 use crate::disk::{BLOCK, Disk};
 use crate::time::Time;
-use crate::wire::{FsError, Msg};
+use crate::wire::{FsError, MAX_BODY, Msg};
 
 /// A storage server.
 #[derive(Clone, Debug)]
 pub struct Storage {
     id: u16,
+}
+
+/// The end of a range, if the range is one a server can serve.
+fn end_of(offset: u64, len: u64) -> Result<u64, FsError> {
+    offset
+        .checked_add(len)
+        .filter(|&end| end <= u64::MAX - BLOCK)
+        .ok_or(FsError::Invalid)
 }
 
 /// A block's bytes, if its blob passes its CRC.
@@ -144,10 +156,10 @@ impl Storage {
         now: Time,
         disk: &mut Disk,
     ) -> Result<(Msg, Time), (FsError, Time)> {
+        let end = end_of(offset, data.len() as u64).map_err(|e| (e, now))?;
         if data.is_empty() {
             return Ok((Msg::Ok, now));
         }
-        let end = offset + data.len() as u64;
         let first = offset / BLOCK;
         let last = (end - 1) / BLOCK;
         let partial = |b: u64| b * BLOCK < offset || (b + 1) * BLOCK > end;
@@ -193,10 +205,13 @@ impl Storage {
         now: Time,
         disk: &mut Disk,
     ) -> Result<(Msg, Time), (FsError, Time)> {
+        let end = end_of(offset, len).map_err(|e| (e, now))?;
+        if len > u64::from(MAX_BODY) {
+            return Err((FsError::Invalid, now));
+        }
         if len == 0 {
             return Ok((Msg::Data(Vec::new()), now));
         }
-        let end = offset + len;
         let first = offset / BLOCK;
         let last = (end - 1) / BLOCK;
         let (blobs, done) = disk.read(inode, object, first, last - first + 1, now);

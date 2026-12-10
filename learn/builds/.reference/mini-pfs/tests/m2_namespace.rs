@@ -592,3 +592,12 @@ fn the_metadata_server_answers_in_messages() {
     );
     assert_eq!(mds.handle(Msg::Ok), Msg::Error(FsError::Invalid));
 }
+
+#[test]
+fn a_directory_never_moves_under_itself_at_any_depth() {
+    let mut ns = sample();
+    ns.mkdir("/a/d/e").unwrap();
+    let before = ns.tree();
+    assert_eq!(ns.rename("/a", "/a/d/e/x"), Err(FsError::Invalid));
+    assert_eq!(ns.tree(), before);
+}

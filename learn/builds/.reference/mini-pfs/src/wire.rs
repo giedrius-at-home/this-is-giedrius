@@ -39,6 +39,13 @@
 //! ([`DecodeError::Trailing`]). It never panics, and it never allocates
 //! more than the frame could hold: a count of four billion names in a
 //! frame of 20 bytes is [`DecodeError::Truncated`], not an out-of-memory.
+//!
+//! Given, marked GIVEN: `Out` and `In`, a body being written and being
+//! read, field by field, with every refusal of a field (a field past the
+//! end, a count larger than the bytes left, an enumerated byte out of its
+//! values, a str that is not UTF-8). Yours: the frame around the body,
+//! the checks of [`decode`] in their order, and the fields of each
+//! message.
 
 use std::fmt;
 
@@ -443,9 +450,11 @@ pub fn decode(frame: &[u8]) -> Result<Msg, DecodeError> {
     }
 }
 
+// GIVEN
 /// A body being written.
 struct Out(Vec<u8>);
 
+// GIVEN
 impl Out {
     fn u8(&mut self, v: u8) {
         self.0.push(v);
@@ -512,9 +521,11 @@ impl Out {
     }
 }
 
+// GIVEN
 /// A body being read: what is left of it.
 struct In<'a>(&'a [u8]);
 
+// GIVEN
 impl In<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8], DecodeError> {
         if self.0.len() < n {

@@ -23,8 +23,12 @@
 //! | `Read { inode, object, offset, len }` | the object's bytes there, holes and anything past the end as zeros | `Data`, exactly `len` bytes |
 //! | `ObjectSize { inode, object }` | one past the object's last byte, 0 for none | `Size` |
 //!
-//! A `Write` of no bytes and a `Read` of none answer at once, touching no
-//! disk. Otherwise:
+//! A request may come from anyone, so its range is checked first: a range
+//! whose end, `offset` plus its length, does not fit in a `u64` or lies in
+//! the last [`BLOCK`] bytes below 2⁶⁴, or a `Read` of more than
+//! [`MAX_BODY`] bytes (its reply would not fit in a frame), is
+//! `Error(Invalid)` at once, touching no disk. Then a `Write` of no bytes
+//! and a `Read` of none answer at once, touching no disk. Otherwise:
 //!
 //! - **Write.** The blocks the write covers are written in **one** disk
 //!   write, consecutive blocks from the first. A block the write covers
@@ -45,7 +49,7 @@
 use crate::crc::crc32;
 use crate::disk::{BLOCK, Disk};
 use crate::time::Time;
-use crate::wire::{FsError, Msg};
+use crate::wire::{FsError, MAX_BODY, Msg};
 
 /// A storage server.
 #[derive(Clone, Debug)]

@@ -1,23 +1,62 @@
 //! Part two, optional: the same servers and client over TCP on 127.0.0.1.
-//! `cargo test --test p2_tcp`. Skipped, with one line, where the machine
-//! does not let a test listen on a port.
+//! `cargo test --test p2_tcp`. Where the machine does not let a test
+//! listen on a port, the test fails saying so; with `PFS_ALLOW_NO_SOCKET=1`
+//! it prints that line and passes instead.
 
 mod common;
 
 use std::collections::BTreeMap;
+use std::io::{Cursor, ErrorKind};
 use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
+use std::time::Duration;
 
-use mini_pfs::tcp::{call, run, serve};
+use mini_pfs::tcp::{call, read_frame, run, serve};
+use mini_pfs::wire::MAX_BODY;
 use mini_pfs::{Addr, Answer, Client, Disk, DiskConfig, LayoutSpec, Mds, Msg, Op, Storage, Time};
 
 #[test]
+fn a_frame_too_large_is_refused_before_its_body() {
+    // Only the header: reading on would be an unexpected end instead.
+    let mut header = (MAX_BODY + 1).to_be_bytes().to_vec();
+    header.extend_from_slice(&[0; 4]);
+    let error = read_frame(&mut Cursor::new(header)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+}
+
+#[test]
 fn a_file_over_real_sockets() {
+    // A watchdog: a server that never sees the end of its connection, or a
+    // read that waits for bytes never sent, fails instead of hanging.
+    let (done, finished) = mpsc::channel();
+    let body = thread::spawn(move || {
+        over_sockets();
+        let _ = done.send(());
+    });
+    match finished.recv_timeout(Duration::from_secs(20)) {
+        Ok(()) => body.join().expect("the test's thread"),
+        Err(RecvTimeoutError::Timeout) => {
+            panic!("no end after 20 s: does a server stop when its client closes the connection?")
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            if let Err(panic) = body.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
+}
+
+fn over_sockets() {
     let listeners: Vec<TcpListener> =
         match (0..5).map(|_| TcpListener::bind("127.0.0.1:0")).collect() {
             Ok(listeners) => listeners,
             Err(e) => {
-                eprintln!("p2_tcp skipped: cannot listen on 127.0.0.1 ({e})");
+                println!("p2_tcp: cannot listen on 127.0.0.1 ({e})");
+                assert!(
+                    std::env::var("PFS_ALLOW_NO_SOCKET").as_deref() == Ok("1"),
+                    "cannot listen on 127.0.0.1 ({e}); set PFS_ALLOW_NO_SOCKET=1 to skip"
+                );
                 return;
             }
         };

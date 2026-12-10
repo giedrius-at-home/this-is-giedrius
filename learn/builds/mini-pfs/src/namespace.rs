@@ -22,6 +22,11 @@
 //! An operation that fails changes nothing: check everything first, then
 //! change. The metadata server applies one request at a time, so with that
 //! rule every operation is atomic, rename included.
+//!
+//! Given, marked GIVEN: the fields (every inode, a directory or a file),
+//! the check of a path's names, and `files_on` and `tree`, which only
+//! list. Yours: the walk, every operation that changes the namespace, and
+//! the attributes.
 
 use std::collections::BTreeMap;
 
@@ -51,12 +56,25 @@ pub struct Attr {
     pub layout: Option<Layout>,
 }
 
+// GIVEN: an inode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Node {
+    Dir {
+        parent: u64,
+        entries: BTreeMap<String, u64>,
+    },
+    File {
+        size: u64,
+        layout: Layout,
+    },
+}
+
+// GIVEN: the namespace's fields.
 /// The whole namespace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Namespace {
-    // Your fields. It needs every inode, each a directory (its parent and
-    // its entries by name) or a file (its size and layout), and the next
-    // inode number.
+    nodes: BTreeMap<u64, Node>,
+    next: u64,
 }
 
 impl Default for Namespace {
@@ -65,10 +83,45 @@ impl Default for Namespace {
     }
 }
 
+// GIVEN
+/// The names of a path, checked.
+fn names(path: &str) -> Result<Vec<&str>, FsError> {
+    let Some(rest) = path.strip_prefix('/') else {
+        return Err(FsError::Invalid);
+    };
+    if rest.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: Vec<&str> = rest.split('/').collect();
+    let bad = |n: &&str| {
+        n.is_empty() || n.len() > MAX_NAME || n.contains('\0') || *n == "." || *n == ".."
+    };
+    if names.iter().any(bad) {
+        return Err(FsError::Invalid);
+    }
+    Ok(names)
+}
+
 impl Namespace {
     /// A namespace holding only the root directory.
     pub fn new() -> Namespace {
         todo!()
+    }
+
+    // GIVEN
+    fn entries(&self, dir: u64) -> &BTreeMap<String, u64> {
+        match &self.nodes[&dir] {
+            Node::Dir { entries, .. } => entries,
+            Node::File { .. } => unreachable!("checked to be a directory"),
+        }
+    }
+
+    // GIVEN
+    fn entries_mut(&mut self, dir: u64) -> &mut BTreeMap<String, u64> {
+        match self.nodes.get_mut(&dir) {
+            Some(Node::Dir { entries, .. }) => entries,
+            _ => unreachable!("checked to be a directory"),
+        }
     }
 
     /// The inode a path names.
@@ -133,14 +186,35 @@ impl Namespace {
         todo!()
     }
 
+    // GIVEN
     /// Every file with an object on `target`, in inode order.
     pub fn files_on(&self, target: u16) -> Vec<Attr> {
-        todo!()
+        self.nodes
+            .iter()
+            .filter(|(_, node)| matches!(node, Node::File { layout, .. } if layout.targets.contains(&target)))
+            .filter_map(|(&inode, _)| self.attr(inode))
+            .collect()
     }
 
+    // GIVEN
     /// Every path but `/`, with its inode and kind, sorted by path (byte
     /// order of the whole path).
     pub fn tree(&self) -> Vec<(String, u64, Kind)> {
-        todo!()
+        let mut out = Vec::new();
+        let mut stack = vec![(String::new(), ROOT)];
+        while let Some((path, dir)) = stack.pop() {
+            for (name, &inode) in self.entries(dir) {
+                let child = format!("{path}/{name}");
+                match self.nodes[&inode] {
+                    Node::Dir { .. } => {
+                        out.push((child.clone(), inode, Kind::Dir));
+                        stack.push((child, inode));
+                    }
+                    Node::File { .. } => out.push((child, inode, Kind::File)),
+                }
+            }
+        }
+        out.sort();
+        out
     }
 }

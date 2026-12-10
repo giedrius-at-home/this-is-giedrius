@@ -31,6 +31,9 @@
 //! number of targets in the cluster, and the cursor moves on by `w`. A
 //! layout wider than the cluster is refused. ([`Layout::choose`] computes
 //! the targets; the metadata server keeps the cursor.)
+//!
+//! Given, marked GIVEN: [`LayoutSpec::check`], with the constructors and
+//! `width` before it. Yours: all of [`Layout`]'s arithmetic.
 
 use crate::wire::FsError;
 
@@ -105,6 +108,7 @@ impl LayoutSpec {
         }
     }
 
+    // GIVEN
     /// Whether the spec makes sense on its own: a stripe size that is a
     /// positive multiple of [`STRIPE_UNIT`] and at most
     /// [`MAX_STRIPE_SIZE`]; a count of at least 1; for an erasure code,

@@ -31,10 +31,11 @@ crate forbids `unsafe`.
 
 ## Start
 
-1. Copy this folder into a new repository of your own:
+1. Copy this folder into a new repository of your own, from the course
+   repository's root:
 
    ```bash
-   cp -r learn/builds/mini-pfs ~/code/mini-pfs
+   mkdir -p ~/code && cp -r learn/builds/mini-pfs ~/code/mini-pfs
    cd ~/code/mini-pfs
    git init
    git add .
@@ -60,22 +61,30 @@ It was built and tested with Rust 1.99.1; let chains need 1.88 or later
 
 Near the top of `src/lib.rs` an `#![allow(…)]` line is there because the
 parameters and imports of a `todo!()` body are unused. Delete it when the
-last `todo!` is gone. The structures whose fields are private
-(`Namespace`, `Mds`, `Storage`, `Code`, `Client`) come with no fields: a
-comment says what they need to hold, and the fields are yours to choose.
-Private helpers, private types and constants are yours to add.
+last `todo!` is gone. The structures whose fields are yours to choose
+(`Storage` and `Code`, and the client's `WriteState`, `ReadState` and
+`RebuildState`) come with no fields: a comment says what they need to
+hold. Private helpers, private types and constants are yours to add.
 
 Six parts come finished, marked GIVEN at their top: `time` (virtual
 time), `rng` (a seeded generator), `network` (the simulated network),
 `disk` (the simulated disk of each storage server), `cluster` (the driver
 that runs a whole cluster) and `src/main.rs` (the program). Read them; do
-not change them. A few small things in your modules are given too: the
-`Msg::kind` and `Msg::name` tables, the `Display` texts, `LayoutSpec`'s
-constructors and `width`, `Op::name` and the benchmark's `pattern`.
+not change them. In your modules, the items marked `// GIVEN` come
+finished too, so that what you write is the design and not the plumbing:
+the wire's field-by-field reader and writer (`Out` and `In`); the
+namespace's fields, its path check and its two listings; the metadata
+server's dispatch of each request; `LayoutSpec::check`; the client's
+fields, its dispatch of each operation, the namespace operations and
+`Close`, and `Gather`, which reads the same range of k shards; and the
+benchmark's running of a phase. Each module's documentation says what is
+given in it. So are a few small things: the `Msg::kind` and `Msg::name`
+tables, the `Display` texts, `LayoutSpec`'s constructors and `width`,
+`Op::name` and the benchmark's `pattern`.
 
-You write about 1 900 lines of Rust, not counting blank lines, comments
+You write about 1 300 lines of Rust, not counting blank lines, comments
 and documentation, and about 60 more for part two's sockets: the client
-is the largest part, about 750.
+is the largest part, about 470.
 
 ## The rules
 
@@ -131,7 +140,9 @@ one client queue at its card: incast, as on a real network.
   benchmark's shared file gives each client its own range.
 - **The size is learnt at close.** The metadata server knows a file's
   size only when a client closes it; before that a reader sees the old
-  size, and a glimpse asks the storage servers, as Lustre's does.
+  size, and a glimpse asks the storage servers, as Lustre's does. In
+  Lustre every stat glimpses the objects (the lesson's count); here only
+  `Glimpse` does, and `Open` gives the metadata server's size.
 - **Blocks of 64 KiB with a CRC each.** A storage server keeps an object
   as fixed blocks, each with its CRC-32, and checks every block it reads.
   A partial block is read, changed and written back whole.
@@ -139,16 +150,30 @@ one client queue at its card: incast, as on a real network.
   not the storage servers' blocks: a real system's garbage collector is
   left out.
 - **A resync is a full rebuild.** A target that comes back is rebuilt
-  whole from the other copies or the code, with the sizes the metadata
-  server knows; a rebuild that runs while a client writes the same file
-  can race with it. Real systems log what changed while a target was
-  away and copy only that.
+  whole from the other copies or the code, each object as long as its
+  source holds it, so a file not yet closed is copied too. A rebuild that
+  runs while a client writes the same file can race with it. Real systems
+  log what changed while a target was away and copy only that (BeeGFS's
+  primary keeps the time it last reached its secondary, and resyncs the
+  files changed since).
+- **A stale copy waits.** A target whose rebuild lost a file (its other
+  copy was down too) is marked as needing a resync, as BeeGFS marks a
+  buddy mirror target: not read, not written, not a source. When a newer
+  copy comes back the resync runs from it; a target's own copy is kept
+  only where the driver knows the other copy is no newer. That rule is
+  the mirror's: an erasure-coded file with more than m shards behind
+  stays lost until enough of them are back online.
 - **Erasure-coded files take whole rows only.** A write must start on a
-  row (S × k bytes) and is padded to whole rows, as Ceph's erasure-coded
-  pools do unless overwrites are turned on. The parity is not rotated
-  among the targets, and a glimpse of an erasure-coded file is rounded up
-  to whole rows. A file without redundancy on a replaced target is lost
-  (its bytes read as zeros), and the rebuild counts it.
+  row (S × k bytes) and is padded with zeros to whole rows, so it also
+  overwrites the rest of its last row: ten bytes written at offset 0 of
+  a file of two rows zero the rest of row 0. Ceph's erasure-coded pools
+  without `allow_ec_overwrites` are stricter still: "By default,
+  erasure-coded pools work only with operations that perform full object
+  writes and appends" (Ceph's documentation, Tentacle, *Erasure code*).
+  The parity is not rotated among the targets, and a glimpse of an
+  erasure-coded file is rounded up to whole rows. A file without
+  redundancy on a replaced target is gone (its bytes read as zeros), and
+  the rebuild counts it as unprotected.
 
 ## The milestones
 
@@ -157,20 +182,22 @@ the earlier ones still do.
 
 **1. The wire.** `cargo test --test m1_wire`. `crc32`, then `encode` and
 `decode` for the 18 messages, with the frame and the field encodings that
-`src/wire.rs` lays out. The tests check the CRC's check value
-`cbf43926` and five values from Python's `zlib.crc32`, and that every
-burst of up to 32 flipped bits in 64 bytes changes it; then every
-message's round trip, frames laid out by hand byte for byte, 500 random
-messages, every single-bit flip of a frame refused for the right reason,
-every cut and lengthened frame, bodies that are well sealed but malformed,
-and 20 000 random inputs, none of which may panic.
+`src/wire.rs` lays out (the field-by-field reader and writer are given).
+The tests check the CRC's check value `cbf43926` and five values from
+Python's `zlib.crc32`, that every burst of up to 32 flipped bits in 64
+bytes changes it, and that an error of 15 bits shaped like the generator
+does not (what a CRC misses); then every message's round trip, frames
+laid out by hand byte for byte, 500 random messages, every single-bit
+flip of a frame refused for the right reason, a header of exactly the
+largest length, every cut and lengthened frame, bodies that are well
+sealed but malformed, and 20 000 random inputs, none of which may panic.
 
 **2. The namespace.** `cargo test --test m2_namespace`. `Namespace` and
 `Mds`. Malformed paths, inode numbers from 2 and never reused, readdir in
 byte order, unlink of files and empty directories only, rename as POSIX
 says (a file over a file, a directory over an empty directory, to itself
-a success), and every failed rename leaving the namespace exactly as it
-was. Eight seeds of 400 random operations are checked step by step
+a success, never under itself however deep), and every failed rename
+leaving the namespace exactly as it was. Eight seeds of 400 random operations are checked step by step
 against a `BTreeMap` model in the test. The metadata server answers in
 messages and keeps the round-robin cursor.
 
@@ -188,33 +215,41 @@ the disk's write is done, not before; a damaged block never handed out;
 bytes landing where the layout says; one- and two-byte reads at every
 boundary; a short read at the end; random writes and reads against a
 model; a write over four targets more than twice as fast as over one;
-the size before and after close and the glimpse; one request to the
-metadata server for each namespace operation; frames damaged on the
-network caught and sent again.
+the size before and after close and the glimpse, from an online copy;
+one request to the metadata server for each namespace operation; frames
+damaged on the network caught and sent again; a write that fails when a
+piece lands nowhere; and requests at offsets near 2⁶⁴, or reads too large
+for a frame, refused and never a panic.
 
 **5. Mirrors.** `cargo test --test m5_mirror`. Both copies written;
 reads failing over while a target drops; nothing sent to a target known
 to be down; a returning target not read until it is resynced; a replaced
-disk filled again; and one scripted write with a target dropped at every
-event of it, each copy in turn, after which the write must have
-succeeded, the resync must complete and the resynced copy alone must hold
-every byte.
+disk filled again; a resync before close that copies what the servers
+hold; a write during a resync reaching the syncing copy; both copies
+dropped in turn, after which the stale one is never read and is resynced
+from the newer one when it returns; and one scripted write with a target
+dropped at every event of it, each copy in turn, after which the write
+must have succeeded, the resync must complete and the resynced copy alone
+must hold every byte.
 
 **6. Erasure coding.** `cargo test --test m6_erasure`. GF(2⁸) on 0x11D
 checked against multiplication done the slow way for all 65 536 pairs;
 the coding matrix of the lesson (`1b 1c 12 14` and `1c 1b 14 12` for
 4 + 2); the lesson's "Learn RAID well!"; every combination of losses for
 seven codes up to 10 + 4; shards holding data and parity; reads through
-any two lost targets of six; a rebuild of each of the six shards reading
-exactly 4 units for each unit written; a corrupt survivor costing exactly
-one read more, and never used.
+any two lost targets of six, and a write with three down refused; a
+rebuild of each of the six shards reading exactly 4 units for each unit
+written; a corrupt survivor costing exactly one read more, and never
+used, and a read that is `Corrupt` when too few others are left; a
+syncing shard never read.
 
 **7. The benchmark.** `cargo test --test m7_bench`. `ior` and `mdtest`.
 Phases timed from their operations; the pattern where IOR puts it; read
 bandwidth that grows with the stripe count and stays under the disks'
-ceiling; a misaligned transfer touching two objects; creates at 5 000 a
-second for one client and climbing to, never past, the metadata server's
-50 000.
+ceiling; a misaligned transfer touching two objects; a file each shifted
+by its offset; wrong bytes read back caught; one shared directory making
+no directory each; creates at 5 000 a second for one client and climbing
+to, never past, the metadata server's 50 000.
 
 **Part two.** `cargo test --test p2_tcp`, not graded: see below.
 
@@ -232,7 +267,7 @@ against one). `tests/common/mod.rs` holds the helpers they share.
 `src/main.rs` runs your benchmark and the measures:
 
 ```bash
-cargo build --release && alias mini-pfs=target/release/mini-pfs
+cargo build --release && alias mini-pfs="$PWD/target/release/mini-pfs"
 ```
 
 ```bash
@@ -300,7 +335,8 @@ clients   creates/s   stats/s   removes/s
 ```
 
 **3. The network bytes to rebuild a lost target.** One 64 MiB file over
-8 targets, then target 0 replaced by an empty disk. Predict from *RAID and
+8 targets (mirror) and 6 (4 + 2), then target 0 replaced by an empty
+disk. Predict from *RAID and
 erasure coding*: under a mirror the rebuild reads the lost 16 MiB once
 from the other copy and writes it, 32 MiB; under 4 + 2 it reads 4 units
 for each unit it writes, 64 MiB, and writes 16 MiB, 80 MiB in all.
@@ -310,13 +346,17 @@ mini-pfs measure rebuild
 ```
 
 ```text
-layout        on target 0   network bytes   bytes read by the rebuild   seconds
-mirror, 4x2      16777216        33555847                    16777568   0.1031
-4 + 2            16777216        83889605                    67109840   0.1434
+layout        on target 0   network bytes   network MiB   storage to client   seconds
+mirror, 4x2      16777216        33555883         32.00            16777585   0.1035
+4 + 2            16777216        83889641         80.00            67109857   0.1438
 ```
 
-The bytes above 32 and 80 MiB are the frames' headers and the
-metadata server's list of files.
+`network MiB` is the network bytes divided by 1 048 576, to set beside
+the prediction's 32 and 80 MiB. `storage to client` counts every byte the
+storage servers send the rebuilding client: the data it reads, and the
+replies to its writes and its size requests too. The bytes above 32 and
+80 MiB are the frames' headers, the size requests and the metadata
+server's list of files.
 
 **4. A file each against one shared file, aligned and misaligned.** 8
 clients, 16 MiB each in 1 MiB transfers, 1 MiB stripes over 4 objects,
@@ -351,10 +391,14 @@ says how to show it.
 
 `src/tcp.rs`: `read_frame`, `serve`, `call` and `run`, so that the same
 metadata server, storage servers and client run over real sockets with
-the frames of milestone 1. `cargo test --test p2_tcp` starts five servers
-on 127.0.0.1, creates, writes, reads and lists a file through them, and
-stops them. If the machine does not let a test listen on a port, as in
-some sandboxes, it prints one line saying so and passes.
+the frames of milestone 1. `cargo test --test p2_tcp` checks that
+`read_frame` refuses a length over 64 MiB before it reads the body, then
+starts five servers on 127.0.0.1, creates, writes, reads and lists a file
+through them, and stops them; a watchdog fails it after 20 seconds, so a
+server that never sees its client close the connection fails instead of
+hanging. If the machine does not let a test listen on a port, as in some
+sandboxes, the test fails saying so; run it with `PFS_ALLOW_NO_SOCKET=1`
+to have it print that line and pass instead.
 
 ### BeeGFS on your laptops
 
@@ -367,22 +411,30 @@ Why BeeGFS: its parts are the lesson's (a management service, metadata
 servers, storage servers and their targets, clients), it is light enough
 for laptops, and its client builds against the distribution's kernel. Its
 8.4 release notes (https://doc.beegfs.io/8.4/release_notes.html) list
-server packages for RHEL 8, 9 and 10, SLES 15, Debian 12 and 13 and
-Ubuntu 22.04, 24.04 and 26.04, and name Ubuntu 26.04 with its 7.0 kernel
-as tested. Its newest release on GitHub is 8.4.2, of 3 December 2026
+packages for RHEL 8, 9 and 10, SLES 15, Debian 12 and 13 and Ubuntu
+22.04, 24.04 and 26.04, and their client build testing lists Ubuntu 26.04
+with the kernel headers `linux-headers-7.0.0-14-generic` as passing. Its
+newest release on GitHub is 8.4.2, of 3 December 2026
 (https://github.com/ThinkParQ/beegfs/releases).
 
 The cost is the licence. BeeGFS is source-available, not open source:
 the repository's `LICENSE.txt` points to the BeeGFS License Agreement.
 The agreement (https://www.beegfs.io/docs/BeeGFS_License_Agreement.txt,
-"As of September, 2026") grants the community edition free of charge
-"for internal use and own business purposes only", caps it at an
-aggregate storage capacity of 1 200 TB, and says nothing of personal or
-learning use: read it yourself before you install. From 8.4, "when no
-license is installed on a system, the number of clients is now limited
-to five", and the licensing page
-(https://doc.beegfs.io/8.4/advanced_topics/licensing.html) says a system
-must have an enterprise, a temporary or a community licence installed.
+"As of September, 2026") grants the community edition free of charge, in
+§3.1, "to optimize high performance storage systems for internal use and
+own business purposes only", and says nothing of personal or learning
+use: read it yourself before you install. §3.4.1 puts beyond the
+community edition any use over "an aggregate storage capacity of one
+thousand two hundred (1,200) terabytes", over 1 000 TB on hard disks or
+over 200 TB on SSDs; and §3.4.3 lists "Resiliency: (a) Mirroring; (b)
+High Availability" among the enterprise features, so the mirrors of
+milestone 5 have no counterpart in the free edition to measure. The
+licensing page (https://doc.beegfs.io/8.4/advanced_topics/licensing.html)
+says "A system must have an enterprise license, a temporary license, or a
+community license installed to comply with the BeeGFS License
+Agreement", that without one "the BeeGFS tool will log a warning with
+every command", and, from 8.4, "When no license is installed, up to five
+clients may mount the filesystem".
 
 Then the measures: IOR and mdtest against BeeGFS, one change at a time
 (the stripe count, which its documentation says how to set, the number
@@ -390,7 +442,10 @@ of clients, a file each against a shared file), beside your simulator's
 tables above, and for each gap the reason: the laptops' link, the one
 metadata server, a disk.
 
-The heavier path, for one who wants the software LUMI runs: Lustre. Its
+The heavier path, for one who wants the software LUMI runs: Lustre
+("The LUMI-P hardware partition provides 4 independent Lustre file
+systems", says LUMI's documentation,
+https://docs.lumi-supercomputer.eu/storage/parallel-filesystems/lumip/). Its
 2.17.0 changelog (https://wiki.lustre.org/Lustre_2.17.0_Changelog) lists
 one server kernel, RHEL 9.7's, and Ubuntu 24.04's 6.8 as its newest
 Ubuntu client, so on laptops it means virtual machines running Rocky
@@ -415,7 +470,8 @@ Push the repository when the seven milestones pass, and write its README
 for a stranger. Replace this file: it is the course's. What a reader
 wants to find:
 
-- what it is, in two sentences, and the frame, byte by byte;
+- what it is, in two sentences, and the frame, byte by byte (and that it
+  has no version byte, so a change of any message breaks every peer);
 - the four measures, with your predictions beside them and the
   explanation of each gap;
 - what it does not do (one metadata server, no locks, resync by full

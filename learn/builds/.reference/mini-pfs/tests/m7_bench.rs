@@ -4,7 +4,7 @@ mod common;
 
 use common::MIB;
 use mini_pfs::bench::{Ior, Mdtest, ior, mdtest, pattern};
-use mini_pfs::{Cluster, FsError, LayoutSpec};
+use mini_pfs::{Cluster, Fault, FsError, LayoutSpec};
 
 fn shared(clients: u16, count: u16, block: u64, transfer: u64, offset: u64) -> Ior {
     Ior {
@@ -180,4 +180,54 @@ fn creates_climb_to_the_metadata_servers_limit() {
     );
     let four = rate(4);
     assert!(four > 3.5 * one && four < many, "4 clients: {four:.0}");
+}
+
+#[test]
+fn ior_checks_every_byte_it_reads() {
+    let mut c = common::cluster(8, 1);
+    // mkdir, create, 4 writes and the close: then target 1's disk is
+    // replaced, and its stripes, with no redundancy, read back as zeros.
+    c.fault_after_ops(7, Fault::Replace(1));
+    let result = ior(&mut c, &shared(1, 4, 4 * MIB, MIB, 0));
+    let ops: Vec<&str> = c.log().iter().map(|f| f.op).collect();
+    assert_eq!(
+        ops[..7],
+        [
+            "mkdir", "create", "write", "write", "write", "write", "close"
+        ]
+    );
+    assert!(
+        ops.contains(&"rebuild"),
+        "the disk was replaced during the run"
+    );
+    assert_eq!(result, Err(FsError::Corrupt), "a read of the wrong bytes");
+}
+
+#[test]
+fn mdtest_in_one_shared_directory_makes_no_directory_each() {
+    let mut c = common::cluster(8, 4);
+    let md = Mdtest {
+        clients: 4,
+        files: 10,
+        shared_dir: true,
+    };
+    mdtest(&mut c, &md).unwrap();
+    // mkdir /mdtest, then one request an operation.
+    assert_eq!(c.stats().mds_ops, 1 + 3 * 4 * 10);
+}
+
+#[test]
+fn ior_shifts_a_file_each_by_its_offset() {
+    let mut c = common::cluster(8, 2);
+    let mut run = shared(2, 4, 2 * MIB, MIB, 1);
+    run.file_per_process = true;
+    ior(&mut c, &run).unwrap();
+    for client in 0..2 {
+        let attr = c
+            .mds()
+            .namespace()
+            .stat(&format!("/ior/file.{client}"))
+            .unwrap();
+        assert_eq!(attr.size, 2 * MIB + 1, "file.{client}");
+    }
 }

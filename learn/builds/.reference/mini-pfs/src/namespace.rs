@@ -22,6 +22,11 @@
 //! An operation that fails changes nothing: check everything first, then
 //! change. The metadata server applies one request at a time, so with that
 //! rule every operation is atomic, rename included.
+//!
+//! Given, marked GIVEN: the fields (every inode, a directory or a file),
+//! the check of a path's names, and `files_on` and `tree`, which only
+//! list. Yours: the walk, every operation that changes the namespace, and
+//! the attributes.
 
 use std::collections::BTreeMap;
 
@@ -51,6 +56,7 @@ pub struct Attr {
     pub layout: Option<Layout>,
 }
 
+// GIVEN: an inode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
     Dir {
@@ -63,6 +69,7 @@ enum Node {
     },
 }
 
+// GIVEN: the namespace's fields.
 /// The whole namespace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Namespace {
@@ -76,6 +83,7 @@ impl Default for Namespace {
     }
 }
 
+// GIVEN
 /// The names of a path, checked.
 fn names(path: &str) -> Result<Vec<&str>, FsError> {
     let Some(rest) = path.strip_prefix('/') else {
@@ -137,6 +145,7 @@ impl Namespace {
         }
     }
 
+    // GIVEN
     fn entries(&self, dir: u64) -> &BTreeMap<String, u64> {
         match &self.nodes[&dir] {
             Node::Dir { entries, .. } => entries,
@@ -144,6 +153,7 @@ impl Namespace {
         }
     }
 
+    // GIVEN
     fn entries_mut(&mut self, dir: u64) -> &mut BTreeMap<String, u64> {
         match self.nodes.get_mut(&dir) {
             Some(Node::Dir { entries, .. }) => entries,
@@ -321,6 +331,7 @@ impl Namespace {
         }
     }
 
+    // GIVEN
     /// Every file with an object on `target`, in inode order.
     pub fn files_on(&self, target: u16) -> Vec<Attr> {
         self.nodes
@@ -330,6 +341,7 @@ impl Namespace {
             .collect()
     }
 
+    // GIVEN
     /// Every path but `/`, with its inode and kind, sorted by path (byte
     /// order of the whole path).
     pub fn tree(&self) -> Vec<(String, u64, Kind)> {
