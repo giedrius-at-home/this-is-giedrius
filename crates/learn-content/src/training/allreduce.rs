@@ -115,7 +115,7 @@ const OPTIMISER_MS: f64 = 5.0;
 /// of about 50 to 90 µs; the middle, in µs.
 const CABLE_ALPHA: f64 = 70.0;
 /// The cable's line rate, gigabit Ethernet, in bytes a second (the port's
-/// negotiated speed was read on laptopone; the throughput is unmeasured).
+/// negotiated speed was read on laptopone; iperf3 received 941 Mbit/s).
 const GIGABIT: f64 = 125e6;
 
 fn compute_ms() -> f64 {
@@ -323,7 +323,7 @@ MPI libraries choose too: *Collectives* showed Open MPI 5.0.10's `coll/tuned` pi
 
 So a ring of 8 nodes, one MI250x port each, all-reducing the help desk's 475 MiB in fp32 at 25 GB/s each way: each rank sends 1.75 × 475 MiB = 872 MB, so {} by the model (α = 3 µs, the model's choice), against a step of {} of compute. Overlapped with the backward pass, as DDP's buckets do, at best all of it hides: {} exposed.
 
-**Your cable.** The lab "Race, steal, exchange, measure" measured it: a token ring between laptopone and laptoptwo over their Ethernet cable, with Open MPI 5.0.10, took 25 to 44 µs a hop in five runs, and with two of each lap's four hops on one laptop, each crossing of the cable cost about **50 to 90 µs**: that is your α, measured. The lab did not measure the cable's bandwidth. The speed the two ports agreed on was read afterwards, on 10 December 2026: `/sys/class/net/IFACE/speed` on laptopone printed 1000, so the link runs at gigabit Ethernet's line rate, 1 Gbit/s, 125 MB/s a direction, β = 8 ns a byte. Nothing goes through it faster; what an all-reduce really gets, after Ethernet's, IP's and TCP's headers and Gloo's own work, has not been measured. What follows is arithmetic on a measured α and a line rate that was read, not a measured all-reduce.
+**Your cable.** The lab "Race, steal, exchange, measure" measured it: a token ring between laptopone and laptoptwo over their Ethernet cable, with Open MPI 5.0.10, took 25 to 44 µs a hop in five runs, and with two of each lap's four hops on one laptop, each crossing of the cable cost about **50 to 90 µs**: that is your α, measured. The lab did not measure the cable's bandwidth. The speed the two ports agreed on was read afterwards, on 10 December 2026: `/sys/class/net/IFACE/speed` on laptopone printed 1000, so the link runs at gigabit Ethernet's line rate, 1 Gbit/s, 125 MB/s a direction, β = 8 ns a byte. Nothing goes through it faster. What TCP gets of it was measured the same day for the networks course's lab: `iperf3` (3.20) from laptopone to laptoptwo, one stream for 5 s, received 941 Mbit/s, and the same with four streams and in the other direction. At that rate the 475 MiB take about 4.2 s to cross once instead of the line rate's 4.0 s. What an all-reduce gets, with Gloo's own work on top, has not been measured. What follows is arithmetic on a measured α and the line rate, the best case, not a measured all-reduce.
 "#,
         ms(lumi8.allreduce),
         ms(compute_ms()),
