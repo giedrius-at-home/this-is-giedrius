@@ -1,0 +1,20 @@
+# The lab of the course "Quantum computing for infrastructure people": a
+# statevector simulator in one file, small enough to read in a sitting. It
+# stands outside the repository's workspace, so the folder can be copied
+# anywhere and built there.
+[package]
+name = "quantum-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "qsim"
+path = "src/main.rs"
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

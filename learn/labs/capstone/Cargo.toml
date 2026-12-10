@@ -1,0 +1,28 @@
+# The lab of the course "Capstone": a forecast server, an open-loop load
+# generator and an error-budget calculator, three short programs with no
+# dependencies. It stands outside the repository's workspace, so the folder
+# can be copied anywhere and built there.
+[package]
+name = "capstone-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "serve"
+path = "src/bin/serve.rs"
+
+[[bin]]
+name = "load"
+path = "src/bin/load.rs"
+
+[[bin]]
+name = "budget"
+path = "src/bin/budget.rs"
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

@@ -5,6 +5,7 @@
 //! only [`figure`], so a lesson's words are not shipped with the app.
 
 pub mod bits;
+pub mod capstone;
 pub mod datacentre;
 pub mod dataflow;
 pub mod formats;
@@ -16,6 +17,7 @@ pub mod map;
 pub mod networks;
 pub mod operations;
 pub mod performance;
+pub mod quantum;
 pub mod query;
 pub mod rust;
 pub mod schedulers;
@@ -36,6 +38,8 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         dataflow::figure,
         streaming::figure,
         lakehouse::figure,
+        quantum::figure,
+        capstone::figure,
         networks::figure,
         schedulers::figure,
         storage::figure,
