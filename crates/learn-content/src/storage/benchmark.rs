@@ -140,7 +140,7 @@ The habits of *Performance engineering* ("Measuring without fooling yourself") a
 
 The drive is `laptopthree`'s NVMe (ext4 root, `read_ahead_kb` 128, scheduler `none`, `write_cache` "write back"), in a machine with 31 GiB of memory (`MemTotal: 32511800 kB`) and the kernel's defaults `vm.dirty_ratio` 20 and `vm.dirty_background_ratio` 10. The tool is **fio**: version 3.41, Ubuntu 26.04's package (the pinned 3.43 of 23 September 2026 is not packaged; its HOWTO and 3.41's differ in no option used here, and 3.43 adds `ramp_size`, `end_syncfs` and `uncached`). Every test works on a file in a folder of its own, never on the device itself, one run at a time, on 10 December 2026.
 
-**Lie one: the page cache.** Write a 4 GiB file with `--end_fsync=1` (so it is on the drive), then read it back four ways:
+**Lie one: the page cache.** Write a 4 GiB file with `--end_fsync=1` (so it is on the drive), then read it back four ways (fio's output trimmed to its `read:`/`write:` lines and, for two runs, the disk line):
 
 ```
 $ fio --name=make --filename=f4g --rw=write --bs=1m --size=4g --end_fsync=1
@@ -158,12 +158,12 @@ $ fio --name=cold --filename=f4g --rw=read --bs=1m --size=4g --invalidate=0
   read: IOPS=2822, BW=2823MiB/s (2960MB/s)(4096MiB/1451msec)
 ```
 
-The `nvme0n1` line is fio's view of `/proc/diskstats` for the drive (the device's side; there is no `iostat` on the laptop). The first read reported 11.3 GiB/s and the drive did nothing: `ios=0/0`. The 4 GiB were still in the page cache from the write, and the read copied memory. fio defends against this by default: `invalidate` is "Invalidate the buffer/page cache parts of the files to be used prior to starting I/O if the platform and file type support it. Defaults to true." `--invalidate=0` is what a second run of any other tool gets: `dd`, `cp`, your own job reading what it just wrote. The other three reach the drive: dropping the cache for the file (fio's default), opening it with `O_DIRECT` (`--direct=1`, "use non-buffered I/O. This is usually O_DIRECT"), or dropping every clean cached page of the machine, which needs root. The kernel's `vm.rst` (v7.0) says of `drop_caches` that it is "a non-destructive operation and will not free any dirty objects", and that "use outside of a testing or debugging environment is not recommended". Without root you can ask the kernel to drop your own file's clean pages with `posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED)`; IOR's tutorial warns that "this is just a hint --not a guarantee--" (not tried here). `iostat -x`, from the sysstat package, shows the same device counters per second; it is not on the laptop, so not run.
+The `nvme0n1` line is fio's view of `/proc/diskstats` for the drive (the device's side; there is no `iostat` on the laptop). The first read reported 11.3 GiB/s and the drive did nothing: `ios=0/0`. The 4 GiB were still in the page cache from the write, and the read copied memory. fio defends against this by default: `invalidate` is "Invalidate the buffer/page cache parts of the files to be used prior to starting I/O if the platform and file type support it. Defaults to true." `--invalidate=0` is what a second run of any other tool gets: `dd`, `cp`, your own job reading what it just wrote. The other three reach the drive: dropping the cache for the file (fio's default), opening it with `O_DIRECT` (`--direct=1`, "use non-buffered I/O. This is usually O_DIRECT"), or dropping every clean cached page of the machine, which needs root. The kernel's `vm.rst` (v7.0) says of `drop_caches` that it is "a non-destructive operation and will not free any dirty objects" (so run `sync` first: "To increase the number of objects freed by this operation, the user may run `sync` prior to writing to /proc/sys/vm/drop_caches"), and that "use outside of a testing or debugging environment is not recommended". Without root you can ask the kernel to drop your own file's clean pages with `posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED)`; IOR's tutorial warns that "this is just a hint --not a guarantee--" (not tried here). `iostat -x`, from the sysstat package, shows the same device counters per second; it is not on the laptop, so not run.
 "#,
         )
         .text(
             r#"
-**Lie two: a write that never reached the drive.** Writes go into the page cache as **dirty** pages and `write()` returns (*Fluent Linux*, "Virtual memory and the page cache"). Three ways to write 2 GiB, and 1 GiB with an fsync after every 1 MiB:
+**Lie two: a write that never reached the drive.** Writes go into the page cache as **dirty** pages and `write()` returns (*Fluent Linux*, "Virtual memory and the page cache"). Two ways to write 2 GiB, then 1 GiB with an fsync after every 1 MiB and 1 GiB with O_DIRECT:
 
 ```
 $ fio --name=nofsync --filename=w2g --rw=write --bs=1m --size=2g
@@ -182,7 +182,7 @@ $ fio --name=dwrite --filename=w2g --rw=write --bs=1m --size=1g --direct=1
   write: IOPS=2592, BW=2592MiB/s (2718MB/s)(1024MiB/395msec); 0 zone resets
 ```
 
-(Only the `real` line of bash's `time` is kept, and only the summary and sync lines of fio's output; before each write the file was deleted and `sync` run.) The first write "finished" with 2 GiB dirty in memory and nothing sent to the drive: 7 186 MiB/s is the speed of copying into the page cache. `--end_fsync=1` ("fsync(2) file contents when a write stage has completed") puts the flush inside the measured time. `--fsync=1` syncs after every write ("issue an fsync(2) ... of the dirty data for every number of blocks given"): each fsync of 1 MiB took 4.09 ms on average, so a program that syncs every MiB gets 207 MiB/s, a tenth of the drive (that the time is ext4's journal commit and the drive's cache flush is my reading). `--direct=1` takes the page cache out, but not the drive's own volatile cache of lesson 1: a direct write is fast, not durable. Only an fsync makes the kernel ask the drive to flush.
+(Only the `real` line of bash's `time` is kept, and of fio's output only the `write:` lines, the first run's disk line and the third run's `sync` line; before each write the file was deleted and `sync` run.) The first write "finished" with 2 GiB dirty in memory and nothing sent to the drive: 7 186 MiB/s is the speed of copying into the page cache. `--end_fsync=1` ("fsync(2) file contents when a write stage has completed") puts the flush inside the measured time. `--fsync=1` syncs after every write ("issue an fsync(2) ... of the dirty data for every number of blocks given"): each 1 MiB took 0.73 ms to write (`lat` avg 730.17 µs) and 4.09 ms to sync, so a program that syncs every MiB gets 207 MiB/s, a tenth of the end-fsync run's 2 022 MiB/s (that the time is ext4's journal commit and the drive's cache flush is my reading). `--direct=1` takes the page cache out, but not the drive's own volatile cache of lesson 1: a direct write is fast, not durable (lesson 2 quoted open(2): "To guarantee synchronous I/O, O_SYNC must be used in addition to O_DIRECT"). Only a sync (`fsync`, `fdatasync`, `O_SYNC`/`O_DSYNC`, or `sync`) makes the kernel ask the drive to flush its cache.
 
 How much a write can hide is the **dirty limit**. `vm.rst`: `dirty_ratio` "Contains, as a percentage of total available memory that contains free pages and reclaimable pages, the number of pages at which a process which is generating disk writes will itself start writing out dirty data", and `dirty_background_ratio` the level "at which the background kernel flusher threads will start writing out dirty data". "The total available memory is not equal to total system memory." On this laptop 20% is at most about 6 GiB (less, as the base is available memory, not all of it): 2 GiB fit with room to spare.
 "#,
@@ -239,7 +239,7 @@ How much a write can hide is the **dirty limit**. `vm.rst`: `dirty_ratio` "Conta
         .hint("Which methods keep the read away from what the write left in memory?")
         .text(
             r#"
-**Random reads and the cached share.** Random 4 KiB reads of the same 4 GiB file, 10 s each, one at a time, buffered with `--invalidate=0`: first just after dropping the caches, then at once again; then after `cat f4g > /dev/null` has pulled the whole file in; last with `--direct=1`:
+**Random reads and the cached share.** Random 4 KiB reads of the same 4 GiB file, 10 s each, one at a time, buffered with `--invalidate=0`: first just after dropping the caches, then at once again; then after `cat f4g > /dev/null` has pulled the whole file in; last with `--direct=1` (the drop and `cat` commands left out, and fio's output trimmed to its `read:` line, the disk line of the second run and the `lat` line of the third):
 
 ```
 $ fio --name=rcold --filename=f4g --rw=randread --bs=4k --size=4g --invalidate=0 --runtime=10 --time_based
@@ -254,7 +254,7 @@ $ fio --name=rdirect --filename=f4g --rw=randread --bs=4k --size=4g --direct=1 -
   read: IOPS=19.6k, BW=76.4MiB/s (80.2MB/s)(765MiB/10001msec)
 ```
 
-Fully cached, the "drive" did 938 000 random reads a second, 48 times the direct run. The second run is subtler: it doubled, though only about a fifth of the file was cached. fio's `randrepeat` is "Seed all random number generators in a predictable way so the pattern is repeatable across runs. Default: true." So the second run asked for the first run's 189 696 offsets again, in the same order, all in the cache, and only then reached new ones: 374 016 reads less 189 696 leaves 184 320 misses, and the drive did 182 343 reads. Run again with `--randrepeat=0`, after dropping the caches:
+Fully cached, the "drive" did 938 000 random reads a second, 48 times the direct run. The second run is subtler: it doubled, though only about a fifth of the file was cached. fio's `randrepeat` is "Seed all random number generators in a predictable way so the pattern is repeatable across runs. Default: true." So the second run asked for the first run's 189 696 offsets again, in the same order, all in the cache, and only then reached new ones: 374 016 reads less 189 696 leaves 184 320 misses, and the drive did 182 343 reads. Run again with `--randrepeat=0`, after dropping the caches (the drop left out, fio's output trimmed to its `read:` and disk lines, and the `Cached` line of `/proc/meminfo` printed after the first run):
 
 ```
 $ fio --name=rcold0 --filename=f4g --rw=randread --bs=4k --size=4g --invalidate=0 --randrepeat=0 --runtime=10 --time_based
@@ -265,7 +265,7 @@ $ fio --name=rwarm0 --filename=f4g --rw=randread --bs=4k --size=4g --invalidate=
   nvme0n1: ios=192218/2, sectors=1537744/72, merge=0/7, ticks=8926/3, in_queue=8930, util=89.96%
 ```
 
-(`Cached` from `/proc/meminfo`: 128 592 kB just after the drop, 933 892 kB after the first run.) Now the second run's hits were 19.4% of its reads (238 592 reads, 192 218 at the drive), and 19.2% of the file had been cached by the first. Within one run fio reads each block once ("Normally fio will cover every block of the file when doing random I/O", unless `norandommap`), so a run's hits come only from what earlier runs left: for uniform random reads, **the cached share of the reads is the cached share of the file**.
+(`Cached` from `/proc/meminfo`: 128 592 kB just after the drop, 933 892 kB after the first run.) Now the second run's hits were 19.4% of its reads (238 592 reads, 192 218 at the drive), and the page cache had grown by 19.2% of the file's size during the first (`Cached` is system-wide, so this is an upper bound on what fio left). Within one run fio reads each block once ("Normally fio will cover every block of the file when doing random I/O", unless `norandommap`), so a run's hits come only from what earlier runs left: for uniform random reads, **the cached share of the reads is the cached share of the file**.
 "#,
         )
         .about(
@@ -291,7 +291,7 @@ $ fio --name=rwarm0 --filename=f4g --rw=randread --bs=4k --size=4g --invalidate=
         .hint("Average the times of a hit and a miss, weighted by the share cached; then invert.")
         .text(
             r#"
-**Lie three: the device's state.** Lesson 1's flash translation layer writes fast while it has erased blocks to spare and slows once garbage collection has to copy live pages first. Many drives also take writes into a fast cache of their own before folding them into slower flash. A benchmark on a fresh drive, or one short enough to stay inside those reserves, measures a burst. Two passes of 3 GiB of random 4 KiB direct writes over the same 4 GiB file, IOPS logged each second (`--write_iops_log=d1 --log_avg_msec=1000`):
+**Lie three: the device's state.** Lesson 1's flash translation layer writes fast while it has erased blocks to spare and slows once garbage collection has to copy live pages first. Many drives also take writes into a fast cache of their own before folding them into slower flash (from memory, not from a document read for this lesson). A benchmark on a fresh drive, or one short enough to stay inside those reserves, measures a burst. Two passes of 3 GiB of random 4 KiB direct writes over the same 4 GiB file, IOPS logged each second (`--write_iops_log=d1 --log_avg_msec=1000`; fio's output trimmed to its `write:` lines):
 
 ```
 $ fio --name=steady1 --filename=f4g --rw=randwrite --bs=4k --size=4g --io_size=3g --direct=1 --ioengine=io_uring --iodepth=32 --write_iops_log=d1 --log_avg_msec=1000
@@ -302,7 +302,7 @@ $ fio --name=steady2 --filename=f4g --rw=randwrite --bs=4k --size=4g --io_size=3
 
 Each logged second had 294 510 to 305 187 writes; the drive's own count of write commands (`nvme smart-log`, lesson 1) rose by 1 572 901 for the 1 572 864 writes asked. No slowdown showed: 6 GiB in 5 seconds is, in my reading, far too little to use up a 512 GB drive's reserves. **This was not a steady-state test**, and a real one needs far more: SNIA's Solid State Storage Performance Test Specification (PTS 2.0.2) first purges the drive, then preconditions it ("Write 2X User Capacity with 128KiB SEQ writes", 1 024 GB for this drive), then runs rounds in which each mix of reads and writes and each block size from 1 024 KiB to 0.5 KiB runs "for 1 minute", "until Steady State (SS) is reached, or maximum of 25 Rounds", with the last five rounds as the measurement window ("Round x - 4 to Round x"). fio can stop a job at a steady state itself (`--steadystate=iops_slope:0.1%` with `--ss_dur`, "Stop the job if the slope falls below the specified limit").
 
-What the laptop did show is a drive changed by what was written: direct 1 MiB sequential reads of the same file gave 2 725 MiB/s when it was first written, and 1 460 MiB/s after the random rewrites, while a freshly written 1 GiB file read at 2 735 MiB/s just before. `filefrag` found 3 extents in the rewritten file and 2 in the fresh one, so ext4's layout did not change; that the slowdown is in the drive's map of 4 KiB pieces is my reading, not something the runs prove. A read benchmark of a freshly written file can lie too.
+What the laptop did show is a drive changed by what was written: direct 1 MiB sequential reads of the same file gave 2 725 MiB/s when it was first written, and 1 460 MiB/s after the random rewrites, while a freshly written 1 GiB file read at 2 735 MiB/s just before. `filefrag` found 3 extents in the rewritten file and 2 in the fresh one, so the rewritten file is not fragmented on the filesystem; that the slowdown is in the drive's map of 4 KiB pieces is my reading, not something the runs prove. A read benchmark of a freshly written file can lie too.
 "#,
         )
         .figure(
@@ -347,7 +347,7 @@ What the laptop did show is a drive changed by what was written: direct 1 MiB se
         .hint("MiB/s times seconds, then 1 024 MiB to a GiB.")
         .text(
             r#"
-**Lie four: depth one measures latency.** Lesson 1 and lesson 5 used Little's law: requests in flight = throughput × latency. A drive with many flash units serves many requests at once, so one request at a time cannot show its throughput. Direct random 4 KiB reads at rising `--iodepth` with `--ioengine=io_uring`, 5 s each; the first in full but trimmed to three lines:
+**Lie four: depth one measures latency.** Lesson 1 and lesson 5 used Little's law: requests in flight = throughput × latency. A drive with many flash units serves many requests at once, so one request at a time cannot show its throughput. Direct random 4 KiB reads at rising `--iodepth` with `--ioengine=io_uring`, 5 s each; the first trimmed to its summary, `lat` and `lat percentiles` lines:
 
 ```
 $ fio --name=qd1 --filename=f4g --rw=randread --bs=4k --size=4g --direct=1 --ioengine=io_uring --iodepth=1 --runtime=5 --time_based --lat_percentiles=1 --percentile_list=50:99:99.9
@@ -366,9 +366,9 @@ The same command at each depth, read off fio's `read:`, `lat (usec)` and `lat pe
 - depth 64: 337k IOPS, mean 189.69, p50 184, p99 297, p99.9 465
 - depth 128: 334k IOPS, mean 382.52, p50 375, p99 494, p99.9 742
 
-Little's law holds at every depth: 32 / 96.69 µs = 331 000, and 128 / 382.52 µs = 334 600. Up to 32 the drive turns depth into IOPS; past it, IOPS stay near 335 000 and every extra request only waits, the mean latency doubling with each doubling of depth. `--numjobs` 1, 2, 4 and 8 with `--ioengine=psync` (and `--group_reporting`) gave 20.2k, 39.7k, 74.4k and 131k: psync is one `pread` at a time per job, so jobs are its only depth.
+Little's law holds within 1.5% at every depth: 1 / 49.53 µs = 20 190 against 19.9k, 32 / 96.69 µs = 331 000, and 128 / 382.52 µs = 334 600. Up to 32 the drive turns depth into IOPS; past it, IOPS stay near 335 000 and every extra request only waits, the mean latency doubling with each doubling of depth. `--numjobs` 1, 2, 4 and 8 with `--ioengine=psync` (and `--group_reporting`) gave 20.2k, 39.7k, 74.4k and 131k: psync is one `pread` at a time per job, so jobs are its only depth.
 
-fio's **latency** lines: `slat` is submission, `clat` "the time from submission to completion of the I/O pieces", and `lat` "the time from when fio created the I/O unit to completion of the I/O operation": `--lat_percentiles=1` reports percentiles of `lat`. Report percentiles, not a mean: at depth 32 the mean was 97 µs, but one read in a thousand took more than 318 µs. And mind **coordinated omission** ("Measuring a network"): fio here is a closed loop that issues a request only when one finishes, so it measures the latency of a client that slows down with the drive; an application whose requests arrive on their own schedule (fio's `--rate_iops`) waits longer than this when the drive stalls.
+fio's **latency** lines: `slat` is submission, `clat` "the time from submission to completion of the I/O pieces", and `lat` "the time from when fio created the I/O unit to completion of the I/O operation": `--lat_percentiles=1` reports percentiles of `lat`. Report percentiles, not a mean: at depth 32 the mean was 97 µs, but one read in a thousand took more than 318 µs. And mind **coordinated omission** ("Measuring a network"): fio here is a closed loop that issues a request only when one finishes, so it measures the latency of a client that slows down with the drive; an application whose requests arrive on their own schedule waits longer than this when the drive stalls (fio can pace requests with `--rate_iops` and `--rate_process=poisson`, but that alone does not make its latencies open-loop: the HOWTO says `rate_iops` will "Cap the bandwidth to this number of IOPS", and fio still keeps at most `iodepth` in flight).
 "#,
         )
         .about(
@@ -386,7 +386,7 @@ fio's **latency** lines: `slat` is submission, `clat` "the time from submission 
         .hint("Requests in flight over the time each takes.")
         .figure(
             fig("iob-depth"),
-            "A model of jobs keeping requests in flight to a drive. The model's choices, near the laptop's: the drive has 24 units that each serve one 4 KiB read in 46 µs, and a read goes to a unit picked at random (it waits if that unit is busy); each job spends 3 µs of its own CPU to reap a completion and submit the next. With psync a job keeps one request in flight whatever the depth; with io_uring it keeps `iodepth`. Each setting simulates 20 000 reads after a warm-up. Bars: IOPS at each depth for the jobs and engine you set; dots: the 99th percentile of latency, on its own scale at the right; the coloured bar is your depth.",
+            "A model of jobs keeping requests in flight to a drive. The model's choices, near the laptop's: the drive has 24 units that each serve one 4 KiB read in 46 µs, and a read goes to a unit picked at random (it waits if that unit is busy); each job spends 3 µs of its own CPU to reap a completion and submit the next. With psync a job keeps one request in flight whatever the depth; with io_uring it keeps `iodepth`. Each setting simulates at least 20 000 reads (50 times the reads in flight, when that is more) after a warm-up of at least 2 000 (four times the reads in flight). Bars: IOPS at each depth for the jobs and engine you set; dots: the 99th percentile of latency, on its own scale at the right; the coloured bar is your depth.",
         )
         .goal(
             "knee",
@@ -422,7 +422,7 @@ fio's **latency** lines: `slat` is submission, `clat` "the time from submission 
                 "The page cache, since psync never uses O_DIRECT",
             ],
             0,
-            "fio's HOWTO under `iodepth`: \"increasing *iodepth* beyond 1 will not affect synchronous ioengines\" (except, it adds, for small degrees with `verify_async`). psync issues one `pread` and waits for it, so the job had one read in flight: 20 200 a second is 1 / 49.5 µs, the latency of one read, exactly the laptop's psync and depth-1 numbers. The throughput at depth 32 needs an asynchronous engine (`io_uring`, `libaio`) or 32 jobs.\n\nfio does not refuse the setting; the HOWTO says to \"Keep an eye on the I/O depth distribution in the fio output to verify that the achieved depth is as expected\". On the laptop's depth-1 runs that `IO depths` line began `1=100.0%`; psync with `--iodepth=32` was not run, and that it would read the same is my reading. psync with `--direct=1` does use O_DIRECT: the engine and the cache are separate choices.",
+            "fio's HOWTO under `iodepth`: \"increasing *iodepth* beyond 1 will not affect synchronous ioengines\" (except, it adds, for small degrees with `verify_async`). psync issues one `pread` and waits for it, so the job had one read in flight: 20 200 a second is about 1 / 49.08 µs (20 375), the mean latency of one read in the laptop's psync run. The throughput at depth 32 needs an asynchronous engine (`io_uring`, `libaio`) or 32 jobs.\n\nfio does not refuse the setting: it prints `note: both iodepth >= 1 and synchronous I/O engine are selected, queue depth will be capped at 1` (`backend.c` at fio-3.43), and the HOWTO says to \"Keep an eye on the I/O depth distribution in the fio output to verify that the achieved depth is as expected\". psync with `--iodepth=32` was not run here; that its `IO depths` line would read `1=100.0%` is my reading of fio's source. psync with `--direct=1` does use O_DIRECT: the engine and the cache are separate choices.",
         )
         .text(&format!(
             r#"
@@ -436,7 +436,7 @@ At depth 1 the spread is 0.2%; at depth 32 the mean is {}k and the sample standa
 
 **The rest of the traps**, each with what to set:
 
-- **Compressible data.** A device or filesystem that compresses or deduplicates stores zeros for almost nothing. fio fills its buffers with random data by default ("Default: fill buffers with random data"); `--zero_buffers`, or `--buffer_compress_percentage` and `--dedupe_percentage`, make data that compresses on purpose. The IO500's rule 12: "Data and metadata must be written in its entirety and not reduced based on its contents." (Whether the laptop's drive compresses was not tested.)
+- **Compressible data.** A device or filesystem that compresses or deduplicates stores zeros for almost nothing. fio fills its buffers with random data by default ("Default: fill buffers with random data"), but by default "the buffer is only filled at init time and the data in it is reused when possible"; it modifies their contents slightly (`scramble_buffers`, on by default), which "is not enough to defeat more clever block compression attempts". Use `--refill_buffers` against a device that deduplicates or compresses. `--zero_buffers`, or `--buffer_compress_percentage` and `--dedupe_percentage`, make data that compresses on purpose. The IO500's rule 12: "Data and metadata must be written in its entirety and not reduced based on its contents." (Whether the laptop's drive compresses was not tested.)
 - **Request size and alignment.** 4 KiB against 1 MiB (lesson 5 measured 281 MiB/s against 2 750 MiB/s, one stream, on this drive), and blocks shifted off their boundaries (lesson 5's stripes). `read_ahead_kb` ("Maximum number of kilobytes to read-ahead for filesystems on this block device", 128 here) makes small buffered sequential reads look like large ones; read it, do not tune it for a benchmark you will not run that way.
 - **Client caches of a parallel filesystem.** Each client caches what it wrote; read it back from another node. IOR's `-C` does exactly that (below).
 - **Other jobs.** Lesson 5's busy OST: on a shared filesystem your number includes everyone else. Record the time, the load and, where you can, the servers' own counters; repeat at another time.
@@ -458,7 +458,7 @@ $ mpirun -n 64 ./ior -t 1m -b 16m -s 16 -F -C -e
 
 41 326 MiB/s without `-e`, 2 937.89 with it: "this is due to the page cache, which signals to IOR that writes are complete when they have been committed to memory rather than the underlying Lustre file system". mdtest measures metadata: `-n` "Every process will creat/stat/remove # directories and files", `-F` files only, `-u` "Create a unique working directory for each task", `-w` bytes written to each file, `-W` the stonewall time.
 
-The **IO500** runs fixed IOR and mdtest phases: "easy" ones (a file per process, large sequential transfers; a directory per process for metadata) and "hard" ones (one shared file of interleaved 47 008-byte records; 3 901-byte files in one shared directory), then a find. Its rules (Version 2.0): rule 4, "The stonewall timer (stonewall-time = 300) must be set to at least 300 seconds"; rule 11, "All data must be written to persistent storage within the measured time for the individual benchmark", where persistent means it "survives a permanent power outage of the entire data center"; rule 12 on data reduction, above. The score, in `calc_score` at tag `io500-sc26_v4`: the geometric mean of the bandwidth phases (GiB/s), the geometric mean of the metadata phases (kIOPS), and the square root of their product.
+The **IO500** runs fixed IOR and mdtest phases: "easy" ones (a file per process, large sequential transfers; a directory per process for metadata) and "hard" ones (one shared file of interleaved 47 008-byte records; 3 901-byte files in one shared directory), then a find. Its rules (Version 2.0): rule 4, "The stonewall timer (stonewall-time = 300) must be set to at least 300 seconds"; rule 11, "All data must be written to persistent storage within the measured time for the individual benchmark", where persistent means it "survives a permanent power outage of the entire data center"; rule 12 on data reduction, above. The score, in `calc_score` at tag `io500-sc26_v4`: the geometric mean of the bandwidth phases (GiB/s), the geometric mean of the metadata phases and the find (kIOPS), and the square root of their product.
 
 From io500.org's SC26 production list (read on 10 December 2026), European systems: LRZ's **SuperMUC-NG-Phase2-EC** (DAOS 2.6.4-2, 192 client nodes, submitted 3 November 2025) is second, score 3 470.22, bandwidth 861.22 GiB/s, metadata 13 982.88 kIOP/s; Erlangen's **Helma** (Lustre) is fourth, 838.99; EuroHPC-CINECA's **Leonardo** (DDN Exascaler 6.1.0, 2 000 client nodes, submitted 10 May 2023) is tenth, 648.96, with bandwidth 807.12 and metadata 521.79. Leonardo's IOR phases show what "easy" hides: easy write 1 551.55 GiB/s, hard write 155.46 GiB/s, {} times less, on the same machine in the same run. With easy read 1 885.93 and hard read 932.88, the bandwidth score is the fourth root of the four multiplied, {} GiB/s (io500.org lists 807.12), and the score √(807.12 × 521.79) = {}. Their arithmetic mean would be {} GiB/s, carried by the easy phases; the geometric mean makes halving the hard write cost as much as halving the easy one, so a system cannot win on its easy phases alone.
 "#,
@@ -469,14 +469,14 @@ From io500.org's SC26 production list (read on 10 December 2026), European syste
         ))
         .figure(
             fig("iob-plan"),
-            "Nine benchmark reports with their settings, the numbers the model's; the machine has 32 GiB of memory and the device is flash unless a report says otherwise. Press a report to cycle its verdict: honest, or the trap that makes its number wrong (page cache, no fsync, fresh drive, depth 1, zeros). The figure checks each against this lesson's rules, in this order: a buffered read of a file smaller than memory, not dropped first, is the page cache; a buffered write without fsync is no fsync; a write under 300 s on a drive not preconditioned is a fresh drive; zeros to a device that compresses is zeros; a throughput claim with one request in flight is depth 1. The count of right answers shows once all nine are marked.",
+            "Nine benchmark reports with their settings, the numbers the model's; the machine has 32 GiB of memory and the device is flash unless a report says otherwise. Press a report to cycle its verdict: honest, or the trap that makes its number wrong (page cache, no fsync, fresh drive, depth 1, zeros). The figure checks each against this lesson's rules, in this order: a buffered read of a file smaller than memory, not dropped first, is the page cache; a buffered write without fsync is no fsync; a write under 300 s on a drive not preconditioned is a fresh drive; zeros to a device that compresses is zeros; an IOPS claim for small random requests with one in flight is depth 1. The count of right answers shows once all nine are marked.",
         )
         .goal(
             "allnine",
             "Mark all nine reports right.",
             fig("iob-plan"),
             "right=9",
-            "Reports 1 and 8 read a file the machine had just written, or had cached, and smaller than its memory: page cache. Report 2 is a buffered write that never synced: no fsync. Report 3 is 60 s of random writes on a new drive: a fresh drive, inside its spare blocks. Report 4 claims throughput from psync at depth 1. Report 5 writes zeros to an array that compresses them. Reports 6, 7 and 9 are honest: O_DIRECT or an end fsync, enough requests in flight for the claim, repeats, a preconditioned drive, and the conditions stated.\n\nAn honest report says what was run (the tool and version, the job file), on what (device, filesystem, memory, what else ran), the state (fresh, preconditioned, how full), the pattern (read or write, sequential or random, request size, depth and jobs, the engine, direct or buffered, fsync), the run's length and repeats with their spread, and latency as percentiles beside the throughput.",
+            "Reports 1 and 8 read a file the machine had just written, or had cached, and smaller than its memory: page cache. Report 2 is a buffered write that never synced: no fsync. Report 3 is 60 s of random writes on a new drive: a fresh drive, inside its spare blocks. Report 4 claims random-read IOPS from psync, one read in flight. Report 5 writes zeros to an array that compresses them. Report 6 also has one request in flight, but for 1 MiB sequential reads one is enough: the laptop's direct 1 MiB read at depth 1 reached 2 725 MiB/s, the drive's rate (lie one's `direct` run). Reports 6, 7 and 9 are honest: O_DIRECT or an end fsync, enough requests in flight for the claim, repeats, a preconditioned drive, and the conditions stated.\n\nAn honest report says what was run (the tool and version, the job file), on what (device, filesystem, memory, what else ran), the state (fresh, preconditioned, how full), the pattern (read or write, sequential or random, request size, depth and jobs, the engine, direct or buffered, fsync), the run's length and repeats with their spread, and latency as percentiles beside the throughput.",
         )
         .hint("For each report, ask: did the bytes reach the device, was the device in its working state, and was the depth enough for the claim?")
         .text(
@@ -489,7 +489,7 @@ From io500.org's SC26 production list (read on 10 December 2026), European syste
 - Read fio's IOPS, bandwidth and latency percentiles, check them with Little's law, find the depth past which only latency grows, and repeat a run to give its spread.
 - Read an IOR command, an mdtest command and an IO500 entry, and compute its score from its phases.
 
-Next: the lab, on his own machines.",
+Next: the lab, on your own laptops.",
         )
 }
 
@@ -1327,10 +1327,12 @@ const UNITS: u64 = 24;
 const SERVICE: u64 = 46_000;
 /// A job's CPU per read, ns.
 const CPU: u64 = 3_000;
-/// Reads before the measurement starts, at least; twice the reads in
+/// Reads before the measurement starts, at least; four times the reads in
 /// flight when that is more.
 const WARM: usize = 2_000;
-/// Reads measured, after the warm-up.
+/// Reads measured after the warm-up, at least; fifty times the reads in
+/// flight when that is more, so that no setting reports above the drive's
+/// ceiling of 24 units / 46 µs.
 const MEASURED: usize = 20_000;
 
 /// What one setting gave.
@@ -1357,7 +1359,9 @@ type Event = (u64, u64, usize, u64);
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn simulate(depth: u32, jobs: u32) -> Stats {
     let jobs = jobs as usize;
-    let warm = WARM.max(2 * depth as usize * jobs);
+    let in_flight = depth as usize * jobs;
+    let warm = WARM.max(4 * in_flight);
+    let measured = MEASURED.max(50 * in_flight);
     let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
     let mut unit_free = [0_u64; UNITS as usize];
     let mut cpu = vec![0_u64; jobs];
@@ -1379,9 +1383,9 @@ fn simulate(depth: u32, jobs: u32) -> Stats {
             issue(j, t, &mut heap);
         }
     }
-    let mut lats = Vec::with_capacity(MEASURED);
+    let mut lats = Vec::with_capacity(measured);
     let (mut t0, mut end, mut count) = (0, 0, 0);
-    while count < warm + MEASURED {
+    while count < warm + measured {
         let Some(Reverse((done, _, j, start))) = heap.pop() else {
             break;
         };
@@ -1400,7 +1404,7 @@ fn simulate(depth: u32, jobs: u32) -> Stats {
     let n = lats.len();
     let pct = |p: usize| lats[(n * p).div_ceil(1000).saturating_sub(1).min(n - 1)];
     Stats {
-        iops: MEASURED as f64 / ((end - t0) as f64 / 1e9),
+        iops: measured as f64 / ((end - t0) as f64 / 1e9),
         mean: lats.iter().sum::<u64>() as f64 / n as f64,
         p50: pct(500),
         p99: pct(990),
@@ -1605,7 +1609,7 @@ impl Figure for Depth {
     fn readout(&self) -> String {
         let s = self.now();
         format!(
-            "{} of {} at iodepth {} keep {} in flight: {} IOPS, a mean latency of {} µs, p99 {} µs and p99.9 {} µs; by Little's law {} / {} µs gives {} IOPS.",
+            "{} of {} at iodepth {} keep {} in flight: {} IOPS, a mean latency of {} µs, p99 {} µs and p99.9 {} µs; by Little's law {} IOPS × {} µs = {} reads in flight.",
             if JOBS[self.jobs] == 1 {
                 "1 job".to_owned()
             } else {
@@ -1618,9 +1622,9 @@ impl Figure for Depth {
             tidy(s.mean_us(), 1),
             tidy(s.p99 as f64 / 1000.0, 0),
             tidy(s.p999 as f64 / 1000.0, 0),
-            self.in_flight(),
+            shown(s.iops),
             tidy(s.mean_us(), 1),
-            shown(f64::from(self.in_flight()) / (s.mean / 1e9)),
+            tidy(s.iops * s.mean / 1e9, 1),
         )
     }
 
@@ -1685,6 +1689,8 @@ struct Report {
     zeros: bool,
     compresses: bool,
     in_flight: u32,
+    /// An IOPS claim for small random requests.
+    random_small: bool,
 }
 
 /// The machine's memory in every report, GiB.
@@ -1704,6 +1710,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 1,
+        random_small: false,
     },
     Report {
         claim: "2. Sequential write 7.0 GiB/s",
@@ -1718,6 +1725,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 1,
+        random_small: false,
     },
     Report {
         claim: "3. Random write 390k IOPS",
@@ -1732,6 +1740,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 32,
+        random_small: true,
     },
     Report {
         claim: "4. Random read throughput 20k IOPS",
@@ -1746,6 +1755,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 1,
+        random_small: true,
     },
     Report {
         claim: "5. Sequential write 6 GB/s",
@@ -1760,6 +1770,7 @@ const REPORTS: [Report; 9] = [
         zeros: true,
         compresses: true,
         in_flight: 16,
+        random_small: false,
     },
     Report {
         claim: "6. Sequential read 2.7 GiB/s",
@@ -1774,6 +1785,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 1,
+        random_small: false,
     },
     Report {
         claim: "7. Random read 330k IOPS, p99 194 µs",
@@ -1788,6 +1800,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 32,
+        random_small: true,
     },
     Report {
         claim: "8. Random read 938k IOPS",
@@ -1802,6 +1815,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 1,
+        random_small: true,
     },
     Report {
         claim: "9. Random write 77k IOPS, p99 stated",
@@ -1816,6 +1830,7 @@ const REPORTS: [Report; 9] = [
         zeros: false,
         compresses: false,
         in_flight: 32,
+        random_small: true,
     },
 ];
 
@@ -1830,7 +1845,7 @@ impl Report {
             Trap::Fresh
         } else if self.write && self.zeros && self.compresses {
             Trap::Zeros
-        } else if self.in_flight == 1 && self.claim.contains("throughput") {
+        } else if self.random_small && self.in_flight == 1 {
             Trap::Depth1
         } else {
             Trap::Honest
@@ -1984,7 +1999,8 @@ mod tests {
         // The cached share and the IOPS it predicts, against fio's 23.8k.
         assert!((cached_share() - 0.192).abs() < 0.0001);
         let p = mixed_iops(cached_share());
-        assert!((p - 24_193.0).abs() < 2.0, "{p}");
+        assert!((p - 24_192.28).abs() < 0.01, "{p}");
+        assert_eq!(tidy(p, 0), "24 192");
         assert!((p / 23_800.0 - 1.0).abs() < 0.02);
         // 238 592 reads, 192 218 at the drive: 19.4% hits.
         assert_eq!(932 * 256, 238_592);
@@ -2049,7 +2065,7 @@ mod tests {
         assert_eq!(lesson.questions().count(), 10);
         if let Step::Text { body } = &steps[steps.len() - 1] {
             assert!(body.starts_with("**What you can do now**"));
-            assert!(body.ends_with("Next: the lab, on his own machines."));
+            assert!(body.ends_with("Next: the lab, on your own laptops."));
         }
         assert!(!lesson.summary.contains('`') && !lesson.summary.contains("**"));
         for step in steps {
@@ -2204,7 +2220,7 @@ mod tests {
         assert!((one[5].iops * 46e-6 - 15.1).abs() < 0.05);
         let four = sweep(4, false);
         assert_eq!(knee(&four), 6);
-        assert!((max_iops(&four) - 517_370.7).abs() < 0.1);
+        assert!((max_iops(&four) - 517_553.3).abs() < 0.1);
         assert!((simulate(32, 4).iops - 471_331.28).abs() < 0.01);
         // Little's law holds in the model, at every depth and job count.
         for jobs in [1, 2, 4] {
@@ -2220,7 +2236,18 @@ mod tests {
         let ps = sweep(1, true);
         assert!(ps.iter().all(|r| (r.iops - one[0].iops).abs() < 1e-6));
         // The drive's ceiling: 24 units over 46 µs.
-        assert!(max_iops(&sweep(16, false)) < 521_739.2 * 1.001);
+        // No state reports above the drive's ceiling, 24 units over 46 µs,
+        // and Little's law holds within 1% in every state.
+        let ceiling = 24.0 / 46e-6;
+        for jobs in JOBS {
+            for psync in [false, true] {
+                for (i, r) in sweep(jobs, psync).iter().enumerate() {
+                    assert!(r.iops <= ceiling, "{jobs} {psync} {i} {}", r.iops);
+                    let n = f64::from(jobs * if psync { 1 } else { DEPTHS[i] });
+                    assert!((r.iops * r.mean / 1e9 / n - 1.0).abs() < 0.01, "{jobs} {i}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -2258,6 +2285,19 @@ mod tests {
                 Trap::Honest,
             ]
         );
+        // The depth-1 rule goes by the field, not by the claim's words:
+        // report 6 is one 1 MiB sequential read in flight, and honest.
+        assert!(REPORTS[5].in_flight == 1 && !REPORTS[5].random_small);
+        assert!(REPORTS[3].in_flight == 1 && REPORTS[3].random_small);
+        // Every depth-1 verdict is a small random IOPS claim with one in flight.
+        for r in &REPORTS {
+            if r.verdict() == Trap::Depth1 {
+                assert!(r.random_small && r.in_flight == 1);
+            }
+            if r.random_small && r.in_flight == 1 {
+                assert_ne!(r.verdict(), Trap::Honest);
+            }
+        }
         // Every report's two lines fit beside the verdict box.
         for r in &REPORTS {
             assert!(r.claim.chars().count() <= 40, "{}", r.claim);
