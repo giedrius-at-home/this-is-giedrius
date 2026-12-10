@@ -56,13 +56,39 @@ operations, as a GPU's conversion does.
 
 Part one ran on the course's 2-core ARM server (Rust 1.99.1), with other
 sessions busy on the same two cores, so its timings are about; its counts,
-bits and fingerprints are not. Part two has NOT been run yet: the scripts
-were written from the documentation of PyTorch 2.15.0, and the lab marks
-every step of it that way, with no output shown. It is for `laptopone`
-(Ryzen 7 5700U, RTX 3050 Ti with 4 GB), `laptoptwo` (i5-8265U; its MX150
-is not supported by PyTorch 2.15's CUDA wheels, so it is a CPU machine
-here) and `laptopthree` (no Nvidia GPU), all Ubuntu 26.04.1 with Python
-3.14; laptopone and laptoptwo are joined by an Ethernet cable.
+bits and fingerprints are not.
+
+Part two was written from the documentation of PyTorch 2.15.0 and then run
+on two of the learner's laptops, Ubuntu 26.04.1 with Python 3.14.4:
+`laptopone` (Ryzen 7 5700U, 8 cores and 16 threads, Nvidia RTX 3050 Ti with
+4 GB, driver 595.112.07), with `torch` 2.15.0+cu132 (CUDA 13.2) from PyPI
+and NumPy 2.5.5 in a virtual environment made by `uv` 0.13.13 (5.3 GB), and
+`laptoptwo` (i5-8265U, 4 cores and 8 threads; its MX150 is not supported by
+PyTorch 2.15's CUDA wheels), with `torch` 2.15.0+cpu from PyTorch's CPU
+index (0.9 GB). Everything the lab quotes came from those runs: the install
+and `nvidia-smi`; `train.py` with 0, 4, 8, 16 and 32 workers on the GPU and
+0, 2 and 4 on the CPU, with the profiler's table; `train_ddp.py` with one
+and two ranks on laptopone's CPU and one on its GPU; two ranks across the
+cable with Gloo; a run killed with Ctrl-C (SIGINT), resumed and compared
+with one that was not; `amp.py` in fp32 and fp16, the doubling batch to
+out of memory, and accumulation. The runs used a folder of another name
+than `~/ddp-lab`, and the long ones were started in the background, which
+changes none of the output. Timings are about, from one run each; the
+sums of weights and the out-of-memory are not.
+
+What the runs changed: `python3 -m venv` fails on Ubuntu 26.04 without
+`python3.14-venv` (that needs `sudo apt`), so the lab makes the virtual
+environment with `uv`, naming `--python 3.14`; torchvision was dropped (no
+script uses it) and NumPy added (without it `import torch` warns).
+`train.py` timed a full queue of batches with many workers, and now throws
+away 8 steps for each worker; `train_ddp.py` diverged at a learning rate
+of 0.05 (now 0.01), and its two ranks' lines ran into each other (now one
+write a line); across the cable, `torchrun` with the same arguments on
+both laptops did not start, because laptopone did not take 10.42.0.2 for
+its own address, and laptopone's command adds `--rdzv-conf=is_host=1`.
+Several predictions were corrected: on the GPU the loader rule asks for
+about 28 workers and laptopone's 16 threads stop the gain near 16, and
+accumulation's peak is the small batch's plus one copy of the gradients.
 
 ## Nothing is left running
 
@@ -81,14 +107,19 @@ in Rust); it does not need to.
 cd ~ && rm -rf ~/training-lab
 ```
 
-Part two, on each laptop: the folder with the virtual environment and the
-checkpoint, and pip's cache of the wheels (unless something else of yours
-uses it).
+Part two, on each laptop: the folder with the scripts, the virtual
+environment and the checkpoints (`ckpt.pt`, `full.pt`), then the wheels
+`uv` downloaded, unless something else of yours uses its cache, and `uv`
+itself if you installed it for this lab:
 
 ```bash
 rm -rf ~/ddp-lab
 ```
 
 ```bash
-rm -rf ~/.cache/pip
+uv cache clean
+```
+
+```bash
+rm ~/.local/bin/uv ~/.local/bin/uvx
 ```

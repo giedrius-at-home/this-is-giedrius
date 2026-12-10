@@ -39,17 +39,21 @@ def main():
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--cost", type=int, default=2000)
-    ap.add_argument("--steps", type=int, default=60)
+    ap.add_argument("--steps", type=int, default=100, help="steps timed")
     ap.add_argument("--cpu", action="store_true")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() and not a.cpu else "cpu"
+    # Steps thrown away first: ten, and eight for each worker. The workers
+    # queue up to two batches each (prefetch_factor) while the loop starts,
+    # and a full queue drains slowly: timing it would time only the model.
+    warm = 10 + 8 * a.workers
 
     torch.manual_seed(0)
     model = nn.Sequential(nn.Linear(1024, 4096), nn.ReLU(), nn.Linear(4096, 8)).to(dev)
     opt = torch.optim.SGD(model.parameters(), lr=0.05)
     loss_fn = nn.CrossEntropyLoss()
     loader = DataLoader(
-        Tickets(a.batch * (a.steps + 10), a.cost), batch_size=a.batch, shuffle=True,
+        Tickets(a.batch * (warm + a.steps + 5), a.cost), batch_size=a.batch, shuffle=True,
         num_workers=a.workers, pin_memory=dev == "cuda",
     )
 
@@ -67,17 +71,17 @@ def main():
 
     it = iter(loader)
     waited = rest = 0.0
-    for k in range(a.steps):
+    for k in range(warm + a.steps):
         t0 = time.perf_counter()
         x, y = next(it)  # the loader's part: waits only if no batch is ready
         t1 = time.perf_counter()
         train(x, y)
         sync()  # so that the GPU's work is counted in this step
         t2 = time.perf_counter()
-        if k >= 10:  # the first ten steps are thrown away
+        if k >= warm:
             waited += t1 - t0
             rest += t2 - t1
-    n = a.steps - 10
+    n = a.steps
     step = (waited + rest) / n
     print(f"{dev}, workers {a.workers}, batch {a.batch}: {step * 1e3:.1f} ms a step, "
           f"{a.batch / step:.0f} samples/s; waiting for data {waited / n * 1e3:.1f} ms "

@@ -17,11 +17,14 @@ Three phases:
 Ranks use the GPU, with NCCL, only when the machine has a GPU for each of
 them (NCCL wants a GPU of its own for every process); otherwise the CPU,
 with Gloo, and each rank gets an equal part of the cores. DEV=cpu forces
-the CPU. Written for PyTorch 2.15.0.
+the CPU. Written for PyTorch 2.15.0 and run with it on laptopone and,
+across the cable, laptoptwo; there the machine that hosts the rendezvous
+needs --rdzv-conf=is_host=1 (the lab says why).
 """
 
 import argparse
 import os
+import sys
 import time
 
 import torch
@@ -30,6 +33,12 @@ from torch import nn
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 TICKETS = 16384
+
+
+def say(line):
+    """One line in one write, so that two ranks' lines do not run together."""
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
 
 
 def main():
@@ -56,7 +65,7 @@ def main():
 
     torch.manual_seed(0)  # the same initial weights on every rank
     model = nn.Sequential(nn.Linear(1024, 4096), nn.ReLU(), nn.Linear(4096, 8)).to(dev)
-    opt = torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9)
+    opt = torch.optim.SGD(model.parameters(), lr=0.01, momentum=0.9)  # at 0.05 the loss climbed
     start = 0
     if a.ckpt and os.path.exists(a.ckpt):
         ck = torch.load(a.ckpt, map_location=dev, weights_only=True)
@@ -67,10 +76,10 @@ def main():
     loss_fn = nn.CrossEntropyLoss()
     params = sum(p.numel() for p in model.parameters())
     if rank == 0:
-        print(f"{world} ranks, {'cuda with nccl' if cuda else 'cpu with gloo'}, "
+        say(f"{world} ranks, {'cuda with nccl' if cuda else 'cpu with gloo'}, "
               f"{torch.get_num_threads()} threads a rank; {params} parameters, "
               f"{params * 4 / 2**20:.1f} MiB of fp32 gradient; batch {a.batch} a rank"
-              + (f"; resumed at step {start}" if start else ""), flush=True)
+              + (f"; resumed at step {start}" if start else ""))
 
     def my_share(step):  # this rank's tickets for global step `step`
         order = torch.randperm(TICKETS, generator=torch.Generator().manual_seed(step))
@@ -114,21 +123,21 @@ def main():
                 with open(a.ckpt + ".tmp", "rb") as f:
                     os.fsync(f.fileno())
                 os.replace(a.ckpt + ".tmp", a.ckpt)
-                print(f"step {step + 1}: checkpoint written", flush=True)
+                say(f"step {step + 1}: checkpoint written")
             dist.barrier()  # nobody runs ahead of the file
     if len(times) > 5:
         full = sum(times[5:]) / len(times[5:])
-        print(f"rank {rank}: compute only {compute * 1e3:.1f} ms, a training step "
+        say(f"rank {rank}: compute only {compute * 1e3:.1f} ms, a training step "
               f"{full * 1e3:.1f} ms: the all-reduce and the update about "
-              f"{100 * (1 - compute / full):.0f}% of it", flush=True)
+              f"{100 * (1 - compute / full):.0f}% of it")
 
     # 3. The check: do all ranks hold the same weights, bit for bit?
     flat = torch.cat([p.detach().flatten() for p in model.parameters()])
     ref = flat.clone()
     dist.broadcast(ref, src=0)
     total = flat.double().sum().item()
-    print(f"rank {rank}: step {a.steps}, loss {loss.item():.4f}, sum of weights "
-          f"{total:.17g}, equal to rank 0's: {torch.equal(flat, ref)}", flush=True)
+    say(f"rank {rank}: step {a.steps}, loss {loss.item():.4f}, sum of weights "
+          f"{total:.17g}, equal to rank 0's: {torch.equal(flat, ref)}")
     dist.destroy_process_group()
 
 
