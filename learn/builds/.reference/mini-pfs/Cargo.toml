@@ -1,0 +1,30 @@
+[package]
+name = "mini-pfs"
+version = "0.1.0"
+edition = "2024"
+description = "A small parallel filesystem: a metadata server, striped, mirrored and erasure-coded storage servers and a client, tested in virtual time over a simulated network"
+publish = false
+
+[lib]
+name = "mini_pfs"
+
+# The program that runs the benchmark and the measures.
+[[bin]]
+name = "mini-pfs"
+path = "src/main.rs"
+
+[dependencies]
+
+# The tests move tens of megabytes through CRC-32 and GF(2^8) in the
+# simulator; a little optimisation keeps them to seconds.
+[profile.dev]
+opt-level = 1
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Bytes, collections and sockets are all this needs, and the standard
+# library offers them safely.
+[lints.rust]
+unsafe_code = "forbid"

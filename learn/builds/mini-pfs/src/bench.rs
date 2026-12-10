@@ -1,0 +1,137 @@
+//! Milestone 7: the benchmark, IOR and mdtest in small.
+//!
+//! Both drive a [`Cluster`] from many clients at once and report each
+//! **phase** in virtual seconds. A phase starts at the virtual time its
+//! operations are submitted, all clients' at once, and ends when the last
+//! of them finishes ([`crate::cluster::Finished`]); setup and cleanup
+//! (creating directories, opening and closing files) happen between
+//! phases and are not timed. Every operation of a phase must succeed, or
+//! the benchmark stops with its error.
+//!
+//! # [`ior`]
+//!
+//! Clients 0 to `clients − 1` each write `block` bytes in transfers of
+//! `transfer` bytes, then read them back, as IOR does with `-b` and `-t`.
+//!
+//! - **Files.** Setup: client 0 makes the directory `/ior`. With
+//!   `file_per_process` (IOR's `-F`), client c creates `/ior/file.c`
+//!   (`c` in decimal) with `spec`; otherwise client 0 creates
+//!   `/ior/shared` with `spec` and every other client opens it.
+//! - **Where.** Transfer i of client c is at file offset `base + offset +
+//!   i × transfer`, where `base` is `c × block` in the shared file (one
+//!   segment each, IOR's default of `-s 1`) and 0 in a file of its own,
+//!   and `offset` is [`Ior::offset`], a shift of every transfer (a header
+//!   before the data: misaligned to the stripe when it is not a multiple
+//!   of it). Its bytes are [`pattern`]`(c, file offset, transfer)`.
+//! - **Phase `write`.** Every client's writes, in order. Then each client
+//!   closes its file (untimed), so that the metadata server knows the
+//!   size.
+//! - **Phase `read`.** Each client opens its file again (untimed) and
+//!   reads its own transfers, in order, and checks every byte against the
+//!   pattern: a difference is [`FsError::Corrupt`]. There is no client
+//!   cache in this cluster, so reading one's own data back measures the
+//!   servers, as IOR's `-C` (reading another rank's data) does on a real
+//!   one. Then each closes it (untimed).
+//!
+//! The answer is the two phases, `write` then `read`, each with `ops` the
+//! number of transfers and `bytes` the bytes moved. [`FsError::Invalid`]
+//! for no client, more clients than the cluster has, a transfer of 0, or a
+//! block that is not a whole number of transfers.
+//!
+//! # [`mdtest`]
+//!
+//! Clients 0 to `clients − 1` each create `files` empty files, then stat
+//! them, then remove them, as mdtest does with `-n` and `-F`.
+//!
+//! - **Setup.** Client 0 makes `/mdtest`; unless `shared_dir`, each client
+//!   c then makes `/mdtest/c` (mdtest's `-u`, a directory each).
+//! - **Phases** `create` (each file `f.c.i`, `i` from 0, in the shared
+//!   directory or the client's own, with stripe count 1 and the default
+//!   stripe size, no redundancy), `stat` (an `Open` of each) and `remove`
+//!   (an `Unlink` of each), each client in order of `i`.
+//!
+//! The answer is the three phases, each with `ops` = clients × files and
+//! `bytes` 0. [`FsError::Invalid`] for no client or more than the cluster
+//! has.
+
+use crate::client::{Answer, Op};
+use crate::cluster::{Cluster, OpId};
+use crate::layout::{DEFAULT_STRIPE_SIZE, LayoutSpec};
+use crate::time::Time;
+use crate::wire::FsError;
+
+/// An IOR run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ior {
+    pub clients: u16,
+    /// A file each (IOR's `-F`), or one shared file.
+    pub file_per_process: bool,
+    /// Bytes each client writes (IOR's `-b`).
+    pub block: u64,
+    /// Bytes of one write or read (IOR's `-t`).
+    pub transfer: u64,
+    /// A shift of every transfer, in bytes.
+    pub offset: u64,
+    /// The layout of the files.
+    pub spec: LayoutSpec,
+}
+
+/// An mdtest run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mdtest {
+    pub clients: u16,
+    /// Files each client creates (mdtest's `-n`).
+    pub files: u64,
+    /// All in one directory, or a directory each.
+    pub shared_dir: bool,
+}
+
+/// One timed phase.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phase {
+    pub name: &'static str,
+    /// Operations in the phase.
+    pub ops: u64,
+    /// Bytes written or read.
+    pub bytes: u64,
+    pub started: Time,
+    pub finished: Time,
+}
+
+impl Phase {
+    /// Virtual seconds from start to finish.
+    pub fn seconds(&self) -> f64 {
+        todo!()
+    }
+
+    /// Bytes a virtual second.
+    pub fn bandwidth(&self) -> f64 {
+        todo!()
+    }
+
+    /// Operations a virtual second.
+    pub fn rate(&self) -> f64 {
+        todo!()
+    }
+}
+
+/// The bytes client `client` writes at a file offset: every byte depends
+/// on both, so a byte in the wrong place is caught.
+pub fn pattern(client: u16, offset: u64, len: u64) -> Vec<u8> {
+    (offset..offset + len)
+        .map(|o| {
+            let x = (o ^ (u64::from(client) << 40)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            (x >> 56) as u8
+        })
+        .collect()
+}
+
+/// Runs IOR; gives the phases `write` and `read`.
+pub fn ior(cluster: &mut Cluster, ior: &Ior) -> Result<Vec<Phase>, FsError> {
+    todo!()
+}
+
+/// Runs mdtest; gives the phases `create`, `stat` and `remove`.
+pub fn mdtest(cluster: &mut Cluster, md: &Mdtest) -> Result<Vec<Phase>, FsError> {
+    todo!()
+}
