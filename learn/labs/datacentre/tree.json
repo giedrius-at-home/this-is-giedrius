@@ -1,0 +1,408 @@
+{
+ "/redfish/v1/": {
+  "@odata.id": "/redfish/v1/",
+  "@odata.type": "#ServiceRoot.v1_22_0.ServiceRoot",
+  "Id": "RootService",
+  "Name": "Root Service",
+  "RedfishVersion": "1.25.0",
+  "Systems": {
+   "@odata.id": "/redfish/v1/Systems"
+  },
+  "Chassis": {
+   "@odata.id": "/redfish/v1/Chassis"
+  },
+  "Managers": {
+   "@odata.id": "/redfish/v1/Managers"
+  },
+  "SessionService": {
+   "@odata.id": "/redfish/v1/SessionService"
+  },
+  "Links": {
+   "Sessions": {
+    "@odata.id": "/redfish/v1/SessionService/Sessions"
+   }
+  }
+ },
+ "/redfish/v1/Systems": {
+  "@odata.id": "/redfish/v1/Systems",
+  "@odata.type": "#ComputerSystemCollection.ComputerSystemCollection",
+  "Name": "Computer System Collection",
+  "Members@odata.count": 1,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Systems/node07"
+   }
+  ]
+ },
+ "/redfish/v1/Systems/node07": {
+  "@odata.id": "/redfish/v1/Systems/node07",
+  "@odata.type": "#ComputerSystem.v1_29_0.ComputerSystem",
+  "Id": "node07",
+  "Name": "node07",
+  "PowerState": "On",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  }
+ },
+ "/redfish/v1/Chassis": {
+  "@odata.id": "/redfish/v1/Chassis",
+  "@odata.type": "#ChassisCollection.ChassisCollection",
+  "Name": "Chassis Collection",
+  "Members@odata.count": 1,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07"
+   }
+  ]
+ },
+ "/redfish/v1/Chassis/node07": {
+  "@odata.id": "/redfish/v1/Chassis/node07",
+  "@odata.type": "#Chassis.v1_29_0.Chassis",
+  "Id": "node07",
+  "Name": "node07 chassis",
+  "ChassisType": "RackMount",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK",
+   "HealthRollup": "Critical"
+  },
+  "ThermalSubsystem": {
+   "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem"
+  },
+  "PowerSubsystem": {
+   "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem"
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem",
+  "@odata.type": "#ThermalSubsystem.v1_5_0.ThermalSubsystem",
+  "Id": "ThermalSubsystem",
+  "Name": "Thermal Subsystem",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK",
+   "HealthRollup": "Critical"
+  },
+  "Fans": {
+   "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans"
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans",
+  "@odata.type": "#FanCollection.FanCollection",
+  "Name": "Fan Collection",
+  "Members@odata.count": 6,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan1"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan2"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan3"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan4"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan5"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan6"
+   }
+  ]
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan1": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan1",
+  "@odata.type": "#Fan.v1_6_0.Fan",
+  "Id": "Fan1",
+  "Name": "Fan 1",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "SpeedPercent": {
+   "Reading": 52
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan2": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan2",
+  "@odata.type": "#Fan.v1_6_0.Fan",
+  "Id": "Fan2",
+  "Name": "Fan 2",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "SpeedPercent": {
+   "Reading": 51
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan3": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan3",
+  "@odata.type": "#Fan.v1_6_0.Fan",
+  "Id": "Fan3",
+  "Name": "Fan 3",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "SpeedPercent": {
+   "Reading": 52
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan4": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan4",
+  "@odata.type": "#Fan.v1_6_0.Fan",
+  "Id": "Fan4",
+  "Name": "Fan 4",
+  "Status": {
+   "State": "Enabled",
+   "Health": "Critical"
+  },
+  "SpeedPercent": {
+   "Reading": 0
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan5": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan5",
+  "@odata.type": "#Fan.v1_6_0.Fan",
+  "Id": "Fan5",
+  "Name": "Fan 5",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "SpeedPercent": {
+   "Reading": 53
+  }
+ },
+ "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan6": {
+  "@odata.id": "/redfish/v1/Chassis/node07/ThermalSubsystem/Fans/Fan6",
+  "@odata.type": "#Fan.v1_6_0.Fan",
+  "Id": "Fan6",
+  "Name": "Fan 6",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "SpeedPercent": {
+   "Reading": 52
+  }
+ },
+ "/redfish/v1/Chassis/node07/PowerSubsystem": {
+  "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem",
+  "@odata.type": "#PowerSubsystem.v1_2_0.PowerSubsystem",
+  "Id": "PowerSubsystem",
+  "Name": "Power Subsystem",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK",
+   "HealthRollup": "Warning"
+  },
+  "PowerSupplies": {
+   "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies"
+  }
+ },
+ "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies": {
+  "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies",
+  "@odata.type": "#PowerSupplyCollection.PowerSupplyCollection",
+  "Name": "Power Supply Collection",
+  "Members@odata.count": 4,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU1"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU2"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU3"
+   },
+   {
+    "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU4"
+   }
+  ]
+ },
+ "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU1": {
+  "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU1",
+  "@odata.type": "#PowerSupply.v1_8_0.PowerSupply",
+  "Id": "PSU1",
+  "Name": "PSU 1",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "LineInputStatus": "Normal",
+  "PowerCapacityWatts": 2600
+ },
+ "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU2": {
+  "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU2",
+  "@odata.type": "#PowerSupply.v1_8_0.PowerSupply",
+  "Id": "PSU2",
+  "Name": "PSU 2",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "LineInputStatus": "Normal",
+  "PowerCapacityWatts": 2600
+ },
+ "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU3": {
+  "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU3",
+  "@odata.type": "#PowerSupply.v1_8_0.PowerSupply",
+  "Id": "PSU3",
+  "Name": "PSU 3",
+  "Status": {
+   "State": "Enabled",
+   "Health": "Warning"
+  },
+  "LineInputStatus": "LossOfInput",
+  "PowerCapacityWatts": 2600
+ },
+ "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU4": {
+  "@odata.id": "/redfish/v1/Chassis/node07/PowerSubsystem/PowerSupplies/PSU4",
+  "@odata.type": "#PowerSupply.v1_8_0.PowerSupply",
+  "Id": "PSU4",
+  "Name": "PSU 4",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "LineInputStatus": "Normal",
+  "PowerCapacityWatts": 2600
+ },
+ "/redfish/v1/Managers": {
+  "@odata.id": "/redfish/v1/Managers",
+  "@odata.type": "#ManagerCollection.ManagerCollection",
+  "Name": "Manager Collection",
+  "Members@odata.count": 1,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Managers/bmc"
+   }
+  ]
+ },
+ "/redfish/v1/Managers/bmc": {
+  "@odata.id": "/redfish/v1/Managers/bmc",
+  "@odata.type": "#Manager.v1_25_0.Manager",
+  "Id": "bmc",
+  "Name": "BMC",
+  "ManagerType": "BMC",
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "LogServices": {
+   "@odata.id": "/redfish/v1/Managers/bmc/LogServices"
+  }
+ },
+ "/redfish/v1/Managers/bmc/LogServices": {
+  "@odata.id": "/redfish/v1/Managers/bmc/LogServices",
+  "@odata.type": "#LogServiceCollection.LogServiceCollection",
+  "Name": "Log Service Collection",
+  "Members@odata.count": 1,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL"
+   }
+  ]
+ },
+ "/redfish/v1/Managers/bmc/LogServices/SEL": {
+  "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL",
+  "@odata.type": "#LogService.v1_9_0.LogService",
+  "Id": "SEL",
+  "Name": "IPMI SEL",
+  "LogEntryType": "SEL",
+  "OverWritePolicy": "WrapsWhenFull",
+  "ServiceEnabled": true,
+  "Status": {
+   "State": "Enabled",
+   "Health": "OK"
+  },
+  "Entries": {
+   "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries"
+  }
+ },
+ "/redfish/v1/Managers/bmc/LogServices/SEL/Entries": {
+  "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries",
+  "@odata.type": "#LogEntryCollection.LogEntryCollection",
+  "Name": "SEL Entries",
+  "Members@odata.count": 3,
+  "Members": [
+   {
+    "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/17"
+   },
+   {
+    "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/18"
+   },
+   {
+    "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/19"
+   }
+  ]
+ },
+ "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/17": {
+  "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/17",
+  "@odata.type": "#LogEntry.v1_22_0.LogEntry",
+  "Id": "17",
+  "Name": "SEL entry 17",
+  "EntryType": "SEL",
+  "Created": "2026-12-10T09:00:00Z",
+  "Severity": "Critical",
+  "SensorType": "Temperature",
+  "SensorNumber": 48,
+  "EntryCode": "Upper Critical - going high",
+  "GeneratorId": "0x0020",
+  "MessageId": "0x01595454",
+  "Message": "Inlet Temp: Upper Critical going high, reading 40 degrees C, threshold 40 degrees C"
+ },
+ "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/18": {
+  "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/18",
+  "@odata.type": "#LogEntry.v1_22_0.LogEntry",
+  "Id": "18",
+  "Name": "SEL entry 18",
+  "EntryType": "SEL",
+  "Created": "2026-12-10T09:12:34Z",
+  "Severity": "Warning",
+  "SensorType": "Memory",
+  "SensorNumber": 0,
+  "EntryCode": "Assert",
+  "GeneratorId": "0x0020",
+  "MessageId": "0x6F20FF21",
+  "Message": "Memory: Correctable ECC, CPU 1 DIMM 2 (the vendor's encoding)"
+ },
+ "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/19": {
+  "@odata.id": "/redfish/v1/Managers/bmc/LogServices/SEL/Entries/19",
+  "@odata.type": "#LogEntry.v1_22_0.LogEntry",
+  "Id": "19",
+  "Name": "SEL entry 19",
+  "EntryType": "SEL",
+  "Created": "2026-12-10T09:20:05Z",
+  "Severity": "Warning",
+  "SensorType": "Power Supply / Converter",
+  "SensorNumber": 83,
+  "EntryCode": "Assert",
+  "GeneratorId": "0x0020",
+  "MessageId": "0x6F03FFFF",
+  "Message": "PSU3 Status: Power Supply AC lost"
+ },
+ "/redfish/v1/SessionService": {
+  "@odata.id": "/redfish/v1/SessionService",
+  "@odata.type": "#SessionService.v1_2_0.SessionService",
+  "Id": "SessionService",
+  "Name": "Session Service",
+  "SessionTimeout": 600,
+  "Sessions": {
+   "@odata.id": "/redfish/v1/SessionService/Sessions"
+  }
+ },
+ "/redfish/v1/SessionService/Sessions": {
+  "@odata.id": "/redfish/v1/SessionService/Sessions",
+  "@odata.type": "#SessionCollection.SessionCollection",
+  "Name": "Session Collection",
+  "Members@odata.count": 0,
+  "Members": []
+ }
+}
