@@ -12,8 +12,8 @@
 //! least significant bit: the bitmap of 10 rows where rows 1 and 9 are
 //! NULL is the two bytes `0b1111_1101, 0b0000_0001`. A 1 is a value, a 0
 //! is NULL. A bitmap of `len` rows is exactly `len.div_ceil(8)` bytes,
-//! and the bits after the last row are 0. Arrow pads the buffer to 64
-//! bytes and lets the padding hold anything; here there is no padding,
+//! and the bits after the last row are 0. Arrow recommends padding the buffer
+//! to a multiple of 64 bytes, and the padding may hold anything; here there is no padding,
 //! so that the bytes can be compared.
 //!
 //! # The buffers

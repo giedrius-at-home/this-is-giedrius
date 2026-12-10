@@ -21,7 +21,7 @@ use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
     Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input,
-    Lucide, Popup, Select, Size, Skeleton, StepState, Variant, step_class,
+    Lucide, Popup, Select, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
 };
 
 /// One set being typed: (key, repetitions, kilograms).
@@ -260,9 +260,6 @@ fn ExerciseForm(
         </div>
     }
 }
-
-/// [`CONTROL`] for a few lines of text.
-const TEXT_AREA: &str = "min-h-24 w-full rounded-sm border border-border bg-card-strong px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 /// A workout the way the owner would say it: "Pull ups 3 × 8 @ 40 kg help, …".
 fn said(workout: &Workout) -> String {

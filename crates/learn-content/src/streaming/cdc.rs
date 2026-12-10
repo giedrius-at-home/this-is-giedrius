@@ -1790,9 +1790,10 @@ impl Figure for Slot {
         ] {
             svg.line((x(h), y0), (x(h), y0 + 4.0), "lf-line");
             svg.text(
-                (x(h), y0 + 16.0),
+                // The first label ends just past its tick, clear of "Sat".
+                (if h == 0.0 { x(h) + 8.0 } else { x(h) }, y0 + 16.0),
                 if h == 0.0 {
-                    "lf-tiny lf-muted"
+                    "lf-end lf-tiny lf-muted"
                 } else {
                     "lf-mid lf-tiny lf-muted"
                 },

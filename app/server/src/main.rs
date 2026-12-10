@@ -90,6 +90,8 @@ struct App {
     moves: Option<move_core::Service>,
     /// Learn's data; `None` when it could not be opened.
     learn: Option<learn_core::Service>,
+    /// How often the tutor may ask a model.
+    tutor_limit: learn_commands::Limiter,
     syncer: Syncer,
     assistant: Assistant,
     token: Secret,
@@ -143,6 +145,7 @@ fn main() -> Result<()> {
             .and_then(|path| learn_core::Service::open(&path))
             .inspect_err(|e| eprintln!("learn: off ({e})"))
             .ok(),
+        tutor_limit: learn_commands::Limiter::default(),
         syncer: Syncer::default(),
         assistant: Assistant::default(),
         token,
@@ -817,6 +820,31 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             .learn
             .as_ref()
             .ok_or("Learn's data could not be opened on the server.")?;
+        // The tutor on the model chosen in Settings; on Mistral, with the
+        // key and the model from there. One try a turn: a question to the
+        // tutor has a deadline of a minute, and the tunnel gives up near
+        // a hundred seconds.
+        let tutor = || {
+            let client = app
+                .assistant
+                .mistral(TEXT_TIMEOUT)
+                .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
+            Ok(learn_commands::MistralTutor {
+                client: client.attempts(1),
+                model: chat_model(app),
+            })
+        };
+        let provider = learn_commands::provider(
+            app.service
+                .ai_settings()
+                .map(|s| s.tutor)
+                .unwrap_or_default(),
+        );
+        if let Some(done) =
+            learn_commands::run_tutor(learn, cmd, args.clone(), provider, &app.tutor_limit, tutor)
+        {
+            return done;
+        }
         return learn_commands::run(learn, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }

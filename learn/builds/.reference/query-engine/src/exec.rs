@@ -15,9 +15,11 @@
 //! [`physical`] turns each node of a [`Plan`] into an operator, after
 //! checking the plan with [`Plan::schema`]: a scan, a filter, a
 //! projection and a limit here, and [`crate::agg`], [`crate::join`] and
-//! [`crate::sort`] for the others. A `Limit` directly above a `Sort`
-//! becomes [`crate::sort::top_n`], and a `Limit` asks its input for no
-//! batch once it has its `n` rows.
+//! [`crate::sort`] for the others. A `Limit` directly above a `Sort` is
+//! a sort and then the limit, until you write the optional
+//! [`crate::sort::top_n`] of milestone 6; then it may become a top-N,
+//! which gives the same rows. A `Limit` asks its input for no batch once
+//! it has its `n` rows.
 //!
 //! The order of the rows: a scan gives its table's rows in order, and a
 //! filter, a projection and a limit keep the order of their input. An

@@ -32,7 +32,10 @@
 //!
 //! A conjunct that names no column stays where it was written. The
 //! conjuncts that stop at the same place become one Filter there, their
-//! order yours, and a Filter left with no conjunct goes away.
+//! order yours: a conjunct that stays where it was written and one that
+//! an operator directly below stops (an aggregate, a join, a limit) are
+//! at the same place, so never print two Filters one above the other. A
+//! Filter left with no conjunct goes away.
 //!
 //! # Join order, a little: the build side
 //!

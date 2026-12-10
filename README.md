@@ -44,7 +44,7 @@ Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026
 | `crates/move-core` | Move: its own SQLite file, the reminders, scan reading, the watch data the phone sends |
 | `crates/learn-types` | Learn's types: the map, a lesson's steps and questions, a build |
 | `crates/learn-content` | Learn's courses: the lessons' text, their figures (pure Rust that draws SVG), the builds. `README.md` there says how one is written |
-| `crates/learn-core` | Learn: its own SQLite file with what was reached, the answers, the review dates, the builds' milestones and measurements |
+| `crates/learn-core` | Learn: its own SQLite file with what was reached, the answers, the review dates, the builds' milestones and measurements; and the tutor (`src/tutor`): the route and the gaps by rules, the hint ladder, the output filter, the tools' interface |
 | `learn/` | What a course is done with outside the app: the labs' files and each build's starter crate with its tests (not part of the workspace) |
 | `app/src-tauri` | The macOS app ("This is Giedrius"): window, glass, commands, updater |
 | `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, Move in `src/moves` and Learn in `src/learn`; `src/shell.rs` is the frame every app shares |
@@ -466,6 +466,44 @@ every course; one that is not written yet shows its plan.
   build could not be run on the server it was written on (the container
   runtime's tests that need root, an x86 kernel, Miri), the README of
   the build or of its reference says which part.
+
+**The tutor** (`crates/learn-core/src/tutor`) does two things by plain
+rules, with no model, and one thing with a model:
+
+- **The route** (the map's "Your route today"): what is due first, then
+  the lesson under way or the next one, with a lesson it stands on put
+  before it when that one is unfinished or did not hold, then a build's
+  next milestone. Which lesson stands on which, and the ideas each
+  carries, are in `crates/learn-content/src/links.rs`; a lesson with no
+  line there stands on the one before it.
+- **Gaps**: a question missed twice or more, or a mistake made with the
+  tutor. Each names the lesson step or the build's test that shows it
+  and proposes outside reading or "a new lesson worth writing". The
+  owner decides; nothing is generated into the course.
+- **The panel** in a lesson and a build: Explain, Hint and Check. The
+  lessons stay fixed and fact-checked and the tutor points back to them
+  (`lookup_lesson`); what it says is live, is **not** fact-checked, and
+  is marked so on every answer. Hints climb a ladder kept in code, one
+  rung a request (a question back, where it is taught, a narrower hint,
+  the name of the function or idea) and never reach code: an answer with
+  a block of code, or more than two lines that read as code, is withheld
+  where only hints are given (Hint mode, and every mode on a build), and
+  a withheld hint takes no rung. A build's reference solution
+  is never part of what the model is told. A check of something that is
+  run starts with the owner's prediction, an explanation is asked back
+  in the owner's words, and a mistake brings the lessons' own questions
+  back into Review. What the model is told is built from Learn's data on
+  each call; the only memory is the exchanges the panel shows.
+- **Tools** that run the owner's code (tests, a compile, Miri,
+  sanitizers) are one interface (`tutor::tools::Tools`) whose only
+  implementation so far runs nothing and says so: they come with the
+  desktop app, on the owner's laptop. Until a tool has run, an answer
+  that judges code carries a line saying nothing was run.
+- **The model** is behind `tutor::Model`: Mistral on the server (the key
+  and the model's name are Settings'), and a place kept for Gemini. The
+  tutor's own options (the mode it opens in, how far hints go) are kept
+  in Learn. The model writing new review questions is an option that is
+  off and has no switch yet.
 
 Learn's data is its own file, `learn.sqlite3`, beside `finance.sqlite3`
 on the server (`LEARN_DB` points it elsewhere). The lessons' text comes

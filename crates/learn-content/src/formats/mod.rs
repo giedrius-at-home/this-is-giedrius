@@ -42,7 +42,7 @@ pub fn course() -> CourseDef {
         ],
         build: (
             "A columnar file reader",
-            "Read a real Parquet file by hand: footer, row groups, pages, dictionary and run-length encodings.",
+            "Write a Parquet reader from the specification: the Thrift footer, pages, dictionary and run-length encodings, Snappy, and a scan that skips row groups by their statistics.",
         ),
         lessons,
         project: build::READY.then_some(build::project as fn() -> learn_types::Build),

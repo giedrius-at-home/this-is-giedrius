@@ -29,7 +29,8 @@
 //! list, set  ssss tttt          ssss elements of type tttt, 0 to 14
 //!            1111 tttt  size    15 or more: the size as a varint
 //!            then the elements, one after another, with no headers.
-//!            A bool element is one byte: 1 for true, 2 (or 0) for false.
+//!            A bool element is one byte: 1 for true, 2 for false
+//!            (this reader also takes 0 for false).
 //! map        00                 an empty map
 //!            size  kkkk vvvv    a varint size, then the key type and the
 //!                               value type, then the pairs
@@ -183,7 +184,8 @@ impl<'a> Reader<'a> {
     }
 
     /// A bool that is an element of a list, a set or a map: one byte, 1
-    /// for true, 2 or 0 for false. Any other byte is an error.
+    /// for true and 2 for false, as the specification has it; 0 is also
+    /// read as false. Any other byte is an error.
     pub fn bool_element(&mut self) -> Result<bool> {
         todo!()
     }

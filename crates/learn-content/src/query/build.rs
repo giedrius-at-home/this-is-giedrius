@@ -13,7 +13,7 @@ pub fn project() -> Build {
     Build {
         id: "engine".to_owned(),
         title: "A small vectorised query engine".to_owned(),
-        about: "Write columns in Arrow's layout, an engine that runs a plan one row at a time and one that runs it a batch at a time with SQL's NULLs, a hash aggregation and a hash join on tables of your own, a sort with a top-N heap, an optimiser that pushes filters down and prunes columns, and an aggregation on every core, each checked against a slow engine that is plainly right and every speed predicted first and then measured.".to_owned(),
+        about: "Write columns in Arrow's layout, an engine that runs a plan one row at a time and one that runs it a batch at a time with SQL's NULLs, a hash aggregation and a hash join on tables of your own, the order of values under a sort that comes written and, if you want it, a top-N heap, an optimiser that pushes filters down and prunes columns, and an aggregation on every core, each checked against a slow engine that is plainly right and every speed predicted first and then measured.".to_owned(),
         brief: BRIEF.to_owned(),
         path: "learn/builds/query-engine".to_owned(),
         milestones: milestones(),
@@ -49,17 +49,17 @@ pub fn project() -> Build {
 
 const BRIEF: &str = "You are going to write what is underneath DuckDB, Photon and every engine whose plans this course reads.
 
-A **query engine** in Rust, with nothing but the standard library. Tables are **columns in Arrow's layout**: a vector of values and a validity bitmap, strings as offsets into one buffer, cut into **batches** of at most 1 024 rows. First you write the engine you will beat: the **Volcano model**, one row at a time through scan, filter and project. Then the same plan **a batch at a time**, with SQL's three-valued NULLs, a tight loop for each operation and a **selection vector** for each filter. On it go a **hash aggregation** and a **hash join** in four kinds, each on an open-addressing table you write yourself, a **sort** on several keys with a heap for `ORDER BY ... LIMIT`, a **rule-based optimiser** that pushes filters down, chooses the build side and prunes columns, and an aggregation that runs on every core by **morsels**.
+A **query engine** in Rust, with nothing but the standard library. Tables are **columns in Arrow's layout**: a vector of values and a validity bitmap, strings as offsets into one buffer, cut into **batches** of at most 1 024 rows. First you write the engine you will beat: the **Volcano model**, one row at a time through scan, filter and project. Then the same plan **a batch at a time**, with SQL's three-valued NULLs, a tight loop for each operation and a **selection vector** for each filter. On it go a **hash aggregation** and a **hash join** in four kinds, each on an open-addressing table you write yourself, the order of values under a **sort** that comes written, an optional heap for `ORDER BY ... LIMIT`, a **rule-based optimiser** that pushes filters down, chooses the build side and prunes columns, and an aggregation that runs on every core by **morsels**.
 
 Before each measurement you predict what it will show. At the end you have an engine you wrote, a factor between one row and a batch at a time measured on your own machine, and a gap to DuckDB you can account for.
 
-It is about 2 300 lines of Rust for you, in one crate with no dependencies.
+It is about 1 900 lines of Rust for you, and about 100 more for the optional sixth milestone, in one crate with no dependencies. Expect 35 to 40 hours; milestones 3, 4 and 7 are the steepest. Three parts that are plumbing beside the build's ideas come written: the checking of a plan's names and types, the reader of CSV files, and a plain sort. You read them; each stands on functions you write.
 
 **Why it is worth building**
 
 Every engine you use runs the same few operators: Spark's Photon, DuckDB, Snowflake, Polars. Their plans are trees of scans, filters, hash joins and hash aggregates, and their speed comes from a handful of ideas: columns, batches, tight loops, tables that fit the cache, and every core busy. Reading about them is one thing; after this build each is code you wrote and a number you measured.
 
-Every lesson of the course has its place in it. *Arrow: a layout made for the CPU* is milestone 1. *Volcano against vectorised execution* is milestones 2 and 3. *Hash joins, sort-merge joins and when each wins* is milestones 4 and 5, the hash tables under both. *Sorting more than fits in memory* is milestone 6, the part that fits. *From SQL to a logical plan* and *The optimiser: pushdown, pruning, join order* are milestone 7. *Parallel execution: morsels, pipelines and exchanges* is milestone 8. And *Reading a query plan from a real engine* is how you read the plans your engine prints.
+Every lesson of the course has its place in it. *Arrow: a layout made for the CPU* is milestone 1. *Volcano against vectorised execution* is milestones 2 and 3. *Aggregation and hash tables that fit the cache* is milestone 4, and *Hash joins, sort-merge joins and when each wins* is milestone 5, on the same open-addressing table. *Cost models and why estimates go wrong* is the one estimate rule of milestone 7. *Sorting more than fits in memory* is the sort that comes written and the optional milestone 6, the part that fits. *From SQL to a logical plan* and *The optimiser: pushdown, pruning, join order* are milestone 7. *Parallel execution: morsels, pipelines and exchanges* is milestone 8. And *Reading a query plan from a real engine* is how you read the plans your engine prints.
 
 It is also systems work a stranger can read: every operator checked row for row against a second engine that is slow and plainly right, on data made to break the edges.
 
@@ -75,14 +75,14 @@ cp -r learn/builds/query-engine ~/code/query-engine
 cd ~/code/query-engine && git init && cargo test --test m1_columns
 ```
 
-Every test fails, each at the `todo!` of a function you have yet to write. `src/` holds the whole interface with its documentation, one module for each part; open `src/column.rs` beside `tests/m1_columns.rs` and make the tests pass one at a time. The starter's `README.md` has the rest: where the build is simpler than a real engine, the conventions the tests fix, how to run the program, and how to take the measurements.
+Every test fails, each at the `todo!` of a function you have yet to write; the tests of the parts that come written run inside the milestones of the functions they stand on. `src/` holds the whole interface with its documentation, one module for each part; open `src/column.rs` beside `tests/m1_columns.rs` and make the tests pass one at a time. The starter's `README.md` has the rest: where the build is simpler than a real engine, the conventions the tests fix, how to run the program, and how to take the measurements.
 
 **The rules**
 
 1. **Write it yourself.** Do not copy from DuckDB, DataFusion, Polars or another engine, and do not have an assistant write the code. Ask for an explanation of an error message or a piece of Rust, as you would ask a colleague. A build you did not write teaches you nothing and is worth nothing in a portfolio.
 2. **The tests are the specification.** Do not change them. Take the milestones in order; each stands on the ones before it. A milestone is done when its command passes and all the earlier ones still do. Then tick it here.
 3. **Predict, then measure, and record both here.** One row against a batch at a time after milestone 3, the groups after milestone 4, the cores after milestone 8, and DuckDB last. Each with the number you predicted and a note saying how you got it.
-4. **Publish it with a write-up.** Push the repository when all eight pass, write its README for a stranger (what it is, the layout of a column and a batch, the table with your predictions beside it and the machine it is from, what the optimiser rewrites, and where the time goes against DuckDB), and enter its address here.
+4. **Publish it with a write-up.** Push the repository when the seven that are not optional pass, write its README for a stranger (what it is, the layout of a column and a batch, the table with your predictions beside it and the machine it is from, what the optimiser rewrites, and where the time goes against DuckDB), and enter its address here.
 
 > The repository also holds a reference solution, in `learn/builds/.reference`. It is there to prove that the tests can pass. Do not open it before you have finished.
 
@@ -117,7 +117,7 @@ fn milestones() -> Vec<Milestone> {
         milestone(
             "m1_columns",
             "Columns and batches",
-            "Write `Bitmap`, `Column`, `Batch` and `Table`. A column is a vector of its values and a **validity bitmap** in Arrow's layout: one bit a row, from the least significant bit of the first byte, 1 for a value and 0 for NULL, in exactly as many bytes as the rows need, the bits past the last row zero. A string column is offsets, one more than the rows, into one buffer of bytes. A table is a list of batches of 1 to 1 024 rows, and `Table::read_csv` reads one from a file with a stated schema.
+            "Write `Bitmap`, `Column`, `Batch` and `Table`. A column is a vector of its values and a **validity bitmap** in Arrow's layout: one bit a row, from the least significant bit of the first byte, 1 for a value and 0 for NULL, in exactly as many bytes as the rows need, the bits past the last row zero. A string column is offsets, one more than the rows, into one buffer of bytes. A table is a list of batches of 1 to 1 024 rows. `Table::read_csv`, which comes written, reads one from a file with a stated schema, and hands its rows to your `Table::from_rows`.
 
 The tests look at the bytes: a column of 10 rows has a bitmap of 2 bytes, a NULL leaves zero under itself in the values, and the offsets of `Utrecht`, NULL, an empty string and `Zwolle` are 0, 7, 7, 7 and 13. Then the cuts: rows into batches of 1, 1 023 and 1 024, a value of the wrong type that changes nothing, and every way a CSV file can be wrong, each named by its line.
 
@@ -135,7 +135,7 @@ Afterwards you have the iterator model of the classic row stores, and you can co
         milestone(
             "m3_vectors",
             "A batch at a time",
-            "Write `BoundExpr::eval`, `selection`, `filter_batch` and `project_batch`, then `Plan::schema`, `physical` and `execute` for scans, filters, projections and limits. An expression gives a whole column for a batch, in one tight loop for each operation and type, with the bitmaps combined separately. A filter computes its predicate, makes a **selection vector** of the rows where it is true, and gathers them into a new batch; an operator never hands on an empty one.
+            "Write `BoundExpr::eval`, `selection`, `filter_batch` and `project_batch`, then `physical` and `execute` for scans, filters, projections and limits. `Plan::schema`, which checks a plan's names and types before `physical` builds anything, comes written: read it to see what each node refuses. An expression gives a whole column for a batch, in one tight loop for each operation and type, with the bitmaps combined separately. A filter computes its predicate, makes a **selection vector** of the rows where it is true, and gathers them into a new batch; an operator never hands on an empty one.
 
 The tests run every expression of the second milestone on every batch size and set it beside the model, with columns made by hand that hold something other than zero under their NULLs, as a computed column may. Then the same plans as the row engine, which must give the same rows.
 
@@ -144,11 +144,11 @@ Afterwards one plan runs both ways, and you can measure the difference. This is 
         milestone(
             "m4_aggregate",
             "Hash aggregation",
-            "Write `GroupTable` and `Aggregator`: `GROUP BY` with `count(*)`, `count`, `sum`, `min`, `max` and `avg`. The table is **open addressing** with linear probing, without `HashMap`: 16 slots to start, and doubled before a new group would fill more than half, so that after 5 000 groups it has 16 384. Groups are numbered in the order their keys first came, NULL keys make one group, and the aggregator hashes a batch's keys in one loop and updates each aggregate in another.
+            "Write `GroupTable` and `Aggregator`: `GROUP BY` with `count(*)`, `count`, `sum`, `min`, `max` and `avg`, and `compare_values` in `src/sort.rs`, the order of two values, which `min` and `max` stand on. The table is **open addressing** with linear probing, without `HashMap`: 16 slots to start, and doubled before a new group would fill more than half, so that after 5 000 groups it has 16 384. Groups are numbered in the order their keys first came, NULL keys make one group, and the aggregator hashes a batch's keys in one loop and updates each aggregate in another.
 
-The tests check the numbering and the growth, keys whose hashes are all the same, one group, a group for every row, an empty input that gives one row without keys and none with them, a group of only NULLs, and an `Int64` sum that wraps.
+The tests check the numbering and the growth, keys whose hashes are all the same, one group, a group for every row, an empty input that gives one row without keys and none with them, a group of only NULLs, and an `Int64` sum that wraps. Last they run the sort that comes written, which stands on your `compare_values`, beside the model's, row for row, on keys with many ties, and a `LIMIT` on it.
 
-Afterwards you can say what a group costs in memory and what happens to it when the table outgrows the cache. This is the hash table of *Hash joins, sort-merge joins and when each wins*, put to grouping, and the table the lesson on aggregation measures.",
+Afterwards you can say what a group costs in memory and what happens to it when the table outgrows the cache. This is *Aggregation and hash tables that fit the cache*, and the table its measurement turns on.",
         ),
         milestone(
             "m5_join",
@@ -160,11 +160,11 @@ The tests set every kind on either side beside nested loops, on keys repeated on
 Afterwards you can say which side to build and what each kind does with a NULL. This is *Hash joins, sort-merge joins and when each wins*, the hash join and its four kinds.",
         ),
         milestone(
-            "m6_sort",
-            "Sort and top-N",
-            "Write `compare_values`, `sort` and `top_n`. A sort key has a direction and a place for NULLs, first or last whichever the direction; strings compare byte by byte, and floats in IEEE's total order. The sort is stable, so rows with equal keys keep their order, and a limit on a sort keeps a heap of `n` rows in place of sorting them all.
+            "m6_top_n",
+            "Top-N, optional",
+            "This milestone is optional: no later one needs it, and the build is finished without it. Write `top_n`: the first `n` rows of the sort that comes written, kept in a binary heap of `n` rows whose root is the worst of them, so that most rows are compared once with the root and dropped. Of two rows equal on every key it keeps the earlier, so that it gives exactly the first `n` rows of the sort.
 
-The tests set every sort beside the model's, row for row, on keys with many ties, and ask that a top-N give exactly the first rows of the same sort, ties and all, for `n` of 0, 1, 1 023, 1 024, 1 025 and more than the rows.
+The tests ask that a top-N give exactly the first rows of the same sort, ties and all, for `n` of 0, 1, 1 023, 1 024, 1 025 and more than the rows. Skip it, and `physical` runs a `LIMIT` on a sort as the whole sort and then the limit: the same rows, for the time and the memory of sorting every one.
 
 Afterwards `ORDER BY ... LIMIT 10` costs you a heap of 10. This is the part of *Sorting more than fits in memory* that fits, and the top-N its plans show.",
         ),
@@ -303,6 +303,28 @@ mod tests {
                 "{id} does not say which lesson it applies"
             );
         }
+        // One milestone is optional, the sixth, and says so where it is
+        // named: on the page and in the README.
+        let optional: Vec<_> = build
+            .milestones
+            .iter()
+            .filter(|m| m.title.ends_with(", optional"))
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(optional, ["m6_top_n"]);
+        assert!(
+            build.milestones[5]
+                .body
+                .starts_with("This milestone is optional")
+        );
+        let readme = std::fs::read_to_string(starter.join("README.md")).expect("README.md");
+        assert!(readme.contains("**6. Top-N, optional.** `cargo test --test m6_top_n`"));
+        // Every starter test fails at a `todo!`, the written parts' tests
+        // included, as the brief says.
+        assert!(build.brief.contains(
+            "Every test fails, each at the `todo!` of a function you have yet to write; the tests of the parts that come written run inside the milestones of the functions they stand on."
+        ));
+        assert!(readme.contains("so every test still fails at a `todo!` in the starter"));
 
         // And no test file is left without a milestone.
         let test_files = std::fs::read_dir(starter.join("tests"))
@@ -410,6 +432,77 @@ mod tests {
         }
         let readme = std::fs::read_to_string(starter.join("README.md")).expect("README.md");
         assert!(readme.contains("It needs Rust 1.88 or later"));
+    }
+
+    /// Three parts come written in the starter: `Plan::schema`,
+    /// `Table::read_csv` and the sort, with their helpers. They are the
+    /// same, byte for byte, in the reference, so that what the learner
+    /// reads is what the reference's tests passed with. `compare_values`
+    /// and `top_n`, beside the written sort, stay the learner's.
+    #[test]
+    fn the_written_parts_are_the_reference_s() {
+        let starter = starter(&project());
+        let reference = reference();
+        let read = |root: &Path, file: &str| {
+            std::fs::read_to_string(root.join("src").join(file)).expect("a source file")
+        };
+        // The text of a function: from its signature to the brace that
+        // closes it at the start of a line, at its own indentation.
+        let function = |text: &str, signature: &str| -> String {
+            let at = text
+                .find(signature)
+                .unwrap_or_else(|| panic!("no {signature}"));
+            let indent = text[..at].rsplit('\n').next().unwrap_or("").len();
+            let close = format!("\n{}}}\n", " ".repeat(indent));
+            let end = text[at..].find(&close).expect("a closing brace") + close.len();
+            text[at..at + end].to_owned()
+        };
+        let written = [
+            ("plan.rs", "pub fn schema(&self)"),
+            ("plan.rs", "fn unique("),
+            ("plan.rs", "fn agg_type("),
+            ("table.rs", "pub fn read_csv("),
+            ("table.rs", "fn parse("),
+            ("sort.rs", "struct Key {"),
+            ("sort.rs", "fn bind("),
+            ("sort.rs", "fn compare_rows("),
+            ("sort.rs", "fn batch_of_rows("),
+            ("sort.rs", "pub fn sort("),
+            ("sort.rs", "struct Sort {"),
+            ("sort.rs", "impl Operator for Sort {"),
+        ];
+        for (file, signature) in written {
+            let shipped = function(&read(&starter, file), signature);
+            assert!(
+                !shipped.contains("todo!"),
+                "{file}: {signature} is not written"
+            );
+            assert_eq!(
+                shipped,
+                function(&read(&reference, file), signature),
+                "{file}: {signature} differs from the reference's"
+            );
+        }
+        // The read of a CSV file stands on the learner's `from_rows`, and
+        // the sort on the learner's `compare_values`.
+        assert!(
+            function(&read(&starter, "table.rs"), "pub fn read_csv(").contains("Table::from_rows(")
+        );
+        assert!(
+            function(&read(&starter, "sort.rs"), "fn compare_rows(").contains("compare_values(")
+        );
+        for (file, signature) in [
+            ("sort.rs", "pub fn compare_values("),
+            ("sort.rs", "pub fn top_n("),
+            ("table.rs", "pub fn from_rows("),
+            ("table.rs", "pub fn index(&self"),
+            ("expr.rs", "pub fn bind(&self"),
+        ] {
+            assert!(
+                function(&read(&starter, file), signature).contains("todo!()"),
+                "{file}: {signature} is the learner's"
+            );
+        }
     }
 
     /// The reference solution runs the starter's own tests and program:
@@ -568,7 +661,12 @@ mod tests {
 
         // The top-N's sizes, and the threads.
         assert!(body(5).contains("`n` of 0, 1, 1 023, 1 024, 1 025 and more than the rows"));
-        assert!(test("m6_sort").contains("[0, 1, 2, 10, 1023, 1024, 1025, 2_199, 2_200, 5_000]"));
+        assert!(
+            test("m4_aggregate").contains("[0, 1, 2, 10, 1023, 1024, 1025, 2_199, 2_200, 5_000]")
+        );
+        let m6 = test("m6_top_n");
+        assert!(m6.contains("[0, 1, 3, 999, 1_500, 1_600]"));
+        assert!(m6.contains("[1, 2, 10, 1023, 1024, 1025, 2_199, 2_200]"));
         assert!(body(7).contains("from 1 to 8") && body(7).contains("thirty runs over"));
         let m8 = test("m8_parallel");
         assert!(m8.contains("for threads in 1..=8") && m8.contains("for run in 0..30"));
