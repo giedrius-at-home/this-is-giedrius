@@ -207,7 +207,7 @@ in the server             up to 150 ms   at the 99th percentile, of which
 total                           200 ms
 ```
 
-Adding the two percentiles is the cautious side: the first lesson showed that independent stages are usually faster together than their percentiles' sum. The 20 ms of work is a choice as well: a look-up in 400 × 168 numbers takes microseconds, and the 20 ms stands for the regression to come, on a slow core. The lab measures yours. The work is the part that programming makes faster; the queue is decided by how busy the server is. A server that receives λ requests a second, each taking S seconds of work on average, is busy a share **ρ = λ × S** of the time, its **utilisation**, and μ = 1 ÷ S is the most it can answer in a second.
+Adding the two percentiles is the cautious side: the first lesson showed that independent stages are usually faster together than their percentiles' sum. The 20 ms of work is a choice as well: a look-up in 400 × 168 numbers takes microseconds, and the 20 ms stands for the regression to come, on a slow core. The lab stands for it with a sleep of the same mean. The work is the part that programming makes faster; the queue is decided by how busy the server is. A server that receives λ requests a second, each taking S seconds of work on average, is busy a share **ρ = λ × S** of the time, its **utilisation**, and μ = 1 ÷ S is the most it can answer in a second.
 "#,
     )
     .number(
@@ -364,7 +364,7 @@ At ρ = 0.6 and S = 20 ms, constant work (C² = 0) waits {} ms, exponential work
 **The capacity plan** runs the same arithmetic backwards, in five lines (the lesson "Load testing and capacity planning" of "Inference serving" is named for this):
 
 1. **Peak**: 50 requests a second, from the first lesson.
-2. **Capacity of one replica, measured**: the lab drives one replica at rising open-loop rates and finds μ, the rate at which it is busy all the time. Here, 50 a second.
+2. **Capacity of one replica, measured**: the lab drives one replica at rising open-loop rates and finds μ, the rate at which it is busy all the time. Here, 50 a second (the lab's replica has two workers and a sleep for the work, so its μ is 100 by construction, and it is driven at fractions of that).
 3. **Target utilisation**: the share at which a replica still meets the objective, from the queueing above, not from habit.
 4. **N + 1**: the replicas the peak needs at the target, plus one, so that one may fail, or be taken out to install the next version, at the peak without breaking the objective.
 5. **Cost**: the replicas in cores and machines. The spare protects against a failed machine only if no two replicas share one: four replicas on the ARM server's two cores and two laptops lose two at once when the server goes.

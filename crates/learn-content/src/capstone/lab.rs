@@ -160,7 +160,7 @@ answers by status: 200: 530
 answered 200 within 200 ms: 530 of 530 sent, 100.00%
 ```
 
-Then 50, 75 and 90:
+Then 50, 75 and 90, restarting the server before each (Ctrl-C, then start it again), so that each run starts as these did:
 
 ```bash
 ./target/release/load --rate 90 --seconds 20
@@ -176,7 +176,7 @@ rate   sent   p50       p90        p99        max        mean      within 200 ms
 90     1802   56.7 ms   156.4 ms   227.0 ms   301.6 ms   73.0 ms   97.23%
 ```
 
-The counts sent are the same on your machine: the schedule is drawn from seed 1 before anything is sent. Draw p50, p99 and the mean against the rate. From 25% to 75% the mean went from 21.4 to 40.0 ms, 19 ms more; the 99th percentile went from 93.3 to 153.7 ms, 60 ms more, and at 90% it passed 200 ms: only 97.23% of the answers came within 200 ms, against an objective of 99%. Even at 25% the 99th percentile is 93 ms, four and a half times the mean: an exponential service time has a long tail of its own (its 99th percentile is ln 100 × 20 ms = 92 ms). Set them beside the formulas of the serving lesson for two servers sharing a queue (M/M/2, Erlang's C formula, no bound on the queue): a mean of 21.3, 26.7, 45.7, 105.3 ms and a 99th percentile of 95, 113, 194, 467 ms at the four rates. From 75% up the runs come out below the formulas: each starts with an empty queue and lasts 20 s, which is short for a queue so near capacity to reach its long-run tail, and the bound of 20 caps any wait at about 20 × 10 ms (none was refused here). Your numbers will differ, more so on a busy machine, since a sleep is woken a little late when the cores are taken; the shape will not."#,
+The counts sent are the same on your machine: the schedule is drawn from seed 1 before anything is sent. Draw p50, p99 and the mean against the rate. From 25% to 75% the mean went from 21.4 to 40.0 ms, 19 ms more; the 99th percentile went from 93.3 to 153.7 ms, 60 ms more, and at 90% it passed 200 ms: only 97.23% of the answers came within 200 ms, against an objective of 99%. Even at 25% the 99th percentile is 93 ms, four and a half times the mean: an exponential service time has a long tail of its own (its 99th percentile is ln 100 × 20 ms = 92 ms). Set them beside the formulas of the serving lesson for two servers sharing a queue (M/M/2, Erlang's C formula, no bound on the queue): a mean of 21.3, 26.7, 45.7, 105.3 ms and a 99th percentile of 95, 113, 194, 467 ms at the four rates. From 75% up the runs come out below the formulas: each starts with an empty queue and lasts 20 s, which is short for a queue so near capacity to reach its long-run tail, and the bound of 20 caps any wait at about 20 × 10 ms (at 90% a request or two may be refused). Your numbers will differ, more so on a busy machine, since a sleep is woken a little late when the cores are taken; the shape will not."#,
         )
         .choice(
             "tail",
@@ -273,10 +273,10 @@ queue   refused (503)   answered   in time   late   p99 of the 200s
 5       211             965        965       0      130.7 ms
 ```
 
-With a queue of 20, 113 requests were refused and 178 answered late: 885 in time. With 5, 211 were refused and none late: 965 in time, 80 more good answers from the same workers at the same load. The 178 late answers were work done for nothing, and the work held the workers while requests that could still have been answered in time waited behind them. The bound sets the longest wait, about bound × 10 ms here, so choose it from the objective: 200 ms, less the service time's tail, leaves room for about 10. Your counts will differ a little, the direction will not. Restart the server with its default queue of 20 for the drills."#,
+With a queue of 20, 113 requests were refused and 178 answered late: 885 in time. With 5, 211 were refused and none late: 965 in time, 80 more good answers from the same workers at the same load. The 178 late answers were work done for nothing, and the work held the workers while requests that could still have been answered in time waited behind them. The bound sets the longest wait, about bound × 10 ms here, so choose it from the objective: 200 ms. A request that finds the queue full waits for about bound + 1 finishes, 10 ms apart, then its own service; with the spread of both, about 6 places keep 99% of such requests within 200 ms, and 10 already let about 5% through late (a simulation of this model, not a run of the lab). Your counts will differ a little, the direction will not. Restart the server with its default queue of 20 for the drills."#,
         )
         .text(
-            "**The objective, before the drill.** The drill's objective is the serving lesson's latency objective at this replica: **99% of requests answered with 200 within 200 ms**. A 503 is not a good answer, however fast; this lab counts it as bad, as the operations lesson's availability indicator counts every 5xx. The histogram can count \"within 200 ms\" exactly, because 0.2 is one of its bounds.
+            "**The objective, before the drill.** The drill's objective is the serving lesson's latency objective, the whole of it, since on 127.0.0.1 there is no network to spend 50 ms of it on: **99% of requests answered with 200 within 200 ms**. A 503 is not a good answer, however fast; this lab counts it as bad, as the operations lesson's availability indicator counts every 5xx. The histogram can count \"within 200 ms\" exactly, because 0.2 is one of its bounds.
 
 The drill runs a steady 50 requests a second for 40 seconds, half the replica's capacity, where the last measurements kept every answer within 200 ms. Fifteen seconds in, a `slow` fault adds 300 ms to every service that starts in the next 4 seconds. Before you run it, work out what the run may spend.",
         )
@@ -302,7 +302,7 @@ Drill 1: a slow dependency, 4 s.
 Steady state: load at 50 a second, open loop, seed 7; every answer within 200 ms, no 503.
 Hypothesis: while services are 300 ms slower, <which requests are late, which refused>;
   within <how long> of the fault's end, answers are back within 200 ms;
-  the run's latency indicator ends near <your figure>%, a burn rate near <your figure>.
+  the run's latency indicator ends near <your figure>%, the bad share <your figure> times the 1% allowed.
 Blast radius: one server on 127.0.0.1; nothing else reads it.
 Abort: <the condition on which you stop, and how>.
 Injection: /fault?kind=slow&seconds=4, 15 s into a 40 s run.
@@ -354,7 +354,7 @@ answers by status: 200: 1864, 503: 167
 answered 200 within 200 ms: 1817 of 2031 sent, 89.46%
 ```
 
-(The server's, and its first terminal printed `15.3 s: fault slow for 4 s`.) Look at the counts by status: during the fault, 167 requests were refused with 503 once the queue was full, and 47 were answered with 200 but late, the slowest after 3.5 s. A request that got in found up to 20 ahead of it, each taking 300 ms more, two at a time: about 20 × 160 ms = 3.2 s of waiting. The median hardly moved, 19.8 ms; the 99th percentile went from about 0.1 s to 2.2 s. A fault of 4 s in 40 is a tenth of the run, and a tenth is more than the slowest 1%, so it is the tail that shows it."#,
+(The server's, and its first terminal printed `15.3 s: fault slow for 4 s`, the seconds since the server started: yours counts from when you started it.) Look at the counts by status: during the fault, 167 requests were refused with 503 once the queue was full, and 47 were answered with 200 but late, the slowest after 3.5 s. A request that got in found up to 20 ahead of it, each taking 300 ms more, two at a time: about 20 × 160 ms = 3.2 s of waiting. The median hardly moved, 19.8 ms; the 99th percentile went from about 0.1 s to 2.2 s. A fault of 4 s in 40 is a tenth of the run, and a tenth is more than the slowest 1%, so it is the tail that shows it."#,
         )
         .number(
             "burn",
@@ -382,7 +382,7 @@ burn rate: 10.49 (an error ratio of 10.49% against 1.0% allowed)
 against the budget of a period of 54000000 requests (540000): spent 0.0394%
 ```
 
-(The server's.) 213 bad against the 200 of the prediction, a burn rate of 10.49 against 10: the 167 refused, 46 answered late by the server's clock (`load` counted 47 by its own, from the scheduled send, which starts a little earlier), and the shadow after the fault. Against Drukte's 30 days it spent 0.04% of the budget. Both numbers are right; they answer different questions. The run's burn rate says how fast the budget went while the fault lasted; the period's share says what the drill cost. Now write what you saw into `drill-1.md`, under the hypothesis, line by line: what held, what did not, and the number beside your prediction.
+(The server's.) 213 bad against the 200 of the prediction, a burn rate of 10.49 against 10: the 167 refused and 46 answered late by the server's clock (`load` counted 47 by its own, from the scheduled send, which starts a little earlier), some of them in the fault's shadow after it ended. Against Drukte's 30 days it spent 0.04% of the budget. Both numbers are right; they answer different questions. The run's burn rate says how fast the budget went while the fault lasted; the period's share says what the drill cost. Now write what you saw into `drill-1.md`, under the hypothesis, line by line: what held, what did not, and the number beside your prediction.
 
 `budget` refuses a bound the histogram does not have:
 
@@ -391,6 +391,7 @@ against the budget of a period of 54000000 requests (540000): spent 0.0394%
 ```
 
 ```
+between the scrapes: 2031 forecast requests (200: 1864, 503: 167)
 0.25 s is not a bound of the histogram: it cannot say how many were within it
 ```
 
@@ -455,12 +456,14 @@ touch drills.md
 ```
 
 ```
-Drill 1, 9 December 2026: a slow dependency for 4 s under 50 requests a second, open loop.
+Drill 1, <the date>: a slow dependency for 4 s under 50 requests a second, open loop.
 Expected: <the hypothesis, with its numbers>.
 Seen: <what load and budget printed, with the times, and on which machine>.
 Spent: <bad requests> of the run's <allowance>; <share> of 30 days at 99% within 200 ms.
 Would it have paged: <by arithmetic, against 14.4 over 1 hour and 5 minutes>.
 What changes: <an alert, a bound, a runbook line, a metric that was missing>.
+
+Drill 2: the same lines.
 ```
 
 Every number in it must be one a stranger can repeat: name the commands, the seed, the machine, and that a sleep stood for the work. Then stop the server with Ctrl-C and make sure nothing is left listening:

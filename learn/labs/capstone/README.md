@@ -33,7 +33,8 @@ cargo build --release
 The programs are then `./target/release/serve`, `./target/release/load`
 and `./target/release/budget`. If `cargo` answers that it could not choose
 a version, the machine has a toolchain for the repository only and no
-default one: `rustup default stable` sets one.
+default one: `rustup default stable` sets one (a download), or name the
+one you have, as in `RUSTUP_TOOLCHAIN=1.99.1 cargo build --release`.
 
 ## The files
 
