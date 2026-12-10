@@ -31,12 +31,12 @@ Every program is run as `cargo run -q --release --bin <name> -- ...`;
 
 | File | What it is |
 | --- | --- |
-| `src/lib.rs` | What the programs share: the help desk's tickets made from a seed (24 words hashed into 64 counts, labelled by a fixed random "teacher"); the course's toy model, 64 inputs, 128 hidden units, 8 classes, 9 352 parameters, with its forward and backward pass written out; ranks that are threads of one process joined by TCP on 127.0.0.1, counting what they send, with an optional delay a million bytes; the ring and the binomial-tree all-reduce; half precision and bfloat16 emulated with integer operations on the bits |
+| `src/lib.rs` | What the programs share: the help desk's tickets made from a seed (24 words hashed into 64 counts, labelled by a fixed random "teacher"); the course's toy model, 64 inputs, 128 hidden units, 8 classes, 9 352 parameters, with its forward and backward pass written out; ranks that are threads of one process joined by TCP on 127.0.0.1, counting what they send, with an optional delay a million bytes and the time its sleeps really took; the ring and the binomial-tree all-reduce; half precision and bfloat16 emulated with integer operations on the bits |
 | `src/bin/step.rs` | `step [--loader-ms MS] [--queue N]`: the training loop with each phase timed, the loader slowed by a sleep, or moved into its own thread |
 | `src/bin/loader.rs` | `loader WORKERS [--spin]`: workers, a bounded queue and a "model" that takes a batch at a fixed rate |
-| `src/bin/average.rs` | `average [--shards A,B,...] [--weighted]`: one process against ranks that all-reduce their mean gradients |
-| `src/bin/allreduce.rs` | `allreduce ring\|tree --ranks P --floats N`: the messages and bytes each rank sent, beside the formulas |
-| `src/bin/link.rs` | `link --delay-per-mb MS`: two ranks training over a link made slow, the step taken apart, and the speed-up |
+| `src/bin/average.rs` | `average [--seed S] [--shards A,B,...] [--weighted]`: one process against ranks that all-reduce their mean gradients |
+| `src/bin/allreduce.rs` | `allreduce ring\|tree --ranks P --floats N [--seed S]`: the messages and bytes each rank sent, beside the formulas |
+| `src/bin/link.rs` | `link --delay-per-mb MS`: two ranks training over a link made slow, the step taken apart, the bytes rank 0 counted with the sleep they ask for (bytes × delay) and the time its sleeps really took, and the speed-up |
 | `src/bin/resume.rs` | `resume --dir DIR [--stop-after K] [--forget-rng] [--step-ms MS]`: training that writes a checkpoint atomically every 50 steps and resumes from it |
 | `src/bin/half.rs` | `half update W STEP TIMES` and `half grad G --scale S`: the lost update and the loss scale |
 | `train.py` | part two: one process, a DataLoader with `--workers`, the step split into waiting for data and the rest, and the profiler's table |
@@ -56,7 +56,11 @@ operations, as a GPU's conversion does.
 
 Part one ran on the course's 2-core ARM server (Rust 1.99.1), with other
 sessions busy on the same two cores, so its timings are about; its counts,
-bits and fingerprints are not.
+bits and fingerprints are not. `link` was run three times at each delay
+with a load average of about 4.7: its speed-up went from 0.55 to 1.11 at
+delay 0, so the lab compares the all-reduce's added time across delays,
+which grew with the delay in every run and, against the mean at delay 0,
+by more than bytes × delay in every run.
 
 Part two was written from the documentation of PyTorch 2.15.0 and then run
 on two of the learner's laptops, Ubuntu 26.04.1 with Python 3.14.4:
@@ -73,7 +77,11 @@ cable with Gloo; a run killed with Ctrl-C (SIGINT), resumed and compared
 with one that was not; `amp.py` in fp32 and fp16, the doubling batch to
 out of memory, and accumulation. The runs used a folder of another name
 than `~/ddp-lab`, and the long ones were started in the background, which
-changes none of the output. Timings are about, from one run each; the
+changes none of the output. Lines added after the runs and not run on the
+laptops in this form: the `mkdir -p ~/ddp-lab` and `cp` of the three
+scripts on laptopone, the `ssh` and `scp` that put `train_ddp.py` on
+laptoptwo over the cable, and `cd ~/ddp-lab && source .venv/bin/activate`
+at the start of the tasks that need it. Timings are about, from one run each; the
 sums of weights and the out-of-memory are not.
 
 What the runs changed: `python3 -m venv` fails on Ubuntu 26.04 without
@@ -87,8 +95,11 @@ write a line); across the cable, `torchrun` with the same arguments on
 both laptops did not start, because laptopone did not take 10.42.0.2 for
 its own address, and laptopone's command adds `--rdzv-conf=is_host=1`.
 Several predictions were corrected: on the GPU the loader rule asks for
-about 28 workers and laptopone's 16 threads stop the gain near 16, and
-accumulation's peak is the small batch's plus one copy of the gradients.
+29 workers (28.4 rounded up) and laptopone's 16 threads stop the gain near
+16; accumulation's peak is the small batch's plus one copy of the
+gradients; and fp32 runs out of memory at a batch of 32 768, which the
+kept activations (about 64 KiB a sample) said would fit: the measured
+peak grows by 96 KiB a sample.
 
 ## Nothing is left running
 
@@ -122,4 +133,17 @@ uv cache clean
 
 ```bash
 rm ~/.local/bin/uv ~/.local/bin/uvx
+```
+
+The installer also wrote `~/.local/bin/env` and `~/.local/bin/env.fish`,
+which put `~/.local/bin` on the PATH, and added a line that runs `env` to
+`~/.bashrc` and `~/.profile` (unless it was run with `UV_NO_MODIFY_PATH=1`).
+Remove the two files, then find those lines and delete them in an editor:
+
+```bash
+rm ~/.local/bin/env ~/.local/bin/env.fish
+```
+
+```bash
+grep -n 'local/bin/env' ~/.bashrc ~/.profile
 ```

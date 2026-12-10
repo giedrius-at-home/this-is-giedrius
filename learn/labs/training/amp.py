@@ -2,7 +2,7 @@
 
     python3 amp.py fp32 --batch 8192
     python3 amp.py fp16 --batch 8192
-    python3 amp.py fp32 --batch 2048 --accum 4
+    python3 amp.py fp32 --batch 8192 --accum 4
 
 A wide multilayer perceptron trained with SGD on synthetic data made on the
 GPU. With fp16 the forward pass and the loss run under torch.autocast and

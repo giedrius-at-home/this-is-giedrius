@@ -4,8 +4,9 @@
 
 Each ticket costs the loader some plain Python work (standing for reading
 and tokenising it). The script times how long each step waited for its
-batch and how long the rest took, then profiles five more steps with
-torch.profiler and prints the profiler's table. Written for PyTorch 2.15.0.
+batch and how long the rest took, then runs five more steps under
+torch.profiler, whose schedule (wait=1, warmup=1, active=3) records the
+last three, and prints the profiler's table. Written for PyTorch 2.15.0.
 """
 
 import argparse

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const FEATURES: usize = 64;
 pub const HIDDEN: usize = 128;
@@ -273,7 +273,8 @@ pub const LINK_LIMIT: Duration = Duration::from_secs(10);
 
 /// One rank's ends of TCP connections to every other rank, on 127.0.0.1,
 /// with what it has sent, and an optional delay that stands for a slow
-/// link: `delay_per_mb` ms of sleep before every million bytes sent.
+/// link: `delay_per_mb` ms of sleep before every million bytes sent, and
+/// the time those sleeps really took (a sleep can last longer than asked).
 pub struct Mesh {
     pub rank: usize,
     pub size: usize,
@@ -281,6 +282,7 @@ pub struct Mesh {
     pub messages: u64,
     pub bytes: u64,
     pub delay_per_mb: f64,
+    pub slept: Duration,
 }
 
 /// `size` ranks joined two by two: each listens on a port the system
@@ -316,17 +318,21 @@ pub fn meshes(size: usize) -> Vec<Mesh> {
             messages: 0,
             bytes: 0,
             delay_per_mb: 0.0,
+            slept: Duration::ZERO,
         })
         .collect()
 }
 
-fn write_to(mut s: &TcpStream, data: &[f32], delay_per_mb: f64) {
+/// Send one message, after the delay; returns the time really slept.
+fn write_to(mut s: &TcpStream, data: &[f32], delay_per_mb: f64) -> Duration {
     let payload = data.len() * 4;
+    let start = Instant::now();
     if delay_per_mb > 0.0 {
         thread::sleep(Duration::from_secs_f64(
             delay_per_mb * payload as f64 / 1e6 / 1e3,
         ));
     }
+    let slept = start.elapsed();
     let mut buf = Vec::with_capacity(4 + payload);
     buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
     for v in data {
@@ -334,6 +340,7 @@ fn write_to(mut s: &TcpStream, data: &[f32], delay_per_mb: f64) {
     }
     s.write_all(&buf)
         .expect("send: the other rank did not read for 10 s");
+    slept
 }
 
 fn read_from(mut s: &TcpStream) -> Vec<f32> {
@@ -357,7 +364,7 @@ impl Mesh {
     pub fn send(&mut self, to: usize, data: &[f32]) {
         self.messages += 1;
         self.bytes += data.len() as u64 * 4;
-        write_to(self.link(to), data, self.delay_per_mb);
+        self.slept += write_to(self.link(to), data, self.delay_per_mb);
     }
 
     pub fn recv(&self, from: usize) -> Vec<f32> {
@@ -370,10 +377,13 @@ impl Mesh {
         self.messages += 1;
         self.bytes += data.len() as u64 * 4;
         let (out, inn, delay) = (self.link(to), self.link(from), self.delay_per_mb);
-        thread::scope(|s| {
-            s.spawn(move || write_to(out, data, delay));
-            read_from(inn)
-        })
+        let (slept, came) = thread::scope(|s| {
+            let sending = s.spawn(move || write_to(out, data, delay));
+            let came = read_from(inn);
+            (sending.join().expect("the sending thread"), came)
+        });
+        self.slept += slept;
+        came
     }
 }
 

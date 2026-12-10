@@ -37,7 +37,7 @@ test tests::the_gradient_is_the_slope_of_the_loss ... ok
 test tests::the_halves_are_right ... ok
 test tests::ring_and_tree_sum_and_count_as_the_formulas_say ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s";
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s";
 
 /// `step`, as it is.
 const STEP_RUN: &str = "64 features, 128 hidden, 8 classes, batch 256, 9352 parameters; loader sleeps 0 ms a batch, in the training loop
@@ -121,23 +121,55 @@ const TREE_RUN: &str = "tree: 6 ranks, 300000 f32 a rank (1200000 bytes), seed 7
   all ranks sent 12000000 bytes
   every rank holds the same bits: true; sums whose bits differ from one rank's rank-order sum: 24860 of 300000, by at most 4.7683716e-7";
 
-/// `link --delay-per-mb D` for D = 0, 8, 80.
-const LINK_RUNS: [&str; 3] = [
+/// `link --delay-per-mb D`, three runs at each of D = 0, 8, 80, in that
+/// order, on the server with a load average of about 4.7 on its two cores.
+/// The page quotes the first run at each delay.
+const LINK_RUNS: [&str; 9] = [
     "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 0 ms a million bytes
-1 rank, batch 512: 4.879 ms a step
-2 ranks, batch 256 each: compute 2.467 ms + wait for the slowest 0.473 ms + all-reduce 1.511 ms = 4.451 ms a step (rank 0)
-  each rank sends 37408 bytes a step, which the delay alone makes 0.000 ms
-  all-reduce 34% of the step; speed-up over 1 rank 1.10; with no wait it would be 1.23",
+1 rank, batch 512: 4.138 ms a step
+2 ranks, batch 256 each: compute 3.181 ms + wait for the slowest 1.625 ms + all-reduce 2.721 ms = 7.527 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 0.000 ms of sleep asked, 0.000 ms slept
+  all-reduce 36% of the step; speed-up over 1 rank 0.55; with no wait it would be 0.70",
+    "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 0 ms a million bytes
+1 rank, batch 512: 6.455 ms a step
+2 ranks, batch 256 each: compute 3.162 ms + wait for the slowest 1.361 ms + all-reduce 1.290 ms = 5.813 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 0.000 ms of sleep asked, 0.000 ms slept
+  all-reduce 22% of the step; speed-up over 1 rank 1.11; with no wait it would be 1.45",
+    "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 0 ms a million bytes
+1 rank, batch 512: 4.133 ms a step
+2 ranks, batch 256 each: compute 3.574 ms + wait for the slowest 0.652 ms + all-reduce 0.847 ms = 5.073 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 0.000 ms of sleep asked, 0.000 ms slept
+  all-reduce 17% of the step; speed-up over 1 rank 0.81; with no wait it would be 0.93",
     "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 8 ms a million bytes
-1 rank, batch 512: 4.077 ms a step
-2 ranks, batch 256 each: compute 2.368 ms + wait for the slowest 0.486 ms + all-reduce 2.013 ms = 4.867 ms a step (rank 0)
-  each rank sends 37408 bytes a step, which the delay alone makes 0.299 ms
-  all-reduce 41% of the step; speed-up over 1 rank 0.84; with no wait it would be 0.93",
+1 rank, batch 512: 4.182 ms a step
+2 ranks, batch 256 each: compute 3.946 ms + wait for the slowest 0.832 ms + all-reduce 3.074 ms = 7.852 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 0.299 ms of sleep asked, 0.586 ms slept
+  all-reduce 39% of the step; speed-up over 1 rank 0.53; with no wait it would be 0.60",
+    "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 8 ms a million bytes
+1 rank, batch 512: 6.235 ms a step
+2 ranks, batch 256 each: compute 3.855 ms + wait for the slowest 1.223 ms + all-reduce 3.860 ms = 8.938 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 0.299 ms of sleep asked, 0.782 ms slept
+  all-reduce 43% of the step; speed-up over 1 rank 0.70; with no wait it would be 0.81",
+    "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 8 ms a million bytes
+1 rank, batch 512: 6.170 ms a step
+2 ranks, batch 256 each: compute 3.632 ms + wait for the slowest 2.230 ms + all-reduce 4.811 ms = 10.673 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 0.299 ms of sleep asked, 0.637 ms slept
+  all-reduce 45% of the step; speed-up over 1 rank 0.58; with no wait it would be 0.73",
     "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 80 ms a million bytes
-1 rank, batch 512: 3.838 ms a step
-2 ranks, batch 256 each: compute 2.494 ms + wait for the slowest 0.345 ms + all-reduce 4.909 ms = 7.748 ms a step (rank 0)
-  each rank sends 37408 bytes a step, which the delay alone makes 2.993 ms
-  all-reduce 63% of the step; speed-up over 1 rank 0.50; with no wait it would be 0.52",
+1 rank, batch 512: 4.260 ms a step
+2 ranks, batch 256 each: compute 3.594 ms + wait for the slowest 1.029 ms + all-reduce 5.544 ms = 10.167 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 2.993 ms of sleep asked, 3.721 ms slept
+  all-reduce 55% of the step; speed-up over 1 rank 0.42; with no wait it would be 0.47",
+    "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 80 ms a million bytes
+1 rank, batch 512: 5.559 ms a step
+2 ranks, batch 256 each: compute 3.616 ms + wait for the slowest 1.978 ms + all-reduce 8.370 ms = 13.964 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 2.993 ms of sleep asked, 4.367 ms slept
+  all-reduce 60% of the step; speed-up over 1 rank 0.40; with no wait it would be 0.46",
+    "9352 parameters, 37408 bytes of f32 gradient; batch 512; delay 80 ms a million bytes
+1 rank, batch 512: 6.191 ms a step
+2 ranks, batch 256 each: compute 3.732 ms + wait for the slowest 1.149 ms + all-reduce 7.736 ms = 12.617 ms a step (rank 0)
+  rank 0 sent 37408 bytes a step by its own count; bytes × delay = 2.993 ms of sleep asked, 4.038 ms slept
+  all-reduce 61% of the step; speed-up over 1 rank 0.49; with no wait it would be 0.54",
 ];
 
 /// `resume`: uninterrupted, stopped after 130, resumed, and the generator
@@ -294,7 +326,7 @@ fn lab() -> Lesson {
     let breakeven = (ALONE_MS - HALF_MS) / (RING_BYTES / 1e6);
     Lesson::new("training", "lab", "Average gradients by hand, then let DDP do it", 90)
         .lab()
-        .summary("Time a training step and move its bottleneck, size a loader's workers, average gradients across ranks over sockets and see what unequal shards do, count an all-reduce's messages and bytes against the formulas, slow the link and watch the speed-up go, kill a run and resume it bit for bit, lose an update in half precision and rescue a gradient with a scale; then train with PyTorch's DDP on your laptops.")
+        .summary("Time a training step and move its bottleneck, size a loader's workers, average gradients across ranks over sockets and see what unequal shards do, count an all-reduce's messages and bytes against the formulas, slow the link and measure what it adds to the all-reduce, kill a run and resume it bit for bit, lose an update in half precision and rescue a gradient with a scale; then train with PyTorch's DDP on your laptops.")
         .text(
             "This lab is the course at a terminal, in two parts.
 
@@ -353,6 +385,8 @@ timeout 30 cargo run -q --release --bin step
 ```
 
 The model took 93% of the step, as the arithmetic said. The surprise is backward: 6 107 multiply-adds a ticket against forward's 9 216, and more than twice the time. Look at the loops in `src/lib.rs`. `forward` runs along w1's rows in order, `hu += xf * p[f * HIDDEN + u]` with `u` the inner index: consecutive floats, the loop the compiler can vectorise. `backward` adds `x[f] * dh` into `g[f * HIDDEN + u]` with `f` the inner index: floats 128 apart, which a vector load cannot take in one go, so they go one at a time. *Cache-friendly data* and *Vectorisation: what the compiler does and what stops it* in one comparison: counting operations predicts the share of the model against the loader, not how the model's own time divides. (Rewriting `backward` to run along rows is a good exercise; the share question's answer does not change.) A GPU's backward pass is about twice its forward pass for another reason, the two gradients a layer needs (*Where the time goes in a training step*).
+
+That lesson saw the opposite on this same server: its own program of the same model gave the backward pass less time than the forward pass, 0.35 against 0.58 ms, as the count of multiply-adds says. That program is not part of this lab and its loops are not the lab's; the lab's `backward` walks w1's gradient 128 floats at a stride. The same model and the same count, in another loop order, took another time: which is the point.
 
 Now make the loader sleep 3 ms a batch, as a slow disk or a slow decoder would, inside the loop:
 
@@ -433,7 +467,7 @@ timeout 30 cargo run -q --release --bin average
 {AVERAGE_EQUAL}
 ```
 
-Ten steps, every rank identical, the one process at most 6 × 10⁻⁸ away. Now unequal shards: the batch of 256 cut into 128, 64, 32 and 32 consecutive tickets, and each rank's mean counted a quarter, as an all-reduce of means does:
+Ten steps, every rank identical, the one process at most 6 × 10⁻⁸ away. Now unequal shards (this run and the next print the same first line, `seed 7: 4096 tickets, …`, left out below): the batch of 256 cut into 128, 64, 32 and 32 consecutive tickets, and each rank's mean counted a quarter, as an all-reduce of means does:
 
 ```bash
 timeout 30 cargo run -q --release --bin average -- --shards 128,64,32,32
@@ -496,7 +530,7 @@ Every count is the formula's, and both sent 12 000 000 bytes in all. The last li
             1.0,
             "ms a million bytes",
             &format!(
-                "Two ranks take {HALF_MS} ms of compute plus the delay, against one rank's {ALONE_MS} ms: they break even when the delay is {} ms, so at {} ÷ 0.037408 = {:.1} ms a million bytes. Gigabit Ethernet at its line rate is 8 ms a million bytes, which costs these ranks 0.3 ms a step, 13% of a 2.3 ms step: fine for this model, because 37 kB is very little to send for 2 ms of arithmetic.\n\nThe ratio is what decides: bytes sent a step against compute a step. A model with more parameters for the same compute, or the same model on a GPU that computes a hundred times faster, crosses the same line on the same cable, which is part two's subject.",
+                "Two ranks take {HALF_MS} ms of compute plus the delay, against one rank's {ALONE_MS} ms: they break even when the delay is {} ms, so at {} ÷ 0.037408 = {:.1} ms a million bytes. Gigabit Ethernet at its line rate is 8 ms a million bytes, which costs these ranks 0.3 ms a step, 13% of a 2.3 ms step: fine for this model, because 37 kB is very little to send for 2 ms of arithmetic.\n\nThe ratio is what decides: bytes sent a step against compute a step. A model with more parameters for the same compute, or the same model on a GPU that computes a hundred times faster, crosses the same line on the same cable, which is part two's subject.\n\nCounting only the delay is the floor. On a real machine the sleeps last longer than asked and the all-reduce has a fixed cost of its own, so two ranks lose earlier, on busy cores even with no delay at all. What the next task can check on any machine is the ingredient: the time the delay adds to the all-reduce, at least bytes × delay.",
                 ALONE_MS - HALF_MS,
                 ALONE_MS - HALF_MS,
                 breakeven
@@ -504,28 +538,40 @@ Every count is the formula's, and both sent 12 000 000 bytes in all. The last li
         )
         .hint("Two ranks are no faster when their compute plus the delay reaches one rank's time.")
         .task(&format!(
-            r#"**Slow the link.** Read `src/bin/link.rs`: one rank on the whole batch of 512 first, then two ranks on 256 each; each rank times its compute, its wait for the other at a barrier (the ranks are threads, so the program can line them up and time the wait apart), and the all-reduce with its delay. Three settings: no delay, the cable's line rate, and ten times slower:
+            r#"**Slow the link.** Read `src/bin/link.rs`: one rank on the whole batch of 512 first, then two ranks on 256 each; each rank times its compute, its wait for the other at a barrier (the ranks are threads, so the program can line them up and time the wait apart), and the all-reduce with its delay. Rank 0 also reports the bytes it counted a step, the sleep those bytes ask for (bytes × delay) and how long its sleeps really took. Three settings: no delay, the cable's line rate, and ten times slower. Run the line three times:
 
 ```bash
 for d in 0 8 80; do timeout 30 cargo run -q --release --bin link -- --delay-per-mb $d; done
 ```
 
+The first run at each delay, of three at each on the server, with a load average of about 4.7 on its two cores:
+
 ```
-{}
+{d0}
 ```
 
 ```
-{}
+{d8}
 ```
 
 ```
-{}
+{d80}
 ```
 
-Read the last two lines of each. The delay cost what the arithmetic says: 0.3 ms a step at 8 (the all-reduce went from 1.5 to 2.0 ms) and 3.0 ms at 80 (to 4.9). At 80 the all-reduce was 63% of the step and two ranks took twice as long as one: past the break-even point you computed. Even with no delay the all-reduce took 1.5 ms, a third of the step: two exchanges through TCP on two cores shared with other work, for 37 kB. That is α of *All-reduce and the network under it*, the cost every message pays whatever its size, and it is why the speed-up was only 1.10 with a free link. The wait for the slower rank, about 0.4 ms, is the straggler of *Data parallelism: averaging gradients*: on shared cores the two ranks never finish at the same moment.
+Compare the all-reduce across the delays, not the speed-up. Over the three runs at each delay the server gave:
 
-Your numbers will differ, more than in the other tasks: these are a few ms on a busy machine. What will not differ is the shape: the all-reduce's share grows with the delay by bytes × delay, and the speed-up falls below 1 where that reaches the compute the second rank saved."#,
-            LINK_RUNS[0], LINK_RUNS[1], LINK_RUNS[2]
+- delay 0: all-reduce 0.85 to 2.72 ms, speed-up 0.55 to 1.11;
+- delay 8 (0.30 ms asked): slept 0.59 to 0.78 ms, all-reduce 3.07 to 4.81 ms, speed-up 0.53 to 0.70;
+- delay 80 (2.99 ms asked): slept 3.72 to 4.37 ms, all-reduce 5.54 to 8.37 ms, speed-up 0.40 to 0.49.
+
+What held in every run: rank 0 counted 37 408 bytes a step, the n of a ring of two; every sleep lasted longer than it was asked, never shorter (each of the two sleeps a step at delay 8 was asked for 0.15 ms and took 0.29 to 0.39); and every all-reduce at a larger delay took longer than every one at the smaller. On the means, from 8 to 80 the all-reduce grew by 3.3 ms, against 2.7 ms more asked and 3.4 ms more slept: the delay adds its bytes × delay and the sleeps' overshoot. From 0 to 8 it grew by 2.3 ms for only 0.3 asked: once there is any delay, each rank's sending thread goes to sleep twice a step and must be woken again, and on cores this busy a wake-up waits its turn. That is the likely reason; the program does not time the wake-ups. Against the mean at delay 0, every run's all-reduce at 8 and at 80 had grown by more than its bytes × delay. So the added time of the all-reduce is at least bytes × delay, and on a loaded machine more; it does not match the arithmetic to the tenth of a millisecond.
+
+What did not hold is the speed-up. At delay 0 it went from 0.55 to 1.11 between three runs of the same program. Even with a free link the all-reduce has a fixed cost, α of *All-reduce and the network under it*: two exchanges through TCP and the threads woken for them, whatever the size of the message. Add the wait for the slower rank, 0.65 to 2.23 ms here, the straggler of *Data parallelism: averaging gradients*, and on shared, busy cores the fixed cost alone can sink two ranks below one rank. The speed-up of two ranks on two shared cores is at the machine's mercy; it tells you about the machine, and the added all-reduce tells you about the link.
+
+Your numbers will differ, more than in the other tasks: these are a few ms on a busy machine. Do the comparison with yours: the all-reduce at 8 and at 80 minus the all-reduce at 0, against bytes × delay and against your `slept`. At 80 the delay is most of the all-reduce on any machine, and two ranks are slower than one: past the break-even point you computed."#,
+            d0 = LINK_RUNS[0],
+            d8 = LINK_RUNS[3],
+            d80 = LINK_RUNS[6],
         ))
         .number(
             "repeat",
@@ -648,11 +694,21 @@ timeout 30 cargo run -q --release --bin half -- grad 2 --scale 65536
 Unscaled, 10⁻⁵ survives as a subnormal with fewer bits, 10⁻⁷ is 19% off, and 2 × 10⁻⁸ is zero: a gradient that small simply vanishes in half precision. Times 1 024, the first two are normal halves and come back within 0.013%; 2 × 10⁻⁸ is lifted only into the subnormals, but comes back within 0.12%. At 512, 10⁻⁷ is still subnormal, as you computed. And a gradient of 2 times GradScaler's starting scale of 65 536 is infinite: that step would be skipped and the scale halved. A scale moves the window of half precision; it does not widen it."#
         ))
         .task(&format!(
-            r#"**Part two: PyTorch on laptopone, a profile and the loader's workers.** On laptopone (RTX 3050 Ti, 4 GB), copy the three scripts over (`train.py`, `train_ddp.py`, `amp.py`, from the lab's folder) into a new folder `~/ddp-lab`, and in it:
+            r#"**Part two: PyTorch on laptopone, a profile and the loader's workers.** On laptopone (RTX 3050 Ti, 4 GB), make a folder `~/ddp-lab` and copy the three scripts into it from the lab's folder. If you did part one on laptopone, that is `~/training-lab`; if not, copy the lab there first as part one's first task does, from the root of the repository (`cp -r learn/labs/training ~/training-lab`). Then:
+
+```bash
+mkdir -p ~/ddp-lab
+```
+
+```bash
+cp ~/training-lab/train.py ~/training-lab/train_ddp.py ~/training-lab/amp.py ~/ddp-lab/
+```
 
 ```bash
 cd ~/ddp-lab
 ```
+
+(The `mkdir` and `cp` lines were written after the laptops' runs, which used a folder of another name: they were not run on the laptops in this form.)
 
 Ubuntu 26.04's `python3 -m venv .venv` stops with "ensurepip is not available" unless the package `python3.14-venv` is installed, which takes `sudo apt`. `uv` makes the virtual environment without it: if `uv --version` finds nothing, install it as its documentation says (`curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new shell). Name the Python: `uv` prefers a Python it installed itself, if it has one (on laptopone it had a 3.12 from another lab), over the system's 3.14:
 
@@ -692,7 +748,7 @@ PyTorch 2.15.0 has wheels for Python 3.14, and the one on PyPI is the build for 
 
 `True` and the card's name: the GPU works from PyTorch. If it says `False`, the driver or the wheel is wrong, and everything after this runs on the CPU.
 
-Read `train.py`: a dataset whose tickets each cost some plain Python work, a `DataLoader` with `--workers`, the model `Linear(1024, 4096)`, ReLU, `Linear(4096, 8)`. It times each step's wait for its batch apart from the rest (synchronising the GPU, as *Where the time goes in a training step* said a timer must), then profiles five steps with `torch.profiler`, `next_batch` and `train_step` marked with `record_function`. It throws away the first 10 steps and 8 more for each worker: workers fill a queue of two batches each while the loop starts, and a full queue drains slowly. (The first version of the script threw away 10 steps whatever the workers, and on laptopone reported 32 workers waiting 0.1 ms a step: it had timed the queue, not the workers.) Its work is under `if __name__ == "__main__":`, which `torch.utils.data` asks for: on Linux with Python 3.14 the default start method of worker processes is forkserver, which starts each worker afresh and imports your script. Run it with the loading in the main process:
+Read `train.py`: a dataset whose tickets each cost some plain Python work, a `DataLoader` with `--workers`, the model `Linear(1024, 4096)`, ReLU, `Linear(4096, 8)`. It times each step's wait for its batch apart from the rest (synchronising the GPU, as *Where the time goes in a training step* said a timer must), then runs five more steps under `torch.profiler`, `next_batch` and `train_step` marked with `record_function`; the profiler's schedule (`wait=1, warmup=1, active=3`) records only the last three, so the table's totals are for three steps. It throws away the first 10 steps and 8 more for each worker: workers fill a queue of two batches each while the loop starts, and a full queue drains slowly. (The first version of the script threw away 10 steps whatever the workers, and on laptopone reported 32 workers waiting 0.1 ms a step: it had timed the queue, not the workers.) Its work is under `if __name__ == "__main__":`, which `torch.utils.data` asks for: on Linux with Python 3.14 the default start method of worker processes is forkserver, which starts each worker afresh and imports your script. Run it with the loading in the main process:
 
 ```bash
 python3 train.py --workers 0
@@ -704,7 +760,7 @@ Two lines that begin `USDT:` come first, on stderr: the profiler's own log, to b
 {TRAIN_GPU}
 ```
 
-97% of the step was the wait, and `next_batch` is the profiler's top row after the step itself: the GPU computed for 1.9 ms and then waited 54 ms for Python to make 256 tickets. By *Data loading as the usual bottleneck*, with no workers the wait is the loader's time a batch and the rest is the model's, so the workers needed are about the wait divided by the rest, rounded up: 53.9 ÷ 1.9, about 28. Laptopone has 8 cores and 16 threads. Run 4, 8, 16 and 32 workers (`grep` keeps the line that matters):
+`ProfilerStep*`'s 183 ms is three steps of about 61 ms. 97% of the timed step was the wait, and `next_batch` is the profiler's top row after the step itself: the GPU computed for 1.9 ms and then waited 54 ms for Python to make 256 tickets. By *Data loading as the usual bottleneck*, with no workers the wait is the loader's time a batch and the rest is the model's, so the workers needed are the wait divided by the rest, rounded up: 53.9 ÷ 1.9 = 28.4, so 29. Laptopone has 8 cores and 16 threads. Run 4, 8, 16 and 32 workers (`grep` keeps the line that matters):
 
 ```bash
 for w in 4 8 16 32; do python3 train.py --workers $w | grep '^cuda'; done
@@ -714,7 +770,7 @@ for w in 4 8 16 32; do python3 train.py --workers $w | grep '^cuda'; done
 {TRAIN_GPU_WORKERS}
 ```
 
-Four workers made batches four times as fast, eight not quite eight times, and from 16 on the wait stayed about half the step. At 32, PyTorch itself warned: "Our suggested max number of worker in current system is 16". The rule said 28; the cores said 16, as part one's spinning workers showed on two cores. 32 workers were a little faster than 16 here, but other runs of 32 on laptopone gave from 34 000 to 47 500 samples a second, and one of 16 gave 35 000: past the cores, the spread between runs is as large as the gain. Then the same on the CPU:
+Four workers made batches four times as fast, eight not quite eight times, and from 16 on the wait stayed about half the step. At 32, PyTorch itself warned: "Our suggested max number of worker in current system is 16". The rule said 29; the cores said 16, as part one's spinning workers showed on two cores. 32 workers were a little faster than 16 here, but other runs of 32 on laptopone gave from 34 000 to 47 500 samples a second, and one of 16 gave 35 000: past the cores, the spread between runs is as large as the gain. Then the same on the CPU:
 
 ```bash
 python3 train.py --workers 0 --cpu
@@ -724,7 +780,7 @@ python3 train.py --workers 0 --cpu
 {TRAIN_CPU}
 ```
 
-The rest is now the model on the CPU, 28 ms, so the rule asks for 54.8 ÷ 28.1, about 2 workers:
+The rest is now the model on the CPU, 28 ms, so the rule asks for 54.8 ÷ 28.1 = 1.95, rounded up 2 workers:
 
 ```bash
 for w in 2 4; do python3 train.py --workers $w --cpu | grep '^cpu'; done
@@ -769,6 +825,12 @@ Two workers left the model waiting 29% of the time, four almost never. The rule'
         .task(&format!(
             r#"**Part two: DDP, on one laptop and across the cable.** Read `train_ddp.py`. `torchrun` starts the ranks and sets `LOCAL_RANK`, `RANK`, `WORLD_SIZE` and `LOCAL_WORLD_SIZE` in each; the script then uses NCCL on the GPU only if there is a GPU for every local rank (and `DEV` is not `cpu`), and otherwise Gloo on the CPU, with `torch.set_num_threads` giving each rank an equal part of the cores. Every rank makes the same tickets and the same initial weights; each step's global batch is chosen by the step's own seed and every rank takes a strided share. It measures compute alone first, forward and backward inside `ddp.no_sync()` (the page: "Context manager to disable gradient synchronizations across DDP processes"; the forward pass inside it, "or else gradients will still be synchronized"), then training steps, and last broadcasts rank 0's weights and compares them on every rank. Each line is printed in one write, so that two ranks' lines do not run into each other; and the learning rate is 0.01, because at 0.05 the loss climbed instead of falling.
 
+In every new shell, on either laptop, start in the folder with the environment active; without it `torchrun` is not found:
+
+```bash
+cd ~/ddp-lab && source .venv/bin/activate
+```
+
 1. On laptopone, one rank, then two, on the CPU:
 
 ```bash
@@ -787,7 +849,7 @@ DEV=cpu torchrun --standalone --nnodes=1 --nproc-per-node=2 train_ddp.py
 {DDP_CPU_TWO}
 ```
 
-(Before these lines `torchrun` warns that it set `OMP_NUM_THREADS` to 1 for each process; the script then sets each rank's threads itself, 8 of laptopone's 16.) Both ranks hold the same weights, to the last bit, and the sum is the same in every rerun. One rank: 64 tickets in 28.4 ms, about 2 250 a second. Two ranks: 128 tickets in 68.7 ms, about 1 860 a second, as you predicted: each rank computed its 64 on half the threads in 23 ms, and the all-reduce of 16 MiB through Gloo took most of the rest. Even with one rank, a training step is twice compute alone: the difference is the update of 4.2 million parameters with momentum and DDP's own copying into its buckets, about 14 ms, the part of the share that is not the network. Then one rank on the GPU, without `DEV=cpu`:
+(Before the lines of this two-rank run, and not of the one-rank run, `torchrun` warns that it set `OMP_NUM_THREADS` to 1 for each process: it does so only when `--nproc-per-node` is more than 1. The script then sets each rank's threads itself, 8 of laptopone's 16.) Both ranks hold the same weights, to the last bit, and the sum is the same in every rerun. One rank: 64 tickets in 28.4 ms, about 2 250 a second. Two ranks: 128 tickets in 68.7 ms, about 1 860 a second, as you predicted: each rank computed its 64 on half the threads in 23 ms, and the all-reduce of 16 MiB through Gloo took most of the rest. Even with one rank, a training step is twice compute alone: the difference is the update of 4.2 million parameters with momentum and DDP's own copying into its buckets, about 14 ms, the part of the share that is not the network. Then one rank on the GPU, without `DEV=cpu`:
 
 ```bash
 torchrun --standalone --nnodes=1 --nproc-per-node=1 train_ddp.py
@@ -797,9 +859,41 @@ torchrun --standalone --nnodes=1 --nproc-per-node=1 train_ddp.py
 {DDP_GPU_ONE}
 ```
 
-2.1 ms a step against 28.4 on the CPU: with a GPU on each side, the cable of the next step would weigh even more.
+(8 threads: on the GPU the script skips `torch.set_num_threads`, so PyTorch's default applies, which on laptopone was 8.) 2.1 ms a step against 28.4 on the CPU: with a GPU on each side, the cable of the next step would weigh even more.
 
-2. Across the cable, on the CPUs with Gloo. On laptoptwo make the same folder and virtual environment the same way, with the CPU build (`uv pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `uv pip install numpy`): PyTorch 2.15's CUDA wheels do not support its MX150 (compute capability 6.1), and the CPU build is 0.9 GB instead of 5.3. On laptoptwo `uv` was not there and was installed as above. What must be true first: the same PyTorch version (`2.15.0+cu132` and `2.15.0+cpu` worked together) and the same `train_ddp.py` on both (the data is made from a seed, so there is nothing else to copy); laptoptwo can reach laptopone's address on the cable (`ping -c 3 10.42.0.2`); no firewall blocks port 29400 or Gloo's own connections between them. Find the cable's interface on each with `ip -brief address`: on laptopone it was `enp3s0` with 10.42.0.2, on laptoptwo `enp2s0f1` with 10.42.0.1; use yours. The torchrun page says "Start torchrun with the same arguments on all the nodes", and the first try did, `--rdzv-endpoint=10.42.0.2:29400` on both. Laptopone waited a minute and printed:
+2. Across the cable, on the CPUs with Gloo. First give laptoptwo the script, from laptopone over the cable, on which laptoptwo is 10.42.0.1 (this needs an SSH server on laptoptwo; put `name@` before the address if your user name there differs):
+
+```bash
+ssh 10.42.0.1 mkdir -p ddp-lab
+```
+
+```bash
+scp ~/ddp-lab/train_ddp.py 10.42.0.1:ddp-lab/
+```
+
+Then on laptoptwo, in a shell of its own: if `uv --version` finds nothing, install `uv` as in the first task of part two and open a new shell (on laptoptwo it was not there). Make the environment with the CPU build: PyTorch 2.15's CUDA wheels do not support its MX150 (compute capability 6.1), and the CPU build is 0.9 GB instead of 5.3:
+
+```bash
+cd ~/ddp-lab
+```
+
+```bash
+uv venv --python 3.14
+```
+
+```bash
+source .venv/bin/activate
+```
+
+```bash
+uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+
+```bash
+uv pip install numpy
+```
+
+(The `ssh` and `scp` lines and the folder's name were written after the laptops' runs and were not run there in this form; the environment's commands were run.) What must be true first: the same PyTorch version (`2.15.0+cu132` and `2.15.0+cpu` worked together) and the same `train_ddp.py` on both (the data is made from a seed, so there is nothing else to copy); laptoptwo can reach laptopone's address on the cable (`ping -c 3 10.42.0.2`); no firewall blocks port 29400 or Gloo's own connections between them. Find the cable's interface on each with `ip -brief address`: on laptopone it was `enp3s0` with 10.42.0.2, on laptoptwo `enp2s0f1` with 10.42.0.1; use yours. The torchrun page says "Start torchrun with the same arguments on all the nodes", and the first try did, `--rdzv-endpoint=10.42.0.2:29400` on both. Laptopone waited a minute and printed:
 
 ```
 {CABLE_NO_HOST}
@@ -867,7 +961,13 @@ The same losses and the same sum of weights, to the last digit: the checkpoint h
             cable = cable_ms
         ))
         .task(&format!(
-            r#"**Part two: mixed precision and accumulation on laptopone.** This needs laptopone's GPU. Read `amp.py`: a perceptron of three 4096-wide hidden layers ({amp_params} parameters), SGD with momentum, data made on the GPU. With `fp16` the forward pass and the loss run under `torch.autocast(device_type="cuda", dtype=torch.float16)` and the loss goes through `torch.amp.GradScaler`; with `fp32` both are off. `--accum k` takes k micro-batches a step, each loss divided by k, as the examples page does. Predict, then run:
+            r#"**Part two: mixed precision and accumulation on laptopone.** This needs laptopone's GPU. In a new shell, first:
+
+```bash
+cd ~/ddp-lab && source .venv/bin/activate
+```
+
+Read `amp.py`: a perceptron of three 4096-wide hidden layers ({amp_params} parameters), SGD with momentum, data made on the GPU. With `fp16` the forward pass and the loss run under `torch.autocast(device_type="cuda", dtype=torch.float16)` and the loss goes through `torch.amp.GradScaler`; with `fp32` both are off. `--accum k` takes k micro-batches a step, each loss divided by k, as the examples page does. Predict, then run:
 
 ```bash
 python3 amp.py fp32 --batch 8192
@@ -883,7 +983,7 @@ Weights, gradients and momentum are fp32 in both, {fixed} MiB, so the saving can
 {AMP_SMALL}
 ```
 
-The peak fell by a sixth, the step by more than two thirds. The loss is the same to four digits, the logarithm of 8, about 2.079: twenty steps on new random data teach this model nothing yet, and this task is about memory and time. Then find a batch that does not fit in fp32, doubling it until `amp.py` says `out of memory` (by the arithmetic of *Where the time goes in a training step*, about 32 768 on 4 GB):
+The peak fell by a sixth, the step by more than two thirds. The loss is the same to four digits, the logarithm of 8, about 2.079: twenty steps on new random data teach this model nothing yet, and this task is about memory and time. Then find a batch that does not fit in fp32, doubling it until `amp.py` says `out of memory`. Predict first, with the arithmetic of *Where the time goes in a training step*. Weights, gradients and momentum take {fixed} MiB; that lesson adds an allowance of 512 MiB for the CUDA context and the allocator's slack (its model's choice, not a measurement); so 4 GiB leaves 4 096 − 577 − 512 = 3 007 MiB for activations. What a sample keeps for the backward pass: each `Linear` keeps its input and each `ReLU` its output (PyTorch 2.15.0's `tools/autograd/derivatives.yaml`: the gradients of `addmm` use `mat1` and `mat2`, that of `relu` is `threshold_backward(grad, result, 0)`), and a ReLU's output is the next Linear's input, one tensor. So: the input, 4 096 floats, and the three ReLU outputs, 3 × 4 096; each layer's output before its ReLU is freed once the ReLU has run. With the 8 logits and the loss's 8 log-probabilities, that is 4 × 4 096 + 16 = 16 400 floats, 65 600 bytes, about 64 KiB a sample. 3 007 MiB ÷ 65 600 bytes ≈ 48 000 samples: by this arithmetic 32 768 fits, with 2 GiB of activations, and 65 536 does not; and the peak of the tensors, which `amp.py` prints and which leaves the allowance out, should be about 577 + 8 192 × 64 KiB = 577 + 512 = 1 089 MiB at 8 192, and 577 + 1 024 = 1 601 MiB at 16 384. Now run it:
 
 ```bash
 for b in 16384 32768 65536; do python3 amp.py fp32 --batch $b; done
@@ -893,7 +993,7 @@ for b in 16384 32768 65536; do python3 amp.py fp32 --batch $b; done
 {AMP_DOUBLING}
 ```
 
-As the arithmetic said. Run that batch in fp16 too, and then in fp32 as four micro-batches of 8 192:
+The arithmetic was wrong, and the peaks show by how much. They were 1 153 MiB at 8 192, as quoted above, and 1 921 at 16 384: 8 192 more samples cost 768 MiB, 96 KiB a sample, one and a half times the 64 KiB a sample keeps. (The straight line through the two peaks meets batch 0 at 385 MiB, about the weights and the momentum, 384: the gradients are made during the step and freed at `zero_grad`.) The peak counts every tensor alive at the worst moment, and during the backward pass that is more than the kept activations: the gradients flowing back between the layers are made while earlier layers' activations are still held. Which tensors make the other 32 KiB, this lab did not measure. At 96 KiB a sample, 32 768 needs about 1 921 + 2 × 768 = 3 457 MiB of tensors, and the CUDA context lives outside them on a card of 4 096 MiB: it ran out. Size a batch by a measured peak, not by the kept activations. Run that batch in fp16 too, and then in fp32 as four micro-batches of 8 192:
 
 ```bash
 python3 amp.py fp16 --batch 32768
@@ -924,7 +1024,7 @@ fp16 fits the batch that fp32 could not, in 2.5 GB. Accumulation fits it too, in
 - Show an update lost in half precision and choose a loss scale that keeps a small gradient.
 - Run PyTorch's DDP under torchrun on one laptop and across two, and read its compute and its all-reduce apart.
 
-**Cleaning up.** Part one: `rm -rf ~/training-lab` removes the copy, its build folder and the `run-*` folders of `resume`. Part two, on each laptop: `rm -rf ~/ddp-lab` removes the scripts, the checkpoints `ckpt.pt` and `full.pt` (34 MB each) and the virtual environment (5.3 GB with the CUDA build on laptopone, 0.9 GB with the CPU build on laptoptwo); `uv cache clean` empties the cache of the wheels `uv` downloaded, unless something else of yours uses it; and if you installed `uv` for this lab, `rm ~/.local/bin/uv ~/.local/bin/uvx` removes it.
+**Cleaning up.** Part one: `rm -rf ~/training-lab` removes the copy, its build folder and the `run-*` folders of `resume`. Part two, on each laptop: `rm -rf ~/ddp-lab` removes the scripts, the checkpoints `ckpt.pt` and `full.pt` (34 MB each) and the virtual environment (5.3 GB with the CUDA build on laptopone, 0.9 GB with the CPU build on laptoptwo); `uv cache clean` empties the cache of the wheels `uv` downloaded, unless something else of yours uses it; and if you installed `uv` for this lab, `rm ~/.local/bin/uv ~/.local/bin/uvx` removes the program, as uv's documentation says. The installer left more: `~/.local/bin/env` and `~/.local/bin/env.fish`, which put `~/.local/bin` on your PATH, and a line that runs the first, added to `~/.bashrc` and `~/.profile` (unless you installed with `UV_NO_MODIFY_PATH=1`). Remove the two files with `rm ~/.local/bin/env ~/.local/bin/env.fish`, find the lines with `grep -n 'local/bin/env' ~/.bashrc ~/.profile` and delete them in an editor; keep them if something else of yours lives in `~/.local/bin`.
 
 Next: the build, Data-parallel training, by hand and then with DDP.",
         )
@@ -1114,6 +1214,72 @@ mod tests {
         assert!((breakeven() - 53.46).abs() < 0.01);
         assert!((8.0 * RING_BYTES / 1e6 - 0.299).abs() < 0.001);
         assert!(right("breakeven", &Given::Text("53.5".into())));
+        // The link's nine runs: the counted bytes, sleeps longer than asked,
+        // the all-reduce ordered by the delay, and the ranges and means the
+        // task quotes; the speed-up on both sides of 1 at delay 0.
+        let col = |label: &str, d: usize| -> Vec<f64> {
+            LINK_RUNS[3 * d..3 * d + 3]
+                .iter()
+                .map(|r| after(r, label))
+                .collect()
+        };
+        let range = |v: &[f64]| {
+            let lo = v.iter().cloned().fold(f64::MAX, f64::min);
+            let hi = v.iter().cloned().fold(f64::MIN, f64::max);
+            (lo, hi)
+        };
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let (comm, slept, speed, wait) = (
+            "all-reduce ",
+            "of sleep asked, ",
+            "speed-up over 1 rank ",
+            "wait for the slowest ",
+        );
+        for (d, (delay, asked)) in [(0.0, 0.0), (8.0, 0.299), (80.0, 2.993)].iter().enumerate() {
+            for r in &LINK_RUNS[3 * d..3 * d + 3] {
+                assert!(r.contains(&format!("delay {delay} ms")));
+                assert!(r.contains("rank 0 sent 37408 bytes a step"));
+                assert!((after(r, "bytes × delay = ") - asked).abs() < 1e-9);
+                assert!(after(r, slept) >= *asked);
+            }
+        }
+        let round2 =
+            |(lo, hi): (f64, f64)| ((lo * 100.0).round() / 100.0, (hi * 100.0).round() / 100.0);
+        assert_eq!(round2(range(&col(comm, 0))), (0.85, 2.72));
+        assert_eq!(round2(range(&col(comm, 1))), (3.07, 4.81));
+        assert_eq!(round2(range(&col(comm, 2))), (5.54, 8.37));
+        assert_eq!(round2(range(&col(slept, 1))), (0.59, 0.78));
+        assert_eq!(round2(range(&col(slept, 2))), (3.72, 4.37));
+        assert_eq!(range(&col(speed, 0)), (0.55, 1.11));
+        assert_eq!(range(&col(speed, 1)), (0.53, 0.70));
+        assert_eq!(range(&col(speed, 2)), (0.40, 0.49));
+        let waits: Vec<f64> = (0..3).flat_map(|d| col(wait, d)).collect();
+        assert_eq!(round2(range(&waits)), (0.65, 2.23));
+        // Every larger delay's all-reduce longer than every smaller one's.
+        assert!(range(&col(comm, 1)).0 > range(&col(comm, 0)).1);
+        assert!(range(&col(comm, 2)).0 > range(&col(comm, 1)).1);
+        // Every run at 8 and 80 above the mean at 0 by more than it asked.
+        let base = mean(&col(comm, 0));
+        for (d, asked) in [(1, 0.299), (2, 2.993)] {
+            assert!(col(comm, d).iter().all(|c| c - base > asked));
+        }
+        // Each sleep at delay 8 asked 0.15 ms and took 0.29 to 0.39.
+        let each = range(&col(slept, 1));
+        assert!((RING_BYTES / 2.0 * 8.0 / 1e6 - 0.15).abs() < 0.001);
+        assert!(
+            (
+                (each.0 / 2.0 * 100.0).round(),
+                (each.1 / 2.0 * 100.0).round()
+            ) == (29.0, 39.0)
+        );
+        // The means: +2.3 from 0 to 8; +3.3 from 8 to 80, against 2.7 more
+        // asked and 3.4 more slept.
+        let rise = |a: f64, b: f64| ((b - a) * 10.0).round() / 10.0;
+        let m = |label: &str, d: usize| mean(&col(label, d));
+        assert_eq!(rise(m(comm, 0), m(comm, 1)), 2.3);
+        assert_eq!(rise(m(comm, 1), m(comm, 2)), 3.3);
+        assert_eq!(rise(0.299, 2.993), 2.7);
+        assert_eq!(rise(m(slept, 1), m(slept, 2)), 3.4);
         // Resume: 36 steps again; the fingerprints.
         assert!(right("repeat", &Given::Text("36".into())));
         let print = |run: &str| run[run.find("weights ").unwrap()..].to_owned();
@@ -1147,11 +1313,33 @@ mod tests {
         // amp.py: 50 376 712 parameters, weights, gradients and momentum.
         assert_eq!(AMP_PARAMS, 50_376_712);
         assert_eq!((AMP_PARAMS as f64 * 12.0 / 1_048_576.0).round(), 577.0);
-        // fp32 activations a sample kept for backward: the input and, for
-        // each hidden layer, the linear output and the ReLU output.
-        let per_sample = (4096.0 + 6.0 * 4096.0) * 4.0;
-        let at = |batch: f64| batch * per_sample / 1_073_741_824.0;
-        assert!(at(8192.0) < 1.0 && at(32_768.0) > 3.4);
+        // The prediction: what a sample keeps for backward is each Linear's
+        // input (the input and the three ReLU outputs) and the 8 logits and
+        // 8 log-probabilities, in fp32; the allowance is the lesson's 512 MiB.
+        let mib = 1_048_576.0;
+        let per_sample = (4.0 * 4096.0 + 16.0) * 4.0;
+        assert_eq!(per_sample, 65_600.0);
+        let fixed = AMP_PARAMS as f64 * 12.0;
+        assert_eq!(((4096.0 * mib - fixed) / mib - 512.0).round(), 3007.0);
+        let largest = (4096.0 * mib - fixed - 512.0 * mib) / per_sample;
+        assert_eq!((largest / 1000.0).round(), 48.0);
+        assert!(32_768.0 < largest && largest < 65_536.0);
+        // The page's peaks round a sample to 64 KiB: 577 + 512 and 577 + 1 024.
+        let predicted = |batch: f64| (fixed / mib).round() + batch * 65_536.0 / mib;
+        assert_eq!(predicted(8192.0), 1089.0);
+        assert_eq!(predicted(16_384.0), 1601.0);
+        assert_eq!((32_768.0 * per_sample / mib / 1024.0).round(), 2.0);
+        // The measured peaks: 768 MiB for 8 192 more, 96 KiB a sample, 1.5
+        // times the kept 64 KiB; the line meets 0 at 385, about weights and
+        // momentum (384); 3 457 MiB at 32 768.
+        let (small, double) = (1153.0, 1921.0);
+        assert!(AMP_SMALL.contains("peak 1153 MiB") && AMP_DOUBLING.contains("peak 1921 MiB"));
+        let slope = (double - small) / 8192.0 * 1024.0;
+        assert_eq!(slope, 96.0);
+        assert_eq!(slope / 64.0, 1.5);
+        assert_eq!(small - (double - small), 385.0);
+        assert_eq!((AMP_PARAMS as f64 * 8.0 / mib).round(), 384.0);
+        assert_eq!(double + 2.0 * (double - small), 3457.0);
     }
 
     #[test]
@@ -1161,10 +1349,16 @@ mod tests {
         assert!(
             NVIDIA_SMI.contains("Driver Version: 595.112.07") && NVIDIA_SMI.contains("4096MiB")
         );
-        // train.py: the workers' rule, wait ÷ rest, about 28 on the GPU and 2
-        // on the CPU; past laptopone's 16 threads the wait stays.
+        // train.py: the workers' rule, wait ÷ rest rounded up, 29 on the GPU and
+        // 2 on the CPU; past laptopone's 16 threads the wait stays.
         let rule = |run: &str| after(run, "waiting for data ") / after(run, "the rest ");
         assert!((rule(TRAIN_GPU) - 28.4).abs() < 0.1);
+        assert_eq!(rule(TRAIN_GPU).ceil(), 29.0);
+        assert_eq!(rule(TRAIN_CPU).ceil(), 2.0);
+        // The profiler records three steps: 183 ms, about 61 ms each.
+        assert!(TRAIN_GPU.contains("98.77%     182.950ms"));
+        let profiled: f64 = 182.95;
+        assert_eq!((profiled / 3.0).round(), 61.0);
         assert!(after(TRAIN_GPU, "(") > 95.0);
         assert!((rule(TRAIN_CPU) - 1.95).abs() < 0.01);
         assert!(
