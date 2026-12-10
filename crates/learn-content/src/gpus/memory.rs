@@ -299,7 +299,7 @@ In a run, `x` is read 70 times (64 inputs and 6 halo values; the two ends of the
         r#"
 **How much shared memory.** The guide's Table 31 (section 5.1.3) gives compute capability 8.6 at most 100 KB of shared memory an SM and 99 KB a block; the Ampere Tuning Guide (1.4.2.3) explains the two numbers. Shared memory and the L1 cache are one store of 128 KB an SM, split per kernel: "GPUs with compute capability 8.6 support shared memory capacity of 0, 8, 16, 32, 64 or 100 KB per SM", the rest being L1. And "CUDA reserves 1 KB of shared memory per thread block."
 
-You set the split with a hint: `cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, carveout)`, which "is interpreted by the driver as a hint, and the driver may choose a different carveout size" (Programming Guide 3.2.6). A `__shared__` array declared with a fixed size, as `float tile[16][16];`, is **static**: "The size of the shared memory declared in this way must be specified at compile time." An `extern __shared__ float buf[];` is **dynamic**: its size is "the third (and optional) argument to the kernel launch", `kernel<<<grid, block, bytes>>>(...)`. Above 48 KB a block you must use the second kind: "static shared memory allocations remain limited to 48 KB", and dynamic ones beyond it need "an explicit opt-in", `cudaFuncSetAttribute(MyKernel, cudaFuncAttributeMaxDynamicSharedMemorySize, maxbytes)`.
+You set the split with a hint: `cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, carveout)`, which "is interpreted by the driver as a hint, and the driver may choose a different carveout size" (Programming Guide 3.2.6). A `__shared__` array declared with a fixed size, as `float tile[16][16];`, is **static**: "The size of the shared memory declared in this way must be specified at compile time." An `extern __shared__ float buf[];` is **dynamic**: its size is "the third (and optional) argument to the kernel launch", `kernel<<<grid, block, bytes>>>(...)`. Above 48 KB a block you must use the second kind: "static shared memory allocations remain limited to 48 KB" (Ampere Tuning Guide 1.4.2.3), and dynamic ones beyond it need "an explicit opt-in", `cudaFuncSetAttribute(MyKernel, cudaFuncAttributeMaxDynamicSharedMemorySize, maxbytes)`.
 
 A block holds its shared memory for as long as it is resident, so shared memory is one more limit, beside the 16 blocks and 1 536 threads of the last lesson, on how many blocks an SM holds at once.
 "#,
@@ -333,7 +333,7 @@ Written for this lesson, with only what the guide shows (`__shared__`, `__syncth
 {MATMUL_CU}
 ```
 
-The Best Practices Guide does this for a product C = AB with A of n × w and B of w × n, and reports, on an NVIDIA Tesla V100, 119.9 GB/s for the plain kernel, 144.4 GB/s with the tile of A in shared memory and 195.5 GB/s with both, the last gain from "avoiding redundant transfers from global memory".
+The Best Practices Guide does this for a product C = AB with A of n × w and B of w × n, w being the tile's side, 32, so that each block needs one tile of each, and reports, on an NVIDIA Tesla V100, 119.9 GB/s for the plain kernel, 144.4 GB/s with the tile of A in shared memory and 195.5 GB/s with both, the last gain from "avoiding redundant transfers from global memory".
 "#
     ))
     .text(&format!(
@@ -350,7 +350,7 @@ Built with `rustc -O` (1.99.1) and run on the server:
 {TILE_RUN}
 ```
 
-The tiled product is the plain one exactly, and the reads fall by the tile's side, as 2n³ ÷ T says: 8 times fewer for tiles of 8, 32 times fewer for tiles of 32. The last column is the shared memory a block needs, 2 × T² × 4 bytes. It measures nothing about speed: on a GPU the gain depends on how much of the plain kernel's rereading the caches had already caught, which is what the V100's numbers above show.
+The tiled product is the plain one exactly, and the reads fall by the tile's side, as 2n³ ÷ T says: 8 times fewer for tiles of 8, 32 times fewer for tiles of 32. The last column is the shared memory a block needs, 2 × T² × 4 bytes. It measures nothing about speed: on a GPU the gain is smaller than the fall in reads, as the V100's numbers above show, and the guide does not break it down.
 "#
     ))
     .number(
@@ -410,7 +410,7 @@ Leave out either and you have the bug of *Races, and why they are hard to see*: 
 bank = (address ÷ 4) mod 32
 ```
 
-"When multiple threads in the same warp attempt to access different elements in the same bank, a bank conflict occurs", and "the access to the data in that bank will be serialized": a conflict in which n different words share a bank costs n passes where one would do. Threads that read the *same* word do not conflict: "the word is broadcast to the requesting threads."
+"When multiple threads in the same warp attempt to access different elements in the same bank, a bank conflict occurs", and "the access to the data in that bank will be serialized": n different words in one bank make an n-way conflict, in the guide's words; this lesson counts it as n passes where one would do. Threads that read the *same* word do not conflict: "the word is broadcast to the requesting threads."
 
 In a `float s[32][32]`, element `s[r][c]` is word 32r + c, so its bank is c: the column. A warp reading a row touches all 32 banks; a warp reading a column touches one, and the guide calls that "a 32-way bank conflict". Its fix is to "pad the shared memory by adding one to the column dimension of the array": in `float s[32][33]` element `s[r][c]` is word 33r + c, and a column is spread over every bank.
 "#,
@@ -441,7 +441,7 @@ In a `float s[32][32]`, element `s[r][c]` is word 32r + c, so its bank is c: the
     .hint("Find the element's word number: row × row length + column. Its bank is that number mod 32.")
     .figure(
         fig("gmem-bank"),
-        "A model of one warp reading 32-bit words from shared memory: lane l reads word l × stride. The lines go from each lane to its word's bank, and under each of the 32 banks is a cell for each different word it must deliver. The model counts the passes as the guide's rule gives them: as many as the busiest bank has different words, with lanes that read the same word served together. Move the stride.",
+        "A model of one warp reading 32-bit words from shared memory: lane l reads word l × stride. The lines go from each lane to its word's bank, and under each of the 32 banks is a cell for each different word it must deliver. The model counts the passes as this lesson reads the guide's rule: as many as the busiest bank has different words, with lanes that read the same word served together. Move the stride.",
     )
     .goal(
         "nobank",
@@ -470,7 +470,7 @@ PyTorch does not call `cudaMalloc` for every tensor. Its "CUDA semantics" note (
 - Every size is rounded up to a multiple of 512 bytes.
 - "The allocator attempts to find the smallest cached block that will fit the requested size. If the block is larger than the requested size, it may be split. If no block is found, the allocator will delegate to cudaMalloc." A large block is split only if more than 1 MiB would be left.
 - "Large (>1MB) and small allocations are stored in separate pools. Small requests are packed into 2MB buffers." "To reduce fragmentation, requests between 1MB and 10MB will allocate and split a 20MB block"; larger ones get a block of their size rounded up to 2 MiB.
-- A freed tensor's block goes back to the cache, merged with free neighbours, and stays PyTorch's. "If the cudaMalloc fails, the allocator will attempt to free one cached block of sufficient size that is not split and retry the allocation. If this also fails, the allocator will attempt to free all cached blocks that are not split and retry the allocation."
+- A freed tensor's block goes back to the cache, merged with free neighbours, and stays PyTorch's. "If the cudaMalloc fails, the allocator will attempt to free one cached block of sufficient size that is not split and retry the allocation. If this also fails, the allocator will attempt to free all cached blocks that are not split and retry the allocation." That is the comment's account; in the code the first step applies only when `max_split_size_mb` is set, so by default the allocator goes straight to freeing every whole cached segment.
 
 So two numbers: `torch.cuda.memory_allocated()`, "the current GPU memory occupied by tensors in bytes", and `torch.cuda.memory_reserved()`, "the current GPU memory managed by the caching allocator". The note: the cached memory "will still show as if used in `nvidia-smi`", and `nvidia-smi` counts the process's memory outside PyTorch's tensors too, as the out-of-memory message below does ("Including non-PyTorch memory, this process has ... memory in use"). `torch.cuda.empty_cache()` "releases all **unused** cached memory", and in the source it can return only whole segments with no tensor left in them; it "can not increase the amount of GPU memory available for PyTorch". When even the retry fails, PyTorch raises `torch.cuda.OutOfMemoryError` with a message built in that file: "CUDA out of memory. Tried to allocate" the size, the GPU's "total capacity" and how much "is free", what the process has in use, then how much "is allocated by PyTorch" and how much "is reserved by PyTorch but unallocated", with the advice "If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation."
 
@@ -479,7 +479,7 @@ One more allocation call, by name: `cudaMallocManaged` "Allocates memory that wi
     )
     .figure(
         fig("gmem-alloc"),
-        "A model of PyTorch's caching allocator on a device of 4 096 MiB, by the rules of its source at v2.15.0 for large blocks (every size here is above 1 MiB; the small pool is left out). Pick a size and press Allocate; press a tensor to free it; empty_cache() returns the segments that hold no tensor. The bar is the device: each outlined segment was one `cudaMalloc`, filled parts hold tensors, faint parts are cached and free to PyTorch only, and the rest is free on the device. Where `cudaMalloc` fails, the model gives back every whole cached segment at once, where the source first tries one block of sufficient size. It leaves out the process's memory outside PyTorch, which `nvidia-smi` also counts. An out-of-memory error shows the fields of PyTorch's message.",
+        "A model of PyTorch's caching allocator on a device of 4 096 MiB, by the rules of its source at v2.15.0 for large blocks (every size here is above 1 MiB; the small pool is left out). Pick a size and press Allocate; press a tensor to free it; empty_cache() returns the segments that hold no tensor. The bar is the device: each outlined segment was one `cudaMalloc`, filled parts hold tensors, faint parts are cached and free to PyTorch only, and the rest is free on the device. Where `cudaMalloc` fails, the model gives back every whole cached segment at once, as the source does with its default settings. It leaves out the process's memory outside PyTorch, which `nvidia-smi` also counts. An out-of-memory error shows the fields of PyTorch's message.",
     )
     .goal(
         "frag",
@@ -495,7 +495,7 @@ One more allocation call, by name: `cudaMallocManaged` "Allocates memory that wi
         (six_reserved / MIB) as f64,
         "MiB",
         &format!(
-            "{} MiB. Each tensor is 1 000 × 1 000 × 4 = {} bytes, rounded up to a multiple of 512: {} bytes, about 3.8 MiB. That is between 1 and 10 MiB, so the first one makes the allocator `cudaMalloc` a 20 MiB segment ({} bytes) and split it. The next three are cut from the rest, each leaving more than 1 MiB. The fifth takes what is left, {} bytes, whole, as splitting it would leave less than 1 MiB. The sixth finds nothing cached and gets a second 20 MiB segment: {} segments, {} bytes.\n\nThe tensors hold {} bytes, about 22.9 MiB, and `nvidia-smi` shows at least the 40 MiB, with the process's memory outside PyTorch besides. Delete the list and `memory_allocated()` drops to 0 while `memory_reserved()` stays at 40 MiB until `empty_cache()`.",
+            "{} MiB. Each tensor is 1 000 × 1 000 × 4 = {} bytes, rounded up to a multiple of 512: {} bytes, about 3.8 MiB. That is between 1 and 10 MiB, so the first one makes the allocator `cudaMalloc` a 20 MiB segment ({} bytes) and split it. The next three are cut from the rest, each leaving more than 1 MiB. The fifth takes what is left, {} bytes, whole, as splitting it would leave less than 1 MiB. The sixth finds nothing cached and gets a second 20 MiB segment: {} segments, {} bytes.\n\nThe tensors hold {} bytes, about 22.9 MiB, while `memory_allocated()` counts the blocks they were given, rounded and one of them unsplit: 4 × 4 000 256 + 4 970 496 + 4 000 256 = 24 971 776 bytes; and `nvidia-smi` shows at least the 40 MiB, with the process's memory outside PyTorch besides. Delete the list and `memory_allocated()` drops to 0 while `memory_reserved()` stays at 40 MiB until `empty_cache()`.",
             six_reserved / MIB,
             grouped(u128::from(RES_BYTES)),
             grouped(u128::from(rounded)),
@@ -530,7 +530,7 @@ except torch.cuda.OutOfMemoryError as e:
     print(e)
 ```
 
-`torch.cuda.mem_get_info` returns "the global free and total GPU memory for a given device using cudaMemGetInfo". Check `memory_reserved()` after the six tensors against your answer of 41 943 040 bytes, and note what `memory_allocated()` says beside 24 000 000. Then read the error for a 5 GiB tensor on a 4 GB card field by field. `torch.cuda.memory_summary()` prints the allocator's statistics in full.
+`torch.cuda.mem_get_info` returns "the global free and total GPU memory for a given device using cudaMemGetInfo". Check `memory_reserved()` after the six tensors against your answer of 41 943 040 bytes, and note that `memory_allocated()` says 24 971 776, not 24 000 000: it counts the blocks the tensors were given. (Both numbers were read on laptopone with PyTorch 2.15.0.) Then read the error for a 5 GiB tensor on a 4 GB card field by field. `torch.cuda.memory_summary()` prints the allocator's statistics in full.
 
 Once the toolkit is installed in lesson 5, save `matmulTiled` (without the host lines) as `tile.cu` and ask the compiler what the kernel uses:
 
