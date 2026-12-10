@@ -15,7 +15,9 @@
 //! LP2283 ("Balanced Memory Configurations with 5th Generation AMD EPYC
 //! Processors", Peter Xu and Kai Yang, 21 August 2025); Supermicro's
 //! H14SST-G board page; Intel's specification pages for the Xeon 6980P,
-//! Core i7-10510U and Core i5-8265U; Kingston's "DDR5 Overview"
+//! Core i7-10510U and Core i5-8265U; Lenovo Press LP1852 ("Configuring
+//! AMD xGMI Links on the ThinkSystem SR665 V3", for 4th Gen EPYC);
+//! Linux's `Documentation/admin-guide/sysctl/kernel.rst`; Kingston's "DDR5 Overview"
 //! collateral; DMTF DSP0134 3.10.0 (SMBIOS); Linux at tag v7.0
 //! (`drivers/pci/pci.h`, `include/uapi/linux/pci_regs.h`,
 //! `Documentation/admin-guide/mm/numa_memory_policy.rst`); QEMU v7.2.0
@@ -105,7 +107,7 @@ The course's running example is the training cluster of the networks and storage
 
     bandwidth = channels × 8 bytes × transfers a second
 
-DDR5-6400 is 6 400 million transfers a second (MT/s): {} GB/s a channel, and {} GB/s for 12 channels. That is a peak, and the memory roof of *The roofline* in *Performance engineering*: a socket that must read every byte it computes on, at 614.4 GB/s, cannot do better than that, however many cores it has. Intel's page for the Xeon 6980P lists 12 channels and "DDR5(6400MT/s)MRDIMM(8800MT/s)": with **MRDIMMs**, a faster kind of server module, 8 800 MT/s give {} GB/s a socket.
+DDR5-6400 is 6 400 million transfers a second (MT/s): {} GB/s a channel, and {} GB/s for 12 channels. That is a peak: a benchmark such as STREAM reaches only part of it. It is also the memory roof of *The roofline* in *Performance engineering*: a socket that must read every byte it computes on, at 614.4 GB/s, cannot do better than that, however many cores it has. Intel's page for the Xeon 6980P lists 12 channels and "DDR5(6400MT/s)MRDIMM(8800MT/s)": with **MRDIMMs**, a faster kind of server module, 8 800 MT/s give {} GB/s a socket.
 
 Inside a DDR5 DIMM the 64 bits are split in two. Kingston's "DDR5 Overview": "DDR5 splits the memory module into two independent 32-bit addressable subchannels to increase efficiency and lower the latencies of data accesses for the memory controller. The data width of the DDR5 module is still 64-bit". The bandwidth formula does not change: two halves of 4 bytes make the channel's 8.
 
@@ -117,7 +119,7 @@ Two kinds of ECC are easy to confuse. **On-die ECC** is inside every DDR5 chip; 
     ))
     .number(
         "chanbw",
-        "Lenovo's SR665 V3 guide lists a 4800 MHz memory bus for 4th Gen EPYC processors, with the same 12 channels a socket. What peak memory bandwidth does one such socket have, in GB/s?",
+        "Lenovo's SR665 V3 guide lists a 4800 MHz memory bus for 4th Gen EPYC processors (Lenovo writes MHz where the unit is MT/s, millions of transfers a second), with the same 12 channels a socket. What peak memory bandwidth does one such socket have, in GB/s?",
         gen4th,
         "GB/s",
         &format!(
@@ -132,7 +134,7 @@ Two kinds of ECC are easy to confuse. **On-die ECC** is inside every DDR5 chip; 
     .hint("Bandwidth = channels × 8 bytes × transfers a second.")
     .text(&format!(
         r##"
-**Reading a real machine's memory.** The firmware describes the machine in **SMBIOS** tables (the DMTF's DSP0134, version 3.10.0 of 30 July 2026), and `dmidecode` prints them. Lesson 8 decodes the bytes; here, what they say. On laptopthree, run read-only on 10 December 2026 (two serial numbers replaced by `(serial removed)`; lines cut where marked):
+**Reading a real machine's memory.** The firmware describes the machine in **SMBIOS** tables (the DMTF's DSP0134, version 3.10.0 of 30 July 2026), and `dmidecode` prints them. Lesson 8 decodes the bytes; here, what they say. On laptopthree, run read-only on 10 December 2026 (serial numbers and asset tags replaced by `(serial removed)`; lines cut where marked):
 
 ```
 $ sudo dmidecode -t memory
@@ -165,7 +167,7 @@ Memory Device
 	Speed: 3200 MT/s
 	Manufacturer: Samsung
 	Serial Number: (serial removed)
-	Asset Tag: None
+	Asset Tag: (serial removed)
 	Part Number: M471A2G44AM0-CWE    
 	Rank: 1
 	Configured Memory Speed: 2667 MT/s
@@ -181,9 +183,9 @@ Memory Device
 	Configured Memory Speed: 2667 MT/s
 ```
 
-Type 16 is the memory array, type 17 one module. `Locator` is the specification's **Device Locator**: "the physically-labeled socket or board position where the memory device is located", the name printed on the board beside the slot, which is how an error report becomes a slot to open. `Error Correction Type: None` and `Total Width: 64 bits`: no ECC bits at all, where a server's ECC module has 72 or, in DDR5, 80. Two modules, one a channel. Both are rated `Speed: 3200 MT/s` and run at `Configured Memory Speed: 2667 MT/s`.
+Type 16 is the memory array, type 17 one module. `Locator` is the specification's **Device Locator**: "the physically-labeled socket or board position where the memory device is located", the name printed on the board beside the slot, which is how an error report becomes a slot to open. `Error Correction Type: None` and `Total Width: 64 bits`: no ECC bits at all, where a server's ECC module has 72 bits or, in most DDR5 RDIMMs, 80 (Kingston: "a total of 40-bits per subchannel"). DDR5's cheaper **9x4 RDIMMs** carry 72 by my arithmetic (2 subchannels × 9 chips × 4 bits), with weaker protection: the SR665 V3 guide lists SDDC, the correction of a whole failed chip, as "Not supported with 9x4 RDIMMs". Two modules, one a channel. Both are rated `Speed: 3200 MT/s` and run at `Configured Memory Speed: 2667 MT/s`.
 
-The other two laptops, the same way: laptopone has two 8 GB DDR4 SO-DIMMs, `P0 CHANNEL A` and `P0 CHANNEL B`, rated and configured at 3200 MT/s; laptoptwo two 4 GB SO-DIMMs rated 2667 and configured at 2400. Their peaks: {} GB/s for laptopone, the same as one channel of the server, {} for laptoptwo and {} for laptopthree. And none of the three has what a server has: one socket, SO-DIMMs (small modules for laptops) with no ECC, no BMC (`dmidecode -t 38`, the IPMI device record, prints none, and there is no `/dev/ipmi0`), one power input and no hot-swap bays.
+The other two laptops, the same way: laptopone has two 8 GB DDR4 SO-DIMMs, `P0 CHANNEL A` and `P0 CHANNEL B`, rated and configured at 3200 MT/s; laptoptwo two 4 GB SO-DIMMs rated 2667 and configured at 2400. Their peaks: {} GB/s for laptopone, the same as one channel of the server, {} for laptoptwo and {} for laptopthree. And each differs from a server the same ways: one socket, not two; SO-DIMMs (small modules for laptops) with no ECC; no BMC, for the firmware lists no IPMI device (`dmidecode -t 38`, the IPMI device record, prints nothing; on a server, `/dev/ipmi0` appears only once the IPMI drivers are loaded, so its absence alone proves little); one power input; and no hot-swap bays.
 "##,
         tidy(lap1, 1),
         tidy(lap2, 1),
@@ -206,19 +208,19 @@ The other two laptops, the same way: laptopone has two 8 GB DDR4 SO-DIMMs, `P0 C
         r##"
 **Speed against slots, and balance.** On a server the choice is how to fill 24 slots a socket on boards that have two a channel, or 12 on boards that have one. A second DIMM on a channel adds capacity and an electrical load on the same wires, and boards then run their memory slower. Vendors state the speeds per population:
 
-- Lenovo's SR665 V3, one DIMM a channel: "Memory speeds up to 6400 MHz with 5th Gen AMD EPYC processors", for specific DIMMs with the latest firmware; "For all other DIMMs, the memory bus operates at 6000 MHz". This is how 6 400 and the 6 000 you may see quoted for the same processors fit together.
-- Supermicro's H14SST-G board, for the EPYC 9005 series: "Max Memory (1DPC): Up to 2TB 5200MT/s" and "Max Memory (2DPC): Up to 4TB 4400MT/s". (DPC is DIMMs per channel.) The 1DPC speed of this board is not Lenovo's: the board's wiring sets it, so read the guide of the board you have.
+- Lenovo's SR665 V3, one DIMM a channel: "Memory speeds up to 6400 MHz with 5th Gen AMD EPYC processors", for specific DIMMs with the latest firmware; "For all other DIMMs, the memory bus operates at 6000 MHz" (Lenovo's MHz are MT/s). This is how 6 400 and the 6 000 you may see quoted for the same processors fit together.
+- Supermicro's H14SST-G, a single-socket EPYC 9005 board with 16 DIMM slots: "Max Memory (1DPC): Up to 2TB 5200MT/s" and "Max Memory (2DPC): Up to 4TB 4400MT/s". (DPC is DIMMs per channel.) On this board one DIMM a channel already runs at 5 200, not 6 400: the board's wiring sets it, so read the guide of the board you have.
 
-At 4 400 MT/s, 12 channels give {} GB/s: twice the slots, {}% less bandwidth than one DIMM a channel at 6 400.
+The model's arithmetic, not any one board's: 12 channels at 4 400 MT/s give {} GB/s, {}% less than one DIMM a channel at 6 400, for twice the slots.
 
-Filling only some channels costs more. Lenovo's LP2283 ("Balanced Memory Configurations with 5th Generation AMD EPYC Processors", Peter Xu and Kai Yang, August 2025) gives the rules for a balanced population: "The number of populated memory channels per socket should be 1, 2, 4, 6, 8, 10, or 12", the populated channels hold identical DIMMs, and every socket is filled the same way. It measured, relative to 12 DIMMs: 1 DIMM 9%, 2 DIMMs 18%, 4 35%, 6 52%, 8 69%, 10 85%. Mixing capacities splits memory into **interleave sets**: the processor spreads consecutive addresses over all the channels of a set, so a set of 6 channels serves its share of memory at half the speed of a set of 12, and "memory bandwidth performance on memory configurations with multiple interleave sets can be inconsistent".
+Filling only some channels costs more. Lenovo's LP2283 ("Balanced Memory Configurations with 5th Generation AMD EPYC Processors", Peter Xu and Kai Yang, August 2025) gives four rules for a balanced population: "The number of populated memory channels per socket should be 1, 2, 4, 6, 8, 10, or 12"; the populated channels hold identical DIMMs; "All processor sockets on the same physical server should have the same DIMM configuration"; and, when a socket is split into two or four NUMA nodes (NPS2 or NPS4), "All NUMA domains in the same processor socket need to have identical memory configuration". The SR665 V3 guide's own advice is to "Populate all 12 memory channels with identical DIMMs". LP2283 measured with STREAM Triad, a benchmark of sustained bandwidth, as a share of "the maximum achievable memory bandwidth supported by the processor", which 12 DIMMs reach: 1 DIMM 9%, 2 DIMMs 18%, 4 35%, 6 52%, 8 69%, 10 85%. Those are measurements, not shares of the theoretical peak. Mixing capacities splits memory into **interleave sets**: the processor spreads consecutive addresses over all the channels of a set, so a set of 6 channels serves its share of memory at half the speed of a set of 12, and "memory bandwidth performance on memory configurations with multiple interleave sets can be inconsistent".
 "##,
         tidy(dpc2, 1),
         tidy((1.0 - dpc2 / sock) * 100.0, 2),
     ))
     .figure(
         fig("srv-dimms"),
-        "A two-socket board as a model: 12 channels a socket (the model's labels A to L), each with a first and a second slot. The controls fill both sockets alike: the number of channels, in the order of Lenovo's LP2283 tables, with 32 or 64 GB DIMMs, one or two a channel. Then press a slot to fill or empty it with the DIMM size picked; a second slot takes a DIMM only when its first slot has one. The model's speed rule: 6 400 MT/s while every channel of the socket has one DIMM, and 4 400 MT/s for the whole socket once any channel has two (the Lenovo and Supermicro numbers above). Peak bandwidth is filled channels × 8 bytes × that speed. Memory is split into interleave sets by capacity, the model's reading of LP2283: each set runs at the bandwidth of the channels it spans, and the readout gives the slowest. Balance is checked by LP2283's rules of channel count, identical channels and matching sockets; where in the row the channels sit is not modelled.",
+        "A two-socket board as a model: 12 channels a socket, each with a first and a second slot, labelled in the physical order LP2283 gives for 5th Gen EPYC: L to G on one side of the processor, A to F on the other, G and A the slots nearest it (the processor itself is not drawn). The controls fill both sockets alike: the number of channels, in the order of Lenovo's LP2283 tables, with 32 or 64 GB DIMMs, one or two a channel. Then press a slot to fill or empty it with the DIMM size picked; a second slot takes a DIMM only when its first slot has one. The model's speed rule: 6 400 MT/s while every channel of the socket has one DIMM, and 4 400 MT/s for the whole socket once any channel has two (the Lenovo and Supermicro numbers above). The model's board is a composite: Lenovo's SR665 V3, which has one slot a channel, gives its 6 400; a board with two slots a channel gives its 4 400. No board quoted here has both. Peak bandwidth is filled channels × 8 bytes × that speed. Memory is split into interleave sets by capacity, the model's reading of LP2283: each set runs at the bandwidth of the channels it spans, and the readout gives the slowest. Balance is checked by LP2283's rules of channel count, identical channels and matching sockets; LP2283 is written for Lenovo's servers, which take one DIMM a channel, so calling a two-a-channel layout balanced is the model's extension; where in the row the channels sit is not modelled.",
     )
     .goal(
         "full768",
@@ -227,7 +229,7 @@ Filling only some channels costs more. Lenovo's LP2283 ("Balanced Memory Configu
         "capacity=768&full=1",
         &format!(
             "One 32 GB DIMM in each of the 24 channels: 12 channels a socket at 6 400 MT/s, {} GB/s each, {} for the board. It is the only way. Full bandwidth needs every channel of both sockets filled, and filled once, since a second DIMM drops the socket to 4 400 MT/s; 24 DIMMs of the smaller size make 768 GB, and any 64 GB DIMM among them makes more.
-\nThe tempting answer is twelve 64 GB DIMMs on one socket: 768 GB too, but the board's peak is {} GB/s, the other socket has no memory of its own, and every byte its cores read crosses the link between the sockets. Lenovo's guide asks for every socket to be filled the same way.",
+\nThe tempting answer is twelve 64 GB DIMMs on one socket: 768 GB too, but the board's peak is {} GB/s, the other socket has no memory of its own, and every byte its cores read crosses the link between the sockets. LP2283 asks that \"All processor sockets on the same physical server should have the same DIMM configuration\".",
             tidy(sock, 1),
             gbs(board),
             tidy(sock, 1),
@@ -241,7 +243,7 @@ Filling only some channels costs more. Lenovo's LP2283 ("Balanced Memory Configu
         "capacity=1024&balanced=1&every_at_least=800",
         &format!(
             "8 channels a socket, one 64 GB DIMM in each: 512 GB a socket, {} GB/s a socket, {} for the board. A third of the bandwidth is gone, the price of 1 TB on this board in this size of DIMM; Lenovo measured 69% for 8 DIMMs where the model's peak gives 66.7%.
-\nThe tempting answers keep 32 GB DIMMs. Sixteen of them a socket on 8 channels, two a channel, also make 1 TB and are balanced, but the second DIMMs drop the socket to 4 400 MT/s: {} GB/s for the board. Twelve channels plus four second DIMMs a socket make 1 TB with all 12 channels in use, but the four doubled channels form a second interleave set, and the last {} GB of each socket is served by 4 channels at 4 400 MT/s: {} GB/s, and LP2283's rules call it unbalanced. Only the 8 × 64 GB layout passes 800.",
+\nThe tempting answers keep 32 GB DIMMs. Sixteen of them a socket on 8 channels, two a channel, also make 1 TB and are balanced by the model's extension of LP2283's rules, but the second DIMMs drop the socket to 4 400 MT/s: {} GB/s for the board. Twelve channels plus four second DIMMs a socket make 1 TB with all 12 channels in use, but the four doubled channels form a second interleave set, and the last {} GB of each socket is served by 4 channels at 4 400 MT/s: {} GB/s, and LP2283's rules call it unbalanced. Only the 8 × 64 GB layout passes 800.",
             tidy(memory_gbs(8.0, 6400.0), 1),
             tidy(2.0 * memory_gbs(8.0, 6400.0), 1),
             tidy(2.0 * memory_gbs(8.0, 4400.0), 1),
@@ -252,7 +254,7 @@ Filling only some channels costs more. Lenovo's LP2283 ("Balanced Memory Configu
     .hint("1 TB is 512 GB a socket. Which layouts of 32 or 64 GB DIMMs give exactly that, and which keep one DIMM a channel?")
     .text(
         r##"
-**NUMA as Linux shows it.** On a two-socket server each socket's channels hold their own memory: a **NUMA node** (non-uniform memory access, as *Memory bandwidth and why more cores stop helping* introduced it). A core reaches its own node's memory directly and the other node's across the link between the sockets, at a lower bandwidth and a longer latency. Linux lists the nodes under `/sys/devices/system/node`, and `numactl -H` prints them with a table of distances, where 10 means local and a larger number further away.
+**NUMA as Linux shows it.** On a two-socket server each socket's channels hold their own memory: a **NUMA node** (non-uniform memory access, as *Memory bandwidth and why more cores stop helping* introduced it), at the default of one NUMA node a socket; EPYC can be set to split a socket into 2 or 4. A core reaches its own node's memory directly and the other node's across the link between the sockets, at a lower bandwidth and a longer latency. Linux lists the nodes under `/sys/devices/system/node`, and `numactl -H` prints them with a table of distances, where 10 means local and a larger number further away.
 
 This ARM server is a virtual machine with one node, and says so:
 
@@ -283,20 +285,20 @@ node     0
 
 `lstopo-no-graphics` (hwloc 2.13.0) on the same laptop shows that even one socket has structure: `Package L#0` holds two `L3 L#0 (4096KB)` and `L3 L#1 (4096KB)`, each shared by 4 cores of 2 threads. A two-socket server prints two packages, two nodes, and a distance table with a second row.
 
-Where a page lands is decided when it is first written. From Linux's `numa_memory_policy.rst` (v7.0): the system default policy is "local allocation", which "starts at the node containing the cpu where the allocation takes place", and "Page allocation usage of task or vma policy occurs in the fault path": at the first touch, not at `malloc`. `numactl` changes the policy for a program without changing its code: `--interleave=all` spreads pages over the nodes, "on a page granularity"; `--membind=0` takes memory only from node 0; `--cpunodebind=0` keeps the threads on node 0's cores.
+Where a page lands is decided when it is first written. From Linux's `numa_memory_policy.rst` (v7.0): the system default policy is "local allocation", which "starts at the node containing the cpu where the allocation takes place", and and, in its section on locking, "Page allocation usage of task or vma policy occurs in the fault path": at the first touch, not at `malloc`. A page need not stay there: with automatic NUMA balancing on (`kernel.rst`, `numa_balancing`), "Memory is moved automatically to nodes that access it often." `numactl` changes the policy for a program without changing its code: `--interleave=all` spreads pages over the nodes, "on a page granularity"; `--membind=0` takes memory only from node 0; `--cpunodebind=0` keeps the threads on node 0's cores.
 "##,
     )
     .figure(
         fig("srv-numa"),
-        "Threads of one program on the model server's two sockets, each reading its own slice of a large array as fast as it can. The model's numbers: each socket's memory gives the 614.4 GB/s of 12 DDR5-6400 channels; the link between the sockets carries 256 GB/s each way; one thread can read at most 24 GB/s. Bandwidth is shared out by max-min fairness: every thread's rate rises together until the memory or the link it uses is full, and the threads that do not use it go on rising. Memory: first touch by each thread puts its slice on its own node; `--interleave=all` spreads every slice over both nodes; `--membind=0` puts all of it on node 0.",
+        "Threads of one program on the model server's two sockets, each reading its own slice of a large array as fast as it can. The model's numbers: each socket's memory gives the 614.4 GB/s of 12 DDR5-6400 channels; the link between the sockets carries 192 GB/s each way (the theoretical rate of three xGMI links at 32 Gb/s a lane, 384 GB/s over both directions in Lenovo's LP1852, written for 4th Gen EPYC; three, as the node in the lanes figure needs; four would give 256); one thread can read at most 24 GB/s. Bandwidth is shared out by max-min fairness: every thread's rate rises together until the memory or the link it uses is full, and the threads that do not use it go on rising. Memory: first touch by each thread puts its slice on its own node; `--interleave=all` spreads every slice over both nodes; `--membind=0` puts all of it on node 0.",
     )
     .goal(
         "halved",
         "With 32 threads on each socket, find the memory setting that gives exactly half the bandwidth of the best one, with no change to the program.",
         fig("srv-numa"),
         "threads=64&halved=1",
-        "`--membind=0`: 614.4 GB/s, against 1 228.8 with first touch. All the pages are on node 0, so node 0's channels serve all 64 threads and node 1's sit idle. Socket 1's threads are held by the link first, at 256 GB/s for 32 threads, 8 GB/s each; socket 0's then take what node 0 has left, 358.4 GB/s, 11.2 each. The same happens without `numactl` when one thread fills the whole array before the others start: by the fault-path rule every page lands on that thread's node. A NumPy array filled by the main thread and then read by a thread pool spread over both sockets is that case.
-\n`--interleave=all` is the tempting answer, and in this model it costs less: half of every thread's reads cross the link, which limits each thread to 16 GB/s, 1 024 GB/s in all. And notice that 32 threads on socket 0 alone, with first touch, also give 614.4 GB/s: half the threads give the same as all 64 bound badly.",
+        "`--membind=0`: 614.4 GB/s, against 1 228.8 with first touch. All the pages are on node 0, so node 0's channels serve all 64 threads and node 1's sit idle. Socket 1's threads are held by the link first, at 192 GB/s for 32 threads, 6 GB/s each; socket 0's then take what node 0 has left, 422.4 GB/s, 13.2 each. The same happens without `numactl` when one thread fills the whole array before the others start: by the fault-path rule every page lands on that thread's node. A NumPy array filled by the main thread and then read by a thread pool spread over both sockets is that case.
+\n`--interleave=all` is the tempting answer, and in this model it costs less: half of every thread's reads cross the link, which limits each thread to 12 GB/s, 768 GB/s in all. And notice that 32 threads on socket 0 alone, with first touch, also give 614.4 GB/s: half the threads give the same as all 64 bound badly.",
     )
     .hint("Which setting leaves one node's memory channels with nothing to do?")
     .text(&format!(
@@ -312,9 +314,9 @@ Where a page lands is decided when it is first written. From Linux's `numa_memor
 	 (speed) == PCIE_SPEED_8_0GT  ?  8000*128/130 : \
 ```
 
-so the kernel counts 64 GT/s at its full rate, the flit's own bytes not counted. One x16 link, each way: Gen 3 at 8 GT/s gives {} GB/s, Gen 4 at 16 GT/s {}, Gen 5 at 32 GT/s {}, Gen 6 at 64 GT/s {}. PCIe 7.0, released by PCI-SIG in June 2025, doubles the rate again: "128.0 GT/s in raw bit rate" and "up to 512GB/s of bidirectional bandwidth via a PCIe Gen7 x16 slot" (ServeTheHome's report of the release, 15 June 2025), {} GB/s each way, and "PCIe 7.0 will also utilize PAM4 signaling and flit-based encoding". Linux v7.0's register definitions (`pci_regs.h`) stop at 64 GT/s.
+so the kernel counts 64 GT/s at its full rate: a simplification, since part of each flit is CRC, FEC and link data. One x16 link, each way: Gen 3 at 8 GT/s gives {} GB/s, Gen 4 at 16 GT/s {}, Gen 5 at 32 GT/s {}, Gen 6 at 64 GT/s {}. PCIe 7.0, released by PCI-SIG in June 2025, doubles the rate again: "128.0 GT/s in raw bit rate" and "up to 512GB/s of bidirectional bandwidth via a PCIe Gen7 x16 slot" (ServeTheHome's report of the release, 15 June 2025), {} GB/s each way, and "PCIe 7.0 will also utilize PAM4 signaling and flit-based encoding". Linux v7.0's register definitions (`pci_regs.h`) stop at 64 GT/s.
 
-You can read a link without root: `/sys/bus/pci/devices/<address>/current_link_speed`, `current_link_width` and `max_link_*`. `lspci -vv` shows the same in the device's capabilities, which an ordinary user may not read: here, and on the laptops without `sudo`, it prints `Capabilities: <access denied>`. On laptopone, with `sudo`:
+You can read a link without root: `/sys/bus/pci/devices/<address>/current_link_speed`, `current_link_width` and `max_link_*`. `lspci -vv` shows the same in the device's capabilities, which an ordinary user may not read: here, and on laptopone and laptoptwo without `sudo` (laptopthree has no `lspci`), it prints `Capabilities: <access denied>`. On laptopone, with `sudo`:
 
 ```
 $ sudo lspci -vv -s 01:00.0 | grep -E 'LnkCap:|LnkSta:'
@@ -325,7 +327,7 @@ $ sudo lspci -vv -s 02:00.0 | grep -E 'LnkCap:|LnkSta:'
 		LnkSta:	Speed 8GT/s, Width x4
 ```
 
-`01:00.0` is its GeForce RTX 3050 Ti: a x16 device whose link came up at x8, `(downgraded)`, so {} GB/s each way rather than {}. Why is the laptop's design and not visible here; my reading is that the laptop's processor gives the GPU only 8 lanes. `02:00.0` is its NVMe drive, Gen 3 x4: {} GB/s.
+`01:00.0` is its GeForce RTX 3050 Ti. The same run read its sysfs files, printed as `current_link_speed: 8.0 GT/s PCIe`, `current_link_width: 8`, `max_link_speed: 16.0 GT/s PCIe` and `max_link_width: 16`. So sysfs reports a maximum of 16 GT/s x16; LnkCap reports 8GT/s x16; and the link runs at 8 GT/s x8, `(downgraded)`: {} GB/s each way rather than the {} of x16 at that rate. Why is not in the output. My reading: the width is the laptop's design, its processor giving the GPU only 8 lanes; and the two maximum speeds are read from different places, which the output alone cannot settle. `02:00.0` is its NVMe drive, Gen 3 x4: {} GB/s.
 
 And this VM's virtual root ports:
 
@@ -362,7 +364,7 @@ Width 32 is no physical slot: no card in the SR665 V3's guide, or in any guide t
     .hint("GT/s × lanes × 128/130, then from bits to bytes.")
     .figure(
         fig("srv-pcie"),
-        "One PCIe link between a root port and a device, as a model: pick the generation and the width, and the size of a tensor to move. Raw GB/s is GT/s × lanes ÷ 8; after encoding, Gen 3 to 5 keep 128 bits of every 130 and Gen 6 and 7 are counted at their full rate, as Linux counts Gen 6. The time is the tensor's size over the rate after encoding, each way; a real transfer also pays for packet headers and setting up the copy, which the model leaves out. The bar is drawn against one second.",
+        "One PCIe link between a root port and a device, as a model: pick the generation and the width, and the size of a tensor to move. Raw GB/s is GT/s × lanes ÷ 8; after encoding, Gen 3 to 5 keep 128 bits of every 130 and Gen 6 and 7 are counted at their full rate, as Linux counts Gen 6: a simplification, since part of each flit is CRC, FEC and link data. The time is the tensor's size over the rate after encoding, each way; a real transfer also pays for packet headers and setting up the copy, which the model leaves out. The bar is drawn against one second.",
     )
     .goal(
         "narrow",
@@ -382,7 +384,7 @@ Width 32 is no physical slot: no card in the SR665 V3's guide, or in any guide t
     .hint("Halve the width until the time passes one second; the width before that is the answer.")
     .text(&format!(
         r##"
-**A socket's lanes.** A processor has a fixed number of PCIe lanes, and every slot, riser, drive bay and network card shares them. Intel's page for the Xeon 6980P: "Max # of PCI Express Lanes: 96". For AMD's EPYC, the SR665 V3 guide: each processor provides "128 PCIe 5.0 I/O lanes, 64 lanes available for PCIe and NVMe devices". The guide joins the two processors by four **xGMI** links, AMD's own link between sockets; my reading is that they are the other 64 lanes, running AMD's protocol instead of PCIe. By default three carry the traffic between the sockets "and the fourth provides two PCIe x16 connections". So a two-socket EPYC board has 128 lanes for devices with four socket links, or 160 with three; my reading is that the freed link gives 16 lanes on each socket, 80 a socket.
+**A socket's lanes.** A processor has a fixed number of PCIe lanes, and every slot, riser, drive bay and network card shares them. Intel's page for the Xeon 6980P: "Max # of PCI Express Lanes: 96". For AMD's EPYC, the SR665 V3 guide: each processor provides "128 PCIe 5.0 I/O lanes, 64 lanes available for PCIe and NVMe devices". The other 64 join the processors as **xGMI**, AMD's own link between sockets; the guide's list says "4x xGMI x16 interprocessor links, 1 of which can be used for an additional 16 PCIe 5.0 lanes". By default three xGMI links are used between the processors, "and the fourth xGMI connection is used to provide two PCIe x16 connections for additional PCIe and NVMe devices". So a two-socket EPYC board has 128 lanes for devices with four socket links, or 160 with three; my reading is that the freed link gives 16 lanes on each socket, 80 a socket.
 
 What lanes go where is the board's design:
 
@@ -427,12 +429,12 @@ The model node's devices, each at its full width: four GPUs and four NICs at x16
         fig("srv-lanes"),
         "fits=1&crossed=4",
         "All four GPUs on one socket, all four NICs on the other, with three socket links: 64 lanes each, with the drives spread so that no socket passes 80 (the boot drive and two NVMe drives on one, two on the other). With four links it fits only with a switch; for example, the GPUs fill one socket's 64 lanes, and on the other a switch carries the four NICs while the drives take 20 of its socket's lanes directly. Every layout like this is a legal board, and the lane count cannot tell it from a good one.
-\nWhat it costs: every byte a GPU sends to the network, a gradient in an all-reduce, crosses the socket link on its way from the GPU's socket to the NIC's, sharing the link with every remote memory read. This is why `nvidia-smi topo -m` prints the path between each GPU and NIC, and why the scheduler lesson placed tasks beside their GPUs.",
+\nWhat it costs: every byte a GPU sends to the network, a gradient in an all-reduce, crosses the socket link on its way from the GPU's socket to the NIC's, sharing the link with every remote memory read. Keeping each GPU's NIC on its socket or behind its switch is common practice, not a rule this lesson quotes a source for; `nvidia-smi topo -m` prints the path between each pair of devices so that you can check it (from memory, not run here), and the scheduler lesson placed tasks beside their GPUs for the same reason.",
     )
     .hint("Put the GPUs on one side and the NICs on the other, then mind the budget.")
     .text(
         r##"
-**Drives, CXL and the parts table.** The drives come in shapes named by where they go. **M.2** is the small card of laptops, and of many servers' boot drives (Supermicro's H14SST-G has "2 M.2 PCIe 5.0 x4" slots). **U.2** is the 2.5-inch NVMe drive in a hot-swap bay. **E1.S** and **E3.S** belong to the EDSFF family (Enterprise and Datacenter Standard Form Factor), whose pins and signals SNIA's SFF-TA-1009 defines: drive shapes made for servers' bays, not taken over from laptops and desktops. On the laptops, `lsblk -d -o NAME,TRAN,MODEL,SIZE` shows NVMe drives on laptopone (`INTEL SSDPEKNU512GZ`) and laptopthree (`SAMSUNG MZVLB512HBJQ-000L7`), both at 8.0 GT/s x4 in sysfs, and a SATA drive on laptoptwo (`Micron_1100_MTFDDAV256TBN`).
+**Drives, CXL and the parts table.** The drives come in shapes named by where they go. **M.2** is the small card of laptops, and of many servers' boot drives (Supermicro's H14SST-G lists "2 M.2 PCIe 5.0 x4 SATA slots (M-key 2280/22110)"). **U.2** is the 2.5-inch NVMe drive in a hot-swap bay. **E1.S** and **E3.S** belong to the EDSFF family (Enterprise and Datacenter Standard Form Factor), whose pins and signals SNIA's SFF-TA-1009 defines: drive shapes made for servers' bays, not taken over from laptops and desktops. On the laptops, `lsblk -d -o NAME,TRAN,MODEL,SIZE` shows NVMe drives on laptopone (`INTEL SSDPEKNU512GZ`) and laptopthree (`SAMSUNG MZVLB512HBJQ-000L7`), both at 8.0 GT/s x4 in sysfs, and a SATA drive on laptoptwo (`Micron_1100_MTFDDAV256TBN`).
 
 **CXL** (Compute Express Link) runs its own protocols over PCIe's wires and connectors. Its best-known use in a server is the **memory expander**: a card or a drive-shaped module of DRAM that the processor uses as memory (Linux shows it as a NUMA node with no cores), adding capacity and bandwidth beyond the DIMM slots. The CXL Consortium's CXL 4.0 white paper (November 2025): "Building on the foundation of PCIe 7.0, CXL 4.0 ... doubles the data rate to 128 GT/s".
 
@@ -500,18 +502,21 @@ fn gbs(value: f64) -> String {
 
 // Memory population: srv-dimms.
 
-/// MT/s with one DIMM in every filled channel of a socket.
+/// MT/s with one DIMM in every filled channel of a socket (LP1608, SR665 V3).
 const ONE_DPC_MTS: f64 = 6400.0;
-/// MT/s for a socket once any channel has two DIMMs.
+/// MT/s for a socket once any channel has two DIMMs (Supermicro H14SST-G's
+/// 2DPC speed; the model's board is a composite).
 const TWO_DPC_MTS: f64 = 4400.0;
 const CHANNELS: usize = 12;
 /// The order channels are filled in (0-based), so that every count of
-/// LP2283's Table 2 gives its pattern: 1 is the seventh channel, 2 the
-/// sixth and seventh, and so on to all twelve.
+/// LP2283's Table 2 gives its pattern: 1 is channel A, 2 are G and A,
+/// 4 add I and C, and so on to all twelve.
 const FILL_ORDER: [usize; CHANNELS] = [6, 5, 3, 8, 4, 7, 1, 10, 2, 9, 0, 11];
 /// Channel counts LP2283 calls balanced.
 const BALANCED_COUNTS: [usize; 7] = [1, 2, 4, 6, 8, 10, 12];
-const LETTERS: [&str; CHANNELS] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
+/// Channel names in LP2283's physical order, left to right: L to G, then
+/// A to F, G and A nearest the processor.
+const LETTERS: [&str; CHANNELS] = ["L", "K", "J", "I", "H", "G", "A", "B", "C", "D", "E", "F"];
 
 /// A board of two sockets, 12 channels each, two slots a channel; a
 /// slot holds 0 (empty), 32 or 64 GB.
@@ -860,8 +865,8 @@ impl Figure for Dimms {
 
 /// GB/s one node's memory gives: 12 channels of DDR5-6400.
 const NODE_GBS: f64 = 614.4;
-/// GB/s the socket link carries each way.
-const LINK_GBS: f64 = 256.0;
+/// GB/s the socket link carries each way: three xGMI links (LP1852).
+const LINK_GBS: f64 = 192.0;
 /// GB/s one thread can read at most.
 const THREAD_GBS: f64 = 24.0;
 
@@ -1920,6 +1925,10 @@ mod tests {
         assert_eq!(pat(6), vec![4, 5, 6, 7, 8, 9]);
         assert_eq!(pat(8), vec![2, 4, 5, 6, 7, 8, 9, 11]);
         assert_eq!(pat(10), vec![2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        // In LP2283's letters: A; G and A; then I and C, H and B, K and E,
+        // J and D.
+        let named: String = FILL_ORDER.iter().map(|c| LETTERS[*c]).collect();
+        assert_eq!(named, "AGICHBKEJDLF");
     }
 
     #[test]
@@ -2024,13 +2033,13 @@ mod tests {
         assert_eq!(tidy(total(both, ft), 1), "1228.8");
         assert_eq!(tidy(ft.rate[0], 1), "19.2");
         let il = share_out(both, Policy::Interleave);
-        assert_eq!(tidy(total(both, il), 1), "1024");
-        assert_eq!(tidy(il.rate[0], 1), "16");
+        assert_eq!(tidy(total(both, il), 1), "768");
+        assert_eq!(tidy(il.rate[0], 1), "12");
         let b0 = share_out(both, Policy::Bind0);
-        assert_eq!(tidy(b0.rate[1], 1), "8");
-        assert_eq!(tidy(b0.rate[0], 1), "11.2");
+        assert_eq!(tidy(b0.rate[1], 1), "6");
+        assert_eq!(tidy(b0.rate[0], 1), "13.2");
         assert_eq!(tidy(total(both, b0), 1), "614.4");
-        assert_eq!(tidy(32.0 * b0.rate[0], 1), "358.4");
+        assert_eq!(tidy(32.0 * b0.rate[0], 1), "422.4");
         // Few threads are limited by themselves.
         let few = share_out([16, 16], Policy::FirstTouch);
         assert_eq!(tidy(total([16, 16], few), 1), "768");
@@ -2050,8 +2059,8 @@ mod tests {
         f.act(&choose("policy", 2));
         assert!(f.reached(goal));
         let draw = f.draw();
-        assert!(draw.contains("Total 614.4 GB/s: 358.4 local, 256 across the link"));
-        assert!(f.readout().contains("each on socket 1 8 GB/s"));
+        assert!(draw.contains("Total 614.4 GB/s: 422.4 local, 192 across the link"));
+        assert!(f.readout().contains("each on socket 1 6 GB/s"));
         // Search every state: only --membind=0 with 64 threads.
         let mut hits = Vec::new();
         for a in 0..=8 {
