@@ -1,0 +1,19 @@
+# The lab of the course "GPUs": a CPU "launcher" that runs a kernel's body
+# for every block and thread, the guard and what happens without it, a
+# histogram's race on two real threads and its repairs, the tiled product
+# with its reads counted, the sector rule of coalescing, occupancy by hand,
+# and the reference values the GPU's matrix products are checked against.
+# It stands outside the repository's workspace, so the folder can be copied
+# anywhere and built there. The standard library only.
+[package]
+name = "gpus-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]
