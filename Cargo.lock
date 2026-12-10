@@ -2557,6 +2557,7 @@ dependencies = [
  "learn-content",
  "learn-types",
  "rusqlite",
+ "serde_json",
 ]
 
 [[package]]
@@ -5541,6 +5542,7 @@ dependencies = [
  "base64 0.23.1",
  "jiff",
  "learn-core",
+ "learn-types",
  "move-core",
  "move-types",
  "reqwest",

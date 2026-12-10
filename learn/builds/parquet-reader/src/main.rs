@@ -272,17 +272,18 @@ fn decompress_pages(bytes: &[u8]) -> Result<(), String> {
     let mut at = 0;
     while at < bytes.len() {
         let (header, len) = parse_page_header(&bytes[at..]).map_err(|e| e.to_string())?;
-        let body = &bytes[at + len..at + len + header.compressed_size];
+        let body = bytes
+            .get(at + len..at + len + header.compressed_size)
+            .ok_or("a page runs past the end of its chunk")?;
         match (header.page_type, header.data_v2) {
             (PageType::DataPageV2, Some(v2)) => {
                 let levels = v2.definition_length + v2.repetition_length;
                 if v2.is_compressed {
-                    decompress(
-                        Codec::Snappy,
-                        &body[levels..],
-                        header.uncompressed_size - levels,
-                    )
-                    .map_err(|e| e.to_string())?;
+                    let values = body
+                        .get(levels..)
+                        .zip(header.uncompressed_size.checked_sub(levels))
+                        .ok_or("a page's levels are longer than the page")?;
+                    decompress(Codec::Snappy, values.0, values.1).map_err(|e| e.to_string())?;
                 }
             }
             (PageType::DataPage | PageType::DictionaryPage, _) => {

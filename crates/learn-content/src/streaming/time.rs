@@ -640,7 +640,7 @@ impl Figure for Plane {
         for m in [0, 10, 20, 30] {
             let x = px(m * 60);
             svg.line((x, PY0), (x, PY0 + 4.0), "lf-line");
-            svg.text((x, PY0 + 16.0), "lf-mid lf-small", &hm(m * 60));
+            svg.text((x.min(383.0), PY0 + 16.0), "lf-mid lf-small", &hm(m * 60));
         }
         for m in [0, 10, 20, 30, 40] {
             let y = py(m * 60);
@@ -932,7 +932,7 @@ impl Figure for Stepper {
         for start in [0, 300, 600, 900] {
             let x = sx(start);
             svg.line((x, S_AXIS - 4.0), (x, S_AXIS + 4.0), "lf-line");
-            svg.text((x, S_AXIS + 17.0), "lf-mid lf-small", &hm(start));
+            svg.text((x.min(383.0), S_AXIS + 17.0), "lf-mid lf-small", &hm(start));
         }
         if let Some(t) = STEP_TIMES.get(self.next) {
             svg.circle((sx(*t), 32.0), 4.0, "lf-box lf-chosen");

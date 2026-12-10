@@ -10,6 +10,7 @@ pub mod formats;
 pub mod gpus;
 pub mod kit;
 pub mod lakehouse;
+pub mod links;
 pub mod linux;
 pub mod map;
 pub mod parallel;

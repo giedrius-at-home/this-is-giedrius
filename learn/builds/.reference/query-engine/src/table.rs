@@ -10,8 +10,8 @@
 //!
 //! # CSV
 //!
-//! [`Table::read_csv`] reads text in the plainest form of CSV, the one the
-//! program's `gen` writes:
+//! [`Table::read_csv`], which is written for you, reads text in the
+//! plainest form of CSV, the one the program's `gen` writes:
 //!
 //! - lines as [`std::io::BufRead::lines`] splits them (`\n` or `\r\n`);
 //! - the first line is the header: the schema's names, in order, joined
@@ -209,6 +209,11 @@ impl Table {
     /// into batches of `batch_rows`. Panics when `batch_rows` is 0 or more
     /// than [`BATCH_ROWS`].
     ///
+    /// It is written for you, and stands on your [`Table::from_rows`]: it
+    /// checks the header, turns each line into a row of [`Value`]s, and
+    /// hands the rows to `from_rows` a batch at a time, so that no more
+    /// than one batch of them is held as values.
+    ///
     /// # Errors
     ///
     /// [`Error::Csv`] with the number of the line (the header is line 1)
@@ -236,8 +241,15 @@ impl Table {
                 message: format!("the header is {header:?}, not {:?}", names.join(",")),
             });
         }
-        let mut builder = Builder::new(&schema, batch_rows);
-        let mut row = Vec::with_capacity(schema.fields.len());
+        let mut batches = Vec::new();
+        let mut rows: Vec<Vec<Value>> = Vec::with_capacity(batch_rows);
+        // The rows read so far, made into one batch of the table.
+        let flush = |rows: &mut Vec<Vec<Value>>, batches: &mut Vec<Batch>| {
+            let part = Table::from_rows(schema.clone(), rows, batch_rows)?;
+            batches.extend_from_slice(part.batches());
+            rows.clear();
+            Ok::<(), Error>(())
+        };
         for (at, line) in lines.enumerate() {
             let line_number = at + 2;
             let line = line?;
@@ -245,7 +257,7 @@ impl Table {
                 line: line_number,
                 message,
             };
-            row.clear();
+            let mut row = Vec::with_capacity(schema.fields.len());
             for (n, field) in line.split(',').enumerate() {
                 let Some(column) = schema.fields.get(n) else {
                     return Err(bad(format!("more than {} fields", schema.fields.len())));
@@ -262,9 +274,14 @@ impl Table {
                     schema.fields.len()
                 )));
             }
-            builder.push(&row)?;
+            rows.push(row);
+            if rows.len() == batch_rows {
+                flush(&mut rows, &mut batches)?;
+            }
         }
-        let batches = builder.finish();
+        if !rows.is_empty() {
+            flush(&mut rows, &mut batches)?;
+        }
         Ok(Table::new(schema, batches))
     }
 

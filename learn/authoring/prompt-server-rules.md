@@ -57,3 +57,12 @@ command short: one cargo command per lock, never a long shell loop
 inside one lock (a loop that reruns tests takes the lock once per
 run). `cargo fmt` needs no lock. Any earlier instruction to wait ten
 minutes before compiling is replaced by this lock.
+
+## The disk is small too
+
+The disk is 48 GB and shared with the owner's live application; it
+filled once. For every cargo command also export `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. Before a
+compile run `df -h /`: with less than 1.5 GB free, do not compile; stop
+and report. Delete your build folder as soon as your piece is committed.
+Never delete a folder that is not yours.

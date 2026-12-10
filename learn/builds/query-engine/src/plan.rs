@@ -41,8 +41,8 @@
 //!
 //! # The nodes, and their schemas
 //!
-//! [`Plan::schema`] works out a node's output columns and checks the
-//! node, each milestone adding the nodes it runs:
+//! [`Plan::schema`], which is written for you, works out a node's output
+//! columns and checks the node:
 //!
 //! - **Scan**: the table's columns at `columns`, in that order, named
 //!   `alias.name`.
@@ -323,9 +323,14 @@ impl Plan {
 }
 
 impl Plan {
-    /// Milestone 3 (and each later one for its node): the schema of the
-    /// node's output, as this module's documentation says, after checking
-    /// the node and everything below it.
+    /// The schema of the node's output, as this module's documentation
+    /// says, after checking the node and everything below it. It is
+    /// written for you: it is a binder's work, names and types, which a
+    /// real engine does once between the parser and the optimiser, and
+    /// [`crate::physical`] calls it before it builds any operator. Read
+    /// it to see what each node refuses. It looks names up with
+    /// [`Schema::index`] and types expressions with [`Expr::bind`], so it
+    /// works once milestones 1 and 2 do.
     ///
     /// # Errors
     ///
@@ -333,7 +338,113 @@ impl Plan {
     /// [`Error::DuplicateColumn`] for two outputs of one name, and
     /// [`Error::Type`] for everything else the documentation refuses.
     pub fn schema(&self) -> Result<Schema, Error> {
-        todo!()
+        match self {
+            Plan::Scan {
+                alias,
+                table,
+                columns,
+            } => {
+                // The scan is where the names `alias.column` are made.
+                let fields = &table.schema().fields;
+                Ok(Schema::new(
+                    columns
+                        .iter()
+                        .map(|&c| {
+                            Field::new(&format!("{alias}.{}", fields[c].name), fields[c].data_type)
+                        })
+                        .collect(),
+                ))
+            }
+            Plan::Filter { input, predicate } => {
+                let schema = input.schema()?;
+                // Binding checks every name and every operand's type; what
+                // is left to check is that the whole is a truth value.
+                let t = predicate.bind(&schema)?.data_type();
+                if t != DataType::Bool {
+                    return Err(Error::Type(format!("a filter on a {t:?}")));
+                }
+                Ok(schema)
+            }
+            Plan::Project { input, exprs } => {
+                let schema = input.schema()?;
+                if exprs.is_empty() {
+                    return Err(Error::Type("a projection of nothing".to_owned()));
+                }
+                let mut fields = Vec::with_capacity(exprs.len());
+                for (expr, name) in exprs {
+                    fields.push(Field::new(name, expr.bind(&schema)?.data_type()));
+                }
+                unique(Schema::new(fields))
+            }
+            Plan::Aggregate {
+                input,
+                group_by,
+                aggs,
+            } => {
+                let schema = input.schema()?;
+                if group_by.is_empty() && aggs.is_empty() {
+                    return Err(Error::Type("an aggregate of nothing".to_owned()));
+                }
+                // The keys keep their names and types; each aggregate's
+                // type follows from its function and its column.
+                let mut fields = Vec::new();
+                for key in group_by {
+                    let field = &schema.fields[schema.index(key)?];
+                    if field.data_type == DataType::Float64 {
+                        return Err(Error::Type(format!("a Float64 key, {key}")));
+                    }
+                    fields.push(field.clone());
+                }
+                for agg in aggs {
+                    fields.push(Field::new(&agg.name, agg_type(agg, &schema)?));
+                }
+                unique(Schema::new(fields))
+            }
+            Plan::Join {
+                left,
+                right,
+                kind,
+                on,
+                ..
+            } => {
+                // A key of `on` is looked up on its own side: the first of
+                // each pair on the left, the second on the right.
+                let (l, r) = (left.schema()?, right.schema()?);
+                if on.is_empty() {
+                    return Err(Error::Type("a join with no key".to_owned()));
+                }
+                for (a, b) in on {
+                    let (ta, tb) = (
+                        l.fields[l.index(a)?].data_type,
+                        r.fields[r.index(b)?].data_type,
+                    );
+                    if ta != tb || ta == DataType::Float64 {
+                        return Err(Error::Type(format!(
+                            "a join of {a} ({ta:?}) with {b} ({tb:?})"
+                        )));
+                    }
+                }
+                match kind {
+                    JoinKind::Semi | JoinKind::Anti => Ok(l),
+                    JoinKind::Inner | JoinKind::Left => {
+                        let mut fields = l.fields;
+                        fields.extend(r.fields);
+                        unique(Schema::new(fields))
+                    }
+                }
+            }
+            Plan::Sort { input, keys } => {
+                let schema = input.schema()?;
+                if keys.is_empty() {
+                    return Err(Error::Type("a sort with no key".to_owned()));
+                }
+                for key in keys {
+                    schema.index(&key.column)?;
+                }
+                Ok(schema)
+            }
+            Plan::Limit { input, .. } => input.schema(),
+        }
     }
 
     /// Milestone 7: the optimiser's guess of the rows the node gives,
@@ -349,6 +460,38 @@ impl Plan {
     ///   its primary key); a `Semi` or `Anti` join, its left input's.
     pub fn estimated_rows(&self) -> u64 {
         todo!()
+    }
+}
+
+/// The schema, or the first name it has twice: an output's names must be
+/// unique, or a name above it could mean two columns.
+fn unique(schema: Schema) -> Result<Schema, Error> {
+    let mut seen = BTreeSet::new();
+    for field in &schema.fields {
+        if !seen.insert(&field.name) {
+            return Err(Error::DuplicateColumn(field.name.clone()));
+        }
+    }
+    Ok(schema)
+}
+
+/// The type of an aggregate's output, as [`AggFunc`] gives it, or why it
+/// has none: a sum or a mean of something that is not a number.
+fn agg_type(agg: &Agg, schema: &Schema) -> Result<DataType, Error> {
+    if agg.func == AggFunc::CountStar {
+        return Ok(DataType::Int64);
+    }
+    let Some(column) = &agg.column else {
+        return Err(Error::Type(format!("{:?} of no column", agg.func)));
+    };
+    let t = schema.fields[schema.index(column)?].data_type;
+    let numeric = matches!(t, DataType::Int64 | DataType::Float64);
+    match agg.func {
+        AggFunc::Count => Ok(DataType::Int64),
+        AggFunc::Min | AggFunc::Max => Ok(t),
+        AggFunc::Sum if numeric => Ok(t),
+        AggFunc::Avg if numeric => Ok(DataType::Float64),
+        _ => Err(Error::Type(format!("{:?} of a {t:?}", agg.func))),
     }
 }
 

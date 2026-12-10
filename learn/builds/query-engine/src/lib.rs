@@ -12,21 +12,23 @@
 //! `README.md`):
 //!
 //! 1. [`column`] and [`table`]: values, typed columns with a validity
-//!    bitmap, batches, tables, and a loader from CSV.
+//!    bitmap, batches and tables. The loader from CSV is written for you.
 //! 2. [`expr`] and [`row`]: expressions bound to a schema, and the
 //!    row-at-a-time engine, scan, filter and project.
 //! 3. [`expr`] and [`exec`]: expressions over whole batches with SQL's
 //!    NULLs, selection vectors, and the vectorised scan, filter, project
 //!    and limit.
-//! 4. [`agg`]: hash aggregation on an open-addressing table of your own.
+//! 4. [`agg`]: hash aggregation on an open-addressing table of your own,
+//!    and [`sort::compare_values`], the order of two values, on which
+//!    `min`, `max` and the sort that is written for you stand.
 //! 5. [`join`]: the hash join, inner, left outer, semi and anti.
-//! 6. [`sort`]: `ORDER BY` on several keys, and a heap for `LIMIT`.
+//! 6. Optional: [`sort::top_n`], a heap for `ORDER BY ... LIMIT n`.
 //! 7. [`optimise`]: filter pushdown, the build side, and projection
 //!    pruning.
 //! 8. [`parallel`]: morsels on every core.
 //!
 //! [`plan`] holds the logical plan that every milestone from the third on
-//! adds to.
+//! adds to. Its checking, [`Plan::schema`], is written for you.
 //!
 //! # Standard library only, and no `unsafe`
 //!

@@ -439,6 +439,9 @@ fn a_csv_file_may_end_its_lines_with_crlf_and_have_no_rows() {
 
 #[test]
 fn a_csv_header_must_be_the_schemas_names() {
+    // The right header first, which reads through your `from_rows`.
+    let right = csv("station_id,name,lat,open\n1,a,2.0,true\n", 8).unwrap();
+    assert_eq!(right.num_rows(), 1);
     assert_eq!(line_of(csv("", 8)), 1, "no header at all");
     assert_eq!(line_of(csv("station_id,name,lat\n1,a,2.0\n", 8)), 1);
     assert_eq!(line_of(csv("name,station_id,lat,open\n", 8)), 1, "in order");
@@ -449,6 +452,14 @@ fn a_csv_header_must_be_the_schemas_names() {
 fn a_bad_csv_line_is_named_by_its_number() {
     let header = "station_id,name,lat,open\n";
     let good = "1,a,1.5,true\n";
+    // The good lines alone read, through your `from_rows`; a bad line
+    // after them is still found, in a batch of one row or of eight.
+    let read = csv(&format!("{header}{good}{good}"), 1).unwrap();
+    assert_eq!(read.batches().len(), 2);
+    assert_eq!(
+        line_of(csv(&format!("{header}{good}{good}x,a,1.5,true\n"), 1)),
+        4
+    );
     assert_eq!(
         line_of(csv(&format!("{header}{good}1,a,1.5\n"), 8)),
         3,

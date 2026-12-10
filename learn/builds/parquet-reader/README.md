@@ -39,7 +39,7 @@ the standard library are enough, and the crate forbids `unsafe`.
    history from the first commit.
 
    ```bash
-   cp -r learn/builds/parquet-reader ~/code/parquet-reader
+   mkdir -p ~/code && cp -r learn/builds/parquet-reader ~/code/parquet-reader
    cd ~/code/parquet-reader
    git init
    git add .
@@ -234,7 +234,8 @@ every physical type with its edge cases (the extremes of each integer,
 Beside each is a JSON dump of what pyarrow reads in it: every value of
 every column, and the footer's numbers for every column chunk. The
 tests compare your reader with those dumps value for value; DuckDB 2.0.1
-reads the same values and the same footers (`tools/check_duckdb.py`).
+reads the same values and the same footers, all but the minimums and
+maximums, which the script does not compare (`tools/check_duckdb.py`).
 To write the files again, with your own pyarrow:
 
 ```bash
@@ -274,6 +275,9 @@ your library and works once the milestones it uses pass. Build it with
 cargo build --release
 alias pr=target/release/parquet-reader
 ```
+
+(`pr` is also a standard Unix command: the alias wins in the shell you
+type it in, and a script would run the other one.)
 
 **Look inside a file.** The schema, the footer with every chunk's
 place, codec, encodings and bounds, and the first rows:
@@ -338,7 +342,7 @@ python3 tools/time_pyarrow.py ~/pq-data/trips-1m.parquet station
 ```
 
 On the course's server: `trip_id` at 39 million rows a second and
-`station` at 48 million, best of 7; pyarrow 26.0.1, best of 5, read
+`station` at 48 million, best of 5; pyarrow 26.0.1, best of 5, read
 them at 135 million and 52 million, on one thread and on two alike. The
 gap is in the integers, and the next measurement says where.
 
