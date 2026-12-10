@@ -1,0 +1,8 @@
+# One scrape of the lab's exporter, its line written to the journal.
+# Started by learn-scrape.timer; %h is your home folder.
+[Unit]
+Description=Scrape the lab's exporter once
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/ops-lab/scrape.py http://127.0.0.1:19464/metrics --once

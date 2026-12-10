@@ -1,0 +1,10 @@
+# Grafana 13.4.0 data source provisioning, for the lab's NOT RUN dashboard
+# step: copy to conf/provisioning/datasources/ in the unpacked release
+# folder. The lab's Prometheus, on loopback on the same laptop.
+apiVersion: 1
+
+datasources:
+  - name: Lab Prometheus
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:19090

@@ -1,0 +1,27 @@
+# The lab's Prometheus (3.16.0), on laptopone, listening on 127.0.0.1:19090.
+# Lab values: it scrapes and evaluates every 5 s, so that alerts fire within
+# the lab's minutes. Lesson 3's run used 15 s; Prometheus's default is 1m.
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 5s
+
+rule_files:
+  - lab-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:19093"]
+
+scrape_configs:
+  # node_exporter on both ends of the cable, never on a Wi-Fi or tailnet
+  # address. laptopthree has no cable, so it is not scraped here.
+  - job_name: node
+    static_configs:
+      - targets: ["10.42.0.2:19100"]
+        labels:
+          node: laptopone
+      - targets: ["10.42.0.1:19100"]
+        labels:
+          node: laptoptwo
