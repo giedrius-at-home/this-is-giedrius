@@ -301,7 +301,7 @@ const GB: f64 = 1e9;
 const HOUR: f64 = 3600.0;
 /// The help desk's model: 475 MiB of f32.
 const DESK_PARAMS: f64 = 124_518_400.0;
-/// Its step on one GPU, in ms (40 + 87 + 5, the first lesson's model).
+/// Its step on one GPU, in ms (40 + 87 + 5, lesson 3's model).
 const STEP_MS: f64 = 132.0;
 /// The second example: 7.5 billion parameters, mixed-precision Adam.
 const BIG_PARAMS: f64 = 7.5e9;

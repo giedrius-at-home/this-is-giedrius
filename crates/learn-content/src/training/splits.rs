@@ -173,7 +173,7 @@ const GB: f64 = 1e9;
 /// The help desk's model: 475 MiB of f32, 124 518 400 parameters.
 const DESK_PARAMS: f64 = 124_518_400.0;
 const DESK_MIB: f64 = 475.0;
-/// Its step on one GPU, from the first lesson's model, in ms.
+/// Its step on one GPU, from lesson 3's model, in ms.
 const FORWARD_MS: f64 = 40.0;
 const BACKWARD_MS: f64 = 87.0;
 const OPTIMISER_MS: f64 = 5.0;
@@ -383,7 +383,7 @@ On a ring of R ranks each of those Ψ is (R − 1)/R × Ψ through each rank's l
     ))
     .figure(
         fig("split-traffic"),
-        "A model: the bytes a rank sends a step under each scheme, 2(R − 1)/R or 3(R − 1)/R of the help desk's 475 MiB of fp32 gradient (half that in bf16), and their time on the link you choose, at its rate a direction: gigabit Ethernet (125 MB/s), 10 Gbit/s Ethernet, one LUMI-G Slingshot-11 port (25 GB/s), LUMI-G's Infinity Fabric between modules (50 GB/s) and the link inside one MI250x (200 GB/s), the last lesson's links. Only the bandwidth term: latency, overlap and prefetching are left out, so the time is added to the step's 132 ms of compute (forward 40, backward 87, optimiser 5 ms, the first lesson's model).",
+        "A model: the bytes a rank sends a step under each scheme, 2(R − 1)/R or 3(R − 1)/R of the help desk's 475 MiB of fp32 gradient (half that in bf16), and their time on the link you choose, at its rate a direction: gigabit Ethernet (125 MB/s), 10 Gbit/s Ethernet, one LUMI-G Slingshot-11 port (25 GB/s), LUMI-G's Infinity Fabric between modules (50 GB/s) and the link inside one MI250x (200 GB/s), the last lesson's links. Only the bandwidth term: latency, overlap and prefetching are left out, so the time is added to the step's 132 ms of compute (forward 40, backward 87, optimiser 5 ms, lesson 3's model).",
     )
     .goal(
         "under20",

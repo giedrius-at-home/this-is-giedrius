@@ -282,7 +282,7 @@ A plain statement before anything else. A real scaling curve of real training ne
 - the **Karp-Flatt fraction** e = (1/S − 1/R) ÷ (1 − 1/R), computed from S exactly as for cores.
 - a model of the step to fit them with: t(R) = t_compute + t_comm(R) + t_data(R), the compute of one GPU's share, the part of the all-reduce not hidden behind the backward pass, and the time the GPU waits for the loader.
 
-The running example keeps its numbers: a step of {} ms on one GPU (40 forward, 87 backward, 5 in the optimiser) for 256 tickets, so X(1) = 256 ÷ 0.132 s = {} samples a second, and an epoch of {} tickets takes {} minutes; 475 MiB of fp32 gradient to all-reduce every step; 2 ms of one core to load a ticket.
+The running example keeps the step of lessons 3 to 7: {} ms on one GPU (40 forward, 87 backward, 5 in the optimiser) for 256 tickets (lessons 1 and 2 used a round 80 ms for the same model), so X(1) = 256 ÷ 0.132 s = {} samples a second, and an epoch of {} tickets takes {} minutes; 475 MiB of fp32 gradient to all-reduce every step; 2 ms of one core to load a ticket.
 "#,
         tidy(compute_ms(), 0),
         grouped(x1.round() as u128),
@@ -304,7 +304,7 @@ The running example keeps its numbers: a step of {} ms on one GPU (40 forward, 8
         &format!(
             "E = {} ÷ (8 × {}) = {}.
 
-The whole table: E = {}, {} and {} at 2, 4 and 8 GPUs, and e = {}, {} and {}. The efficiency falls in every row; e *falls* too. On a cores' curve in *Strong and weak scaling, measured honestly* a level e meant a serial part and a rising e an overhead that grows. On a weak-scaled throughput a falling e has a reading too, worked out in the next question: a cost of the same size in every step, whatever R, makes e fall as 1/(R − 1). This e falls more slowly than that (1/(R − 1) would take it from 4.3% to 0.6% by 8 GPUs), so the cost a step grows a little with R. The tempting answer, {}, divides by 8 × 1 939 from the model instead of the run's own 1 940: always divide by your own one-GPU run, measured the same way.",
+The whole table: E = {}, {} and {} at 2, 4 and 8 GPUs, and e = {}, {} and {}. The efficiency falls in every row; e *falls* too. On a cores' curve in *Strong and weak scaling, measured honestly* a level e meant a serial part and a rising e an overhead that grows. On a weak-scaled throughput a falling e has a reading too, worked out in the next question: a cost of the same size in every step, whatever R, makes e fall as 1/(R − 1). This e falls more slowly than that (1/(R − 1) would take it from 4.3% to 0.6% by 8 GPUs), so the cost a step grows with R: from about 6 ms at 2 GPUs to about 21 ms at 8. Dividing by 8 × 1 939 from the model instead of the run's own 1 940 gives {}, a hair off here and more on a real machine: always divide by your own one-GPU run, measured the same way.",
             grouped(qt[3].1 as u128),
             grouped(qt[0].1 as u128),
             pct(q_e[3]),
@@ -338,7 +338,7 @@ Neither is a measurement of time to a target: both are throughput. Goyal and oth
         &format!(
             "S = 128, so e = (1/128 − 1/256) ÷ (1 − 1/256) = {}.
 
-Under half a percent, and yet half of 256 GPUs is lost. On a cores' curve that would be a contradiction; here it is the arithmetic of weak scaling. If every step costs t of compute plus c of anything that does not shrink with R, then S = R·t ÷ (t + c), and e works out to c ÷ (t·(R − 1)): the same lost time, divided by R − 1. Their 100% slow-down is c = t, so e = 1 ÷ 255. Goyal and others' 90% from 8 to 256 GPUs gives e = {} against their 8-GPU baseline. So on a training curve read e by its *trend*, not its size: falling as 1/(R − 1) means a fixed cost a step; level means a fixed cost that the GPUs do not share at all; rising means a ceiling.",
+Under half a percent, and yet half of 256 GPUs is lost. On a cores' curve that would be a contradiction; here it is the arithmetic of weak scaling. If every step costs t of compute plus c of anything that does not shrink with R, then S = R·t ÷ (t + c), and e works out to c ÷ (t·(R − 1)): the same lost time, divided by R − 1. Their 100% slow-down is c = t, so e = 1 ÷ 255. Goyal and others' 90% from 8 to 256 GPUs gives e = {} against their 8-GPU baseline. So on a training curve read e by its *trend*, not its size: falling, about as 1/(R − 1) to 1/R, fits a cost a step that hardly grows with R; level fits a cost an epoch that the GPUs do not share (Amdahl's f), or a cost a step that grows in proportion to R − 1; rising fits a ceiling, or a cost a step that grows faster than R. The profile, not e, tells them apart.",
             pct(ddp_e),
             pct(goyal_e),
         ),
@@ -352,12 +352,12 @@ Under half a percent, and yet half of 256 GPUs is lost. On a cores' curve that w
 - the all-reduce: a ring, 2(R − 1)·(α + β·n/R) with n = 475 MiB (lesson 4), on one kind of link; with **overlap**, only what outlasts the 87 ms backward pass shows (lesson 3's buckets at their best);
 - the loader: each node has some cores free for workers, at 2 ms of CPU a ticket (lesson 2), shared by the node's GPUs; the throughput is the smaller of the GPUs' rate and the loader's;
 - evaluation on rank 0: some seconds an epoch, during which every other rank waits;
-- checkpoints at Young's interval (lesson 6): 1.49 GB of weights and Adam state written at 1 GB/s, GPUs failing once in 50 000 h each; the waste is about √(2δ/M), {} at 64 GPUs, so they are in the model and invisible in it.
+- checkpoints at Young's interval (lesson 6): 1.49 GB of weights and Adam state written at 1 GB/s, GPUs failing once in 50 000 h each; the waste is about √(2δ/M), {} at 64 GPUs, so they are in the run's last row and invisible in it.
 
 Each wall has its own shape:
 
 - **A ceiling** (the loader): the throughput goes flat at the loader's rate; S stops growing, so e *rises*. A second node brings its own cores, and the curve rises again from there: a bend at the node boundary.
-- **A cost a step** (the all-reduce): the step is t + c(R), and on a ring c(R) hardly grows with R, so E drops at 2 GPUs and then stays nearly level, and e *falls* as 1/(R − 1). With overlap it can vanish entirely; on a slow link it dominates.
+- **A cost a step** (the all-reduce): the step is t + c(R), and on a ring c(R) = 2(R − 1)(α + β·n/R) soon levels off at about 2β·n, so E drops at 2 GPUs and then stays nearly level, and e *falls*, by about half with each doubling (as 1/R once α is small). With overlap it can vanish entirely; on a slow link it dominates.
 - **A cost an epoch** (evaluation on rank 0): it does not shrink with R while the training of the epoch does. That is Amdahl's serial part exactly: E keeps falling, and e is *level* at f, the share of the one-GPU epoch it takes.
 "#,
         tidy(compute_ms(), 0),
@@ -382,7 +382,7 @@ These are the model's numbers, not measurements. Read the shapes. The Slingshot 
     ))
     .figure(
         fig("wall-curve"),
-        "A model, not a machine: the help desk's throughput on 1 to 16 GPUs, nodes of 8, on log axes, the ideal dashed. Each step computes 132 ms for 256 tickets a GPU and all-reduces 475 MiB round a ring on the link you choose (the all-reduce lesson's: the cable at 1 Gbit/s with α = 70 µs, 10 Gbit/s with 20 µs, a Slingshot-11 port at 25 GB/s with 3 µs, 200 GB/s with 1 µs, every hop of the ring on that link); with overlap, only what outlasts the 87 ms backward pass counts. The loader has the cores you set on each node, at 2 ms a ticket. Evaluation on rank 0 takes the seconds you set every epoch of 3 000 000 tickets. Under the plot, for each R: samples a second, E, e, and the wall that binds.",
+        "A model, not a machine: the help desk's throughput on 1 to 16 GPUs, nodes of 8, on log axes, the ideal dashed. Each step computes 132 ms for 256 tickets a GPU and all-reduces 475 MiB round a ring on the link you choose (the all-reduce lesson's: the cable at 1 Gbit/s with α = 70 µs, 10 Gbit/s with 20 µs, a Slingshot-11 port at 25 GB/s with 3 µs, 200 GB/s with 1 µs, a hypothetical ring with every hop on that link); with overlap, only what outlasts the 87 ms backward pass counts. The loader has the cores you set on each node, at 2 ms a ticket. Evaluation on rank 0 takes the seconds you set every epoch of 3 000 000 tickets. Under the plot, for each R: samples a second, E, e, and the wall that binds.",
     )
     .goal(
         "loader4",
@@ -405,7 +405,7 @@ Look at the curve's shape: flat to the node's end, then a step up at 16 GPUs. A 
         fig("wall-curve"),
         "link=2&scale90=1",
         &format!(
-            "Switch overlap on: the ring's {} at 8 GPUs fits inside the 87 ms backward pass and the efficiency is {}. Without overlap it is {}. A faster link does it too ({} on 200 GB/s), but the goal keeps the port; and the cores must stay at 32 or more for 8 GPUs ({} tickets a second need 31 cores at 2 ms).
+            "Switch overlap on: the ring's {} at 8 GPUs fits inside the 87 ms backward pass and the efficiency is {}. Without overlap it is {}. A faster link does it too ({} on 200 GB/s), but the goal keeps the port; and the cores must stay at 32 or more for 8 GPUs ({} tickets a second need just over 31 cores at 2 ms).
 
 Overlap is not free in a real run: buckets of 25 MiB leave the last one exposed (lesson 3 showed 88 MiB of embedding that could not hide), so expect less than the model's best. The experiment that shows how much is hidden: time a run with the all-reduce skipped (`no_sync`, lesson 7) and subtract.",
             ms(ring8),
@@ -485,9 +485,9 @@ Make your own curve on the laptops: NOT RUN here, written from PyTorch 2.15.0's 
 ```
 
 1. The baseline, one rank on laptopone's CPU and the same on its GPU: `DEV=cpu torchrun --standalone --nnodes=1 --nproc-per-node=1 curve.py`, then without `DEV=cpu`.
-2. Two ranks over the cable, on the CPUs with Gloo, on both laptops with the cable's interface for IFACE: `DEV=cpu GLOO_SOCKET_IFNAME=IFACE torchrun --nnodes=2 --nproc-per-node=1 --rdzv-id=curve1 --rdzv-backend=c10d --rdzv-endpoint=10.42.0.2:29400 curve.py`.
+2. Two ranks over the cable, on the CPUs with Gloo, on both laptops with the cable's interface for IFACE: `DEV=cpu GLOO_SOCKET_IFNAME=IFACE torchrun --nnodes=2 --nproc-per-node=1 --rdzv-id=curve1 --rdzv-backend=c10d --rdzv-endpoint=10.42.0.2:29400 curve.py` (10.42.0.2 is laptopone's address on the cable).
 3. The same with `--skip-allreduce` after `curve.py`: the difference is the all-reduce's share, the experiment of wall 2.
-4. Run each three times. Write down: the laptops and the cable's speed (`cat /sys/class/net/IFACE/speed`), PyTorch's version, the batch a rank (256) and the global batch, fp32, that the batch was cached (no loader), the 10 warm-up steps discarded, and the median with its min and max. Then compute S, E and e for 2 ranks against the one-rank CPU baseline, and the bandwidth the all-reduce got from the difference in step 3.
+4. Run each three times. Write down: the laptops and the cable's speed (`cat /sys/class/net/IFACE/speed`), PyTorch's version, the batch a rank (256) and the global batch, fp32, that the batch was cached (no loader), the 10 warm-up steps discarded, and the median with its min and max. Then compute S, E and e for 2 ranks against the one-rank CPU baseline: run step 1 with `DEV=cpu` on both laptops and divide by the slower one's samples a second (the difference between the two baselines is a straggler you have built in), and the bandwidth the all-reduce got from the difference in step 3.
 "#
     ))
     .text(&format!(
@@ -502,7 +502,7 @@ McCandlish and others, "An Empirical Model of Large-Batch Training" (arXiv 1812.
 {RUN_TARGET}
 ```
 
-Three seeds, three very different problems: one rank needed 760, 407 and 93 steps. The shape is the same in all three. From 1 to 64 ranks the throughput grew 64 times, and the time to the target fell 3.08, 5.09 and 4.65 times; at 8 ranks it was already 2.40, 4.03 and 4.04. Past a global batch of a few hundred tickets, each doubling of the batch about doubled the samples and saved few steps or none: from 16 ranks on, the steps hardly moved, held by the largest learning rate that stayed stable rather than by the noise of the gradient. That is McCandlish and others' form in miniature, with a critical batch of a few hundred in this toy; the exact numbers are this run's.
+Three seeds, three very different problems: one rank needed 760, 407 and 93 steps. The shape is the same in all three. From 1 to 64 ranks the throughput grew 64 times, and the time to the target fell 3.08, 5.09 and 4.65 times; at 8 ranks it was already 2.40, 4.03 and 4.04. Past a global batch of about a hundred tickets, each doubling of the batch about doubled the samples and saved few steps or none (seed 2024 even lost a little from 16 ranks on). That is McCandlish and others' form in miniature, with a critical batch of roughly 60 to 130 tickets in this toy by their fit; the exact numbers are this run's.
 "#
     ))
     .figure(
@@ -561,7 +561,7 @@ On 8 GPUs: E = 30 000 000 × 1.25 = 37 500 000, at {} a second, {} h, {} GPU-hou
     .hint("Samples to the target first, then the throughput (the smaller of the two rates), then hours × GPUs.")
     .text(
         r#"
-**A defined benchmark, and your own report.** MLPerf Training is what a benchmark looks like when it measures the thing that matters. Its rules (the MLCommons `training_rules.adoc`, suite v6.1, read today): "A run is a complete execution of an implementation on a system, training a model from initialization to the quality target", and "A run result is the wallclock time required for a run." Variance is part of the rules: "Each benchmark result is computed by dropping the fastest and slowest runs, then taking the mean of the remaining times", with 10 runs for most benchmarks. The batch may change, but not freely: by default "the hyperparameters must be the same as the reference", but a submission that borrows another's hyperparameters "may change batch size (local batch size, global batch size, batchnorm span)", and the convergence is checked against reference convergence points, "matched to an RCP based on the submission batch size", because "We are interested in avoiding cases where the submission convergence is faster than the reference." A larger batch is allowed to take more epochs; it is not allowed to pretend it needed fewer.
+**A defined benchmark, and your own report.** MLPerf Training is what a benchmark looks like when it measures the thing that matters. Its rules (the MLCommons `training_rules.adoc`, suite v6.1, read today): "A run is a complete execution of an implementation on a system, training a model from initialization to the quality target", and "A run result is the wallclock time required for a run." Variance is part of the rules: "Each benchmark result is computed by dropping the fastest and slowest runs, then taking the mean of the remaining times", with 10 runs for most benchmarks. The batch may change, within limits: by default "the hyperparameters must be the same as the reference", except those the rules' table lists as tunable, and every benchmark lists `global_batch_size` there, some with a minimum (section 9.1); even a submission that borrows another's hyperparameters "may change batch size (local batch size, global batch size, batchnorm span)" (section 9.2). The convergence is checked against reference convergence points, "matched to an RCP based on the submission batch size", because "We are interested in avoiding cases where the submission convergence is faster than the reference." A larger batch is allowed to take more epochs; it is not allowed to pretend it needed fewer.
 
 For your own curve, report:
 
@@ -587,7 +587,7 @@ For your own curve, report:
         &format!(
             "Any pair that includes 8 GPUs does it, and 2 with 4 just about. Through 4 and 8 the fit gives a = {} ms and b = {} ms, and predicts {} samples a second against the run's {}, {} off. Through 1 and 2, as it starts, it predicts {}, {} off.
 
-Two lessons in one. Fit through points far apart, and nearest the point you predict. And a fit that predicts well can still have meaningless parameters: a negative compute time says that the form a + b·(R − 1)/R is missing a term, here the log₂ R of the slowest rank, which the far points absorb into a and b. Karp-Flatt shows it too: e falls from row to row, but more slowly than 1/(R − 1), so something grows with R.",
+Two lessons in one. Fit through points far apart, and nearest the point you predict. And a fit that predicts well can still have meaningless parameters: a negative compute time says that the form a + b·(R − 1)/R is missing a term, here the log₂ R of the slowest rank, which the far points absorb into a and b. Karp-Flatt shows it too: e falls from row to row, but more slowly than the 1/R that a + b·(R − 1)/R alone would give (e·R rises from 3.7 to 4.3), so something more grows with R.",
             tidy(fit_far.fit().map_or(0.0, |f| f.0), 0),
             tidy(fit_far.fit().map_or(0.0, |f| f.1), 0),
             grouped(fit_far.predicted().unwrap_or(0.0).round() as u128),
@@ -603,7 +603,7 @@ Two lessons in one. Fit through points far apart, and nearest the point you pred
 **What you can do now**
 
 - Measure a training scaling curve in samples a second, compute S, E and the Karp-Flatt e, and say why its weak form is the natural one.
-- Read e on a weak-scaled throughput: falling as 1/(R − 1) for a fixed cost a step, level for a fixed cost an epoch, rising for a ceiling.
+- Read e on a weak-scaled throughput: falling for a cost a step that hardly grows, level for a cost an epoch (or a cost a step in proportion to R − 1), rising for a ceiling (or a cost that grows faster), with the profile to tell them apart.
 - Name the wall from the curve's shape and a decomposed profile (loader, all-reduce, cores, host memory and PCIe, stragglers and throttling, the serial rest, BatchNorm synchronisation) and the one experiment that confirms each.
 - Read a published curve for its baseline, quantity, form, batch, hardware and sharing, as Goyal and others' and Li and others' curves need.
 - Turn throughput into time and GPU-hours to a target with a critical batch size, and choose R for a deadline or a budget.
