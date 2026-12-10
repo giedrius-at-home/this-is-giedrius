@@ -1,0 +1,27 @@
+[package]
+name = "reliable-udp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "A reliable transport over UDP: a sliding window, SACK, RFC 6298's timer, flow control, Reno and CUBIC, tested in virtual time against a simulated lossy link"
+publish = false
+
+[lib]
+name = "rudp"
+
+# The program that moves a file over a real UDP socket and takes the
+# measurements.
+[[bin]]
+name = "rudp"
+path = "src/main.rs"
+
+[dependencies]
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Bytes, sockets and clocks are all this needs, and the standard library
+# offers them safely.
+[lints.rust]
+unsafe_code = "forbid"
