@@ -138,9 +138,14 @@ fn rho_of(load: u32) -> f64 {
 /// The lowest load, on the slider's steps, at which the mean wait on `c`
 /// nodes passes an hour.
 fn first_over(c: usize) -> u32 {
-    (500..=999)
-        .find(|l| mean_wait(c, rho_of(*l)) > 1.0)
-        .unwrap_or(999)
+    over_for(c, JOB_H).unwrap_or(999)
+}
+
+/// The same for a mean job of `job_h` hours: the mean wait is
+/// proportional to the job length. None if no load on the slider gets
+/// there.
+fn over_for(c: usize, job_h: f64) -> Option<u32> {
+    (500..=999).find(|l| mean_wait(c, rho_of(*l)) / JOB_H * job_h > 1.0)
 }
 
 /// The highest load at which it stays within an hour, if any.
@@ -1291,18 +1296,18 @@ fn capacity() -> Lesson {
         .summary("Compute a cluster's utilisation from node-hours, predict from Erlang C why a cluster near full makes jobs wait and why one large machine beats several small ones, read Slurm's sacct, sreport and sshare, bill a job under LUMI's rules and a partition's billing weights, plan a year's GPU budget, set association limits and know which decay, and put a rack's energy into kWh and euros.")
         .text(
             r##"
-The last lesson ended on counting what was used. A cluster is bought for its hours: a node that stands idle for an hour has lost that hour for good. So the first number an operator reports is **utilisation**: node-hours allocated to jobs over node-hours available, in a period. A **node-hour** is one node for one hour; a cluster of 64 nodes has 64 × 720 = 46 080 of them in a month of 30 days. Sites count in core-hours or GPU-hours too, the same idea with a smaller unit.
+Counting what was used starts with one number. A cluster is bought for its hours: a node that stands idle for an hour has lost that hour for good. So the first number an operator reports is **utilisation**: node-hours allocated to jobs over node-hours available, in a period. A **node-hour** is one node for one hour; a cluster of 64 nodes has 64 × 720 = 46 080 of them in a month of 30 days. Sites count in core-hours or GPU-hours too, the same idea with a smaller unit.
 
-What "available" means is a choice. Slurm's `sreport cluster utilization` splits all the time it has records for into parts. From the `sreport` page of Slurm 25.11, the release on your laptops:
+What "available" means is a choice. Slurm's `sreport cluster utilization` splits all the time it has records for into parts. This lesson quotes SchedMD's pages for **Slurm 25.11**, because your laptops run 25.11.2 and their output is quoted beside them; the Schedulers course follows 26.11. The fields and flags the lesson relies on (sreport's six fields, sacct's `Planned`, `TRESBillingWeights` and `MAX_TRES`, `GrpTRESMins` and its decay, the `NoDecay` flag) are on the current pages too, which say "Version 26.11" (checked 10 December 2026). From the `sreport` page:
 
 - **Allocated**: "Time that nodes were in use with active jobs or an active reservation";
-- **Down**: "Time that nodes were marked as Down or fully Drained";
-- **PLND Down** (PlannedDown): time in a reservation "created with the MAINT flag", or nodes in the FUTURE or POWERED_DOWN state;
+- **Down**: "Time that nodes were marked as Down or fully Drained, or time that slurmctld was not responding (if TrackSlurmctldDown is set in slurmdbd.conf)";
+- **PLND Down** (PlannedDown): time in a reservation "created with the MAINT flag but not the IGNORE_JOBS flag", or nodes in the FUTURE or POWERED_DOWN state;
 - **Planned**: time "not Allocated, Down or PlannedDown with eligible jobs in the queue that were unable to start due to time or size constraints";
 - **Idle**: time "not Allocated, Down, PlannedDown, or Planned";
 - **Reported**: "Total time that records are available for".
 
-The first five add up to Reported. `-t percent` divides each by Reported; many sites instead divide Allocated by Reported less Down and PLND Down, the time the nodes could have run jobs. Say which one a number is.
+The first five add up to Reported. `-t percent` prints each of them as a share of Reported, and Reported itself as a share of all the time in the window, which falls below 100% when nodes were added or removed during it (the page: percentages then "deviate from 100%"). Another denominator, by my reading the fairer one for asking how busy the usable machine was, is Reported less Down and PLND Down, the time the nodes could have run jobs. Say which one a number is.
 "##,
         )
         .text(
@@ -1328,7 +1333,7 @@ homelab|cpu|304|688|0|719436|308|720736
 homelab|gres/gpu|95|86|0|44865|0|45046
 ```
 
-The report stops at 05:59:59 on the day it was read, not at the end asked for. In seconds the parts add up: 304 + 688 + 0 + 719 436 + 308 = 720 736 CPU-seconds, and 720 736 ÷ 32 CPUs = 22 523 s, so the records cover only 6.26 hours of the ten days asked for (the page: nodes added during a period "only contribute usage data for the time they were present"). Utilisation was 304 ÷ 720 736 = 0.042% of CPU time, 95 ÷ 45 046 = 0.21% of GPU time: a cluster that runs a few test jobs a day. The 304 allocated CPU-seconds are the sum of the jobs' `CPUTimeRAW` below.
+The report stops at 05:59:59 on the day it was read, not at the end asked for. In seconds the parts add up: 304 + 688 + 0 + 719 436 + 308 = 720 736 CPU-seconds, and 720 736 ÷ 32 CPUs = 22 523 s, so the records cover only 6.26 hours of the ten days asked for. By my reading they run from 22:44 on 9 December, when the cluster ran its first job, to 05:00 on the 10th, the last hourly rollup done when it was read, whatever the header says: 80 minutes later, a window with the same end held 7.26 hours (Run 32). The page: nodes added during a period "only contribute usage data for the time they were present". Utilisation was 304 ÷ 720 736 = 0.042% of CPU time, 95 ÷ 45 046 = 0.21% of GPU time: a cluster that runs a few test jobs a day. The 304 allocated CPU-seconds are the sum of the jobs' `CPUTimeRAW` below.
 "##,
         )
         .about(
@@ -1379,17 +1384,18 @@ It is a model. Real jobs are not exponential (many end at their time limit, many
         )
         .goal(
             "over",
-            "Keep 1 000 nodes. Find the **lowest** load, on the slider's steps of 0.1%, at which the mean wait passes an hour.",
+            "Keep 1 000 nodes and the model's jobs of 4 hours on average. Find the **lowest** load, on the slider's steps of 0.1%, at which the mean wait passes an hour.",
             fig("cap-queue"),
             "over=1",
             &format!(
-                "{}%. There the mean wait is {} and {}% of jobs wait; at {}% it is {}. A thousand nodes can run full to within a third of a per cent before the average job waits an hour.
+                "{}%. There the mean wait is {} and {}% of jobs wait; at {}% it is {}. With jobs of 4 hours on average, a thousand nodes can, in the model, run full to within a third of a per cent before the average job waits an hour; the threshold moves with the job length, since the mean wait is proportional to it: with jobs of 24 hours it is {}%, with jobs of 1 hour no load up to 99.9% reaches it.
 \nBut look at how steep the curve is: from 99.0% to 99.9% the wait grows nearly fifteenfold, in the model. The tempting answer is a round 95%: there the mean wait on 1 000 nodes is {}, and {}% of jobs never wait at all.",
                 num(f64::from(over) / 10.0, 1),
                 wait_text(mean_wait(1000, rho_of(over))),
                 num(erlang_c(1000, rho_of(over)) * 100.0, 2),
                 num(f64::from(over - 1) / 10.0, 1),
                 wait_text(mean_wait(1000, rho_of(over - 1))),
+                num(f64::from(over_for(1000, 24.0).unwrap_or(999)) / 10.0, 1),
                 wait_text(mean_wait(1000, 0.95)),
                 num((1.0 - erlang_c(1000, 0.95)) * 100.0, 1)
             ),
@@ -1434,6 +1440,7 @@ MaxRSS              MaxRSSNode          MaxRSSTask          MaxVMSize
 TimelimitRaw        TotalCPU            TRESUsageInAve      TRESUsageInMax
 ...
 TRESUsageInMinTask  TRESUsageInTot      TRESUsageOutAve     TRESUsageOutMax
+...
 ```
 
 From the 25.11 page: `ElapsedRaw` is "The job's elapsed time in seconds" (`Elapsed` the same as days, hours, minutes and seconds); `CPUTimeRAW` is "Time used (Elapsed time * CPU count) by a job or step in cpu-seconds", so it counts allocated CPUs, not busy ones; `AllocTRES` the resources "allocated to the job/step after the job started running"; `ReqMem` "Minimum required memory for the job", "only from the job allocation, not the step"; `MaxRSS` "Maximum resident set size of all tasks in job"; `TRESUsageInTot` "Tres total usage in by all tasks in job". `State` is one of the codes the page lists (`COMPLETED`, `FAILED`, `TIMEOUT`, `OUT_OF_MEMORY`, `NODE_FAIL`, `CANCELLED`, `PREEMPTED` and others), with a `+` when it was cut to fit.
@@ -1465,7 +1472,7 @@ Job 13 held 2 CPUs for 40 s: `CPUTimeRAW` 80. Job 19 spread 4 CPUs and 2 GPUs ov
 
 The `billing` TRES is what fair share and billing limits count. A partition's `TRESBillingWeights` sets it; "By default, jobs are billed against the total number of allocated CPUs". `tres.html`'s example: with `TRESBillingWeights="CPU=1.0,Mem=0.25G,GRES/gpu=2.0,license/licA=1.5"`, a job of 1 CPU and 8 GB is billed (1 × 1.0) + (8 × 0.25) + (0 × 2.0) + (0 × 1.5) = 3.0, "stored as an integer and truncated if needed". With `PriorityFlags=MAX_TRES` the node-bound TRES count by their largest, MAX(1 × 1.0, 8 × 0.25, 0 × 2.0) = 2.0: the same shape as LUMI's slice rule, by my reading, though LUMI's page does not say how it is configured.
 
-The reports, with `-t` for the unit (`Seconds`, `Minutes` by default, `Hours`, `Percent` and mixes) and `--tres` for the resource ("By default CPU resource use is reported"). All three of these only read, and each ran on `laptopthree` (Run 25), where every account and user showed 0 CPU-hours, the day's few minutes rounding away:
+The reports, with `-t` for the unit (`Seconds`, `Minutes` by default, `Hours`, `Percent` and mixes) and `--tres` for the resource ("By default CPU resource use is reported"). All three of these only read, and each ran on `laptopthree` (Run 25). The two reports showed 0 CPU-hours for every account and user: the day's 304 CPU-seconds round away. `sshare` showed `RawUsage` 0 and `LevelFS` `inf`, which its page gives to associations "with no usage": the fair-share counter held none of those seconds. Why was not found: the cluster runs `PriorityType = priority/multifactor` with the 7-day half-life, which keeps usage, and the same zeros came back 80 minutes later (Run 32). The commands:
 
 ```
 sreport -t hours cluster AccountUtilizationByUser start=2026-12-01 end=2026-12-11
@@ -1486,7 +1493,7 @@ sshare -a -l
             fig("cap-report"),
             "thrice=1",
             "`bram` under the per-slice rule. His jobs ask for 2 GPUs, 24 cores and 192 GB: three slices of cores and three of memory, so each hour is billed 3 GPU-hours while his GPUs are busy half the time, 2 × 0.5 = 1 used. 3 ÷ 1 = 3. Of the 15 pairs of user and rule, his is the only 3.
-\n`daan` is the outline's case, four GPUs asked and one used: billed 4 times what he used under the per-GPU and per-slice rules, 8 times per node. His fix is in his request; `bram`'s is in his memory, which buys slices nobody else can use. The tempting `eva`, billed 3 GPU-hours an hour for her 192 GB on one GPU, uses only 40% of that GPU: 7.5 times. Per node, every small job is billed for 8 GPUs, `anouk`'s one-GPU sweeps 10.67 times what they use: the cost of a partition that allocates whole nodes (*A job, a queue, a partition*).",
+\n`daan` is the outline's case, four GPUs asked and one used: billed 4 times what he used under the per-GPU and per-slice rules, 8 times per node. His fix is in his request; `bram`'s is in his cores and memory, three slices of each, which nobody else can use. The tempting `eva`, billed 3 GPU-hours an hour for her 192 GB on one GPU, uses only 40% of that GPU: 7.5 times. Per node, every small job is billed for 8 GPUs, `anouk`'s one-GPU sweeps 10.67 times what they use: the cost of a partition that allocates whole nodes (*A job, a queue, a partition*).",
         )
         .hint("Pick Efficiency and look at the last column for each rule. The memory and cores of a job matter only under one rule.")
         .goal(
@@ -1503,10 +1510,10 @@ sshare -a -l
 **Real budgets.** A European project does not pay euros per job; it is granted units for a period, and the site counts them down.
 
 - **LUMI** (its "Billing policy" page, read 10 December 2026): compute "in units of CPU-core-hours for CPU nodes, and in GPU-hours for GPU nodes", storage "in units of TB-hours"; `lumi-allocations` "will report the CPU-core-hours and GPU-hours allocated and consumed for all the projects you are a part of". The compute rules are those of *A job, a queue, a partition*. Storage: the main LUMI-P "billed directly as" volume × time; flash, LUMI-F, "billed at a 3x rate"; object storage, LUMI-O, at 0.25. The page's example: 1.2 TB for 4 days is 1.2 × 24 × 4 = 115.2 TB-hours on LUMI-P and 345.6 on LUMI-F.
-- **Snellius** counts in SBU, one thin-node core for an hour (the NWO call quoted in *A job, a queue, a partition*). SURF's pages with the weights per partition and GPU answer with HTTP 401 without a login, so no weight is given here. The Vrije Universiteit's page on Snellius access (read the same day) says its researchers "can request up to 500.000 CPU and/or 300.000 GPU SBUs per person, per year" under the university's contract with SURF, recommends starting with "the default 50.000", and sends projects "involving more than 1.000.000 CPU and/or GPU SBUs" to an NWO Large Compute grant. NWO's own call page could not be opened here.
+- **Snellius** counts in SBU, one thin-node core for an hour (the NWO call quoted in *A job, a queue, a partition*). SURF's pages with the weights per partition and GPU answer with HTTP 401 without a login, so no weight is given here. The Vrije Universiteit's page on Snellius costs and access (last modified 6 July 2026, read the same day) gives the university's rules on that date: its researchers "can request up to 500.000 CPU and/or 300.000 GPU SBUs per person, per year" under the university's contract with SURF, starting with "the default 50.000", and projects "involving more than 1.000.000 CPU and/or GPU SBUs" should apply for "an NWO Large Compute applications grant". NWO's own call page could not be opened here.
 - **EuroHPC** (its "Access Policy and FAQ"): the Joint Undertaking manages "from 35% for petascale systems up to 50% of pre-exascale and exascale systems total capacity" through calls (Extreme Scale, Regular, AI for Science and Collaborative EU Projects, Development, Benchmark), and users commit to "produce and submit a report after completion of a resource allocation".
 
-No published utilisation figure of a European centre could be read for this lesson: CSCS's annual-report PDFs gave no extractable text here, and no other centre's page with one was found.
+**A published utilisation.** CINECA, which runs Leonardo, publishes both numbers for 2025 (its "Hardware Utilization" page, hpc-dev.cineca.it/services/service-statistics/hardware-utilization/, read 10 December 2026): "The overall availability in 2025 on average has been of 95%." and "The overall utilization has been on average of about 73%." It does not say whether the 73% is of all the time or only of the available time; if the latter, the machine was busy about 0.73 × 0.95 = 69% of all its hours (my arithmetic). Ask for the denominator before comparing.
 "##,
         )
         .number(
@@ -1520,7 +1527,7 @@ No published utilisation figure of a European centre could be read for this less
         .hint("Slices of 8 cores, slices of 64 GB, GCDs: take the largest, then hours and the factor 0.5.")
         .text(
             r##"
-**Users, accounts and limits.** Slurm's policy hangs on **associations**: in `resource_limits.html`'s words, "a 4-tuple consisting of the cluster name, account, user and (optionally) the Slurm partition". `sacctmgr` creates them (cluster, then accounts, then users, the page's order) and sets their limits. On `laptopthree`:
+**Users, accounts and limits.** Slurm's policy hangs on **associations**: in `resource_limits.html`'s words, "a 4-tuple consisting of the cluster name, account, user and (optionally) the Slurm partition". `sacctmgr` creates them (cluster, then accounts, then users: "You must define clusters before you add accounts and you must add accounts before you can add users", says `accounting.html`) and sets their limits. On `laptopthree`:
 
 ```
 $ sacctmgr show assoc format=Cluster,Account,User,Partition,Share,GrpTRES,GrpTRESMins,MaxJobs,MaxWall,QOS
@@ -1540,11 +1547,11 @@ sacctmgr modify account where name=vision set GrpTRESMins=billing=48000
 sacctmgr modify user where name=daan account=vision set MaxJobs=4 MaxWall=1-00:00:00
 ```
 
-- `GrpTRESMins`: "The total number of TRES minutes that can possibly be used by past, present and future jobs running from an association and its children". When reached, "all running jobs with that TRES in this group will be killed, and no new jobs will be allowed to run". But: "This usage is decayed (at a rate of PriorityDecayHalfLife)". A budget written as `GrpTRESMins` with the default 7-day half-life forgets old use and never runs out; sites that sell hours set `PriorityDecayHalfLife=0` with a `PriorityUsageResetPeriod`, or a QOS with the `NoDecay` flag, which "will act as a time-limited quota".
+- `GrpTRESMins`: "The total number of TRES minutes that can possibly be used by past, present and future jobs running from an association and its children". When reached, "all running jobs with that TRES in this group will be killed, and no new jobs will be allowed to run". But: "This usage is decayed (at a rate of PriorityDecayHalfLife)". A budget written as `GrpTRESMins` with the default 7-day half-life forgets old use: under a steady burn the counter settles near a day's use × 7 ÷ ln 2, about 10.1 days of it, so the limit caps roughly the last ten days' use, not the grant's total, and a project that spreads its hours out never meets it (`billing=48000` minutes, 800 hours, trips only above about 79 billed hours a day); sites that sell hours set `PriorityDecayHalfLife=0` with a `PriorityUsageResetPeriod`, or a QOS with the `NoDecay` flag, which "will act as a time-limited quota".
 - `MaxJobs`: running jobs at once; `MaxWall`: "Maximum wall clock time each job can use in this association".
 - None of it is enforced unless `AccountingStorageEnforce` includes `limits` ("This will enforce limits set to associations").
 
-**Leaving.** When someone leaves, remove the association: "When an association is deleted, all running or pending jobs which belong to that association are immediately canceled". The record stays: "removed entities are preserved in the Slurm database, but flagged as deleted", and their usage "will be rolled into its parent". The account on the login node is another matter: an account that outlives its owner is a credential nobody watches, *Security on a shared machine*'s subject.
+**Leaving.** When someone leaves, remove the association: "When an association is deleted, all running or pending jobs which belong to that association are immediately canceled". The record stays: "In most cases, removed entities are preserved in the Slurm database, but flagged as deleted", and their usage "will be rolled into its parent". The account on the login node is another matter: an account that outlives its owner is a credential nobody watches, *Security on a shared machine*'s subject.
 "##,
         )
         .figure(
@@ -1603,7 +1610,7 @@ Per job, Slurm can record energy: `AcctGatherEnergyType` picks a plugin (`acct_g
         .hint("kW at the meter = IT kW × PUE; kWh = kW × hours; euros = kWh × price.")
         .text(
             r##"
-**Forecasting demand.** The queue's history is the best forecast a site has. Monthly `sreport` with Allocated and Planned (time eligible jobs waited for nodes) shows both what ran and what wanted to; pending time per account (`sacct`'s `Planned`, "derived from how long a job was waiting from eligible time to when it started") shows who waited. A trend in Allocated plus Planned, the grants coming in (LUMI's and Snellius's allocations are known months ahead) and the curve of the first figure say when to buy: by my reading, buy before the load you expect passes where the mean wait you promise breaks, since near that point a few per cent more work multiply the wait. Count the time a purchase takes to arrive and burn in (*Failure: what breaks, how often, how to tell*).
+**Forecasting demand.** The queue's history is the best forecast a site has. Monthly `sreport` with Allocated and Planned (time eligible jobs waited for nodes) shows both what ran and what wanted to; pending time per account (`sacct`'s `Planned`, "derived from how long a job was waiting from eligible time to when it started or was cancelled") shows who waited. A trend in Allocated plus Planned, the grants coming in (LUMI's and Snellius's allocations are known months ahead) and the curve of the first figure say when to buy: by my reading, buy before the load you expect passes where the mean wait you promise breaks, since near that point a few per cent more work multiply the wait. Count the time a purchase takes to arrive and burn in (*Failure: what breaks, how often, how to tell*).
 "##,
         )
         .text(
@@ -1773,6 +1780,10 @@ mod tests {
     #[test]
     fn the_queue_numbers_are_the_texts() {
         assert_eq!(first_over(1000), 997);
+        // The threshold moves with the job length.
+        assert_eq!(over_for(1000, 24.0), Some(987));
+        assert_eq!(over_for(1000, 1.0), None);
+        assert!(mean_wait(1000, 0.999) / JOB_H < 1.0);
         assert!(near(mean_wait(1000, 0.997), 1.18, 0.005));
         assert!(near(mean_wait(1000, 0.996) * 60.0, 51.1, 0.05));
         assert!(near(erlang_c(1000, 0.997) * 100.0, 88.69, 0.005));
@@ -1797,6 +1808,8 @@ mod tests {
             "the mean wait on 1 000 nodes is 19.7 s, and 93.2% of jobs never wait",
             "over every job, those that start at once included, it is 7.11 h",
             "99.7%. There the mean wait is 1.18 h and 88.69% of jobs wait",
+            "with jobs of 24 hours it is 98.7%",
+            "Keep 1 000 nodes and the model's jobs of 4 hours on average",
             "at 99.6% it is 51.1 min",
             "12.85 h",
             "at most at 97.2%, 1 000 nodes at 99.6%",
@@ -1872,6 +1885,17 @@ mod tests {
             }
         }
         assert_eq!(threes, [(1, 1)]);
+        // bram's cores and memory are three slices each: lowering either
+        // alone leaves him billed 3 per hour.
+        let bram = KINDS[1];
+        assert_eq!((bram.cores.div_ceil(8), bram.mem_gb.div_ceil(64)), (3, 3));
+        let less_mem = Kind { mem_gb: 64, ..bram };
+        let fewer_cores = Kind { cores: 8, ..bram };
+        assert_eq!((less_mem.billing(1), fewer_cores.billing(1)), (3, 3));
+        // A decaying GrpTRESMins of 800 hours trips only above about 79
+        // billed hours a day.
+        let tau = HALF_LIFE_DAYS / std::f64::consts::LN_2;
+        assert!(near(800.0 / tau, 79.2, 0.05));
         assert!(near(KINDS[3].ratio(0), 4.0, 1e-9) && near(KINDS[3].ratio(1), 4.0, 1e-9));
         assert!(near(KINDS[3].ratio(2), 8.0, 1e-9));
         assert!(near(KINDS[4].ratio(1), 7.5, 1e-9));
