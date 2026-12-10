@@ -253,7 +253,7 @@ fn a_bin_past_the_last_is_caught() {
 }
 
 /// One word of global memory, stored or loaded by thread 0 of each block
-/// as `plan` says: `plan[b]` for block b.
+/// of 64 as `plan` says: `plan[b]` for block b.
 struct Word {
     buf: Buf,
     plan: Vec<Step>,
@@ -268,6 +268,13 @@ enum Step {
     StoreSyncLoadOther,
     /// Store, then load with another thread, no barrier.
     StoreLoadOther,
+    /// Store with thread 0, then load with thread 32, of the next warp, no
+    /// barrier.
+    StoreLoadOtherWarp,
+    /// Store, then every thread waits at a barrier.
+    StoreSync,
+    /// Threads 0 and 1 load, then thread 1 stores.
+    LoadsThenStore,
     /// Nothing.
     Quiet,
 }
@@ -301,6 +308,28 @@ impl Kernel for Word {
                         t.load(self.buf, 0)?;
                     }
                 }
+                Step::StoreLoadOtherWarp => {
+                    if me == 0 {
+                        t.store(self.buf, 0, 2.0)?;
+                    }
+                    if me == 32 {
+                        t.load(self.buf, 0)?;
+                    }
+                }
+                Step::StoreSync => {
+                    if me == 0 {
+                        t.store(self.buf, 0, 2.0)?;
+                    }
+                    t.sync().await;
+                }
+                Step::LoadsThenStore => {
+                    if me < 2 {
+                        t.load(self.buf, 0)?;
+                    }
+                    if me == 1 {
+                        t.store(self.buf, 0, 3.0)?;
+                    }
+                }
                 _ => {}
             }
             Ok(())
@@ -315,7 +344,7 @@ fn word(plan: Vec<Step>) -> Result<Stats, KernelError> {
         let blocks = plan.len();
         dev.launch(
             &Word { buf, plan },
-            Launch::new(d(blocks, 1), d(2, 1)).expect("a launch"),
+            Launch::new(d(blocks, 1), d(64, 1)).expect("a launch"),
         )
     })
 }
@@ -356,6 +385,17 @@ fn blocks_are_not_ordered_within_a_launch() {
         word(vec![Store, Add]),
         Err(global_race(RaceKind::WriteAfterWrite, 1, 0))
     );
+    assert_eq!(
+        word(vec![Add, Store]),
+        Err(global_race(RaceKind::WriteAfterWrite, 1, 0)),
+        "a store after another block's atomic"
+    );
+    // A barrier in block 0 orders block 0's threads, not block 1: what the
+    // word saw is kept for the whole launch.
+    assert_eq!(
+        word(vec![StoreSync, Load]),
+        Err(global_race(RaceKind::ReadAfterWrite, 1, 0))
+    );
     // A word written in block 0 is read in block 2, with a quiet block 1
     // between them.
     assert_eq!(
@@ -375,19 +415,22 @@ fn within_a_block_a_barrier_orders_global_memory_too() {
         word(vec![StoreLoadOther]),
         Err(global_race(RaceKind::ReadAfterWrite, 0, 1))
     );
+    // Two warps of one block are no more ordered than two threads.
+    assert_eq!(
+        word(vec![StoreLoadOtherWarp]),
+        Err(global_race(RaceKind::ReadAfterWrite, 0, 32))
+    );
+    // Threads 0 and 1 load, then thread 1 stores: it races with thread 0's
+    // load, though not with its own.
+    assert_eq!(
+        word(vec![LoadsThenStore]),
+        Err(global_race(RaceKind::WriteAfterRead, 0, 1))
+    );
     // Both blocks store and load the word: the second block races with the
-    // first even though each is ordered inside.
-    let twice = word(vec![StoreSyncLoadOther, StoreSyncLoadOther]);
-    assert!(
-        matches!(
-            twice,
-            Err(KernelError::Race {
-                space: Space::Global,
-                kind: RaceKind::WriteAfterRead | RaceKind::WriteAfterWrite,
-                block: Dim { x: 1, y: 0 },
-                ..
-            })
-        ),
-        "{twice:?}"
+    // first even though each is ordered inside. Block 1's store comes after
+    // block 0's store and its load, and loads are checked first.
+    assert_eq!(
+        word(vec![StoreSyncLoadOther, StoreSyncLoadOther]),
+        Err(global_race(RaceKind::WriteAfterRead, 1, 0))
     );
 }

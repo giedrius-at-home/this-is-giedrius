@@ -16,10 +16,11 @@ needs a GPU and none reads a clock.
 
 What you cannot do without an Nvidia GPU is the CUDA half: compile the
 three `.cu` programs, run them against the data, time them, and take the
-four measurements. You can still write the CUDA kernels (they are the
-Rust kernels again, in C++) and compile nothing; say in your write-up
-that they never ran. The measurements below give one machine's numbers as
-an example, so that you can at least predict and compare.
+four measurements. You can still write the CUDA kernels (the lab's
+products and SAXPY, and the convolutions from your Rust ones, in C++) and
+compile nothing; say in your write-up that they never ran. The
+measurements below give one machine's numbers as an example, so that you
+can at least predict and compare.
 
 It needs Rust 1.85 or later for the Rust half; for the CUDA half, an Nvidia
 GPU, its driver, and the CUDA Toolkit (the course used 13.2, installed
@@ -48,10 +49,12 @@ cuda/conv_torch.py        given: PyTorch's conv2d on the same data
 ```
 
 Every function in `src/` is there with its documentation and a body of
-`todo!()`; `src/exec.rs` also leaves you the fields of `Device`, `Thread`
-and `Barrier`, and whatever private types and the run loop you need. It is
-about 850 lines of Rust for you, about 370 of them the executor, and
-five CUDA kernels of 5 to 20 lines each.
+`todo!()`, `Launch::new` and its checks among them; `src/exec.rs` also
+leaves you the fields of `Device`, `Thread` and `Barrier`, and whatever
+private types and the run loop you need. It is about 850 lines of Rust
+for you, about 370 of them the executor, and five CUDA kernels of 5 to
+20 lines each, three of them your lab's kernels fitted to the programs
+(see *The CUDA half*).
 
 ## The milestones
 
@@ -79,21 +82,31 @@ read it whole before milestone 2. In short:
   The executor polls a block's threads in order of their linear index, each
   until it reaches a barrier or ends: one **round**. A `Waker` is needed
   only to poll; `std::task::Waker::noop()` will do.
-- Blocks run in order, y then x. Each block's shared memory is fresh and
-  uninitialised.
+- Blocks run one after another, row by row: (0, 0), (1, 0), … then
+  (0, 1), y in the outer loop and x in the inner (not the order of
+  `Dim`'s derived `Ord`, which compares x first). Each block's shared
+  memory is fresh and uninitialised.
 - A race is two accesses to one word by two threads, at least one a store
   or an atomic, that nothing orders: within a block, a barrier between
   them orders them; between blocks nothing does. It is reported at the
   second access, whatever order the executor ran them in, so it does not
-  depend on luck. Two atomics never race.
+  depend on luck. Two atomics never race; an atomic and a plain access
+  do, in either order. What a word of global memory has seen is kept for
+  the whole launch: a barrier orders a block's own threads, not the next
+  block. A store or atomic that races with both an earlier load and an
+  earlier store is reported as a write after read.
 - A trace groups the j-th global access of each lane of a warp within a
-  round into one warp-wide access, when they agree on buffer and kind. A
-  GPU groups by instruction; the executor has no instructions, so where
+  round into one warp-wide access, when they agree on buffer and kind;
+  lanes that differ make one for each buffer and kind. j starts at 0 in
+  every round, and the trace goes by block, round, warp, then j. A GPU
+  groups by instruction; the executor has no instructions, so where
   lanes of one warp take different paths (the direct convolution's zero
   border, which skips a load) its groups are not the hardware's.
   `cargo run --release -- sectors` shows this in the convolution's rows.
 - Every kernel sums in a stated order, so the tests compare bits, not
-  closeness: the tiled product must equal the naive one bit for bit.
+  closeness: the tiled product must equal the naive one bit for bit. (The
+  expected values of milestone 7 are summed in f64, and the order of
+  that sum is not part of the contract: see `src/data.rs`.)
 
 ## The program
 
@@ -130,7 +143,38 @@ matmul tiled 16 n = 64    A       load          512      2048               4.00
 matmul tiled 16 n = 64    B       load          512      2048               4.00
 matmul tiled 16 n = 64    C       store         128       512               4.00
 loads of A and B: naive 524288 (2n^3 = 524288), tiled 32768 (2n^2 ceil(n/16) = 32768)
+conv2d r = 2, 64 x 64     input   load         3838     18067               4.71
+conv2d r = 2, 64 x 64     filter  load         4181      4581               1.10
+conv2d r = 2, 64 x 64     output  store         268       768               2.87
+conv2d tiled 16, 64 x 64  input   load          200      1267               6.33
+conv2d tiled 16, 64 x 64  filter  load         3200      3200               1.00
+conv2d tiled 16, 64 x 64  output  store         128       512               4.00
 ```
+
+The convolution's rows show where the traces stop being the hardware's.
+The executor groups a warp's accesses by their place j in each lane's
+own sequence, not by instruction. In the direct kernel the lanes at the
+zero border skip the loads of the taps outside the image, so from there
+on their j-th access belongs to another tap, or is a weight where the
+other lanes load a pixel: one instruction's lanes are split over several
+groups, and other instructions' lanes are put in one. The direct
+kernel's three rows (input 4.71; filter 1.10 over 4 181 requests; output
+2.87 over 268) are an artefact of that grouping, not what the GPU does.
+The tiled kernel's copy into shared memory has the same effect, less of
+it (input 6.33); its filter and output rows come after the barrier, in a
+round of their own, and are by instruction.
+
+For the direct convolution, report instead what the rule gives by
+instruction, which you work out by hand: a weight is one word for the
+whole warp, 1 sector a request; a warp's store is two rows of 16 aligned
+floats, 4; a tap's pixels, away from the border, are two rows of 16
+floats shifted by fx − r words, 4 sectors when fx = r and 6 for each of
+the other four columns, 5.6 a request on average. Over the whole 64 × 64
+image, with a tap that no lane of a warp loads counted as no request,
+that is 5.17 sectors a request over 3 160 requests for the input, 1.00
+over 3 200 for the filter and 4.00 over 128 for the output; and 6.08 for
+the tiled kernel's copy, not 6.33. (These were worked out from the rule
+by a short script, not printed by the program.)
 
 ```bash
 cargo run --release -- occupancy 256 38 2048
@@ -174,9 +218,21 @@ you have not written stops its program with status 2:
 naive: not written yet (NOT_WRITTEN() at line 25): write its body, compile again and run again
 ```
 
-Write the kernels from your Rust ones. The comment above each says what it
-must do. The check allows any order of additions within its bound, so the
-CUDA kernels need not match the Rust ones to the bit. Only the code between
+**What is new here, and what is not.** The lab *A kernel, a profile, a
+repair* gave you `matmul_naive.cu` and `matmul_tiled.cu`, whose kernels
+are this build's two products (other names, the arguments in another
+order, the same code), and `vadd.cu`, which has SAXPY's shape: one thread
+an element and the guard. Bring those three: the products and SAXPY here
+are your lab kernels again, fitted to the names and arguments of the
+programs, and your write-up says so. What is new in the CUDA half is the
+convolution pair, direct and tiled with its halo, written from your Rust
+ones; the check of every element against the data your Rust program
+wrote, within the stated tolerances; the four measurements; and the
+write-up.
+
+The comment above each kernel says what it must do. The check allows any
+order of additions within its bound, so the CUDA kernels need not match
+the Rust ones to the bit. Only the code between
 `// BEGIN KERNEL` and `// END KERNEL` is yours.
 
 The library comparisons: `cuda/matmul` runs cuBLAS's `cublasSgemm` itself.
@@ -242,15 +298,32 @@ gives those, if you choose to run it.
 Four, after milestone 7 and with all five CUDA kernels written. For each,
 **write your prediction down first**, with how you got it, then measure on
 your GPU, on mains power, with nothing else using it. Take five runs of
-the program (each is already the median of 9) and give their median and
-range. The numbers below are one example, from laptopone (an RTX 3050 Ti
-Laptop GPU, compute capability 8.6, 20 SMs), about, on laptopone; your GPU
-will differ, and none is a target.
+the program (each is already the median of 9), give their median and
+range, and say when the session was.
+
+**A laptop GPU's clocks step between runs.** Each run's median of 9 is
+tight, but the next run of the same program, with the GPU otherwise
+idle, may run at another clock. In a second session on laptopone the
+naive product took from 3.53 to 4.61 ms from one run to the next, the
+tiled one 3.19, 3.31, 3.43 or 3.49 ms, and cuBLAS 0.408 to 0.474 ms; the
+lab *A kernel, a profile, a repair* measured a program run alone at a
+lower SM clock than one run straight after other GPU work. So five runs
+and their range understate the drift from one session to the next: read
+the product's ratio as good to about ±10%, and the naive kernel over the
+tiled one as about 1.0 to 1.3 on laptopone, not as one number.
+
+The numbers below are examples from two sessions on laptopone (an RTX
+3050 Ti Laptop GPU, compute capability 8.6, 20 SMs), about, on laptopone:
+the author's, and a second on 10 December 2026. Your GPU will differ, and
+none is a target.
 
 **matmul**: the tiled kernel's time over cuBLAS's at n = 1024 (`cuda/matmul`,
-its `tiled / cublas` line). On laptopone, the median of five runs' ratios
-was 8.33 (8.26 to 8.48): tiled 3.43 ms (3.38 to 3.47), cuBLAS 0.410 ms
-(0.409 to 0.412), naive 3.58 ms (3.56 to 4.15). One run:
+its `tiled / cublas` line). In the author's session the median of five
+runs' ratios was 8.33 (8.26 to 8.48): tiled 3.43 ms (3.38 to 3.47), cuBLAS
+0.410 ms (0.409 to 0.412), naive 3.58 ms (3.56 to 4.15). In the second,
+two sets of five runs gave 7.37 (7.36 to 8.42) and 8.02 (7.98 to 8.39),
+and naive over tiled went from 1.05 to 1.32. About 8 on laptopone, then,
+give or take 10%. One run of the author's session:
 
 ```
 check naive    passed: worst 4.14 units of 1026
@@ -264,15 +337,18 @@ occupancy matmul_naive     256 threads, 40 registers, 0 + 0 bytes shared: 6 bloc
 occupancy matmul_tiled     256 threads, 38 registers, 2048 + 0 bytes shared: 6 blocks, 48 of 48 warps an SM (100.0%)
 ```
 
-The tiled kernel here reads 16 times fewer floats from global memory and
-is barely faster than the naive one: say in your write-up why, with your
-sectors a request and the occupancy lines.
+The tiled kernel reads 16 times fewer floats from global memory, and was
+faster than the naive one by about 1.0 to 1.3 times on laptopone,
+depending on the run (1.03 in the run above): nowhere near 16. Say in
+your write-up why, from your own runs, with your sectors a request and
+the occupancy lines (and see *Your write-up* for what to give without
+`ncu`).
 
 **saxpy**: the kernel's time over the bandwidth bound, 12 bytes an element
 at the peak the Best Practices Guide's formula gives (the program prints
-it from the device's memory clock and bus width; `time / bound`). On
-laptopone 1.06 (1.06 to 1.07): 0.279 ms against a bound of 0.262 ms for
-2²² elements at 192.0 GB/s.
+it from the device's memory clock and bus width; `time / bound`). In the
+author's session 1.06 (1.06 to 1.07): 0.279 ms against a bound of 0.262
+ms for 2²² elements at 192.0 GB/s; in the second, 1.07.
 
 **occupancy**: the tiled product's time after one change to its occupancy
 over its time before. The program makes one change without touching the
@@ -283,14 +359,16 @@ blocks fit on an SM. Predict the occupancy first with your formula
 registers), check it against the program's `occupancy` line, then predict
 the time. On laptopone the occupancy fell from 48 warps an SM (6 blocks)
 to 24 (3 blocks, bound by shared memory), and the time rose by 1.11 (1.10
-to 1.14), the ratio of each run's two medians. Another change (a larger
+to 1.14) in the author's session and 1.15 (1.10 to 1.20) in the second,
+the ratio of each run's two medians. Another change (a larger
 tile, `__launch_bounds__`, `-maxrregcount`) is as good if your note says
 which; give the occupancy before and after in the note.
 
 **transfer**: the copies' share of SAXPY's whole run, with pinned memory
-(`cuda/saxpy`, its last line), in %. On laptopone 96.5% (96.5 to 96.5),
-and 96.6% with pageable memory: copying x and y over took 5.04 ms, the
-kernel 0.28 ms, y back 2.56 ms.
+(`cuda/saxpy`, its last line), in %. In the author's session 96.5% (96.5
+to 96.5), and 96.6% with pageable memory; 96.5% in the second too. In the
+author's session copying x and y over took 5.04 ms, the kernel 0.28 ms,
+y back 2.56 ms.
 
 Not a measure, for the write-up: `cuda/conv2d` against
 `python cuda/conv_torch.py`. On laptopone the direct kernel took 0.122 ms,
@@ -310,17 +388,37 @@ one channel and one 5 × 5 filter leave cuDNN to do.
   programs and `conv_torch.py` ran there against the data the Rust
   program wrote, under locks that kept anything else off the GPU, on mains
   power, the GPU at 52 to 61 °C; the starter's three programs compiled
-  there and stopped with status 2 as shown above. `nsys profile` ran once,
+  there and stopped with status 2 as shown above. A second session on
+  laptopone, on 10 December 2026, ran the three programs again on the
+  same machine with the GPU otherwise idle; its numbers are the second
+  set in the measurements. `nsys profile` ran once,
   without root. `ncu` was not run for this build.
 
 ## Your write-up
 
 When all seven pass and the kernels run, push the repository and write its
 README for a stranger: what the executor does and what it cannot see; the
-sectors a request of each kernel with the rule that gives them; your four
-measurements with your predictions beside them and your GPU named; why
-the tiled product was or was not faster on your GPU; and what cuBLAS does
-that your tiled kernel does not.
+sectors a request of each kernel with the rule that gives them (for the
+direct convolution, the numbers by instruction worked out as in *The
+program*, not its rows from `sectors`, with a sentence on why); your four
+measurements with your predictions beside them, your GPU named and the
+sessions dated; why the tiled product was or was not faster on your GPU;
+which of your CUDA kernels came from the lab; and what cuBLAS does that
+your tiled kernel does not.
+
+**Why the tiled product was not much faster, without `ncu`.** Stall
+reasons, achieved occupancy and the bytes that really came from memory
+are Nsight Compute's, and without it you cannot measure the reason. What
+you can give is an argument from arithmetic, and you say that it is one:
+the floats a thread and a warp read from global memory for each kernel
+(2n against 2n/16 a thread), the sectors a request from `sectors`, each
+kernel's place on the roofline of *The roofline: compute bound or memory
+bound* (its FLOPs over the bytes it must move, against your GPU's peak
+FLOP/s over its bandwidth), the occupancy lines, and the measured ratio
+with its range across sessions. Then say what only a profiler could
+confirm, for instance whether the naive kernel's repeated reads came
+from the caches rather than from memory. It is an argument, not a
+measurement.
 
 ## Where it is simpler than CUDA
 

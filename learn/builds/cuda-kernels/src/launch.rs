@@ -85,24 +85,7 @@ impl Launch {
     /// Checks the limits in the order of [`LaunchError`]'s variants and
     /// answers the first that fails.
     pub fn new(grid: Dim, block: Dim) -> Result<Launch, LaunchError> {
-        if block.x == 0 || block.y == 0 {
-            return Err(LaunchError::EmptyBlock);
-        }
-        if grid.x == 0 || grid.y == 0 {
-            return Err(LaunchError::EmptyGrid);
-        }
-        if block.x > MAX_BLOCK.x || block.y > MAX_BLOCK.y {
-            return Err(LaunchError::BlockTooLarge { block });
-        }
-        if block.count() > MAX_THREADS {
-            return Err(LaunchError::TooManyThreads {
-                threads: block.count(),
-            });
-        }
-        if grid.x > MAX_GRID.x || grid.y > MAX_GRID.y {
-            return Err(LaunchError::GridTooLarge { grid });
-        }
-        Ok(Launch { grid, block })
+        todo!()
     }
 
     /// One dimension over n elements: ⌈n ÷ threads⌉ blocks of `threads`.

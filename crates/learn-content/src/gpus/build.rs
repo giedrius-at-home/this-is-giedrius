@@ -53,9 +53,9 @@ const BRIEF: &str = "You are going to write the course's kernels twice: first ag
 
 **The Rust half** is a small **SIMT executor**: a kernel is a function every thread of a grid runs, each thread an `async` block, and `t.sync().await` is `__syncthreads()`. The executor runs a block's threads one after another between barriers, and turns into errors what a GPU leaves to chance: an index past the end of a buffer, a load of shared memory nobody stored, a barrier some threads never reach, and **races**, two accesses to one word that nothing orders, reported whatever order the executor ran them in, so a test finds a missing barrier every time and not one run in a hundred. Against it you write **SAXPY**, the **matrix product** naive and tiled, a **2D convolution** with its halo, a **sum by a tree** and a **histogram** with its race and two repairs. Then the **analysis** a profiler gives: sectors a request from your kernels' own traces, occupancy from the limits of compute capability 8.6, the reads tiling saves. Last, the **reference data**: binary files of inputs, expected outputs worked out in f64, and the error each element may have.
 
-It is about 850 lines of Rust for you, about 370 of them the executor, in one crate with no dependencies, and five CUDA kernels of 5 to 20 lines each.
+It is about 850 lines of Rust for you, about 370 of them the executor, in one crate with no dependencies, and five CUDA kernels of 5 to 20 lines each, three of them brought from the lab.
 
-**The CUDA half** is three programs, `cuda/saxpy.cu`, `cuda/matmul.cu` and `cuda/conv2d.cu`, whose host code is given: it reads the data, checks every element, times each kernel with events, and prints what the occupancy API says. You write the kernels, the Rust ones again in C++. `cuda/matmul` runs cuBLAS beside yours; `cuda/conv_torch.py` runs PyTorch's `conv2d`, which calls cuDNN, on the same data.
+**The CUDA half** is three programs, `cuda/saxpy.cu`, `cuda/matmul.cu` and `cuda/conv2d.cu`, whose host code is given: it reads the data, checks every element, times each kernel with events, and prints what the occupancy API says. You write the kernels, and three of the five are not new: the lab *A kernel, a profile, a repair* gave you `matmul_naive.cu` and `matmul_tiled.cu`, whose kernels are this build's two products (other names, the arguments in another order, the same code), and `vadd.cu`, which has SAXPY's shape. Bring those, fitted to the programs' names and arguments, and say so in your write-up. What is new in this half is the convolution pair, direct and tiled with its halo, written from your Rust ones; the check of every element against the data within its tolerance; the four measurements; and the write-up. `cuda/matmul` runs cuBLAS beside yours; `cuda/conv_torch.py` runs PyTorch's `conv2d`, which calls cuDNN, on the same data.
 
 **Why it is worth building**
 
@@ -79,10 +79,10 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 
 **The rules**
 
-1. **Write it yourself.** Do not copy from CUDA's samples, a textbook's code, the course's lab or another executor, and do not have an assistant write the code. Ask for an explanation of an error message or a piece of Rust or CUDA, as you would ask a colleague. A build you did not write teaches you nothing and is worth nothing in a portfolio.
+1. **Write it yourself.** Do not copy from CUDA's samples, a textbook's code or another executor, and do not have an assistant write the code. The one exception is the course's lab: its two matrix products and its vector addition are yours to bring into the CUDA half, and the write-up says so; nothing of the Rust half and neither convolution comes from it. Ask for an explanation of an error message or a piece of Rust or CUDA, as you would ask a colleague. A build you did not write teaches you nothing and is worth nothing in a portfolio.
 2. **The tests are the specification.** Do not change them. Take the milestones in order; each stands on the ones before it. A milestone is done when its command passes and all the earlier ones still do. Then tick it here.
 3. **Predict, then measure, and record both here.** The four measurements come after milestone 7, on your own GPU. Each with the number you predicted and a note saying how you got it and which GPU it ran on.
-4. **Publish it with a write-up.** Push the repository when all seven pass and the kernels run, write its README for a stranger (what the executor checks and what it cannot see, the sectors a request of each kernel with the rule that gives them, your measurements with your predictions beside them and your GPU named, why the tiled product was or was not faster, and what cuBLAS does that yours does not), and enter its address here.
+4. **Publish it with a write-up.** Push the repository when all seven pass and the kernels run, write its README for a stranger (what the executor checks and what it cannot see, the sectors a request of each kernel with the rule that gives them, for the direct convolution worked out by instruction as the starter's README shows, your measurements with your predictions beside them, your GPU named and the sessions dated, why the tiled product was or was not faster, which of your CUDA kernels came from the lab, and what cuBLAS does that yours does not), and enter its address here.
 
 > The repository also holds a reference solution, in `learn/builds/.reference`. It is there to prove that the tests can pass. Do not open it before you have finished.
 
@@ -94,30 +94,32 @@ No test asks how fast anything is, and none reads a clock or needs a GPU. What t
 
 Nsight Systems needs no root. Nsight Compute is optional, exactly as in *Profiling a GPU program*: the driver lets only administrators read the counters; the course's author ran `ncu` with `sudo`; NVIDIA's module option `NVreg_RestrictProfilingToAdminUsers=0` opens them to every user, and whether to set it on a laptop of yours is your choice. Neither is required. The two numbers you would read from it have stand-ins: **sectors a request** from your own kernels' traces (`cargo run --release -- sectors`), and **occupancy** from `cudaOccupancyMaxActiveBlocksPerMultiprocessor`, which every CUDA program prints, against your formula (`cargo run --release -- occupancy 256 38 2048`).
 
+What no stand-in gives is the reason the tiled product was not much faster: stall reasons, achieved occupancy and the bytes that really came from memory are Nsight Compute's. Without it, give the argument you can make from arithmetic, and say that it is one: the floats a thread and a warp read from global memory in each kernel (2n against 2n/16 a thread), the sectors a request, each kernel's place on the roofline of *The roofline: compute bound or memory bound* (its FLOPs over the bytes it must move, against your GPU's peak FLOP/s over its bandwidth), the occupancy lines and the measured ratio with its range across sessions. Then say what only a profiler could confirm, such as whether the naive kernel's repeated reads came from the caches. It is an argument, not a measurement.
+
 **Where it is simpler than CUDA**
 
-The executor runs one schedule, block after block and thread after thread, and its race rules stand in for all the others a GPU could choose. It has no warp-level primitives, no fences, two dimensions and one stream. Its traces group a warp's accesses by their place in each lane's order, not by instruction, so where a warp's lanes take different paths its groups are not the hardware's. The starter's `README.md` lists the rest.
+The executor runs one schedule, block after block and thread after thread, and its race rules stand in for all the others a GPU could choose. It has no warp-level primitives, no fences, two dimensions and one stream. Its traces group a warp's accesses by their place in each lane's order, not by instruction, so where a warp's lanes take different paths its groups are not the hardware's: the direct convolution's rows in `sectors` are such a case, and the starter's README works out by hand what to report for it instead. The starter's `README.md` lists the rest.
 
 **What to measure**
 
-Measure on your GPU, on mains power, with nothing else using it, and name the GPU. Each program already takes the median of 9 timed runs after a warm-up; run it five times and give the median of the five and their range. The numbers below are one example, about, on laptopone (an RTX 3050 Ti Laptop GPU, compute capability 8.6, 20 SMs, CUDA 13.2): yours will differ, and none is a target. Write each prediction down before you read them.
+Measure on your GPU, on mains power, with nothing else using it, and name the GPU. Each program already takes the median of 9 timed runs after a warm-up; run it five times, give the median of the five and their range, and date the session. **A laptop GPU's clocks step between runs:** each run's median of 9 is tight, but the next run of the same program, the GPU otherwise idle, may run at another clock, so five runs understate the drift from one session to the next. The numbers below are examples, about, on laptopone (an RTX 3050 Ti Laptop GPU, compute capability 8.6, 20 SMs, CUDA 13.2), from two sessions: the author's, and a second on 10 December 2026. Yours will differ, and none is a target. Write each prediction down before you read them.
 
-**The product against cuBLAS.** `cuda/matmul` at n = 1024: the tiled kernel's time over `cublasSgemm`'s. On laptopone 8.33 (8.26 to 8.48), the tiled kernel 3.43 ms and cuBLAS 0.410 ms; the naive kernel took 3.58 ms, so the tiled one, which reads global memory 16 times less, was barely faster. Your sectors a request and the occupancy lines are where to start saying why.
+**The product against cuBLAS.** `cuda/matmul` at n = 1024: the tiled kernel's time over `cublasSgemm`'s. In the author's session 8.33 (8.26 to 8.48), the tiled kernel 3.43 ms, cuBLAS 0.410 ms and the naive kernel 3.58 ms. In the second, two sets of five gave 7.37 (7.36 to 8.42) and 8.02 (7.98 to 8.39), while from one run to the next the tiled kernel took 3.19 to 3.49 ms, cuBLAS 0.408 to 0.474 ms and the naive kernel 3.53 to 4.61 ms. Read the ratio as about 8, give or take 10%. The tiled kernel reads global memory 16 times less, yet the naive one took only about 1.0 to 1.3 times as long on laptopone, depending on the run. Your sectors a request and the occupancy lines are where to start saying why.
 
-**SAXPY against the bound.** The kernel's time over 12 bytes an element at the peak bandwidth by the Best Practices Guide's formula, which the program works out from the device's memory clock and bus width. On laptopone 1.06 (1.06 to 1.07): 0.279 ms against 0.262 ms for 2²² elements at 192.0 GB/s.
+**SAXPY against the bound.** The kernel's time over 12 bytes an element at the peak bandwidth by the Best Practices Guide's formula, which the program works out from the device's memory clock and bus width. In the author's session 1.06 (1.06 to 1.07): 0.279 ms against 0.262 ms for 2²² elements at 192.0 GB/s; in the second, 1.07.
 
-**Occupancy.** Change one thing about the tiled product's occupancy and time it again. The program offers one change that leaves the kernel alone: `cuda/matmul --extra-shared 24576` launches it with 24 576 bytes of shared memory it never uses. Predict the occupancy with your formula first, check it against the program's line, then predict the time. On laptopone the occupancy fell from 48 warps an SM to 24, and the time rose by 1.11 (1.10 to 1.14).
+**Occupancy.** Change one thing about the tiled product's occupancy and time it again. The program offers one change that leaves the kernel alone: `cuda/matmul --extra-shared 24576` launches it with 24 576 bytes of shared memory it never uses. Predict the occupancy with your formula first, check it against the program's line, then predict the time. On laptopone the occupancy fell from 48 warps an SM to 24, and the time rose by 1.11 (1.10 to 1.14) in the author's session and 1.15 (1.10 to 1.20) in the second.
 
-**The copies.** `cuda/saxpy` times the whole run, x and y to the GPU, the kernel, y back, with pageable and with pinned memory; the measure is the copies' share with pinned memory. On laptopone 96.5% (96.5 to 96.5), and 96.6% with pageable memory.
+**The copies.** `cuda/saxpy` times the whole run, x and y to the GPU, the kernel, y back, with pageable and with pinned memory; the measure is the copies' share with pinned memory. In the author's session 96.5% (96.5 to 96.5), and 96.6% with pageable memory; 96.5% in the second.
 
-Not a measure, for the write-up: `cuda/conv2d` against `cuda/conv_torch.py`. On laptopone the direct kernel took 0.122 ms, the tiled one 0.140 ms, and PyTorch's `conv2d` 0.218 ms, with TF32 off and on.";
+Not a measure, for the write-up: `cuda/conv2d` against `cuda/conv_torch.py`. In the author's session on laptopone the direct kernel took 0.122 ms, the tiled one 0.140 ms, and PyTorch's `conv2d` 0.218 ms, with TF32 off and on.";
 
 fn milestones() -> Vec<Milestone> {
     vec![
         milestone(
             "m1_launch",
             "Indices and the launch",
-            "Write `blocks_for`, `warp_lane`, `Dim::count` and `Launch` in `src/launch.rs`. A launch of n elements in blocks of B threads has ⌈n/B⌉ blocks, and the threads of its last block past n are the guard's to send home. A launch is refused as CUDA refuses it, and the checks run in a stated order: an empty block, an empty grid, a side of the block over 1 024, more than 1 024 threads, a grid over 2³¹ − 1 by 65 535. A warp is 32 consecutive linear indices, x + y × blockDim.x, so a warp of a 16 × 16 block is two rows.
+            "Write `blocks_for`, `warp_lane`, `Dim::count` and every function of `Launch` in `src/launch.rs`, `Launch::new` and its checks first. A launch of n elements in blocks of B threads has ⌈n/B⌉ blocks, and the threads of its last block past n are the guard's to send home. A launch is refused as CUDA refuses it, and the checks run in a stated order: an empty block, an empty grid, a side of the block over 1 024, more than 1 024 threads, a grid over 2³¹ − 1 by 65 535. A warp is 32 consecutive linear indices, x + y × blockDim.x, so a warp of a 16 × 16 block is two rows.
 
 The tests take the lesson's awkward sizes, 1, 255, 256, 257, 1 000 and 1 000 003 in blocks of 256, with the threads each leaves idle (189 for the last); the box sum's 37 × 23 pixels in 16 × 16 blocks, 3 × 2 blocks and 685 idle threads; the lesson's question, thread (5, 7) of block (3, 2), which computes row 39, column 53; every limit and the order of the checks; and warps of a block 48 wide that start in the middle of a row.
 
@@ -130,7 +132,7 @@ Afterwards you can say, for any launch, which thread does which element and whic
             "The executor, SAXPY and the naive product",
             "Write `Device` and `Thread` in `src/exec.rs`, global memory only for now: buffers of 32-bit words at addresses on 256-byte boundaries, loads, stores and atomics, each bounds-checked and counted, a launch that polls every thread's future, and with tracing on, each warp-wide access with its lanes' addresses. Then the kernels `Saxpy` and `MatmulNaive` and their launchers, in `src/saxpy.rs` and `src/matmul.rs`.
 
-The tests compare SAXPY with a plain loop to the bit at awkward sizes and block sizes, catch the unguarded kernel at the first thread past the end (thread 232 of block 3 for n = 1 000), check the addresses and that alloc gives zeros, pass NaNs through as words, run 300 atomics that wrap, compare the naive product with the plain triple loop for n up to 64 and on five block shapes, count its 2n³ loads, and read the trace: for SAXPY of 1 000, 96 warp-wide accesses, the last of 8 lanes; for the product, a warp's first load is A's word for each of its two rows.
+The tests compare SAXPY with a plain loop to the bit at awkward sizes and block sizes, catch the unguarded kernel at the first thread past the end (thread 232 of block 3 for n = 1 000), check the addresses and that alloc gives zeros, pass NaNs through as words, run 300 atomics that wrap, compare the naive product with the plain triple loop for n up to 64 and on five block shapes, count its 2n³ loads, and read the trace: for SAXPY of 1 000, 96 warp-wide accesses, the last of 8 lanes; for the product, a warp's first load is A's word for each of its two rows. Two more fix the executor's order: the blocks of a 3 × 2 grid run row by row, (0, 0), (1, 0), (2, 0), then (0, 1), and lanes whose access at one position differs in buffer or kind make one warp-wide access for each.
 
 Hint: a thread is a future you poll by hand; `Waker::noop()` gives the context. Hand each thread an `Rc` of the launch's state and keep it in a `RefCell`: the threads of a block run one at a time.
 
@@ -141,7 +143,7 @@ Afterwards you have a GPU that runs a kernel as written, slowly, and says what i
             "Shared memory and barriers",
             "Add shared memory and `sync` to the executor: each block's own words, fresh and uninitialised; a barrier as a future that is pending once; rounds between barriers; a barrier some threads never reach, which is an error; and races in shared memory, two accesses to one word in one round by two threads, at least one a store or an atomic. Then `MatmulTiled` in `src/matmul.rs`, with its two barriers a phase, which a `Skip` can leave out.
 
-The tests write kernels of their own for each kind of race, a load after another thread's store (read after write), a store over a word another thread loaded (write after read), two stores (write after write), an atomic and a load, and check each is reported at the stated thread, and that what a barrier orders is not. Then a load of a word another block stored, a barrier five threads skip, a future that is not a barrier, which must be an error and not a hang, and the limit of 25 344 words. The tiled product must equal the naive one to the bit for n from 1 to 64 and tiles of 4, 8 and 16, read A and B n/T times less, and fail without either barrier.
+The tests write kernels of their own for each kind of race, a load after another thread's store (read after write), a store over a word another thread loaded (write after read), two stores (write after write), an atomic and a load, a store over a word two threads loaded, a load in another warp of the block, a store and an atomic in either order, and a store after another thread's load and store (a write after read: loads are checked first), and check each is reported at the stated thread, and that what a barrier orders is not. A trace of a kernel with a barrier must go by round and then by warp. Then a load of a word another block stored, a barrier five threads skip, a future that is not a barrier, which must be an error and not a hang, and the limit of 25 344 words. The tiled product must equal the naive one to the bit for n from 1 to 64 and tiles of 4, 8 and 16, read A and B n/T times less, and fail without either barrier.
 
 Hint: a race does not depend on the order you ran the threads in. For each word, keep enough of who stored, loaded and added in which round to answer whether a new access is ordered after all of them.
 
@@ -163,7 +165,7 @@ Afterwards you can count what a halo costs and say when it pays. This is *GPU me
             "A sum, a histogram and global races",
             "Write `BlockSum` and `sum` in `src/reduce.rs`, the lesson's tree, a launch a level; `Histogram` and `histogram` in `src/hist.rs`, plain, with atomics, and with a private histogram a block in shared memory merged by atomics; and the races of global memory in the executor, where blocks are never ordered.
 
-The tests sum whole numbers exactly at sizes up to 100 003 and in blocks of 2 to 256, fix the tree's order by the bits of one sum that differ from a plain loop's, count 9 barriers a block of 256, refuse a block of one thread instead of looping, and catch the plain histogram's race in every launch shape, also between blocks of one thread each. The atomic histogram must count every element with one atomic each, the private one with one global atomic a bin a block (8 × 64 for 8 blocks of 64 bins), with more bins than threads, and with blocks that have nothing to count.
+The tests sum whole numbers exactly at sizes up to 100 003 and in blocks of 2 to 256, fix the tree's order by the bits of one sum that differ from a plain loop's, count 9 barriers a block of 256, refuse a block of one thread instead of looping, and catch the plain histogram's race in every launch shape, also between blocks of one thread each. In global memory a word's record lasts the whole launch, so a store in block 0 before a barrier and a load in block 1 race; the store after an atomic, the race between two warps and the store over a word two threads loaded are caught there too. The atomic histogram must count every element with one atomic each, the private one with one global atomic a bin a block (8 × 64 for 8 blocks of 64 bins), with more bins than threads, and with blocks that have nothing to count.
 
 Hint: an atomic never races with an atomic, so the histogram's repair is in the kind of access, not in a barrier.
 
@@ -660,7 +662,7 @@ mod tests {
             "{} lines",
             lines("exec.rs")
         );
-        for text in [&build.brief, &readme] {
+        for text in [&build.brief, &flat(&readme)] {
             assert!(text.contains("about 850 lines of Rust"));
             assert!(text.contains("about 370 of them the executor"));
             assert!(text.contains("five CUDA kernels of 5 to 20 lines each"));
@@ -762,16 +764,15 @@ mod tests {
         assert_eq!(format!("{gbs:.1}"), "192.0");
         let bound_ms = 12.0 * 4_194_304.0 / (gbs * 1e9) * 1e3;
         assert_eq!(format!("{bound_ms:.3}"), "0.262");
-        // What laptopone printed in five runs, each the median of 9.
+        // What laptopone printed in five runs, each the median of 9, in
+        // the author's session; the README's lines are read as one.
+        let flat_readme = flat(&readme);
         let ratio = five([1.07, 1.06, 1.06, 1.06, 1.06], 2);
         assert_eq!(ratio, "1.06 (1.06 to 1.07)");
-        for text in [&build.brief, &readme] {
-            assert!(text.contains(&format!("laptopone {ratio}")));
+        for text in [&build.brief, &flat_readme] {
+            assert!(text.contains(&format!("In the author's session {ratio}")));
             assert!(text.contains("0.279 ms against"));
-            assert!(
-                text.contains("0.262 ms for\n2²² elements at 192.0 GB/s")
-                    || text.contains("0.262 ms for 2²² elements at 192.0 GB/s")
-            );
+            assert!(text.contains("0.262 ms for 2²² elements at 192.0 GB/s; in the second, 1.07."));
         }
         // The product: tiled over cuBLAS per run, and the times.
         let tiled: [f64; 5] = [3.383, 3.466, 3.383, 3.463, 3.429];
@@ -791,11 +792,46 @@ mod tests {
             five([3.802, 3.561, 4.150, 3.574, 3.579], 2),
             "3.58 (3.56 to 4.15)"
         );
-        assert!(readme.contains("8.33 (8.26 to 8.48): tiled 3.43 ms (3.38 to 3.47), cuBLAS 0.410 ms\n(0.409 to 0.412), naive 3.58 ms (3.56 to 4.15)"));
-        assert!(build.brief.contains("On laptopone 8.33 (8.26 to 8.48), the tiled kernel 3.43 ms and cuBLAS 0.410 ms; the naive kernel took 3.58 ms"));
+        assert!(flat_readme.contains("8.33 (8.26 to 8.48): tiled 3.43 ms (3.38 to 3.47), cuBLAS 0.410 ms (0.409 to 0.412), naive 3.58 ms (3.56 to 4.15)"));
+        assert!(build.brief.contains("In the author's session 8.33 (8.26 to 8.48), the tiled kernel 3.43 ms, cuBLAS 0.410 ms and the naive kernel 3.58 ms"));
         assert_eq!(2_147_483_648_u64 / 134_217_728, 16);
         assert!(build.brief.contains("reads global memory 16 times less"));
         assert!(readme.contains("reads 16 times fewer floats"));
+        // The second session, 10 December 2026: two sets of five ratios,
+        // and the times from run to run (the clock steps between runs).
+        let second = [(7.37, 7.36, 8.42), (8.02, 7.98, 8.39), (8.33, 8.26, 8.48)];
+        for (median, low, high) in second {
+            assert!(low <= median && median <= high);
+            // About 8, give or take 10%: every run of both sessions.
+            for ratio in [median, low, high] {
+                assert!((ratio / 8.0_f64 - 1.0).abs() <= 0.1, "{ratio}");
+            }
+        }
+        // Naive over tiled: 1.03 in the run shown, 1.05 to 1.32 in the
+        // second session, within the stated "about 1.0 to 1.3".
+        for ratio in [1.03, 1.05, 1.32] {
+            assert!((0.95..1.35).contains(&ratio));
+        }
+        for text in [&build.brief, &flat_readme] {
+            assert!(text.contains("7.37 (7.36 to 8.42) and 8.02 (7.98 to 8.39)"));
+            assert!(text.contains("about 1.0 to 1.3"));
+            assert!(text.contains("give or take 10%"));
+            assert!(text.contains("10 December 2026"));
+            assert!(text.contains("clocks step between runs"));
+            // No measure and no question rests on one run's naive / tiled.
+            assert!(!text.contains("barely faster"));
+        }
+        assert!(build.brief.contains(
+            "the tiled kernel took 3.19 to 3.49 ms, cuBLAS 0.408 to 0.474 ms and the naive kernel 3.53 to 4.61 ms"
+        ));
+        assert!(
+            flat_readme.contains(
+                "the tiled one 3.19, 3.31, 3.43 or 3.49 ms, and cuBLAS 0.408 to 0.474 ms"
+            )
+        );
+        assert!(flat_readme.contains("naive product took from 3.53 to 4.61 ms"));
+        assert!(flat_readme.contains("(1.03 in the run above)"));
+        assert!(readme.contains("tiled / cublas 8.42; naive / tiled 1.03"));
         // Occupancy: 2 048 + 24 576 bytes and the reserved kilobyte.
         assert_eq!(2048 + 24_576, 26_624);
         assert_eq!(blocks(256, 38, 2048) * 8, 48);
@@ -803,15 +839,17 @@ mod tests {
         let extra = [3.769, 3.824, 3.786, 3.847, 3.914];
         let rose: [f64; 5] = std::array::from_fn(|at| extra[at] / tiled[at]);
         assert_eq!(five(rose, 2), "1.11 (1.10 to 1.14)");
-        for text in [&build.brief, &readme] {
-            assert!(text.contains("1.11 (1.10") && text.contains("1.14)"));
+        for text in [&build.brief, &flat_readme] {
+            assert!(text.contains(
+                "1.11 (1.10 to 1.14) in the author's session and 1.15 (1.10 to 1.20) in the second"
+            ));
             assert!(text.contains("from 48 warps an SM"));
         }
         // The copies.
         assert_eq!(five([96.5; 5], 1), "96.5 (96.5 to 96.5)");
-        for text in [&build.brief, &readme] {
+        for text in [&build.brief, &flat_readme] {
             assert!(text.contains("96.5% (96.5 to 96.5)"));
-            assert!(text.contains("96.6% with pageable memory"));
+            assert!(text.contains("96.6% with pageable memory; 96.5% in the second"));
         }
         // The convolution, for the write-up.
         assert_eq!(
@@ -832,6 +870,99 @@ mod tests {
         );
         assert!(build.brief.contains("the direct kernel took 0.122 ms, the tiled one 0.140 ms, and PyTorch's `conv2d` 0.218 ms"));
         assert!(readme.contains("0.87, 0.86 to 0.88"));
+
+        // The convolution's sectors: the program's rows, and by instruction.
+        for row in [
+            "conv2d r = 2, 64 x 64     input   load         3838     18067               4.71",
+            "conv2d r = 2, 64 x 64     filter  load         4181      4581               1.10",
+            "conv2d r = 2, 64 x 64     output  store         268       768               2.87",
+            "conv2d tiled 16, 64 x 64  input   load          200      1267               6.33",
+            "conv2d tiled 16, 64 x 64  filter  load         3200      3200               1.00",
+            "conv2d tiled 16, 64 x 64  output  store         128       512               4.00",
+        ] {
+            assert!(readme.contains(row), "the README leaves out {row:?}");
+        }
+        assert_eq!(format!("{:.2}", 18_067.0 / 3838.0), "4.71");
+        assert_eq!(format!("{:.2}", 4581.0 / 4181.0), "1.10");
+        assert_eq!(format!("{:.2}", 768.0 / 268.0), "2.87");
+        assert_eq!(format!("{:.2}", 1267.0 / 200.0), "6.33");
+        // Away from the border a tap's pixels are two rows of 64 bytes:
+        // 2 sectors a row when aligned (fx = r), 3 when shifted.
+        assert_eq!((2.0 * 2.0 + 4.0 * (2.0 * 3.0)) / 5.0, 5.6);
+        // Over the whole image: 16 328 sectors in 3 160 requests, 25 taps ×
+        // 128 warps of weights, 128 stores; 1 216 sectors for the copy.
+        assert_eq!(format!("{:.2}", 16_328.0 / 3160.0), "5.17");
+        assert_eq!((25 * 128, 512 / 128), (3200, 4));
+        assert_eq!(format!("{:.2}", 1216.0 / 200.0), "6.08");
+        for needed in [
+            "5.17 sectors a request over 3 160 requests for the input, 1.00 over 3 200 for the filter and 4.00 over 128 for the output",
+            "6.08 for the tiled kernel's copy, not 6.33",
+            "an artefact of that grouping, not what the GPU does",
+            "5.6 a request on average",
+        ] {
+            assert!(
+                flat_readme.contains(needed),
+                "the README leaves out {needed:?}"
+            );
+        }
+    }
+
+    /// Text read with its line breaks as spaces.
+    fn flat(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// What the page and the README say is given, written, brought from
+    /// the lab, and expected without `ncu`.
+    #[test]
+    fn the_text_says_what_is_given_and_what_is_new() {
+        let build = project();
+        let readme = flat(&read(&starter(), "README.md"));
+        // Milestone 1 writes `Launch::new`: the starter leaves it to do.
+        let launch = read(&starter(), "src/launch.rs");
+        assert!(launch.contains(
+            "pub fn new(grid: Dim, block: Dim) -> Result<Launch, LaunchError> {\n        todo!()\n    }"
+        ));
+        assert!(
+            build.milestones[0]
+                .body
+                .contains("`Launch::new` and its checks first")
+        );
+        assert!(readme.contains("`Launch::new` and its checks among them"));
+        // The lab's kernels: the files exist, and the page says they are
+        // brought, not new.
+        let lab = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../learn/labs/gpus/cuda");
+        for file in ["matmul_naive.cu", "matmul_tiled.cu", "vadd.cu"] {
+            assert!(lab.join(file).is_file(), "the lab has no {file}");
+            for text in [&build.brief, &readme] {
+                assert!(text.contains(&format!("`{file}`")), "{file}");
+            }
+        }
+        for text in [&build.brief, &readme] {
+            assert!(text.contains("What is new in"));
+            assert!(text.contains("the convolution pair"));
+            assert!(text.contains("which of your CUDA kernels came from the lab"));
+            // Without ncu: the argument, said to be one.
+            assert!(text.contains("It is an argument, not a measurement."));
+            assert!(text.contains("2n against 2n/16 a thread"));
+            assert!(text.contains("*The roofline: compute bound or memory bound*"));
+        }
+        assert!(!build.brief.contains("the course's lab or another executor"));
+        assert!(
+            build
+                .brief
+                .contains("The one exception is the course's lab")
+        );
+        // The executor's conventions the tests now fix.
+        for needed in [
+            "row by row: (0, 0), (1, 0), … then (0, 1)",
+            "lanes that differ make one for each buffer and kind",
+            "is reported as a write after read",
+            "kept for the whole launch",
+            "the order of that sum is not part of the contract",
+        ] {
+            assert!(readme.contains(needed), "the README leaves out {needed:?}");
+        }
     }
 
     #[test]

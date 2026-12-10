@@ -309,7 +309,12 @@ fn a_trace_holds_each_warps_accesses_with_their_lanes() {
     let lanes: Vec<(usize, u64)> = (0..8).map(|l| (l, ay + 4 * (992 + l) as u64)).collect();
     assert_eq!(last.lanes, lanes);
     let blocks: Vec<Dim> = stats.trace.iter().map(|w| w.block).collect();
-    assert!(blocks.is_sorted(), "block by block, in the order they ran");
+    // Row by row; `Dim`'s own order compares x first, which is the same
+    // only for a grid one block tall like this one.
+    assert!(
+        blocks.is_sorted_by_key(|b| (b.y, b.x)),
+        "block by block, in the order they ran"
+    );
     let lanes_in_trace: usize = stats.trace.iter().map(|w| w.lanes.len()).sum();
     assert_eq!(lanes_in_trace, 3 * n);
 }
@@ -349,4 +354,104 @@ fn a_warp_of_a_two_dimensional_block_is_two_rows() {
         .collect();
     assert_eq!((warp[64].buf, warp[64].access), (c, Access::Store));
     assert_eq!(warp[64].lanes, c_cells);
+}
+
+#[test]
+fn the_blocks_of_a_two_dimensional_grid_run_row_by_row() {
+    /// Thread 0 of each block takes a ticket, an atomic count, and stores
+    /// it at its block's place, x + y × gridDim.x.
+    struct Ticket {
+        count: Buf,
+        order: Buf,
+    }
+    impl Kernel for Ticket {
+        fn thread(&self, t: Thread) -> ThreadFuture<'_> {
+            Box::pin(async move {
+                if t.thread_idx() == d(0, 0) {
+                    let ticket = t.atomic_add(self.count, 0, 1)?;
+                    let (b, g) = (t.block_idx(), t.grid_dim());
+                    t.store_u32(self.order, b.x + b.y * g.x, ticket)?;
+                }
+                Ok(())
+            })
+        }
+    }
+    let mut dev = Device::new();
+    dev.set_trace(true);
+    let (count, order) = (dev.alloc(1), dev.alloc(6));
+    let launch = Launch::new(d(3, 2), d(4, 2)).expect("a launch");
+    let stats = dev
+        .launch(&Ticket { count, order }, launch)
+        .expect("the tickets run");
+    assert_eq!(
+        dev.download_u32(order),
+        [0, 1, 2, 3, 4, 5],
+        "y in the outer loop, x in the inner: (0, 0), (1, 0), (2, 0), (0, 1), ..."
+    );
+    let ran: Vec<Dim> = stats
+        .trace
+        .iter()
+        .filter(|w| w.buf == count)
+        .map(|w| w.block)
+        .collect();
+    assert_eq!(
+        ran,
+        [d(0, 0), d(1, 0), d(2, 0), d(0, 1), d(1, 1), d(2, 1)],
+        "the trace holds the blocks in the order they ran"
+    );
+}
+
+#[test]
+fn a_trace_splits_one_position_by_buffer_and_kind() {
+    /// Lane t's only access: a load of a[t], a store of a[t] or a load of
+    /// b[t], by t mod 3.
+    struct Mixed {
+        a: Buf,
+        b: Buf,
+    }
+    impl Kernel for Mixed {
+        fn thread(&self, t: Thread) -> ThreadFuture<'_> {
+            Box::pin(async move {
+                let i = t.global().x;
+                match i % 3 {
+                    0 => {
+                        t.load(self.a, i)?;
+                    }
+                    1 => t.store(self.a, i, 1.0)?,
+                    _ => {
+                        t.load(self.b, i)?;
+                    }
+                }
+                Ok(())
+            })
+        }
+    }
+    let mut dev = Device::new();
+    dev.set_trace(true);
+    let (a, b) = (dev.alloc(32), dev.alloc(32));
+    let stats = dev
+        .launch(&Mixed { a, b }, Launch::linear(32, 32).expect("a launch"))
+        .expect("the kernel runs");
+    // One position j = 0, three warp-wide accesses: by buffer, then load,
+    // store, atomic.
+    let (aa, ab) = (dev.address(a), dev.address(b));
+    let lanes = |r: usize, base: u64| -> Vec<(usize, u64)> {
+        (0..32)
+            .filter(|l| l % 3 == r)
+            .map(|l| (l, base + 4 * l as u64))
+            .collect()
+    };
+    let got: Vec<_> = stats
+        .trace
+        .iter()
+        .map(|w| (w.buf, w.access, w.lanes.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (a, Access::Load, lanes(0, aa)),
+            (a, Access::Store, lanes(1, aa)),
+            (b, Access::Load, lanes(2, ab)),
+        ]
+    );
 }

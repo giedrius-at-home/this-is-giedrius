@@ -26,7 +26,15 @@
 //! order the case lists its input arrays, each array whole before the next.
 //! **Expected outputs** are computed in `f64` from the `f32` inputs, in the
 //! order of the kernel's sum, and rounded once to `f32`: the exact answer,
-//! nearly. A GPU's answer differs from it (a fused multiply-add, another
+//! nearly. The order of that `f64` sum is not part of the contract: a
+//! product of two `f32` is exact in `f64`, and another order of the `f64`
+//! additions moves the sum by at most about (terms) × 2⁻⁵³ × `scale`,
+//! which changes the `f32` it rounds to in hardly any element. The tests
+//! compare `want` bit for bit with the sum in the kernel's order on inputs
+//! where the order does not show, and do not try to tell orders apart: an
+//! `f64` sum in another order is not wrong, and the check below is some
+//! hundred million times wider than the difference.
+//! A GPU's answer differs from it (a fused multiply-add, another
 //! order of additions), so the check allows `tol` × u × `scale[i]` at
 //! element i, u = 2⁻²⁴: `scale[i]` is the sum of the absolute values of the
 //! terms that make element i, computed in `f64` and rounded to `f32`, and

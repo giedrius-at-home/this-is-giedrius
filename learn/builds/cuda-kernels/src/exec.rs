@@ -10,8 +10,11 @@
 //! thread from that barrier to the next. No thread passes a barrier before
 //! every thread of its block has reached it, which is what
 //! `__syncthreads()` promises (*GPU memory: global, shared, registers*).
-//! Blocks run one after another, in order of their index, y then x; a
-//! block's threads in order of their linear index, x + y × blockDim.x.
+//! Blocks run one after another, row by row: in order of their linear
+//! index x + y × gridDim.x, so (0, 0), (1, 0), … (gridDim.x − 1, 0), then
+//! (0, 1), and so on, y in the outer loop and x in the inner (not the
+//! order of [`Dim`]'s derived `Ord`, which compares x first). A block's
+//! threads run in order of their linear index, x + y × blockDim.x.
 //! That is one legal schedule of the many a GPU may choose, and the
 //! executor makes the answer of a correct kernel independent of which:
 //! everything a different schedule could change is reported as an error.
@@ -27,7 +30,11 @@
 //!   j-th global access that each lane of a warp makes within one round
 //!   is one warp-wide access (one instruction, as the warp executes it)
 //!   if they are of the same buffer and kind; lanes that make no j-th
-//!   access, as those the guard sent home, are not in it.
+//!   access, as those the guard sent home, are not in it. Lanes whose j-th
+//!   accesses differ in buffer or kind make one warp-wide access for each
+//!   buffer and kind, in order of buffer and then load, store, atomic. j
+//!   counts from 0 again in every round: a barrier ends the round's
+//!   accesses, and they go into the trace before the next round's.
 //! - Shared memory (3): [`Kernel::shared_words`] words a block, fresh for
 //!   every block and **uninitialised**, as on a GPU: a load or an atomic
 //!   of a word that no thread of this block has stored is
@@ -41,11 +48,16 @@
 //!   that nothing orders. Within a block, accesses in different rounds are
 //!   ordered by the barrier between them; accesses in the same round are
 //!   not, whatever order the executor happened to run them in. Accesses
-//!   from two different blocks are never ordered within a launch. Two
-//!   atomics never race with each other; an atomic and a plain access do.
+//!   from two different blocks are never ordered within a launch, so what
+//!   a word of global memory has seen is kept for the whole launch, across
+//!   every barrier: a barrier orders a block's own threads, not the block
+//!   after it. Two atomics never race with each other; an atomic and a
+//!   plain access do, in either order.
 //!   The executor reports the race at the second of the two accesses, in
 //!   the order it runs them, as [`KernelError::Race`] with the kind that
 //!   pair makes (a load after a store is a read after a write, and so on).
+//!   A store or an atomic that races both with an earlier load and with an
+//!   earlier store is a write after read: loads are checked first.
 //!   So the detection does not depend on timing: a race that this
 //!   schedule happens to survive is reported all the same.
 //!
@@ -95,7 +107,8 @@ pub enum Access {
 pub enum RaceKind {
     /// A load after another thread's store or atomic.
     ReadAfterWrite,
-    /// A store or atomic after another thread's load.
+    /// A store or atomic after another thread's load; also when it races
+    /// with a store or atomic as well (loads are checked first).
     WriteAfterRead,
     /// A store or atomic after another thread's store, or a store after
     /// another thread's atomic.
@@ -224,7 +237,8 @@ pub struct Stats {
     pub shared: Counts,
     /// The warp-wide global accesses, when tracing is on: by block in the
     /// order they ran, then by round, then by warp, then by the position j
-    /// of the access within the round, then by buffer and kind.
+    /// of the access within the round (from 0 in every round), then by
+    /// buffer and kind.
     pub trace: Vec<WarpAccess>,
 }
 

@@ -6,7 +6,7 @@ mod common;
 use common::{bits, plain_matmul, values, within};
 use cuda_kernels::exec::SHARED_LIMIT;
 use cuda_kernels::{
-    Device, Dim, Kernel, KernelError, Launch, MatmulTiled, RaceKind, Skip, Space, Thread,
+    Access, Device, Dim, Kernel, KernelError, Launch, MatmulTiled, RaceKind, Skip, Space, Thread,
     ThreadFuture, matmul_naive, matmul_tiled,
 };
 
@@ -38,6 +38,18 @@ enum Then {
     AddThenLoad,
     /// The same with a barrier between the adds and the loads.
     AddSyncLoad,
+    /// Threads 0 and 1 load word 0, then thread 1 stores it: a store over
+    /// a word that another thread loaded too.
+    LoadsThenStore,
+    /// Thread 0 stores word 0 and thread 32, of the next warp, loads it.
+    StoreLoadOtherWarp,
+    /// Thread 0 adds to word 0 atomically, then thread 1 stores it.
+    AddThenStore,
+    /// Thread 0 stores word 0, then thread 1 adds to it atomically.
+    StoreThenAdd,
+    /// Thread 0 stores word 0 and loads it back, then thread 1 stores it:
+    /// a store after both a load and a store of another thread.
+    OwnThenStore,
 }
 
 /// One block's shared words, one a thread; the threads' results go to
@@ -49,7 +61,7 @@ struct Words {
 
 impl Kernel for Words {
     fn shared_words(&self) -> usize {
-        32
+        64
     }
 
     fn thread(&self, t: Thread) -> ThreadFuture<'_> {
@@ -96,6 +108,40 @@ impl Kernel for Words {
                     }
                     got = t.shared_load_u32(31)? as f32;
                 }
+                Then::LoadsThenStore => {
+                    if me < 2 {
+                        got = t.shared_load(0)?;
+                    }
+                    if me == 1 {
+                        t.shared_store(0, 5.0)?;
+                    }
+                }
+                Then::StoreLoadOtherWarp => {
+                    if me == 0 {
+                        t.shared_store(0, 5.0)?;
+                    }
+                    if me == 32 {
+                        got = t.shared_load(0)?;
+                    }
+                }
+                Then::AddThenStore => match me {
+                    0 => got = t.shared_atomic_add(0, 1)? as f32,
+                    1 => t.shared_store(0, 5.0)?,
+                    _ => {}
+                },
+                Then::StoreThenAdd => match me {
+                    0 => t.shared_store(0, 5.0)?,
+                    1 => got = t.shared_atomic_add(0, 1)? as f32,
+                    _ => {}
+                },
+                Then::OwnThenStore => match me {
+                    0 => {
+                        t.shared_store(0, 5.0)?;
+                        got = t.shared_load(0)?;
+                    }
+                    1 => t.shared_store(0, 6.0)?,
+                    _ => {}
+                },
             }
             t.store(self.out, t.global().x, got)?;
             Ok(())
@@ -157,6 +203,36 @@ fn an_atomic_and_a_load_of_one_word_need_a_barrier_between_them() {
     let (result, got) = words(Then::AddSyncLoad, 32);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(got, vec![32.0; 32], "every thread sees all 32 adds");
+}
+
+#[test]
+fn a_store_over_a_word_several_threads_loaded_is_a_race_with_each() {
+    // Threads 0 and 1 load word 0, then thread 1 stores it: thread 1's own
+    // load is ordered before its store, thread 0's is not.
+    let (result, _) = words(Then::LoadsThenStore, 32);
+    assert_eq!(result, Err(race(RaceKind::WriteAfterRead, 0, 1)));
+}
+
+#[test]
+fn a_race_between_two_warps_of_a_block_is_a_race() {
+    // Warps of a block run in any order between barriers, like threads.
+    let (result, _) = words(Then::StoreLoadOtherWarp, 64);
+    assert_eq!(result, Err(race(RaceKind::ReadAfterWrite, 0, 32)));
+}
+
+#[test]
+fn a_store_and_an_atomic_race_in_either_order() {
+    let (result, _) = words(Then::AddThenStore, 32);
+    assert_eq!(result, Err(race(RaceKind::WriteAfterWrite, 0, 1)));
+    let (result, _) = words(Then::StoreThenAdd, 32);
+    assert_eq!(result, Err(race(RaceKind::WriteAfterWrite, 0, 1)));
+}
+
+#[test]
+fn a_store_after_another_threads_load_and_store_is_a_write_after_read() {
+    // It races with both; loads are checked first.
+    let (result, _) = words(Then::OwnThenStore, 32);
+    assert_eq!(result, Err(race(RaceKind::WriteAfterRead, 0, 1)));
 }
 
 #[test]
@@ -546,4 +622,65 @@ fn leaving_out_the_first_barrier_is_found() {
             "n = {n}, tile {tile}: {result:?}"
         );
     }
+}
+
+/// Each thread loads x[i], waits at a barrier, then stores y[i].
+struct LoadSyncStore {
+    x: cuda_kernels::Buf,
+    y: cuda_kernels::Buf,
+}
+
+impl Kernel for LoadSyncStore {
+    fn thread(&self, t: Thread) -> ThreadFuture<'_> {
+        Box::pin(async move {
+            let i = t.global().x;
+            let v = t.load(self.x, i)?;
+            t.sync().await;
+            t.store(self.y, i, v)?;
+            Ok(())
+        })
+    }
+}
+
+#[test]
+fn a_trace_goes_by_round_and_then_by_warp() {
+    let mut dev = Device::new();
+    dev.set_trace(true);
+    let (x, y) = (dev.upload(&values(24, 128)), dev.alloc(128));
+    let stats = within("a launch of LoadSyncStore", move || {
+        dev.launch(
+            &LoadSyncStore { x, y },
+            Launch::linear(128, 64).expect("a launch"),
+        )
+        .map(|stats| (stats, dev.address(x), dev.address(y)))
+    });
+    let (stats, ax, ay) = stats.expect("the copy runs");
+    assert_eq!(stats.barriers, 2);
+    // In each block: both warps' loads (the round before the barrier),
+    // then both warps' stores (the round after), each access j = 0 of its
+    // round.
+    let order: Vec<(Dim, usize, cuda_kernels::Buf, Access)> = stats
+        .trace
+        .iter()
+        .map(|w| (w.block, w.warp, w.buf, w.access))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (d(0, 0), 0, x, Access::Load),
+            (d(0, 0), 1, x, Access::Load),
+            (d(0, 0), 0, y, Access::Store),
+            (d(0, 0), 1, y, Access::Store),
+            (d(1, 0), 0, x, Access::Load),
+            (d(1, 0), 1, x, Access::Load),
+            (d(1, 0), 0, y, Access::Store),
+            (d(1, 0), 1, y, Access::Store),
+        ]
+    );
+    // Warp 1 of block 1 holds elements 96 to 127.
+    let lanes = |base: u64| -> Vec<(usize, u64)> {
+        (0..32).map(|l| (l, base + 4 * (96 + l) as u64)).collect()
+    };
+    assert_eq!(stats.trace[5].lanes, lanes(ax));
+    assert_eq!(stats.trace[7].lanes, lanes(ay));
 }
