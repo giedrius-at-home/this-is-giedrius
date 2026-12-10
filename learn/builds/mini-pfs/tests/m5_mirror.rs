@@ -10,8 +10,8 @@ use common::{
     read, rebuilds, states, sweep, write,
 };
 use mini_pfs::{
-    Answer, BLOCK, BlockKey, Cluster, Disk, DiskConfig, Fault, FsError, LayoutSpec, Msg, Op,
-    Rebuilt, Storage, TargetState, Time,
+    Answer, BLOCK, BlockKey, Cluster, ClusterConfig, Disk, DiskConfig, Fault, FsError, LayoutSpec,
+    Msg, Op, Rebuilt, Storage, TargetState, Time,
 };
 
 /// The stripe of the fault tests: one block.
@@ -1561,4 +1561,82 @@ fn a_write_sent_again_after_a_stale_report_is_reported_again() {
         Ok(&v2[..]),
         "the acknowledged write, not the older copy"
     );
+}
+
+#[test]
+fn a_busy_writer_does_not_leave_a_copy_behind() {
+    // Target 1 drops and returns; one client writes 20 small parts of the
+    // object back to back while it is rebuilt. Each is refused by target 1,
+    // taken by target 0, and makes the rebuild's Confirm Stale: the rebuild
+    // goes round again until the writes pause, and then confirms.
+    let mut c = Cluster::new(ClusterConfig {
+        targets: 2,
+        clients: 3,
+        max_events: 2_000_000,
+        ..ClusterConfig::default()
+    });
+    let f = create(&mut c, 2, "/m", LayoutSpec::mirrored(U, 1));
+    let mut last = data(4 * U, 20);
+    assert_eq!(wr(&mut c, 2, f.inode, 0, &last), Ok(Answer::Done));
+    close(&mut c, 2, f.inode);
+    open(&mut c, 1, "/m");
+    c.fault(Fault::Drop(1));
+    c.fault(Fault::Restore(1));
+    for n in 0..20u64 {
+        let off = (n * 7919) % (4 * U - 50);
+        let bytes = data(50, 100 + n);
+        assert_eq!(wr(&mut c, 1, f.inode, off, &bytes), Ok(Answer::Done));
+        last[off as usize..(off + 50) as usize].copy_from_slice(&bytes);
+    }
+    c.run();
+    assert_eq!(states(&c), [TargetState::Online; 2]);
+    assert!(c.storage(1).current(f.inode, 0), "target 1 left behind");
+    for b in 0..4 {
+        let key = BlockKey {
+            inode: f.inode,
+            object: 0,
+            block: b,
+        };
+        assert_eq!(c.disk(0).version(key), c.disk(1).version(key), "block {b}");
+        assert_eq!(c.disk(0).peek(key), c.disk(1).peek(key), "block {b}");
+    }
+    c.fault(Fault::Drop(0));
+    assert_eq!(
+        read(&mut c, 1, f.inode, 0, 4 * U).as_deref(),
+        Ok(&last[..]),
+        "one target down, nothing replaced"
+    );
+}
+
+#[test]
+fn a_confirmed_copy_is_kept_when_another_file_on_its_disk_is_lost() {
+    // Target 0's disk is replaced: its rebuild confirms the mirror, but an
+    // unprotected file on it is lost, so the disk stays blank. The mirror
+    // stays vouched for on it: after target 0 drops, target 1's disk is
+    // replaced and target 0 returns, the mirror is read from target 0.
+    let mut c = fault_cluster(2);
+    let m = create(&mut c, 0, "/m", LayoutSpec::mirrored(U, 1));
+    let v1 = data(4 * U, 80);
+    assert_eq!(wr(&mut c, 0, m.inode, 0, &v1), Ok(Answer::Done));
+    close(&mut c, 0, m.inode);
+    let s = create(&mut c, 0, "/s", LayoutSpec::striped(U, 1));
+    assert_eq!(wr(&mut c, 0, s.inode, 0, &data(U, 81)), Ok(Answer::Done));
+    close(&mut c, 0, s.inode);
+    open(&mut c, 1, "/m");
+    let t0 = s.layout.unwrap().targets[0];
+    let t1 = 1 - t0;
+    c.fault(Fault::Replace(t0));
+    c.run();
+    assert!(c.disk(t0).blank(), "a file on it is lost");
+    assert!(c.storage(t0).current(m.inode, 0));
+    c.fault(Fault::Drop(t0));
+    c.fault(Fault::Replace(t1));
+    c.run();
+    c.fault(Fault::Restore(t0));
+    c.run();
+    assert_eq!(states(&c), [TargetState::Online; 2]);
+    assert_eq!(read(&mut c, 1, m.inode, 0, 4 * U).as_deref(), Ok(&v1[..]));
+    let v2 = data(4 * U, 82);
+    assert_eq!(wr(&mut c, 1, m.inode, 0, &v2), Ok(Answer::Done));
+    assert_eq!(read(&mut c, 1, m.inode, 0, 4 * U).as_deref(), Ok(&v2[..]));
 }

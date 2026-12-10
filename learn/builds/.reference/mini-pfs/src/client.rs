@@ -115,6 +115,11 @@
 //! Each row is decoded from the shards that hold its version,
 //! [`row_version`]: [`FsError::Unavailable`] if a row has none
 //! ([`FsError::Corrupt`] if one of the failures was a corrupt block).
+//! Except: if k shards or more answered and a row's versions were split
+//! among them, a write was under way, and the degraded read starts again,
+//! every shard to be asked; it gives up only when a try sees the same
+//! versions as the one before ([`Gather::again`]). A write that is done
+//! moves no version, so this ends once the writes to the rows pause.
 //!
 //! **Glimpse** `{ inode }` asks an online copy of every data object for
 //! its size (`ObjectSize`), all at once, and gives the file's size from
@@ -171,10 +176,13 @@
 //! 5. **Confirm** to `target`, with two versions for each block: the one
 //!    of step 3, and the newest reported of step 1. From its `Ok` on,
 //!    `target` serves the object. A `Stale` means writes went on that the
-//!    plan did not see: the object is rebuilt again, up to eight times.
+//!    plan did not see: the object is rebuilt again, from step 1, as many
+//!    times as it takes. That ends once the writes to it pause: a `Stale`
+//!    needs a write newer than the plan, and a plan made after the last
+//!    write sees it. A writer that never pauses keeps the rebuild going.
 //!
 //! An object with a block out of reach, whose copy cannot be read, or
-//! whose `Confirm` is still not `Ok`, stays unconfirmed: its file is
+//! whose `Confirm` fails (its target went down), stays unconfirmed: its file is
 //! counted in [`Rebuilt::lost`], and the rebuild goes on. A file whose
 //! every object on `target` was confirmed is counted in
 //! [`Rebuilt::files`]. A `Put` to `target` that fails fails the rebuild.
@@ -448,8 +456,6 @@ struct RebuildState {
     witness: Vec<u64>,
     /// The newest version the metadata server had seen reported, by block.
     reported: Vec<u64>,
-    /// The `Confirm`s of the current object refused so far.
-    tries: u32,
     /// The units to copy, as (first block, blocks), and the next one.
     units: Vec<(u64, u64)>,
     unit: usize,
@@ -604,6 +610,8 @@ struct Gather {
     got: Vec<Option<Vec<(u64, Vec<u8>)>>>,
     asked: Vec<usize>,
     error: FsError,
+    /// The versions the try before found split ([`Gather::again`]).
+    split: Option<Vec<Vec<Option<u64>>>>,
 }
 
 // GIVEN
@@ -626,6 +634,7 @@ impl Gather {
             got: vec![None; width],
             asked: Vec::new(),
             error: FsError::Unavailable,
+            split: None,
         }
     }
 
@@ -649,6 +658,24 @@ impl Gather {
     /// Whether every row can be decoded.
     fn enough(&self) -> bool {
         (0..self.count / self.per_row).all(|r| row_version(&self.held(r), self.k).is_some())
+    }
+
+    /// The same rows read again from the start, every shard to be asked,
+    /// if k shards or more answered and yet a row cannot be decoded (its
+    /// versions are split: a write was under way), and the versions moved
+    /// since the try before; or none.
+    fn again(&self, layout: &Layout) -> Option<Gather> {
+        let held: Vec<Vec<Option<u64>>> = (0..self.count / self.per_row)
+            .map(|r| self.held(r))
+            .collect();
+        let split = self.got.iter().flatten().count() >= self.k && !self.enough();
+        (split && self.split.as_ref() != Some(&held)).then(|| {
+            let (start, len) = (self.first * BLOCK, self.count * BLOCK);
+            let mut g = Gather::new(self.inode, layout, start, len, &[]);
+            g.error = self.error;
+            g.split = Some(held);
+            g
+        })
     }
 
     /// Whether shard `s` gave row `r` as lost: a version and no bytes.
@@ -1175,7 +1202,11 @@ impl Client {
             return Step::Done(Ok(Answer::Data(st.out)));
         }
         match gather.requests(&st.layout, targets) {
-            Err(e) => fail(e),
+            // A write was under way: again, while the versions move.
+            Err(e) => match gather.again(&st.layout) {
+                Some(again) => self.degraded_step(st, again, targets),
+                None => fail(e),
+            },
             Ok(requests) => {
                 st.degraded = Some(gather);
                 self.pending = Some(Pending::Read(st));
@@ -1233,7 +1264,6 @@ impl Client {
             lost: Vec::new(),
             witness: Vec::new(),
             reported: Vec::new(),
-            tries: 0,
             units: Vec::new(),
             unit: 0,
             fetch: Fetch::List,
@@ -1303,15 +1333,13 @@ impl Client {
                 other => fail(other.map_or(FsError::Invalid, reply_error)),
             },
             Fetch::Confirm => {
-                if replies.first() != Some(&Reply::Msg(Msg::Ok)) {
-                    // Writes went on: the object again, a few times.
-                    st.tries += 1;
-                    match st.objects.as_mut() {
-                        Some(objects) if st.tries < 8 => objects.push(st.object),
-                        _ => (st.behind, st.tries) = (true, 0),
+                match replies.first() {
+                    Some(Reply::Msg(Msg::Ok)) => {}
+                    // Writes went on: the object again, until they pause.
+                    Some(Reply::Msg(Msg::Stale(_))) => {
+                        st.objects.get_or_insert_with(Vec::new).push(st.object);
                     }
-                } else {
-                    st.tries = 0;
+                    _ => st.behind = true,
                 }
                 self.rebuild_next(st, targets)
             }
@@ -1407,7 +1435,7 @@ impl Client {
     // GIVEN
     /// The current object stays unconfirmed: on to the next.
     fn rebuild_behind(&mut self, mut st: RebuildState, targets: &[TargetState]) -> Step {
-        (st.behind, st.tries) = (true, 0);
+        st.behind = true;
         self.rebuild_next(st, targets)
     }
 
