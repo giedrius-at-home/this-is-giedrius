@@ -1,0 +1,17 @@
+# The lab of the course "Inference serving": a toy model server with a
+# batcher, a bounded queue and deadlines, and an open-loop load generator
+# that times every request from the moment it should have been sent. It
+# stands outside the repository's workspace, so the folder can be copied
+# anywhere and built there. The standard library only.
+[package]
+name = "serving-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]
