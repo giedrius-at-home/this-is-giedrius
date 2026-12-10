@@ -18,13 +18,22 @@
 //! - fast retransmit and fast recovery (section 3.2): on the third
 //!   duplicate ACK, ssthresh = max(FlightSize / 2, 2 × SMSS) (equation 4)
 //!   and cwnd = ssthresh + 3 × SMSS; each further duplicate ACK adds
-//!   SMSS; the ACK that ends recovery sets cwnd = ssthresh;
+//!   SMSS; a partial ACK (RFC 6582 section 3.2 step 3, below) deflates
+//!   the window; the full ACK that ends recovery sets cwnd = ssthresh
+//!   (RFC 6582's option (2));
 //! - a timeout: ssthresh by equation 4, unless the segment had already
 //!   been resent by the timer, when ssthresh is held; and cwnd = 1 × SMSS,
 //!   the loss window.
 //!
-//! RFC 5681 lets cwnd = ssthresh be either slow start or congestion
-//! avoidance; this transport takes congestion avoidance. It does not do
+//! A **partial ACK** is an ACK of new data during fast recovery that does
+//! not reach `recover` (RFC 6582, NewReno): cwnd is deflated by the bytes
+//! it acknowledges, and SMSS is added back if it acknowledged at least
+//! SMSS; the window never goes below one SMSS (a floor of this build's,
+//! which the RFC does not state).
+//!
+//! RFC 5681 section 3.1 lets cwnd = ssthresh be either slow start or
+//! congestion avoidance; for Reno this transport takes congestion
+//! avoidance (CUBIC, by RFC 9438, takes slow start: see `cubic`). It does not do
 //! limited transmit (RFC 3042), which step 1 of section 3.2 says it
 //! SHOULD: that is left out, and not tested.
 
@@ -54,8 +63,12 @@ pub trait CongestionControl {
     /// A further duplicate ACK during fast recovery.
     fn on_dup_ack(&mut self);
 
-    /// The first ACK of new data after a fast retransmit: fast recovery
-    /// ends.
+    /// A partial ACK during fast recovery: an ACK of `acked` new bytes
+    /// that does not reach `recover`. Fast recovery goes on.
+    fn on_partial_ack(&mut self, acked: usize);
+
+    /// The full ACK, the first ACK of new data that reaches `recover`
+    /// after a fast retransmit: fast recovery ends.
     fn on_recovery_end(&mut self, now: Time);
 
     /// The retransmission timer expired with `flight` bytes outstanding.
@@ -110,6 +123,10 @@ impl CongestionControl for Fixed {
         todo!()
     }
 
+    fn on_partial_ack(&mut self, _acked: usize) {
+        todo!()
+    }
+
     fn on_recovery_end(&mut self, _now: Time) {
         todo!()
     }
@@ -151,6 +168,10 @@ impl CongestionControl for Reno {
     }
 
     fn on_dup_ack(&mut self) {
+        todo!()
+    }
+
+    fn on_partial_ack(&mut self, acked: usize) {
         todo!()
     }
 

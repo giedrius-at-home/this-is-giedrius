@@ -49,7 +49,10 @@
 //! and the highest sequence number sent (inclusive); others are ignored.
 //! The window of an acceptable ACK replaces the window the sender knows
 //! when its acknowledgement number is at least that of the ACK the window
-//! came from. With SACK on, each block marks the segments it wholly
+//! came from. (A simplification: this is RFC 9293 section 3.10.7.4's
+//! SND.WL1 and SND.WL2 rule with the ACK's sequence number left out, which
+//! is the same rule here because the receiver sends no data and every ACK
+//! carries sequence number 0.) With SACK on, each block marks the segments it wholly
 //! contains as received ("SACKed", RFC 2018 section 5); the highest SACKed
 //! sequence number is remembered.
 //!
@@ -69,7 +72,28 @@
 //! and not cumulatively acknowledged), sets `recover`, enters fast
 //! recovery and resends the segment at SND.UNA at once, whatever the
 //! window. Each further duplicate ACK during fast recovery is passed to
-//! the congestion control; the first ACK of new data ends fast recovery.
+//! the congestion control.
+//!
+//! An ACK of new data during fast recovery is one of two kinds (RFC 6582,
+//! NewReno, section 3.2 step 3). A **full ACK** reaches `recover`: fast
+//! recovery ends, and the congestion control sets cwnd = ssthresh. A
+//! **partial ACK** does not: the sender stays in fast recovery, tells the
+//! congestion control (which deflates the window by the bytes acknowledged
+//! and adds one SMSS back if they were at least one SMSS), and resends the
+//! segment now at SND.UNA at once, whatever the window, unless it has
+//! already been resent in this loss episode. With SACK on, that segment is
+//! usually a hole already resent, and the partial ACK then resends
+//! nothing more than SACK recovery does.
+//!
+//! Without SACK, the timer restarts on the first partial ACK of a fast
+//! recovery, as step 3 asks, and not on the later ones: an exception to
+//! rule 5.3 (below), the variant RFC 3782 called "Impatient". Otherwise a
+//! recovery that repairs one segment a round trip would hold the timer
+//! off for as many round trips as there are holes; with it, the timer
+//! fires one RTO after the first partial ACK and the rest is sent again
+//! from SND.UNA. With SACK on, every hole is known and resent as the
+//! window allows, and every partial ACK restarts the timer, by rule 5.3
+//! (RFC 6675, SACK's own recovery, keeps RFC 6298's timer).
 //!
 //! A **loss episode** lasts from a fast retransmit until SND.UNA reaches
 //! `recover`. With SACK on, during the episode, every segment below the
@@ -90,7 +114,9 @@
 //!
 //! One timer serves both the retransmissions and the persist rule. When a
 //! segment is sent and the timer is not running, it starts, to expire one
-//! RTO later (rule 5.1). An ACK of new data restarts it (5.3), or stops it
+//! RTO later (rule 5.1). An ACK of new data restarts it (5.3), except,
+//! without SACK, a second or later partial ACK in one fast recovery
+//! (above), or stops it
 //! when nothing remains in flight (5.2). An RTT sample is taken from an
 //! ACK of new data: the time since the newest segment it acknowledges
 //! whole was sent, when that segment was sent only once (Karn's rule,
@@ -185,6 +211,8 @@ pub struct Sender {
     last_window: Option<u32>,
     dupacks: u32,
     in_recovery: bool,
+    /// A partial ACK has come in this fast recovery.
+    partial_seen: bool,
     episode: bool,
     recover: u64,
     extra: u64,
@@ -216,6 +244,7 @@ impl Sender {
             last_window: None,
             dupacks: 0,
             in_recovery: false,
+            partial_seen: false,
             episode: false,
             recover: 0,
             extra: 0,
@@ -360,6 +389,7 @@ impl Sender {
                 let flight = usize::try_from(self.max_sent - self.una).unwrap_or(usize::MAX);
                 self.cc.on_fast_retransmit(flight, now);
                 self.in_recovery = true;
+                self.partial_seen = false;
                 self.episode = true;
                 self.recover = self.max_sent;
                 self.urgent = Urgent::FastRetransmit;
@@ -422,9 +452,24 @@ impl Sender {
         self.dupacks = 0;
         self.persist_fired = false;
 
+        let mut restart = true;
         if self.in_recovery {
-            self.in_recovery = false;
-            self.cc.on_recovery_end(now);
+            if self.una >= self.recover {
+                // A full ACK (RFC 6582 section 3.2 step 3).
+                self.in_recovery = false;
+                self.cc.on_recovery_end(now);
+            } else {
+                // A partial ACK: the next hole, at once.
+                self.cc
+                    .on_partial_ack(usize::try_from(acked).unwrap_or(usize::MAX));
+                if self.segments.get(&self.una).is_some_and(|s| !s.resent) {
+                    self.urgent = Urgent::FastRetransmit;
+                }
+                // Without SACK, only the first partial ACK restarts the
+                // timer.
+                restart = self.config.sack || !self.partial_seen;
+                self.partial_seen = true;
+            }
         } else if acked > 0 {
             let srtt = self.rto.srtt();
             self.cc
@@ -439,8 +484,10 @@ impl Sender {
         }
         self.timer = if self.segments.is_empty() {
             None
-        } else {
+        } else if restart || self.timer.is_none() {
             Some(now + self.rto.rto())
+        } else {
+            self.timer
         };
         if self.urgent == Urgent::FastRetransmit && !self.segments.contains_key(&self.una) {
             self.urgent = Urgent::None;

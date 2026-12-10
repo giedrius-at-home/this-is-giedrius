@@ -7,24 +7,27 @@
 //! - **Constants.** C = 0.4 (section 5.1: "C SHOULD be set to 0.4"),
 //!   β_cubic = 0.7 (section 4.6), and α_cubic = 3 × (1 − β_cubic) /
 //!   (1 + β_cubic) (section 4.3).
-//! - **The start** is Reno's: the initial window of RFC 5681 equation 1,
-//!   ssthresh unlimited, slow start (cwnd += min(N, SMSS) for each ACK)
-//!   while cwnd < ssthresh. RFC 9438 section 4.10 says slow start while
-//!   cwnd is "no more than" ssthresh; this transport starts congestion
-//!   avoidance at cwnd = ssthresh, as RFC 5681 allows, so that the stage
-//!   begins with the window the reduction left (`cwnd_epoch` of Figure 2).
+//! - **Slow start** is Reno's: the initial window of RFC 5681 equation 1,
+//!   ssthresh unlimited, and cwnd += min(N, SMSS) for each ACK while cwnd
+//!   is no more than ssthresh: RFC 9438 section 4.10, "When cwnd is no
+//!   more than ssthresh, CUBIC MUST employ a slow start algorithm", so at
+//!   cwnd = ssthresh too (where Reno, as RFC 5681 allows, takes congestion
+//!   avoidance). The first ACK after fast recovery, which leaves cwnd =
+//!   ssthresh, is therefore one of slow start.
 //! - **A congestion event** (the third duplicate ACK; section 4.6, Figure
 //!   5, with fast convergence by section 4.7 first): W_max = cwnd ×
 //!   (1 + β_cubic) / 2 if fast convergence is on and cwnd < W_max, else
 //!   W_max = cwnd; cwnd_prior = cwnd; ssthresh = max(flight × β_cubic, 2)
 //!   in segments; cwnd = max(ssthresh, 2). Fast recovery is RFC 5681's
-//!   (section 4.2: CUBIC "does not make any changes to the TCP Fast
-//!   Recovery and Fast Retransmit algorithms"): cwnd = ssthresh + 3
-//!   segments on entering it, one more for each further duplicate ACK,
+//!   with RFC 6582's partial ACKs (section 4.2: CUBIC "does not make any
+//!   changes to the TCP Fast Recovery and Fast Retransmit algorithms"):
+//!   cwnd = ssthresh + 3 segments on entering it, one more for each
+//!   further duplicate ACK, less the segments a partial ACK acknowledges
+//!   (plus one back if it acknowledged at least one, never below one),
 //!   and ssthresh when it ends.
 //! - **A congestion avoidance stage** starts when fast recovery ends, or,
 //!   after a timeout or a slow start that ended without a loss, at the
-//!   first ACK with cwnd ≥ ssthresh. At its start: t_epoch = now,
+//!   first ACK with cwnd > ssthresh. At its start: t_epoch = now,
 //!   cwnd_epoch = cwnd, W_est = cwnd_epoch (section 4.3), and K by Figure
 //!   2, K = ∛((W_max − cwnd_epoch) / C) (zero if W_max ≤ cwnd_epoch).
 //!   After a timeout, or without any loss yet, K = 0 and W_max =
@@ -134,6 +137,11 @@ impl CongestionControl for Cubic {
     }
 
     fn on_dup_ack(&mut self) {
+        todo!()
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn on_partial_ack(&mut self, acked: usize) {
         todo!()
     }
 

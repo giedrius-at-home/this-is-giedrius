@@ -160,11 +160,13 @@ fn the_window_follows_w_cubic_after_a_loss() {
         close(at(&trace, t), want, 1.5, &format!("cwnd at {t:.3} s"));
     }
     // The window at the stated times, from an independent computation of
-    // the same rules in Python (`python3 -I`, f64 like Rust): 86.636,
-    // 95.611 and 102.818 segments (whole bytes / 1 000).
+    // the same rules in Python (`python3 -I`, f64 like Rust), with the
+    // first ACK after recovery one of slow start (section 4.10, cwnd =
+    // ssthresh): 86.636, 95.611 and 102.790 segments (whole bytes /
+    // 1 000).
     close(at(&trace, 1.0), 86.636, 0.002, "cwnd at 1 s");
     close(at(&trace, 2.0), 95.611, 0.002, "cwnd at 2 s");
-    close(at(&trace, 6.0), 102.818, 0.002, "cwnd at 6 s");
+    close(at(&trace, 6.0), 102.790, 0.002, "cwnd at 6 s");
 }
 
 #[test]
@@ -197,10 +199,20 @@ fn at_a_short_round_trip_the_reno_friendly_estimate_rules() {
 fn the_target_is_held_to_one_and_a_half_times_the_window() {
     // Section 4.2: the target is at most 1.5 × cwnd, so one ACK adds at
     // most (1.5 × cwnd − cwnd) / cwnd = 0.5 segments. With a round trip
-    // of 100 s, W_cubic(t + RTT) is enormous and the clamp decides.
+    // of 100 s, W_cubic(t + RTT) is enormous and the clamp decides. The
+    // first ACK after recovery finds cwnd = ssthresh = 70, and section
+    // 4.10 says slow start then ("When cwnd is no more than ssthresh,
+    // CUBIC MUST employ a slow start algorithm"): 71.
     let mut c = after_loss(100, false, Time::ZERO);
     c.on_ack(SMSS, Time::from_secs(1), Some(Duration::from_secs(100)));
-    close(c.cwnd_segments(), 70.5, 1e-9, "70 + (105 − 70) / 70");
+    close(
+        c.cwnd_segments(),
+        71.0,
+        1e-9,
+        "slow start at cwnd = ssthresh (RFC 9438 section 4.10)",
+    );
+    c.on_ack(SMSS, Time::from_secs(1), Some(Duration::from_secs(100)));
+    close(c.cwnd_segments(), 71.5, 1e-9, "71 + (106.5 − 71) / 71");
 }
 
 #[test]
@@ -215,16 +227,22 @@ fn a_timeout_starts_over_with_k_zero() {
     // A repeated timeout of the same segment keeps ssthresh (RFC 5681).
     c.on_timeout(SMSS, true, at_ms(300));
     assert_eq!(c.ssthresh(), 49 * SMSS);
-    // Slow start to 49 segments, then the first ACK in congestion
-    // avoidance starts the stage.
-    while c.cwnd() < 49 * SMSS {
+    // Slow start while cwnd is no more than ssthresh (section 4.10), so
+    // up to 50 segments, one past 49; then the first ACK in congestion
+    // avoidance starts the stage, with W_max = cwnd_epoch = 50.
+    while c.cwnd() <= 49 * SMSS {
         c.on_ack(SMSS, at_ms(400), None);
     }
-    assert_eq!(c.cwnd(), 49 * SMSS);
+    assert_eq!(
+        c.cwnd(),
+        50 * SMSS,
+        "slow start goes on at cwnd = ssthresh (RFC 9438 section 4.10)"
+    );
+    assert_eq!(c.epoch(), None);
     c.on_ack(SMSS, at_ms(500), Some(ms(100)));
     assert_eq!(c.epoch(), Some(at_ms(500)));
     assert_eq!(c.k(), 0.0);
-    assert_eq!(c.w_max(), 49.0);
+    assert_eq!(c.w_max(), 50.0);
 }
 
 /// The time from a loss at `w` segments until the window is `w` again,
@@ -266,6 +284,9 @@ fn cubic_regains_its_window_in_about_k_and_reno_in_half_the_window_in_rounds() {
 fn cubic_config() -> Config {
     Config {
         sack: true,
+        // RFC 9438 section 4.7: fast convergence "SHOULD be disabled" for
+        // a single CUBIC flow with no other traffic, as here. It is on so
+        // that the test runs that code too.
         algorithm: Algorithm::Cubic {
             fast_convergence: true,
         },
@@ -291,8 +312,8 @@ fn cubic_delivers_the_stream_over_rough_links() {
 fn on_a_long_lossy_path_cubic_moves_more_than_reno() {
     // 100 Mbit/s, 200 ms round trip, one datagram in 2 000 lost: Reno's
     // window grows a segment a round trip after each loss, CUBIC's by
-    // the cubic. Over 20 s CUBIC reads more: the reference read 16 908 000
-    // bytes with CUBIC and 14 916 000 with Reno over the two seeds, 1.13
+    // the cubic. Over 20 s CUBIC reads more: the reference read 16 894 800
+    // bytes with CUBIC and 14 887 200 with Reno over the two seeds, 1.13
     // times as much.
     let link = |seed| LinkConfig {
         rate: Some(100_000_000),

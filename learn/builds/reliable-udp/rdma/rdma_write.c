@@ -13,7 +13,13 @@
  * `chunk` bytes, the last one RDMA WRITE WITH_IMM carrying the length, and
  * polls its CQ; the target posts one receive and polls its CQ for the
  * IBV_WC_RECV_RDMA_WITH_IMM completion. Both print the FNV-1a 64 digest
- * of the bytes and the CPU time they used (getrusage).
+ * of the bytes and the CPU time they used (getrusage), and tear down
+ * what they made in reverse order (the checklist's step 9).
+ *
+ * For a lab of two machines you own, and no more: the target allocates
+ * and registers as many bytes as the writer says, trusting it, and the
+ * GRH's hop_limit of 1 reaches only a peer on the same link (a direct
+ * cable or one switch), as in the lab.
  *
  * Build: gcc -O2 -Wall -o rdma_write rdma_write.c -libverbs
  */
@@ -101,10 +107,15 @@ static void open_all(struct ctx *c, int access) {
     fprintf(stderr, "device %s\n", ibv_get_device_name(list[0]));
     ibv_free_device_list(list);
     c->pd = ibv_alloc_pd(c->dev);
+    if (!c->pd)
+        DIE("ibv_alloc_pd failed: %s", strerror(errno));
     c->cq = ibv_create_cq(c->dev, 256, NULL, NULL, 0);
+    if (!c->cq)
+        DIE("ibv_create_cq failed: %s", strerror(errno));
     c->mr = ibv_reg_mr(c->pd, c->buf, c->size ? c->size : 1, access);
-    if (!c->pd || !c->cq || !c->mr)
-        DIE("ibv_alloc_pd, ibv_create_cq or ibv_reg_mr failed: %s", strerror(errno));
+    if (!c->mr)
+        DIE("ibv_reg_mr of %zu bytes failed: %s (registered memory is locked memory: see `ulimit -l`)",
+            c->size, strerror(errno));
     struct ibv_qp_init_attr init = {
         .send_cq = c->cq,
         .recv_cq = c->cq,
@@ -122,6 +133,14 @@ static void open_all(struct ctx *c, int access) {
     };
     if (ibv_modify_qp(c->qp, &a, IBV_QP_STATE | IBV_QP_PKEY_INDEX | IBV_QP_PORT | IBV_QP_ACCESS_FLAGS))
         DIE("ibv_modify_qp to INIT failed");
+}
+
+/* Step 9: everything open_all made, in reverse order. */
+static void close_all(struct ctx *c) {
+    if (ibv_destroy_qp(c->qp) || ibv_destroy_cq(c->cq) || ibv_dereg_mr(c->mr) ||
+        ibv_dealloc_pd(c->pd) || ibv_close_device(c->dev))
+        DIE("tearing down failed");
+    free(c->buf);
 }
 
 static struct info mine(struct ctx *c) {
@@ -154,6 +173,7 @@ static void connect_qp(struct ctx *c, const struct info *me, const struct info *
             .is_global = 1,
             .dlid = peer->lid,
             .port_num = 1,
+            /* hop_limit 1: the peer is on the same link (see the top). */
             .grh = {.dgid = peer->gid, .sgid_index = (uint8_t)c->gid_index, .hop_limit = 1},
         },
     };
@@ -193,8 +213,11 @@ static int target(int port, int gid_index) {
     close(ls);
     uint64_t size;
     full(fd, &size, sizeof size, 0);
+    /* The writer's size, trusted: a lab of your own machines only. */
     struct ctx c = {.size = size, .gid_index = gid_index};
     c.buf = calloc(1, size ? size : 1);
+    if (!c.buf)
+        DIE("cannot allocate %" PRIu64 " bytes", size);
     open_all(&c, IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE);
     /* The receive that the WRITE WITH_IMM will complete; it needs no buffer. */
     struct ibv_recv_wr rr = {.wr_id = 1}, *bad_r;
@@ -218,6 +241,7 @@ static int target(int port, int gid_index) {
     report("target", &c, t1 - t0, u0, s0);
     full(fd, &go, 1, 1);
     close(fd);
+    close_all(&c);
     return 0;
 }
 
@@ -231,6 +255,8 @@ static int writer(const char *path, const char *host, const char *port, size_t c
     fstat(fileno(f), &st);
     struct ctx c = {.size = (size_t)st.st_size, .gid_index = gid_index};
     c.buf = malloc(c.size ? c.size : 1);
+    if (!c.buf)
+        DIE("cannot allocate %zu bytes", c.size);
     if (c.size && fread(c.buf, 1, c.size, f) != c.size)
         DIE("%s: short read", path);
     fclose(f);
@@ -285,15 +311,20 @@ static int writer(const char *path, const char *host, const char *port, size_t c
     printf("writer: %zu chunks of %zu bytes\n", chunks, chunk);
     report("writer", &c, t1 - t0, u0, s0);
     close(fd);
+    close_all(&c);
     return 0;
 }
 
 int main(int argc, char **argv) {
     if (argc >= 3 && strcmp(argv[1], "recv") == 0)
         return target(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 1);
-    if (argc >= 5 && strcmp(argv[1], "send") == 0)
-        return writer(argv[2], argv[3], argv[4], (argc > 5 ? (size_t)atol(argv[5]) : 64) * 1024,
-                      argc > 6 ? atoi(argv[6]) : 1);
+    if (argc >= 5 && strcmp(argv[1], "send") == 0) {
+        long kib = argc > 5 ? atol(argv[5]) : 64;
+        /* A chunk of 0 would divide by zero; 1 GiB is plenty for one WRITE. */
+        if (kib < 1 || kib > 1024 * 1024)
+            DIE("the chunk is 1 to 1048576 KiB, not %s", argv[5]);
+        return writer(argv[2], argv[3], argv[4], (size_t)kib * 1024, argc > 6 ? atoi(argv[6]) : 1);
+    }
     fprintf(stderr, "usage: %s recv <port> [gid_index]\n"
                     "       %s send <file> <host> <port> [chunk KiB] [gid_index]\n",
             argv[0], argv[0]);

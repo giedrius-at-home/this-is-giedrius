@@ -47,6 +47,81 @@ fn the_window_is_the_buffer_less_what_the_application_has_not_read() {
 }
 
 #[test]
+fn out_of_order_bytes_beyond_the_window_are_not_held() {
+    // The window bounds what is held out of order too, or a sender could
+    // make the receiver keep more than its buffer. Buffer 3 000, nothing
+    // delivered: the right edge is 3 000.
+    let config = small_buffer(3_000);
+    let mut r = Receiver::new(&config);
+    let bytes = data(6_000, 56);
+    // Held: 1 000 to 2 000.
+    r.on_datagram(
+        &segment(&config, 1_000, &bytes[1_000..2_000], false),
+        at_ms(1),
+    );
+    // Straddles the edge: 2 500 to 3 500 is clipped to 2 500 to 3 000.
+    r.on_datagram(
+        &segment(&config, 2_500, &bytes[2_500..3_500], false),
+        at_ms(2),
+    );
+    // Wholly beyond it: not held at all.
+    r.on_datagram(
+        &segment(&config, 4_000, &bytes[4_000..5_000], false),
+        at_ms(3),
+    );
+    let held: Vec<(u32, u32)> = r.held_blocks().iter().map(|b| (b.left, b.right)).collect();
+    assert_eq!(
+        held,
+        [(1_000, 2_000), (2_500, 3_000)],
+        "only what lies inside the window is held"
+    );
+    let acks = drain(|| r.poll_transmit(at_ms(3)));
+    let last = acks.last().unwrap();
+    assert_eq!(last.ack, Some(0));
+    assert!(
+        blocks(last).iter().all(|&(_, right)| right <= 3_000),
+        "no SACK block reaches past the window: {:?}",
+        blocks(last)
+    );
+    // The holes filled, exactly the window's 3 000 bytes are delivered.
+    r.on_datagram(&segment(&config, 0, &bytes[..1_000], false), at_ms(4));
+    r.on_datagram(
+        &segment(&config, 2_000, &bytes[2_000..2_500], false),
+        at_ms(5),
+    );
+    assert_eq!(r.readable(), 3_000);
+    assert!(r.held_blocks().is_empty());
+}
+
+#[test]
+fn zero_window_acks_are_not_duplicates() {
+    // An ACK of a zero window answers a probe, or a segment that met a
+    // full buffer: it says nothing about a loss. Three identical
+    // zero-window ACKs must not start a fast retransmit.
+    let config = Config {
+        algorithm: rudp::Algorithm::Reno,
+        ..small_buffer(60_000)
+    };
+    let mut s = Sender::new(&config);
+    s.write(&data(20_000, 57));
+    assert_eq!(drain(|| s.poll_transmit(at_ms(0))).len(), 3, "IW 3 × 1 200");
+    let closed = ack(&config, 1_200, 0, &[]);
+    for t in 40..44 {
+        s.on_datagram(&closed, at_ms(t));
+    }
+    assert_eq!(
+        s.stats().fast_retransmits,
+        0,
+        "zero-window ACKs were counted as duplicates"
+    );
+    assert!(!s.in_recovery());
+    assert!(
+        drain(|| s.poll_transmit(at_ms(44))).is_empty(),
+        "the window is closed"
+    );
+}
+
+#[test]
 fn a_segment_into_a_zero_window_is_dropped_but_answered() {
     // RFC 9293 section 3.8.6.1: "When the receiving TCP peer has a zero
     // window and a segment arrives, it must still send an acknowledgment

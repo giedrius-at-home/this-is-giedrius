@@ -85,6 +85,9 @@ fn over_loopback(
 
 fn config() -> Config {
     Config {
+        // RFC 9438 section 4.7: fast convergence "SHOULD be disabled" for
+        // a single CUBIC flow with no other traffic, as here. It is on so
+        // that the test runs that code too.
         algorithm: Algorithm::Cubic {
             fast_convergence: true,
         },
@@ -108,6 +111,19 @@ fn a_file_crosses_loopback_intact() {
 #[test]
 fn a_file_crosses_loopback_intact_through_loss_and_delay() {
     // 2% of the datagrams each way dropped, 5 ms added each way.
+    //
+    // The end cannot strand either side, however slow the machine. The
+    // receiver ends on the first FIN it gets and then stays until nothing
+    // has come for `LINGER`, so a FIN resent while it lingers restarts
+    // its wait. The sender, once every byte is acknowledged, stops after
+    // `FIN_TRIES` expiries without the ACK of its FIN, or after `IDLE`
+    // in silence, and reports success: the receiver has every byte. A
+    // failure needs the FIN and all its `FIN_TRIES` resends lost: five
+    // draws of 2% in a row from the injector (about 3 in a billion), or
+    // as many drops in the kernel, which on loopback drops only when a
+    // socket's buffer is full, and at the end only the FIN and its ACKs
+    // are in flight. A loaded machine stretches the timers; that drops
+    // nothing.
     let bytes = data(1 << 20, 82);
     let Some((got, sent)) = over_loopback(&bytes, &config(), 0.02, ms(5)) else {
         return;

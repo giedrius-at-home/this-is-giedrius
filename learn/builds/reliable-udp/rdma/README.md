@@ -10,11 +10,15 @@ receive, and the writer learns that the data is in place from its
 completion queue.
 
 Nothing in this folder is run by `cargo test`. It is a checklist and a
-measurement. It needs two machines with an RDMA device each, real
-hardware or software RoCE (`rxe`) over Ethernet, as in the lab *From a
-handshake to soft RoCE*: `rdma link show` lists it, and
-`ibv_devinfo -v` shows the GID table. With rxe, the GID of RoCE v2 over
-IPv4 is usually index 1 (`::ffff:a.b.c.d`), and `active_mtu` is 1024.
+measurement, and it is for two Linux machines of your own, each with an
+RDMA device, such as the lab's two laptops joined by a cable: real
+hardware, or software RoCE (`rxe`) over Ethernet, as in the lab *From a
+handshake to soft RoCE*. Setting up a soft-RoCE link (`rdma link add
+rxe0 type rxe netdev <interface>`) needs root and loads kernel modules
+(`rdma_rxe` and the verbs modules), so do it only on machines that are
+yours. Once it is there, `rdma link show` lists it, and `ibv_devinfo -v`
+shows the GID table. With rxe, the GID of RoCE v2 over IPv4 is usually
+index 1 (`::ffff:a.b.c.d`), and `active_mtu` is 1024.
 
 ## The rule on `unsafe`
 
@@ -36,15 +40,18 @@ this is the one thing the borrow checker cannot see for you.
 - **`sideway` 0.4.3**, the alternative: newer bindings that follow the
   `ibv_wr_*` "extended" verbs, linked against the system's libibverbs.
 - **C**, the fallback, given in full in `rdma_write.c` in this folder:
-  the same transfer against libibverbs, about 300 lines. Use it when neither
-  crate builds on your machine, or to check your Rust against it.
+  the same transfer against libibverbs, about 330 lines. Use it when
+  neither crate builds on your machine, or to check your Rust against it.
+  It is for a lab of your own machines: the target allocates what the
+  writer asks for, trusting it, and its hop limit of 1 reaches only a
+  peer on the same link.
 
 The two crates' descriptions are the course's reading of their pages,
 not a build: neither crate was compiled for this course (the course's
 machines could not fetch them). Read the documentation of the version
 you pin on docs.rs before you write against it, and expect to check what
 a safe wrapper promises about the lifetime of registered memory. The C
-program was compiled and run (below).
+program, as it is now, was compiled and run on the laptops (below).
 
 ```bash
 gcc -O2 -Wall -o rdma_write rdma_write.c -libverbs

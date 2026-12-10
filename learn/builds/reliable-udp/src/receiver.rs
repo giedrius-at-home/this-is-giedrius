@@ -34,23 +34,32 @@
 //! its next expected sequence number and current window (zero)").
 //!
 //! With SACK on, an ACK lists up to three blocks of the bytes held out of
-//! order, by RFC 2018 section 4: first, the block that holds the segment
-//! that triggered the ACK, unless that segment moved RCV.NXT; then the
-//! blocks that recent ACKs reported first, newest first, each once (a
-//! block that has grown since is reported as it is now); then any other
-//! blocks held, lowest first. A block whose last byte is the one before
+//! order. First, as RFC 2018 section 4 says it MUST, the block that holds
+//! the segment that triggered the ACK, unless that segment moved RCV.NXT.
+//! Then the blocks that recent ACKs reported first, newest first, each
+//! once (a block that has grown since is reported as it is now); then any
+//! other blocks held, lowest first. RFC 2018 asks only that the most
+//! recently reported blocks be repeated, and says the blocks after the
+//! first "may be listed in arbitrary order": this order is the build's
+//! choice, and milestone 3 tests it. A block whose last byte is the one before
 //! a FIN the receiver has taken covers the FIN's sequence number too, so
 //! that the sender can see the FIN arrived. The receiver never discards
 //! what it has reported (it does not renege).
 //!
-//! After the application reads, the receiver sends a **window update**
-//! (an ACK like the others, with no first block of its own) when the
-//! window last advertised was smaller than the threshold and the window
-//! is now larger than it by at least the threshold. The threshold is the
-//! smaller of half the buffer and one MSS, RFC 9293 section 3.8.6.2.2's.
-//! A window that was advertised at least that large needs no update: the
-//! sender can still send, and the ACKs of what it sends carry the new
-//! window.
+//! Every ACK advertises the window as it is, the buffer less what is
+//! unread. That is a simplification of RFC 9293 section 3.8.6.2.2, the
+//! receiver's silly window avoidance, which keeps the right edge
+//! RCV.NXT + RCV.WND fixed until the space not yet advertised reaches
+//! min(RCV.BUFF / 2, MSS), and so never moves the edge by less.
+//!
+//! The same amount, the smaller of half the buffer and one MSS, is used
+//! here only as the threshold for an unsolicited **window update**: after
+//! the application reads, the receiver sends one (an ACK like the others,
+//! with no first block of its own) when the window last advertised was
+//! smaller than the threshold and the window is now larger than it by at
+//! least the threshold. A window that was advertised at least that large
+//! needs no update: the sender can still send, and the ACKs of what it
+//! sends carry the new window.
 
 use std::collections::{BTreeMap, VecDeque};
 

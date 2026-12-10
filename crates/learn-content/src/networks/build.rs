@@ -32,7 +32,7 @@ pub fn project() -> Build {
             ),
             measure(
                 "loopback",
-                "4 MiB over a real UDP socket on 127.0.0.1 with 5 ms added each way, at 0, 0.1%, 1% and 5% injected loss, beside the kernel's TCP measured with iperf3",
+                "4 MiB over a real UDP socket on 127.0.0.1 with 5 ms added each way, at 0, 0.1%, 1% and 5% injected loss, beside the kernel's TCP, which you measure with iperf3 on your own machine",
                 "Mb/s",
                 false,
             ),
@@ -61,7 +61,7 @@ The sender and the receiver are state machines that never read a clock or touch 
 
 Part two is optional and not tested: the same file moved by RDMA WRITE on a reliable-connected queue pair, over software RoCE on two Linux machines of your own, and the target's CPU time set beside your transport's.
 
-It is about 1 400 lines of Rust for you, in one crate with no dependencies.
+It is about 1 000 lines of Rust for you, in one crate with no dependencies. It was built and tested with Rust 1.99.1; the let chains in the given code need 1.88 or later.
 
 **Why it is worth building**
 
@@ -95,8 +95,11 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 **Where it is simpler than TCP**
 
 - **Its own header.** Version, flags (ACK and FIN only), a connection id, 32-bit sequence and acknowledgement numbers, a 32-bit window in bytes with no scaling, the payload's length and the checksum, then up to three SACK blocks. No ports, since UDP has them; no options; and the checksum covers the header and payload only, not a pseudo-header.
-- **No handshake.** Both ends are given the same configuration: the connection id, the first sequence number, the MSS, whether SACK is on and the receive buffer. A real connection agrees these in its SYNs. The FIN still takes one sequence number, and there is no TIME-WAIT.
+- **No handshake.** Both ends are given the same configuration: the connection id, the first sequence number, the MSS, whether SACK is on and the receive buffer. A real connection agrees these in its SYNs. The FIN still takes one sequence number, and there is no FIN-WAIT or TIME-WAIT: once every byte is acknowledged, the sender stops waiting for the ACK of its FIN after four expiries of its timer.
 - **An ACK for every segment.** No delayed ACKs, so Mathis's constant is √(3/2), not √(3/4); and no limited transmit, RACK, tail loss probe, HyStart++ or timestamps.
+- **SACK recovery inside Reno's window.** With SACK on, the holes are resent as Reno's inflated window allows, not by RFC 6675's count of the bytes in the pipe.
+- **A simpler receive window.** Every ACK advertises the buffer less what is unread. RFC 9293 section 3.8.6.2.2 keeps the right edge fixed until it can move by the smaller of half the buffer and one MSS; the build uses that amount only to decide when to send a window update of its own. The sender takes the window of any ACK not older than the last, which is RFC 9293's SND.WL1 and SND.WL2 rule with the sequence number left out, since the receiver sends no data.
+- **Its own choice where an RFC leaves one.** At cwnd = ssthresh Reno takes congestion avoidance, which RFC 5681 section 3.1 allows, and CUBIC slow start, which RFC 9438 section 4.10 requires. After the first SACK block, which RFC 2018 section 4 fixes, the receiver lists the recently reported blocks newest first, where the RFC allows any order. And without SACK only the first partial ACK of a fast recovery restarts the timer, the variant of NewReno that RFC 3782 called Impatient; with SACK every one does.
 - **One floor on the RTO.** The library's floor is on the whole RTO, RFC 6298's 1 s by default, and the program uses 200 ms. Linux's 200 ms is a floor on the variance term, not on the total, as *TCP: reliability and congestion control* shows.
 
 **The tests say right, not fast**
@@ -150,9 +153,9 @@ Afterwards you have a transport that is correct and slow, and you can say why. T
             "Selective acknowledgements",
             "Turn SACK on. The receiver keeps what arrives out of order and reports it in up to three blocks, the block that holds the segment just arrived first, then the blocks it reported most recently, as RFC 2018 section 4 says. The sender marks what the blocks cover and resends only the holes, lowest first.
 
-The tests play RFC 2018's three examples of section 7 block for block. Then three segments are lost from a flight of twenty: with SACK exactly those three are sent again, in order, with one fast retransmit and no timeout; without it, at least fifteen. On a lossy link SACK resends less than a quarter of what go-back-N does.
+The tests play RFC 2018's three examples of section 7 block for block. Then three segments are lost from a flight of twenty: with SACK exactly those three are sent again, in order, with one fast retransmit and no timeout; without it, at least fifteen. On a lossy link SACK resends less than a quarter of what go-back-N does. After a timeout the sender forgets what the SACKs said, as RFC 2018 section 5 asks, and sends those segments again.
 
-Afterwards you know why every TCP since 1996 asks for SACK in its SYN. This is the SACK of *TCP: reliability and congestion control*.",
+Afterwards you know why every modern TCP asks for SACK in its SYN. This is the SACK of *TCP: reliability and congestion control*.",
         ),
         milestone(
             "m4_rto",
@@ -168,23 +171,23 @@ Afterwards you can read `rto:` in `ss -ti` and say where the number came from. T
             "Flow control",
             "The receiver's window is its buffer less what the application has not read, sent with every ACK. When reading opens it far enough, the receiver sends a window update; the sender never sends past the window, and waits rather than send a silly small segment. A zero window is probed one byte at a time, after an RTO and then ever more slowly, as RFC 9293 section 3.8.6.1 asks.
 
-The tests stall the reader until the window closes, and ask that the probes reopen it; then they drop the window update itself, and the next probe must repair it. A slow reader with a 32 KiB buffer sets the pace, and the wire never shows a byte past the window.
+The tests stall the reader until the window closes, and ask that the probes reopen it; then they drop the window update itself, and the next probe must repair it. A slow reader with a 32 KiB buffer sets the pace, and the wire never shows a byte past the window. The receiver holds nothing out of order beyond its window either, and three ACKs of a zero window are not taken for duplicates.
 
 Afterwards you know what a zero window in a capture means, and why a slow consumer slows the producer rather than losing data. This is the receive window of *TCP: reliability and congestion control*.",
         ),
         milestone(
             "m6_reno",
             "Reno",
-            "Write `cc::Reno` by RFC 5681, behind the trait `CongestionControl`: the initial window of equation 1, slow start by equation 2, congestion avoidance by equation 3, fast retransmit on the third duplicate ACK with ssthresh by equation 4 and the window inflated by three segments, and one segment after a timeout. A new ACK during recovery that does not reach `recover` keeps the sender in it, as RFC 6582 says.
+            "Write `cc::Reno` by RFC 5681, behind the trait `CongestionControl`: the initial window of equation 1, slow start by equation 2, congestion avoidance by equation 3, fast retransmit on the third duplicate ACK with ssthresh by equation 4 and the window inflated by three segments, and one segment after a timeout. Recovery is NewReno's, RFC 6582 section 3.2 step 3: a partial ACK, one that does not reach `recover`, deflates the window by what it acknowledged, resends the next hole at once and keeps the sender in fast recovery; the full ACK ends it with cwnd = ssthresh.
 
-The tests check the equations with the lesson's numbers: a flight of 40 segments gives ssthresh 20 and a window of 23. Slow start doubles the window each round trip; the second duplicate ACK starts nothing and the third does; an ACK that changes the window is not a duplicate. Over a bottleneck Reno repairs its losses with fast retransmits, not the timer, and two flows converge to a fair share.
+The tests check the equations with the lesson's numbers: a flight of 40 segments gives ssthresh 20 and a window of 23. Slow start doubles the window each round trip; the second duplicate ACK starts nothing and the third does; an ACK that changes the window is not a duplicate. With two segments lost from one window, the partial ACK resends the second at once, with no timeout. Over a bottleneck Reno repairs its losses with fast retransmits, not the timer, and two flows converge to a fair share.
 
 Afterwards you can predict the saw-tooth of a flow before you plot it. This is Reno in *TCP: reliability and congestion control*.",
         ),
         milestone(
             "m7_cubic",
             "CUBIC",
-            "Write `Cubic` by RFC 9438 section 4, behind the same trait: C = 0.4 and β = 0.7, K and W_cubic of Figures 1 and 2, the Reno-friendly estimate with α = 3 × (1 − β) / (1 + β), the target held to 1.5 times the window, fast convergence, and a start over with K = 0 after a timeout.
+            "Write `Cubic` by RFC 9438 section 4, behind the same trait: C = 0.4 and β = 0.7, K and W_cubic of Figures 1 and 2, the Reno-friendly estimate with α = 3 × (1 − β) / (1 + β), the target held to 1.5 times the window, fast convergence, and a start over with K = 0 after a timeout. Slow start goes on while cwnd is no more than ssthresh, as section 4.10 says it MUST, so at cwnd = ssthresh too, where Reno takes congestion avoidance.
 
 The tests take W_max = 100 and a window of 70 after the cut: K = ∛75 = 4.217 s, and the window at stated times after a loss is checked to a tolerance against an independent model. At a short round trip the Reno-friendly estimate rules. After a loss at 300 segments and 100 ms, Reno needs 17.2 s to regain its window and CUBIC 6.2 s, near K = ∛225 = 6.08 s. On a long lossy path CUBIC moves more than Reno.
 
@@ -194,6 +197,8 @@ Afterwards you can say why Linux made CUBIC its default and when it makes no dif
             "m8_udp",
             "Over a real socket",
             "Write `net::send_file`, `net::recv_file` and the `Injector`. The same sender and receiver now run on a `UdpSocket` with a real clock: each loop waits on the socket until the timer the state machine asked for, feeds it what arrived and sends what it gives. The injector drops datagrams by a seeded generator and holds the rest for a delay, in your own code, so a lossy path needs no root.
+
+The end needs care with no FIN-WAIT or TIME-WAIT: the receiver stays until nothing has come for a second, and the sender, once every byte is acknowledged, stops waiting for the ACK of its FIN after four expiries.
 
 The tests check the injector's drops and timing, then move a file across 127.0.0.1, first clean and then with 2% of the datagrams dropped and 5 ms added each way, and the digests must match. Without a socket to bind, in a sandbox, the test says so in one line and passes.
 
@@ -429,7 +434,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(todos, 87, "the bodies left to write");
+        assert_eq!(todos, 90, "the bodies left to write");
         // The finished modules are finished in both.
         for file in GIVEN {
             assert!(
@@ -533,6 +538,9 @@ mod tests {
             "**No handshake.**",
             "**An ACK for every segment.**",
             "**One floor on the RTO.**",
+            "**SACK recovery inside Reno's window.**",
+            "**A simpler receive window.**",
+            "**Its own choice where an RFC leaves one.**",
             "Mathis, Semke, Mahdavi and Ott (1997), rate ≈ (MSS / RTT) × √(3/2) / √p",
             "*Frames, packets, segments: the layers with real bytes*",
             "*TCP: reliability and congestion control*",
@@ -698,7 +706,28 @@ mod tests {
         let mathis = 1_200.0 * 8.0 / 0.040 * (1.5f64).sqrt() / 0.01f64.sqrt() / 1e6;
         assert!((mathis - 2.94).abs() < 0.01);
         assert!(read("README.md").contains("1 200 × 8 / 0.040 × 1.2247 / 0.1 = 2.9 Mb/s"));
-        assert!(build.brief.contains("about 1 400 lines of Rust"));
+        // Non-blank lines that are not comments, the reference's learner
+        // modules less the starter's: 1 019 when this was written.
+        assert!(build.brief.contains("about 1 000 lines of Rust"));
+        // Built with the only toolchain tried; the given code's let chains
+        // need 1.88, and no older minimum is declared.
+        let rust = "built and tested with Rust 1.99.1; the let chains in the given code need 1.88 or later";
+        assert!(build.brief.contains(rust));
+        assert!(read("README.md").replace('\n', " ").contains(rust));
+        assert!(!read("Cargo.toml").contains("rust-version"));
+        // m6: NewReno's partial ACK, RFC 6582 section 3.2 step 3, and the
+        // tests that tell it from the two wrong readings.
+        assert!(body(5).contains("RFC 6582 section 3.2 step 3"));
+        let m6 = read("tests/m6_reno.rs");
+        assert!(m6.contains("fn a_partial_ack_resends_the_next_hole_and_recovery_goes_on()"));
+        assert!(m6.contains("only the first partial ACK of a recovery restarts the timer"));
+        // m7: slow start at cwnd = ssthresh, RFC 9438 section 4.10's MUST.
+        assert!(body(6).contains("as section 4.10 says it MUST"));
+        assert!(read("tests/m7_cubic.rs").contains("close(c.cwnd_segments(), 71.5, 1e-9"));
+        // The loopback numbers are from the Arm server, and the kernel's
+        // TCP on the cable was at another loss rate.
+        let readme = read("README.md");
+        assert!(readme.contains("so the two are not at the same loss rate"));
     }
 
     #[test]

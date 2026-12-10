@@ -56,7 +56,8 @@ are the specification. There are no dependencies, and the crate forbids
    cargo doc --open
    ```
 
-It needs Rust 1.87 or later (`rustup update`).
+It was built and tested with Rust 1.99.1; the let chains in the given
+code need 1.88 or later (`rustup update`).
 
 Near the top of `src/lib.rs` an `#![allow(…)]` line is there because the
 parameters and imports of a `todo!()` body are unused. Delete it when
@@ -114,9 +115,30 @@ paragraphs for the write-up.
   connection id, the initial sequence number, the MSS, whether SACK is
   on and the receive buffer. A real connection agrees these in its SYNs.
   The FIN still takes one sequence number, as in TCP, and there is no
-  TIME-WAIT.
+  FIN-WAIT or TIME-WAIT: the receiver stays until nothing has come for a
+  second, and the sender, once every byte is acknowledged, stops waiting
+  for the ACK of its FIN after four expiries of its timer
+  (`net::FIN_TRIES`).
 - **An ACK for every segment**, no delayed ACKs; so the Mathis constant
   is √(3/2), not √(3/4).
+- **SACK recovery inside Reno's window.** With SACK on, the holes are
+  resent as Reno's inflated window allows, not by RFC 6675's count of
+  the bytes in the pipe.
+- **A simpler receive window.** Every ACK advertises the buffer less
+  what is unread. RFC 9293 section 3.8.6.2.2 keeps the right edge
+  fixed until it can move by min(buffer / 2, MSS); the build uses that
+  amount only to decide when to send a window update of its own. The
+  sender takes the window of any ACK not older than the last: RFC 9293
+  section 3.10.7.4's SND.WL1 and SND.WL2 rule with the sequence number
+  left out, since the receiver sends no data.
+- **Its own choice where an RFC leaves one.** At cwnd = ssthresh, Reno
+  takes congestion avoidance (RFC 5681 section 3.1 allows either) and
+  CUBIC slow start (RFC 9438 section 4.10 requires it). After the first
+  SACK block, which RFC 2018 section 4 fixes, the receiver lists the
+  recently reported blocks newest first; the RFC allows any order.
+  Without SACK, the timer restarts on the first partial ACK of a fast
+  recovery only, the variant of NewReno that RFC 3782 called
+  "Impatient"; with SACK, on every one.
 - **No limited transmit, no tail loss probe, no RACK, no HyStart++, no
   timestamps.**
 - **One RTO floor.** `rto_min` is a floor on the whole RTO. RFC 6298's
@@ -151,7 +173,8 @@ outstanding.
 **3. SACK.** `cargo test --test m3_sack`
 
 The receiver keeps what arrives out of order and reports it in up to
-three blocks; the sender resends only the holes. RFC 2018's section 7
+three blocks; the sender resends only the holes, and forgets the blocks
+after a timeout (RFC 2018 section 5). RFC 2018's section 7
 examples come out block for block, and three segments lost from a
 flight of twenty cost exactly three resends with SACK and at least
 fifteen without.
@@ -168,21 +191,26 @@ a delay spike of 1.5 s costs three resends, not a storm.
 The receiver's window is its buffer less what the application has not
 read. A stalled reader closes the window; the sender probes it after an
 RTO and then ever more slowly, never sends past it, and a lost window
-update is repaired by the next probe.
+update is repaired by the next probe. Nothing is held out of order
+beyond the window, and ACKs of a zero window are not duplicates.
 
 **6. Reno.** `cargo test --test m6_reno`
 
 `cc::Reno`, by RFC 5681: the initial window of equation 1, slow start,
 congestion avoidance, fast retransmit and recovery after the third
-duplicate ACK, one segment after a timeout. Then two flows share a
-bottleneck and converge to a fair share.
+duplicate ACK, one segment after a timeout. Recovery is NewReno's (RFC
+6582 section 3.2 step 3): a partial ACK deflates the window, resends the
+next hole at once and keeps the sender in fast recovery; only the full
+ACK ends it. Then two flows share a bottleneck and converge to a fair
+share.
 
 **7. CUBIC.** `cargo test --test m7_cubic`
 
 `Cubic`, by RFC 9438 section 4, behind the same trait: K, W_cubic,
 the Reno-friendly estimate, the 1.5 × cwnd clamp, fast convergence and
 the reset after a timeout, with the window at stated times checked to
-a tolerance.
+a tolerance. Slow start goes on while cwnd is no more than ssthresh, as
+section 4.10 says it MUST.
 
 **8. Over a real socket.** `cargo test --test m8_udp`
 
@@ -245,10 +273,10 @@ the algorithm, and both ends must be given the same options.
 Record these in the app, on the build's page. Before each one, write
 down the number you expect and why.
 
-The numbers below are the course's, from the reference solution: the
-simulator's on a 2-core Arm server (Neoverse-N1, Linux 7.0), the rest on
-two x86 laptops joined by a 1 Gb/s cable. Yours will differ; the shapes
-should not.
+The numbers below are the course's, from the reference solution. The
+simulator's and the loopback's are from a 2-core Arm server (Neoverse-N1,
+Linux 7.0); the ones over a cable are from two x86 laptops joined by a
+1 Gb/s cable, and say so. Yours will differ; the shapes should not.
 
 **1. Goodput against loss, beside Mathis.** In the simulator: 100 Mb/s,
 RTT 40 ms, a queue of one bandwidth-delay product, random loss on the
@@ -260,13 +288,13 @@ rudp sim-goodput
 
 ```text
    loss        go-back-N + Reno             SACK + Reno            SACK + CUBIC        Mathis
- 0.0005    20.9 Mb/s 34.90% rtx    32.7 Mb/s 15.12% rtx    47.0 Mb/s  7.60% rtx     13.1 Mb/s
-  0.001    14.0 Mb/s 47.16% rtx    26.0 Mb/s 15.15% rtx    43.0 Mb/s  7.64% rtx      9.3 Mb/s
-  0.002     5.1 Mb/s 20.12% rtx     7.8 Mb/s  0.23% rtx    11.7 Mb/s  0.23% rtx      6.6 Mb/s
-  0.005     2.6 Mb/s 25.88% rtx     4.8 Mb/s  0.51% rtx     6.2 Mb/s  0.51% rtx      4.2 Mb/s
-   0.01     1.5 Mb/s 25.08% rtx     3.2 Mb/s  0.92% rtx     3.8 Mb/s  0.92% rtx      2.9 Mb/s
-   0.02     0.8 Mb/s 25.54% rtx     1.8 Mb/s  1.86% rtx     2.1 Mb/s  1.86% rtx      2.1 Mb/s
-   0.05     0.4 Mb/s 30.50% rtx     0.7 Mb/s  5.06% rtx     0.8 Mb/s  5.06% rtx      1.3 Mb/s
+ 0.0005    16.9 Mb/s 70.91% rtx    35.5 Mb/s  7.60% rtx    48.5 Mb/s  7.60% rtx     13.1 Mb/s
+  0.001     9.3 Mb/s 87.49% rtx    28.8 Mb/s  7.64% rtx    45.3 Mb/s  8.27% rtx      9.3 Mb/s
+  0.002     3.4 Mb/s 99.94% rtx     7.8 Mb/s  0.23% rtx    11.8 Mb/s  0.23% rtx      6.6 Mb/s
+  0.005     0.9 Mb/s 116.59% rtx     4.8 Mb/s  0.51% rtx     6.5 Mb/s  1.01% rtx      4.2 Mb/s
+   0.01     0.6 Mb/s 83.09% rtx     3.2 Mb/s  0.92% rtx     3.7 Mb/s  0.92% rtx      2.9 Mb/s
+   0.02     0.3 Mb/s 82.19% rtx     1.9 Mb/s  1.86% rtx     2.1 Mb/s  1.86% rtx      2.1 Mb/s
+   0.05     0.4 Mb/s 45.67% rtx     0.8 Mb/s  5.06% rtx     0.8 Mb/s  5.06% rtx      1.3 Mb/s
 ```
 
 The Mathis column is the model of Mathis, Semke, Mahdavi and Ott
@@ -274,16 +302,20 @@ The Mathis column is the model of Mathis, Semke, Mahdavi and Ott
 At 1% loss that is 1 200 × 8 / 0.040 × 1.2247 / 0.1 = 2.9 Mb/s, and SACK
 with Reno made 3.2. Where the model and the measure part, say why: at
 the lowest losses a 4 MiB file is mostly slow start, which the model
-leaves out, and the first slow start overflows the queue (hence 15%
+leaves out, and the first slow start overflows the queue (hence 7.6%
 resent at 0.05% loss); at 5% the timer, which the model also leaves
-out, takes over. `--mib 32` gives a steadier table (8.5 s here): SACK
-with Reno then made 16.9, 10.9, 6.5, 4.0 and 2.7 Mb/s from 0.05% to 1%,
-against Mathis's 13.1, 9.3, 6.6, 4.2 and 2.9.
+out, takes over. `--mib 32` gives a steadier table (about 6 s here):
+SACK with Reno then made 17.1, 11.1, 6.6, 4.0 and 2.7 Mb/s from 0.05% to
+1%, against Mathis's 13.1, 9.3, 6.6, 4.2 and 2.9.
 
 **2. The bytes sent again.** The `rtx` columns of the same table: the
 bytes resent as a share of the file. With SACK they track the loss rate
-once slow start is over (0.92% at 1%); go-back-N resends a quarter of
-the file or more at every loss rate from 0.5%.
+once slow start is over (0.92% at 1%). Go-back-N resends most of the
+file, and more than all of it at 0.5%: its receiver throws away
+everything after a hole, the duplicate ACKs inflate NewReno's window so
+that new segments go out only to be thrown away, partial ACKs repair one
+segment a round trip, and then the timer sends the rest again. That is
+why every receiver worth the name holds what arrives out of order.
 
 **3. Over a real socket, against the kernel's TCP.** One process, both
 ends over 127.0.0.1, with 5 ms added each way and loss injected in user
@@ -294,32 +326,39 @@ for l in 0 0.001 0.01 0.05; do rudp loopback --mib 4 --loss $l --delay-ms 5; don
 ```
 
 ```text
-loopback: 4 MiB, loss 0, delay 5 ms each way, Reno: 34.3 Mb/s in 0.977 s
-  resent 25200 bytes (0.60% of the file), fast retransmits 1, timeouts 1, data datagrams dropped 0; digests match
-loopback: 4 MiB, loss 0.001, delay 5 ms each way, Reno: 27.8 Mb/s in 1.207 s
-loopback: 4 MiB, loss 0.01, delay 5 ms each way, Reno: 6.7 Mb/s in 5.003 s
-loopback: 4 MiB, loss 0.05, delay 5 ms each way, Reno: 1.0 Mb/s in 33.346 s
-  resent 244800 bytes (5.84% of the file), fast retransmits 86, timeouts 86, data datagrams dropped 196; digests match
+loopback: 4 MiB, loss 0, delay 5 ms each way, Reno: 40.7 Mb/s in 0.825 s
+  resent 118800 bytes (2.83% of the file), fast retransmits 2, timeouts 0, data datagrams dropped 0; digests match
+loopback: 4 MiB, loss 0.001, delay 5 ms each way, Reno: 28.8 Mb/s in 1.167 s
+loopback: 4 MiB, loss 0.01, delay 5 ms each way, Reno: 7.5 Mb/s in 4.451 s
+loopback: 4 MiB, loss 0.05, delay 5 ms each way, Reno: 1.1 Mb/s in 29.697 s
+  resent 244800 bytes (5.84% of the file), fast retransmits 87, timeouts 73, data datagrams dropped 196; digests match
 ```
 
-Something was resent with no loss injected: the socket's receive buffer
-overflowed, a loss the injector did not cause. A second run with no
-loss resent 25.86% of the file, with three timeouts, and `RcvbufErrors`
-in the `Udp:` lines of `/proc/net/snmp` (for the whole machine) rose by
-806 during it. Look there in your own runs, and run each case more than
-once.
+These four are from the Arm server. Something was resent with no loss
+injected: the socket's receive buffer overflowed, a loss the injector
+did not cause. `RcvbufErrors` in the `Udp:` lines of `/proc/net/snmp`
+(for the whole machine) rose by 102 over the four runs; in an earlier
+run with no loss, before this version of the reference, 25.86% of the
+file was resent and the counter rose by 806. Look there in your own
+runs, and run each case more than once.
 
-Then the same between two machines over the cable, 64 MiB, nothing
-injected: `rudp` made 635 Mb/s (one timeout, one fast retransmit),
-where `iperf3` had measured 941 Mb/s of TCP on the same cable. With
-20 ms and 1% injected on the sender's data, 16 MiB: Reno 4.3 Mb/s,
-CUBIC 4.7 Mb/s; Mathis, with a 20 ms RTT, says 5.9. The kernel's TCP on
-the same path (netem, 20 ms, 1%, in the lab *From a handshake to soft
-RoCE*) made about 10 Mb/s with either. Each of these is one run. Run
-`iperf3` on your own machines beside `rudp`, and explain the gap: the
-kernel's TCP has delayed ACKs, RACK, tail loss probes, pacing and a
-1 448-byte MSS, and it does not copy every datagram through a
-user-space loop.
+The course has no `iperf3` number on loopback to set beside these: the
+Arm server has no `iperf3`. Take that one yourself, on your own machine,
+with the same 5 ms each way (`tc qdisc ... netem`, which needs root).
+
+Between two machines the course has one run of each, on the two
+laptops over the 1 Gb/s cable, with the reference as it was before its
+last corrections: 64 MiB with nothing injected, `rudp` made 635 Mb/s
+(one timeout, one fast retransmit), where `iperf3` had measured 941 Mb/s
+of TCP on the same cable. With 20 ms and 1% injected on the sender's
+data, 16 MiB: Reno 4.3 Mb/s, CUBIC 4.7 Mb/s; Mathis, with a 20 ms RTT,
+says 5.9. The kernel's TCP with netem set to 20 ms and 1% on the same
+cable (in the lab *From a handshake to soft RoCE*) made about 10 Mb/s
+with either; but netem dropped about 0.55% of packets in that run (Run
+21: 140 of 25 582), so the two are not at the same loss rate. Explain the rest
+of the gap too: the kernel's TCP has delayed ACKs, RACK, tail loss
+probes, pacing and a 1 448-byte MSS, and it does not copy every datagram
+through a user-space loop.
 
 **4. Regaining the window after one loss.** In the simulator, one
 datagram is dropped when the window first reaches 100 segments, RTT

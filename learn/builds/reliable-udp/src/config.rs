@@ -19,8 +19,10 @@ pub enum Algorithm {
     Fixed(usize),
     /// RFC 5681 (milestone 6).
     Reno,
-    /// RFC 9438 (milestone 7). Fast convergence (section 4.7) SHOULD be
-    /// on with several flows, and SHOULD be off for a single flow.
+    /// RFC 9438 (milestone 7). Fast convergence (section 4.7) "SHOULD be
+    /// implemented", and "In network environments with only a single CUBIC
+    /// flow and without any other traffic, fast convergence SHOULD be
+    /// disabled".
     Cubic { fast_convergence: bool },
 }
 

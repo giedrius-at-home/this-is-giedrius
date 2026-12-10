@@ -2,7 +2,6 @@
 name = "reliable-udp"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
 description = "A reliable transport over UDP: a sliding window, SACK, RFC 6298's timer, flow control, Reno and CUBIC, tested in virtual time against a simulated lossy link"
 publish = false
 

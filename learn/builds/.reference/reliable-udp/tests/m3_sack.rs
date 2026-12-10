@@ -120,7 +120,9 @@ fn at_most_three_blocks_and_the_newest_always_first() {
     assert_eq!(
         blocks(last),
         [(10_800, 12_000), (8_400, 9_600), (6_000, 7_200)],
-        "three blocks: the newest, then the two reported first before it"
+        "three blocks: the newest first (RFC 2018 section 4's MUST), then the two reported \
+         first before it, newest first (the build's choice: RFC 2018 lets the blocks after \
+         the first come in any order)"
     );
     assert_eq!(r.held_blocks().len(), 5, "all five are held");
     r.on_datagram(
@@ -316,4 +318,38 @@ fn the_sender_marks_what_a_sack_covers_and_resends_the_hole_first() {
     );
     assert!(s.in_recovery());
     assert_eq!(s.stats().fast_retransmits, 1);
+}
+
+#[test]
+fn a_timeout_forgets_what_the_sacks_said() {
+    // RFC 2018 section 5: "after a retransmit timeout the data sender
+    // SHOULD turn off all of the SACKed bits", because the receiver may
+    // have discarded what it reported. Segment 0 is lost and segments 1
+    // and 2 are SACKed; the timer expires, segment 0 goes again, and its
+    // ACK reports no block: segments 1, 2 and 3 must all go again, in
+    // order, not only segment 3.
+    let config = with_sack(4);
+    let mut s = Sender::new(&config);
+    s.write(&data(4 * MSS, 29));
+    s.close();
+    assert_eq!(drain(|| s.poll_transmit(Time::ZERO)).len(), 4);
+    let w = 1 << 20;
+    s.on_datagram(&ack(&config, 0, w, &[(1_200, 2_400)]), at_ms(40));
+    s.on_datagram(&ack(&config, 0, w, &[(1_200, 3_600)]), at_ms(41));
+    assert!(!s.in_recovery(), "fewer than three duplicates");
+    let expiry = s.poll_timeout().expect("the timer runs");
+    s.on_timeout(expiry);
+    let out = drain(|| s.poll_transmit(expiry));
+    assert_eq!(out.len(), 1, "one segment after a timeout");
+    assert_eq!(out[0].seq, 0);
+    s.on_datagram(&ack(&config, 1_200, w, &[]), expiry + ms(40));
+    let seqs: Vec<u32> = drain(|| s.poll_transmit(expiry + ms(40)))
+        .iter()
+        .map(|p| p.seq)
+        .collect();
+    assert_eq!(
+        seqs,
+        [1_200, 2_400, 3_600],
+        "after a timeout the SACK marks are forgotten, and the segments they covered are sent again"
+    );
 }

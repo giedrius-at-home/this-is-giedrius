@@ -61,10 +61,33 @@ fn fast_retransmit_halves_the_flight_and_inflates_by_three() {
     // Step 6: the ACK of new data sets cwnd to ssthresh.
     r.on_recovery_end(Time::ZERO);
     assert_eq!(r.cwnd(), 20_000);
-    // The floor of equation 4: half of 3 000 is under 2 × SMSS.
+    // RFC 5681 lets cwnd = ssthresh be slow start or congestion
+    // avoidance; for Reno this build takes congestion avoidance (the next
+    // test). The floor of equation 4: half of 3 000 is under 2 × SMSS.
     let mut r = Reno::new(1_000);
     r.on_fast_retransmit(3_000, Time::ZERO);
     assert_eq!((r.ssthresh(), r.cwnd()), (2_000, 5_000));
+}
+
+#[test]
+fn a_partial_ack_deflates_the_window_by_what_it_acknowledged() {
+    // RFC 6582 section 3.2 step 3: "Deflate the congestion window by the
+    // amount of new data acknowledged by the Cumulative Acknowledgment
+    // field. If the partial ACK acknowledges at least one SMSS of new
+    // data, then add back SMSS bytes to the congestion window."
+    let mut r = Reno::new(1_000);
+    r.on_fast_retransmit(10_000, Time::ZERO);
+    assert_eq!((r.ssthresh(), r.cwnd()), (5_000, 8_000));
+    r.on_dup_ack();
+    r.on_dup_ack();
+    assert_eq!(r.cwnd(), 10_000);
+    r.on_partial_ack(3_000);
+    assert_eq!(r.cwnd(), 8_000, "10 000 − 3 000 + 1 000");
+    r.on_partial_ack(500);
+    assert_eq!(r.cwnd(), 7_500, "less than one SMSS: nothing added back");
+    assert_eq!(r.ssthresh(), 5_000, "a partial ACK leaves ssthresh alone");
+    r.on_recovery_end(Time::ZERO);
+    assert_eq!(r.cwnd(), 5_000);
 }
 
 #[test]
@@ -172,6 +195,60 @@ fn the_third_duplicate_ack_and_not_the_second_starts_fast_retransmit() {
 }
 
 #[test]
+fn a_partial_ack_resends_the_next_hole_and_recovery_goes_on() {
+    // RFC 6582 (NewReno) section 3.2 step 3. Segments 1 000 and 3 000 are
+    // both lost; `recover` is 6 000, the highest sent at the fast
+    // retransmit. The ACK of 3 000, after the resent 1 000 arrives, is a
+    // partial ACK: the sender stays in fast recovery and resends the
+    // segment at 3 000 at once, without waiting for the timer. The ACK of
+    // 6 000 is the full ACK that ends recovery.
+    let (config, mut s) = five_out();
+    let dup = ack(&config, 1_000, 60_000, &[]);
+    for t in 41..=44 {
+        s.on_datagram(&dup, at_ms(t));
+    }
+    assert!(s.in_recovery());
+    let out = drain(|| s.poll_transmit(at_ms(44)));
+    assert_eq!(out[0].seq, 1_000);
+    // ssthresh 2 500; cwnd 2 500 + 3 000 + 1 000 for the fourth duplicate.
+    assert_eq!((s.ssthresh(), s.cwnd()), (2_500, 6_500));
+    s.on_datagram(&ack(&config, 3_000, 60_000, &[]), at_ms(80));
+    assert!(
+        s.in_recovery(),
+        "a partial ACK does not end fast recovery (RFC 6582)"
+    );
+    assert_eq!(s.cwnd(), 5_500, "6 500 − 2 000 + 1 000");
+    let out = drain(|| s.poll_transmit(at_ms(80)));
+    assert!(
+        !out.is_empty() && out[0].seq == 3_000,
+        "a partial ACK resends the segment at SND.UNA at once: sent {:?}",
+        out.iter().map(|p| p.seq).collect::<Vec<_>>()
+    );
+    assert_eq!(s.stats().timeouts, 0);
+    assert_eq!(
+        s.stats().fast_retransmits,
+        1,
+        "one fast retransmit for the window"
+    );
+    // The first partial ACK restarted the timer; a second one does not
+    // (step 3: "For the first partial ACK ... also reset the retransmit
+    // timer"), so a recovery that gains one segment a round trip cannot
+    // hold the timer off for ever.
+    let timer = s.poll_timeout();
+    assert!(timer.is_some_and(|t| t > at_ms(80)));
+    s.on_datagram(&ack(&config, 4_000, 60_000, &[]), at_ms(100));
+    assert!(s.in_recovery());
+    assert_eq!(
+        s.poll_timeout(),
+        timer,
+        "only the first partial ACK of a recovery restarts the timer"
+    );
+    s.on_datagram(&ack(&config, 6_000, 60_000, &[]), at_ms(120));
+    assert!(!s.in_recovery(), "the full ACK ends it");
+    assert_eq!(s.cwnd(), 2_500);
+}
+
+#[test]
 fn an_ack_that_changes_the_window_is_not_a_duplicate() {
     // RFC 5681 section 2: a duplicate ACK has "(e) the advertised window in
     // the incoming acknowledgment equals the advertised window in the last
@@ -263,7 +340,7 @@ fn reno_fills_a_bottleneck_and_repairs_its_losses_without_the_timer() {
     );
     // At most 1 200 of every 1 252 bytes on the wire are payload (9.58
     // Mbit/s), and the first slow start and its losses cost some of the
-    // first second: the reference reads at 7.85 Mbit/s.
+    // first second: the reference reads at 8.40 Mbit/s, with no timeout.
     let goodput = report.goodput_bps(Time::ZERO).unwrap();
     assert!(
         goodput > 7_500_000.0,
