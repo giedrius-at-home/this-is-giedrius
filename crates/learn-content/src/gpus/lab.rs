@@ -16,9 +16,14 @@
 //!
 //! Sources for what is not a run, read on 10 December 2026: the CUDA 12.4.1
 //! Installation Guide for Linux (Table 2, Supported Compilers) and nvcc
-//! documentation (the default `--gpu-architecture`,
-//! `-allow-unsupported-compiler`); Launchpad's pages of Ubuntu 26.04's
-//! `nvidia-cuda-toolkit` (12.4.131~12.4.1-8) and `nvidia-cuda-toolkit-gcc`;
+//! documentation (the default `--gpu-architecture`, `-ccbin`,
+//! `-allow-unsupported-compiler`); NVIDIA's current CUDA Programming Guide
+//! (`NVCC_CCBIN`); Launchpad's pages of Ubuntu 26.04's `nvidia-cuda-toolkit`
+//! (12.4.131~12.4.1-8), `nvidia-cuda-toolkit-gcc`, `g++-13`, `libcublas12`,
+//! `nsight-systems` and `nsight-compute`; Debian's source of
+//! `nvidia-cuda-toolkit` 12.4.1-8.2 (`debian/control`, `debian/rules.defs`,
+//! `debian/nvcc`) and its file lists; the Nsight Systems Installation Guide
+//! 2026.6;
 //! and, through the course's lessons, the CUDA 13.2 Programming Guide, Best
 //! Practices Guide and release notes, the Nsight Compute Profiling Guide and
 //! NVIDIA's page on ERR_NVGPUCTRPERM. The tests below compute every number
@@ -41,14 +46,15 @@ pub fn figure(_spec: &FigureSpec) -> Option<Box<dyn Figure>> {
 // ---- Part one, on the server ----------------------------------------------
 
 /// `cargo test --release` (the lines that matter).
-const TEST_RUN: &str = "running 6 tests
+const TEST_RUN: &str = "running 7 tests
 test tests::occupancy_is_the_lessons ... ok
+test tests::the_launcher_runs_saxpy_as_a_loop_would ... ok
 test tests::sectors_follow_the_rule ... ok
 test tests::the_reference_is_exact ... ok
-test tests::the_launcher_runs_saxpy_as_a_loop_would ... ok
 test tests::the_repairs_count_every_element ... ok
 test tests::tiles_read_less_and_agree ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+test tests::the_product_at_1024_is_the_size_the_lab_says ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s";
 
 /// `launch`, as it is.
 const LAUNCH_RUN: &str = "n = 0: 0 blocks of 256: launch refused: invalid argument (grid 0 x 1, block 256 x 1)
@@ -71,7 +77,7 @@ const LAUNCH_384: &str = "n = 1000: 3 blocks of 384 = 1152 threads; 1000 wrote, 
 const LAUNCH_NOGUARD: &str = "n = 1000: 4 blocks of 256 = 1024 threads; 1000 wrote, 0 idle, 24 outside; 1000 of 1000 equal to the loop
   bounds check: block 3 thread 232 asked for index 1000 of an array of 1000; 24 threads did; a GPU would have written there";
 
-/// `hist` and `hist -- --data one`.
+/// `hist` and `hist -- --data one`: one run of each, the author's.
 const HIST_SPREAD: &str = "1048576 elements, 64 bins, data spread over the bins, 2 threads
   plain    counted  938464 of 1048576, 64 of 64 bins wrong, atomic adds to the shared counts: 0
   plain    counted  956569 of 1048576, 64 of 64 bins wrong, atomic adds to the shared counts: 0
@@ -277,11 +283,12 @@ const NCU_TILED: &str = "  matmulTiled(const float *, const float *, float *, in
     Block Limit Warps                     block            6
     Achieved Occupancy                        %        98.89";
 
-/// `torchlab.py` on laptopone, the profiler's own start and stop lines left out.
+/// `torchlab.py matmul` on laptopone.
 const TORCH_MATMUL: &str = "2.15.0+cu132 13.2 NVIDIA GeForce RTX 3050 Ti Laptop GPU
 torch.matmul, n = 1024, float32: 0.483 ms (min 0.481, max 0.541), 4.44 TFLOP/s
 check against expected-1024.txt: 5 of 5 elements, 1024 of 1024 row sums, 1024 of 1024 column sums equal; 0 elements not a multiple of 1/1024";
-/// The profiler's table, cut to four of its ten columns.
+/// The profiler's table, cut to four of its ten columns; PyTorch's own
+/// `profiler_start` and `profiler_stop` lines left out.
 const TORCH_PROFILE: &str = "                                             Name     Self CUDA   Self CUDA %    CUDA total    # of Calls
                                      aten::matmul       0.000us         0.00%       2.336ms             5
                                          aten::mm       2.336ms       100.00%       2.336ms             5
@@ -421,7 +428,7 @@ The 24 threads of the last block that the guard sent home now ask for indices 1 
         )
         .hint("Each block adds each of its counts once.")
         .task(&format!(
-            r#"**The race and its two repairs.** Read `histogram` in `src/lib.rs`: in the plain mode each increment is a load and then a store, two operations with a gap where the other thread's store can fall. The two threads wait at a barrier so that they start together.
+            r#"**The race and its two repairs.** Read `histogram` in `src/lib.rs`: in the plain mode each increment is a load and then a store, two operations with a gap where the other thread's store can fall. The two threads wait at a barrier so that they start together. Each program prints three plain counts, then one of each repair; below is one run of each program, the author's, on the course's server.
 
 ```bash
 timeout 30 cargo run -q --release --bin hist
@@ -439,7 +446,7 @@ timeout 30 cargo run -q --release --bin hist -- --data one
 {HIST_ONE}
 ```
 
-Every plain run lost counts, a different number each time; the atomic and the private repairs counted every element, and the private one with 128 atomic additions against 1 048 576. With all elements in one bin the plain count stayed near half: the two threads mostly overwrote each other's progress, each store putting back a count the other had already passed. Your numbers will differ from run to run and machine to machine (*Writing and launching a kernel* saw the plain version right in most runs on a quieter day); what cannot differ is that the plain count never exceeds the truth and the repairs always reach it. Two threads on a CPU sometimes meet in the gap; thousands on a GPU always do."#
+In this one run every plain count fell short, by a different number each time. That is not a rule: a plain count may also come out right. Over 36 more plain counts on that server (a learner's 18 and 18 of a later check, at a load average of about 0.6 to 0.8), 8 were exactly right; with the data spread, the wrong ones counted 905 417 to 989 437, and with all elements in one bin, from exactly 524 288 to 1 039 726. So with one bin the loss ranged from none to exactly half, and exactly half came up 5 times. Half is a natural value for two threads, and `histogram` shows why. Each thread has 524 288 elements, and the final count is the last store, which is the value that thread loaded plus 1. Suppose one thread loads the count as 0 and the other's whole run falls between that load and its store: from then on each of its loads sees its own last store, its stores put back 1, 2, … up to 524 288, and the other thread's half is overwritten without a trace. The atomic and the private repairs counted every element in every run, the private one with 128 atomic additions against 1 048 576. What cannot differ is that the plain count never exceeds the truth (each store writes one more than a value the count already had, so it never runs ahead of the increments done) and the repairs always reach it. Your numbers will differ from run to run and machine to machine; *Writing and launching a kernel* saw the plain version right in most runs on a quieter day. Two threads on a CPU sometimes meet in the gap; thousands on a GPU always do."#
         ))
         .task(&format!(
             r#"**The tiled product, its reads counted.** Read `plain` and `tiled` in `src/lib.rs`: `tiled` is `matmulTiled` done block by block on the CPU, each phase loading one element of each tile per thread. Predict first: for n = 512 and tiles of 16 × 16, how many reads of global memory does each make? (One element of C costs the plain product 2n reads.)
@@ -533,7 +540,7 @@ Five elements, then the sum of every row and every column, in units of 1/1 024: 
         .text(
             "**Part two: the toolkit.** Everything from here on runs on laptopone. It needs the driver (there already: the course's first lesson read it) and the CUDA Toolkit, which the course's author installed **without root**, by the route of *Writing and launching a kernel*: micromamba, a single static program, makes a conda environment of CUDA 13.2 Update 2 from NVIDIA's own channel (label `cuda-13.2.2`) in a folder of the home directory, which that lesson calls `~/cuda`, and `. ~/cuda/env.sh` puts `nvcc` on the PATH of the one shell that sources it. Nothing outside the folder changes. If you have not done that lesson's install, do it first: the commands are there, with the output of the author's own install. This lab's commands are printed with `~/cuda`; the author ran them with his own folder of another name and the same `env.sh`.
 
-**The other route, not taken.** Ubuntu's own package, `sudo apt install nvidia-cuda-toolkit`, is CUDA 12.4 on Ubuntu 26.04 (version 12.4.131~12.4.1-8 on Launchpad), installed system-wide by root. It was **not run** for this lab. What would differ, as far as the documentation of those versions says: the CUDA 12.4.1 Installation Guide (Table 2, *Supported Compilers*) lists GCC \"6.x - 13.2\" for x86_64, and Ubuntu 26.04's own `g++` is 15.2, a newer major version than `nvcc` 12.4 accepts; Ubuntu's package `nvidia-cuda-toolkit-gcc` \"ensures a deterministic nvcc/gcc combination is used by default\" through its `cuda-gcc` and `cuda-g++` links, and `nvcc -allow-unsupported-compiler` skips the check with NVIDIA's warning that it \"may cause compilation failure or incorrect run time execution\". `nvcc` 12.4's default target is `sm_52` (its documentation), which does not matter here, since every command passes `-arch=sm_86`. cuBLAS would be version 12 from the system's library path, so `matmul_blas` would print another version number and link without the `-rpath`; the profilers come in Ubuntu's separate packages `nsight-systems` and `nsight-compute`, of older versions than the ones quoted here, whose output may differ. Driver 595 runs programs built with 12.4: a newer driver runs an older toolkit's programs (*Why a GPU: throughput against latency*). Whether every call in the lab's sources compiles unchanged with 12.4 was not checked call by call.
+**The other route, not taken: Ubuntu's own toolkit.** Everything in this paragraph is **not run**: it is what the package pages and NVIDIA's documentation say, read on 10 December 2026. The install line is `sudo apt install nvidia-cuda-toolkit`, run by root and system-wide; on Ubuntu 26.04 (\"resolute\", multiverse) it is version 12.4.131~12.4.1-8, CUDA 12.4 (Launchpad's page of the package). The CUDA 12.4.1 Installation Guide (Table 2, *Supported Compilers*) lists GCC \"6.x - 13.2\" for x86_64, and Ubuntu 26.04's own `g++` is 15.2, too new for `nvcc` 12.4. The package deals with that itself: it depends on `g++-13` (version 13.4.0 in resolute, Launchpad), and its `/usr/bin/nvcc` is a script that puts the package's own `gcc` and `g++` wrappers first on the PATH, which pick a supported GCC (Debian's source of the same 12.4.1-8 release: `debian/control`, `debian/rules.defs` with `DEFAULT_GCC_VERSION = 13`, `debian/nvcc`). Two ways to name the host compiler yourself: `nvcc -ccbin g++-13 …`, as `-ccbin` (`--compiler-bindir`) is documented: \"Specify the directory in which the default host compiler executable resides\", and \"The host compiler executable name can be also specified\" (nvcc documentation, CUDA 12.4.1); or the package `nvidia-cuda-toolkit-gcc`, which \"provides the /usr/bin/cuda-gcc, /usr/bin/cuda-g++ symlinks\" (Launchpad), for `-ccbin cuda-g++`. NVIDIA's current Programming Guide also names an environment variable, `NVCC_CCBIN`, for the same; its 12.4.1 nvcc page as read does not. `nvcc -allow-unsupported-compiler` skips the check, with NVIDIA's warning that it \"may cause compilation failure or incorrect run time execution\". With this route there is no `env.sh` and no `$CUDA_ENV`: `nvcc` is in `/usr/bin`, and cuBLAS is `libcublas12` 12.4.5.8 (Launchpad) in `/usr/lib/x86_64-linux-gnu` (Debian's file list of the same package), where the system's loader looks, so the cuBLAS line drops `-Xlinker -rpath,$CUDA_ENV/lib` and is `nvcc -O2 -arch=sm_86 -o matmul_blas matmul_blas.cu -lcublas`, and `matmul_blas` would print another cuBLAS version. The profilers are separate packages, which the toolkit recommends: `nsight-systems` 2023.4.4.54 and `nsight-compute` 2024.1.1.4 (Launchpad), older than the ones quoted here, so their output may differ; NVIDIA's own downloads (the Nsight Systems Installation Guide, version 2026.6, names a `.run` installer and `.deb` and `.rpm` packages) are the other source. With them the `sudo` lines below lose the `PATH=…` and `LD_LIBRARY_PATH=…` parts, and `$CUDA_ENV/bin/ncu` becomes the full path that `command -v ncu` prints. `nvcc` 12.4's default target is `sm_52` (its documentation), which does not matter here, since every command passes `-arch=sm_86`, and driver 595 runs programs built with 12.4: a newer driver runs an older toolkit's programs (*Why a GPU: throughput against latency*). Whether every call in the lab's sources compiles unchanged with 12.4 was not checked. This route was not run by the course's author, and the micromamba route above is the one every output on this page comes from.
 
 Copy the GPU material to laptopone from where part one ran (`ssh laptopone mkdir -p gpus-lab`, then `scp -r cuda torchlab.py watch.sh expected-1024.txt expected-1000.txt laptopone:gpus-lab/`), log in, `. ~/cuda/env.sh` and `cd ~/gpus-lab/cuda`.",
         )
@@ -709,11 +716,13 @@ grep RmProfilingAdminOnly /proc/driver/nvidia/params
 timeout 60 ncu --launch-count 1 ./matmul_naive 1024 -
 ```
 
+The paths in this output and the next are the author's: his copy of the material on laptopone was in `~/learn-compute/gpus/lab`, so `ncu` names `~/learn-compute/gpus/lab/cuda/…` where yours names `~/gpus-lab/cuda/…`. Nothing else in the output depends on the folder.
+
 ```
 {NCU_REFUSED}
 ```
 
-The first command prints `RmProfilingAdminOnly: 1`; the second runs the program but reads no counters. **The course's author ran Nsight Compute with `sudo`** for this lab, because the driver restricts GPU performance counters to administrators by default: two single short runs, `-n` so that sudo fails rather than asks, the toolkit's paths passed by hand because sudo drops the environment, `TMPDIR` in the folder so that Nsight Compute's root-owned lock files stay there, nothing else changed:
+The first command prints `RmProfilingAdminOnly: 1`; the second runs the program but reads no counters, and `ncu` exits with status 1. **The course's author ran Nsight Compute with `sudo`** for this lab, because the driver restricts GPU performance counters to administrators by default: two single short runs, `-n` so that sudo fails rather than asks, the toolkit's paths passed by hand because sudo drops the environment, `TMPDIR` in the folder so that Nsight Compute's root-owned lock files stay there, nothing else changed. Under `sudo`, `ncu` starts the program it profiles as root too, so that program can do anything root can: profile this way only programs you wrote and built yourself, from a folder only you can write to (here `~/gpus-lab/cuda`, with the programs you have just compiled).
 
 ```bash
 mkdir -p tmp
@@ -751,9 +760,9 @@ ncu --import tiled.ncu-rep --page details --section SpeedOfLight --section Memor
 
 Write down memory throughput and achieved occupancy for each: 77.64 GB/s and 98.81% naive, 103.15 GB/s and 98.89% tiled. Theoretical occupancy and the register limit of 6 blocks are part one's. The shared-memory limit is not: 10 blocks, not 33, because the driver configured 32.77 KB of shared memory on the SM for this kernel, not 100 (32 768 ÷ (2 048 + 1 024) = 10.7); it does not bind, the warps do. (The `-lineinfo` warning only means that the source page has no lines; build with `-lineinfo` to get them.) The `sudo` lines are the only ones in this lab that need root. NVIDIA's documented alternative is the module option `NVreg_RestrictProfilingToAdminUsers=0` in a file under `/etc/modprobe.d`, which opens the counters to every user of the machine and every process they run; it is your choice for a laptop of your own, the administrator's on a shared one, was not set here, and neither it nor `sudo` is required for this lab.
 
-**Without root, the same conclusion.** Nsight Systems and the events give the time, 4.57 ms; the occupancy API gives 6 blocks of 256, every warp slot, so the kernel is not short of warps. The sector rule: a warp of a 16 × 16 block is two rows of 16 lanes, and each step of k reads 2 words of A and 2 × 16 consecutive words of B, 2 + 2 sectors, so the loads are coalesced. And the arithmetic: if every one of the 2n³ loads went to DRAM, the kernel would have moved {naive_gb:.1} GB in {naive} ms, {all_loads:.2} TB/s, ten times what the memory can do. So most loads never reach DRAM, the caches serve them, and the cost is the number of load instructions the SMs issue: the thing tiling cuts. That is the conclusion the counters confirmed, reached with the lesson's rules and two tools that need no root.
+**Without root, the same conclusion.** Nsight Systems and the events give the time, 4.57 ms; the occupancy API gives 6 blocks of 256, every warp slot, so the kernel is not short of warps. The sector rule: a warp of a 16 × 16 block is two rows of 16 lanes, and at each step of k the 16 lanes of a row all read one word of A, the same for all 16, while both rows read the same 16 consecutive words of B, since they cover the same columns: 2 distinct words of A in 2 sectors and 16 distinct words of B in 2 sectors, 2 + 2 sectors for the warp's 64 loads, so the loads are coalesced. And the arithmetic: if every one of the 2n³ loads went to DRAM, the kernel would have moved {naive_gb:.1} GB in {naive} ms, {all_loads:.2} TB/s, ten times what the memory can do. So most loads never reach DRAM, the caches serve them, and the cost is the number of load instructions the SMs issue: the thing tiling cuts. That is the conclusion the counters confirmed, reached with the lesson's rules and two tools that need no root.
 
-Clean up the reports; the folder is yours, so `rm` removes root's files in it:
+Clean up the reports. They belong to root but sit in your folder, and removing a file changes the folder, not the file, so a plain `rm` removes them (and a plain `cp` copies one, if you want to keep it as your own):
 
 ```bash
 rm -f naive.ncu-rep tiled.ncu-rep naive.nsys-rep naive.sqlite
@@ -763,12 +772,18 @@ rm -f naive.ncu-rep tiled.ncu-rep naive.nsys-rep naive.sqlite
 rm -f tmp/nvidia/nsight_compute/lock*
 ```
 
-The directories `tmp/nvidia/nsight_compute` stay: they belong to root, and only root can remove them. They are empty and harmless."#,
+What stays are two empty directories Nsight Compute made under `tmp`: `tmp/nvidia`, root's with mode 755, and in it `tmp/nvidia/nsight_compute`, root's with mode 777. A plain `rmdir` of either fails: removing `nsight_compute` changes `tmp/nvidia`, which only root may write, and `tmp/nvidia` is not empty while `nsight_compute` is in it. On a machine of your own, where you have just chosen to run `ncu` with `sudo`, one command removes both:
+
+```bash
+sudo rmdir tmp/nvidia/nsight_compute tmp/nvidia
+```
+
+**Not run by the course's author**, who left those two empty directories in place on laptopone. *Profiling a GPU program* shows another clean-up, `sudo -n chown` of its reports and `sudo rm -r tmp`: that lesson's runs were cleaned up that way, and this lab's were not. Nsight Systems, which ran as yourself, leaves `/tmp/nsys-<user>` and `/tmp/nvidia/nsight_systems`, both owned by you and harmless."#,
             naive_gb = naive_bytes() / 1e9,
         ))
         .choice(
             "autocast",
-            "Predict before the next task. The same 1 024 × 1 024 product in PyTorch under `torch.autocast(\"cuda\", dtype=torch.float16)`. The inputs are multiples of 1/32 below 1, which float16 holds exactly, and the elements of C reach a few hundredths to about ±50. Will C still match the exact reference?",
+            "Predict before the next task. The same 1 024 × 1 024 product in PyTorch under `torch.autocast(\"cuda\", dtype=torch.float16)`. The inputs are multiples of 1/32 from −1 to 31/32, which float16 holds exactly, and the elements of C run from −7.63 to +8.71 (−7 816 to 8 923 in units of 1/1 024). Will C still match the exact reference?",
             &[
                 "Yes: the inputs are exact in float16, so the products and sums are too",
                 "No: the result is float16, whose 11 significant bits cannot hold most elements to 1/1 024, so they are rounded",
@@ -776,7 +791,7 @@ The directories `tmp/nvidia/nsight_compute` stay: they belong to root, and only 
                 "Yes, but only because autocast leaves a product of float32 tensors in float32",
             ],
             1,
-            "No. Under autocast the product runs in float16 and returns a float16 tensor. The inputs are exact and the tensor cores add in float32, but C is stored with 11 significant bits: an element of 2 or more in size needs more than that to keep units of 1/1 024, and is rounded. On laptopone 4 of the 5 sampled elements still matched, and 10 of 1 024 row sums: every element is still a multiple of 1/1 024 (the rounding goes to a coarser grid), just not the right one. What autocast bought: 7.44 against 4.34 TFLOP/s at n = 1 024, 13.94 against 4.38 at 4 096. Speed for bits, the trade of *Mixed precision and tensor cores*.",
+            "No. Under autocast the product runs in float16 and returns a float16 tensor. The inputs are exact and the tensor cores add in float32, but C is stored with 11 significant bits: an element of 2 or more in size needs 12 or more to keep units of 1/1 024, and unless its last bits happen to be 0 it is rounded. 370 428 of the 1 048 576 elements are that large (the lab's `cargo test` counts them from the exact product), about a third. On laptopone 4 of the 5 sampled elements still matched, and 10 of 1 024 row sums: every element is still a multiple of 1/1 024 (the rounding goes to a coarser grid), just not the right one. What autocast bought: 7.44 against 4.34 TFLOP/s at n = 1 024, 13.94 against 4.38 at 4 096. Speed for bits, the trade of *Mixed precision and tensor cores*.",
         )
         .task(&format!(
             r#"**The same in PyTorch.** In a Python environment with PyTorch's CUDA build (the author used laptopone's, PyTorch 2.15.0+cu132, the one *Mixed precision and tensor cores* ran in; `source .venv/bin/activate` in its folder), from `~/gpus-lab`. Read `torchlab.py` first: it makes A and B by the same formula with integer tensors, times with CUDA events, and checks against the same file.
@@ -799,7 +814,7 @@ timeout 60 python torchlab.py profile
 {TORCH_PROFILE}
 ```
 
-`aten::mm` is PyTorch's operator; `ampere_sgemm_128x64_nn` is the kernel that ran, five times, 2.333 ms in all, about 0.47 ms each: the same name *Mixed precision and tensor cores* found for a float32 product with TF32 off. The table is cut to four of its ten columns. Then a large copy, pinned against pageable, each timed with `torch.cuda.synchronize()` before and after:
+`aten::mm` is PyTorch's operator; `ampere_sgemm_128x64_nn` is the kernel that ran, five times, 2.333 ms in all, about 0.47 ms each: the same name *Mixed precision and tensor cores* found for a float32 product with TF32 off. The table is cut to four of its ten columns, and two lines PyTorch printed of its own in this run (`profiler_start`, `profiler_stop`) are left out. Then a large copy, pinned against pageable, each timed with `torch.cuda.synchronize()` before and after:
 
 ```bash
 timeout 60 python torchlab.py copy
@@ -819,7 +834,7 @@ timeout 60 python torchlab.py autocast expected-1024.txt
 {TORCH_AUTOCAST}
 ```
 
-The prediction's answer, and the speed: 3.2 times at n = 4 096. *Mixed precision and tensor cores* measured 4.08 and 14.67 TFLOP/s for float32 and autocast at 4 096, this run 4.38 and 13.94: the same picture, within the clock's 10%. PyTorch printed two lines of its own (`profiler_start`, `profiler_stop`) in the profiling run, left out above."#
+The prediction's answer, and the speed: 3.2 times at n = 4 096. *Mixed precision and tensor cores* measured 4.08 and 14.67 TFLOP/s for float32 and autocast at 4 096, this run 4.38 and 13.94: the same picture, within the clock's 10%."#
         ))
         .task(&format!(
             r#"**Clocks and temperature under a long run.** Read `watch.sh`: `nvidia-smi dmon -s puc` prints power and temperature, utilisation and clocks every 5 s while a command runs. The command is cuBLAS's product at n = 4 096 for 40 seconds. Predict first: does the SM clock stay where the short runs found it, and what limits it?
@@ -851,7 +866,7 @@ On mains power (the file printed 1): the board drew 59 W, against the 60 W cap t
 - Measure the same work in PyTorch, read its profiler's kernel names, time a pinned copy correctly, and say what autocast costs in bits and gains in speed.
 - Watch a laptop GPU's power, clock and temperature under load, and compare timings only at the same clock.
 
-**Cleaning up.** `rm -rf ~/gpus-lab` on each machine; on laptopone it will report the two empty root-owned directories under `cuda/tmp` if you ran Nsight Compute with `sudo`, which only root can remove. The toolkit stays in `~/cuda` for the build; `rm -rf ~/cuda` removes it.
+**Cleaning up.** `rm -rf ~/gpus-lab` on each machine; on laptopone, if you ran Nsight Compute with `sudo`, it will report the two empty root-owned directories `cuda/tmp/nvidia/nsight_compute` and `cuda/tmp/nvidia` unless you removed them with the `sudo rmdir` above. The toolkit stays in `~/cuda` for the build; `rm -rf ~/cuda` removes it.
 
 Next: the build, CUDA kernels, profiled.",
         )
@@ -994,21 +1009,73 @@ mod tests {
         assert!(opening.contains("Every output shown in part one came from running it"));
         assert!(opening.contains("Every output shown in part two came from running it"));
         assert!(opening.contains("Without an Nvidia GPU"));
-        // The sudo: only the ncu runs themselves, no chown, no sudo rm; the
-        // author's use and NVIDIA's alternative both said, neither required.
+        // The sudo: the two ncu runs the author ran, and one rmdir marked as
+        // not run; no chown or sudo rm of the author's; the program runs as
+        // root; the author's use and NVIDIA's alternative both said, neither
+        // required.
         let sudo: Vec<&str> = joined
             .split("```bash\n")
             .skip(1)
             .map(|b| b.split("```").next().unwrap())
             .filter(|b| b.contains("sudo"))
             .collect();
-        assert_eq!(sudo.len(), 2);
+        assert_eq!(sudo.len(), 3);
         assert!(
-            sudo.iter()
+            sudo[..2]
+                .iter()
                 .all(|b| b.starts_with("sudo -n env ")
                     && b.contains("timeout 60 $CUDA_ENV/bin/ncu "))
         );
-        assert!(!joined.contains("chown") && !joined.contains("sudo rm"));
+        assert_eq!(sudo[2], "sudo rmdir tmp/nvidia/nsight_compute tmp/nvidia\n");
+        let rmdir = joined.find("sudo rmdir tmp/nvidia").unwrap();
+        assert!(joined[rmdir..].contains("```\n\n**Not run by the course's author**, who left"));
+        // chown and sudo rm only as the lesson's clean-up, said to be the lesson's.
+        assert_eq!(joined.matches("chown").count(), 1);
+        assert_eq!(joined.matches("sudo rm ").count(), 1);
+        assert!(joined.contains("*Profiling a GPU program* shows another clean-up, `sudo -n chown` of its reports and `sudo rm -r tmp`: that lesson's runs were cleaned up that way, and this lab's were not."));
+        assert!(joined.contains("`ncu` starts the program it profiles as root too"));
+        assert!(joined.contains(
+            "only programs you wrote and built yourself, from a folder only you can write to"
+        ));
+        assert!(joined.contains("a plain `rm` removes them (and a plain `cp` copies one"));
+        assert!(
+            joined.contains("`tmp/nvidia`, root's with mode 755")
+                && joined.contains("root's with mode 777")
+        );
+        assert!(joined.contains("`/tmp/nsys-<user>` and `/tmp/nvidia/nsight_systems`"));
+        assert!(joined.contains("`ncu` exits with status 1"));
+        // The author's folder is explained before the first output that shows it.
+        let explained = joined
+            .find("his copy of the material on laptopone was in `~/learn-compute/gpus/lab`")
+            .unwrap();
+        assert!(explained < joined.find("(~/learn-compute/gpus/lab/cuda/").unwrap());
+        // PyTorch's own two lines are said where they were left out.
+        let profile_run = joined.find("torchlab.py profile").unwrap();
+        let note = joined.find("`profiler_start`, `profiler_stop`").unwrap();
+        assert!(profile_run < note && note < joined.find("torchlab.py copy").unwrap());
+        // Ubuntu's toolkit: not run, its sources named, and the route the page comes from.
+        let Some(Step::Text { body: toolkit }) = lab.steps.iter().find(
+            |s| matches!(s, Step::Text { body } if body.contains("**Part two: the toolkit.**")),
+        ) else {
+            unreachable!()
+        };
+        for said in [
+            "Everything in this paragraph is **not run**",
+            "read on 10 December 2026",
+            "`sudo apt install nvidia-cuda-toolkit`",
+            "12.4.131~12.4.1-8",
+            "`g++-13`",
+            "`nvcc -ccbin g++-13 …`",
+            "`-ccbin cuda-g++`",
+            "`NVCC_CCBIN`",
+            "there is no `env.sh` and no `$CUDA_ENV`",
+            "`nvcc -O2 -arch=sm_86 -o matmul_blas matmul_blas.cu -lcublas`,",
+            "`command -v ncu`",
+            "`nsight-systems` 2023.4.4.54 and `nsight-compute` 2024.1.1.4",
+        ] {
+            assert!(toolkit.contains(said), "{said}");
+        }
+        assert!(toolkit.ends_with("This route was not run by the course's author, and the micromamba route above is the one every output on this page comes from.\n\nCopy the GPU material to laptopone from where part one ran (`ssh laptopone mkdir -p gpus-lab`, then `scp -r cuda torchlab.py watch.sh expected-1024.txt expected-1000.txt laptopone:gpus-lab/`), log in, `. ~/cuda/env.sh` and `cd ~/gpus-lab/cuda`."));
         assert!(joined.contains("**The course's author ran Nsight Compute with `sudo`**"));
         assert!(joined.contains("NVreg_RestrictProfilingToAdminUsers=0"));
         assert!(joined.contains("neither it nor `sudo` is required"));
@@ -1040,20 +1107,41 @@ mod tests {
         assert!(LAUNCH_RUN.contains("n = 0: 0 blocks of 256: launch refused"));
         assert_eq!(LAUNCH_RUN.matches("equal to the loop").count(), 6);
         assert!(right("idle", &Given::Text("152".into())));
-        // The histogram: plain never above the truth and wrong in every run;
+        // The histogram. Of the quoted run only: its three plain counts of
+        // each kind fell short (no law: 8 of 36 plain counts on the same
+        // server were right), the one-bin ones between half and the truth;
         // the repairs exact; 2 × 64 = 128 against 2^20.
+        let plain = |run: &str| -> Vec<f64> {
+            run.lines()
+                .filter(|l| l.contains("plain"))
+                .map(|l| after(l, "counted"))
+                .collect()
+        };
+        assert_eq!(plain(HIST_SPREAD), [938_464.0, 956_569.0, 913_093.0]);
+        assert_eq!(plain(HIST_ONE), [527_209.0, 529_802.0, 527_425.0]);
+        assert!(
+            plain(HIST_ONE)
+                .iter()
+                .all(|c| (524_288.0..1_048_576.0).contains(c))
+        );
         for run in [HIST_SPREAD, HIST_ONE] {
-            for line in run.lines().filter(|l| l.contains("plain")) {
-                let counted = after(line, "counted");
-                assert!(counted < 1_048_576.0);
-            }
             assert!(run.contains("atomic   counted 1048576 of 1048576,  0 of 64"));
             assert!(run.contains("private  counted 1048576 of 1048576,  0 of 64 bins wrong, atomic adds to the shared counts: 128"));
         }
-        for line in HIST_ONE.lines().filter(|l| l.contains("plain")) {
-            let share = after(line, "counted") / 1_048_576.0;
-            assert!((0.5..0.51).contains(&share), "near half");
-        }
+        let hist = tasks()
+            .into_iter()
+            .find(|t| t.contains("**The race"))
+            .unwrap();
+        assert!(hist.contains("one run of each program, the author's"));
+        assert!(hist.contains("In this one run every plain count fell short"));
+        assert!(!hist.contains("Every plain run lost") && !hist.contains("stayed near half"));
+        // The 36 plain counts: 8 right; spread 905 417 to 989 437 when wrong;
+        // one bin from exactly half (5 times) to 1 039 726. Half is one
+        // thread's share.
+        assert!(hist.contains("36 more plain counts") && hist.contains(", 8 were exactly right"));
+        assert!(hist.contains("905 417 to 989 437") && hist.contains("524 288 to 1 039 726"));
+        assert!(hist.contains("exactly half came up 5 times"));
+        assert_eq!(1_048_576 / 2, 524_288);
         assert_eq!(1_048_576 / 128, 8192);
         assert_eq!(64 * 64, 4096);
         assert!(right("adds", &Given::Text("128".into())));
@@ -1219,6 +1307,34 @@ mod tests {
         // float16 holds 11 significant bits: an element of 2 needs 12 for 1/1024.
         assert!((2.0f64 * 1024.0).log2() + 1.0 > 11.0);
         assert!(right("autocast", &Given::Choice(1)));
+        // The size of C at n = 1 024, as the lab crate's test
+        // `the_product_at_1024_is_the_size_the_lab_says` computes it from the
+        // exact product: -7 816 to 8 923 units of 1/1024, 370 428 elements of
+        // 2 or more in size (2 048 units), about a third.
+        let (c_min, c_max, c_large) = (-7816.0f64, 8923.0f64, 370_428.0f64);
+        let whole = lab();
+        let q = whole
+            .questions()
+            .find(|q| q.id == "gpus.lab.autocast")
+            .unwrap();
+        let said = format!("{}\n{}", q.prompt, q.explain);
+        assert_eq!(
+            format!("{:.2} to +{:.2}", c_min / 1024.0, c_max / 1024.0),
+            "-7.63 to +8.71"
+        );
+        assert!(said.contains("run from −7.63 to +8.71 (−7 816 to 8 923 in units of 1/1 024)"));
+        assert!(said.contains("370 428 of the 1 048 576 elements are that large"));
+        assert!(said.contains("about a third") && (c_large / 1_048_576.0 - 1.0 / 3.0).abs() < 0.03);
+        assert!(!said.contains("±50"));
+        // B: both rows of a warp read the same 16 words of B, 2 sectors.
+        let profile = tasks()
+            .into_iter()
+            .find(|t| t.contains("**Profile the naive"))
+            .unwrap();
+        assert!(profile.contains("both rows read the same 16 consecutive words of B"));
+        assert!(profile.contains("16 distinct words of B in 2 sectors, 2 + 2 sectors"));
+        assert!(!profile.contains("2 × 16 consecutive words"));
+        assert_eq!(16 * 4 / 32, 2);
         // The long run: 59 W of 60, the clock 1267 to 1320, 53 to 78 °C, 5% slower.
         let samples: Vec<Vec<f64>> = DMON_RUN
             .lines()

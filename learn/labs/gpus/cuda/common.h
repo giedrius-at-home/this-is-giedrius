@@ -28,12 +28,19 @@ inline void fill(int n, std::vector<float>& A, std::vector<float>& B)
 }
 
 // Compare C with the expected file: its five elements, every row sum and every
-// column sum, in units of 1/1024. "-" skips the check.
+// column sum, in units of 1/1024. "-" skips the check. The file's n is read and
+// compared first, and every index read from the file is checked against n, so
+// a file for another n is refused before anything is looked up in C.
 inline bool check(int n, const std::vector<float>& C, const char* path)
 {
     if (std::strcmp(path, "-") == 0) return true;
     FILE* f = std::fopen(path, "r");
     if (!f) { std::printf("cannot open %s: run `reference %d > %s` first\n", path, n, path); return false; }
+    char line[256], kind[16];
+    int fn = -1;
+    while (fn < 0 && std::fgets(line, sizeof line, f))
+        if (line[0] != '#' && std::sscanf(line, "n %d", &fn) != 1) break;
+    if (fn != n) { std::fclose(f); std::printf("%s is for n = %d, not %d\n", path, fn, n); return false; }
     std::vector<long long> rows(n, 0), cols(n, 0);
     long long inexact = 0;
     for (int i = 0; i < n; ++i)
@@ -43,21 +50,21 @@ inline bool check(int n, const std::vector<float>& C, const char* path)
             inexact += (double(k) != u);
             rows[i] += k; cols[j] += k;
         }
-    char line[256], kind[16];
-    int fn = -1, spots = 0, spots_ok = 0, rows_ok = 0, cols_ok = 0;
+    int spots = 0, spots_ok = 0, rows_ok = 0, cols_ok = 0, bad = 0;
     while (std::fgets(line, sizeof line, f)) {
         long long a, b, v;
         if (line[0] == '#') continue;
-        if (std::sscanf(line, "n %d", &fn) == 1) continue;
         if (std::sscanf(line, "at %lld %lld %lld", &a, &b, &v) == 3) {
+            if (a < 0 || a >= n || b < 0 || b >= n) { ++bad; continue; }
             ++spots; spots_ok += std::llround(double(C[size_t(a) * n + b]) * 1024.0) == v;
         } else if (std::sscanf(line, "%15s %lld %lld", kind, &a, &v) == 3) {
+            if (a < 0 || a >= n) { ++bad; continue; }
             if (!std::strcmp(kind, "row")) rows_ok += rows[a] == v;
             if (!std::strcmp(kind, "col")) cols_ok += cols[a] == v;
         }
     }
     std::fclose(f);
-    if (fn != n) { std::printf("%s is for n = %d, not %d\n", path, fn, n); return false; }
+    if (bad) { std::printf("%s has %d lines with an index outside 0 to %d\n", path, bad, n - 1); return false; }
     std::printf("check against %s: %d of %d elements, %d of %d row sums, %d of %d column sums equal; "
                 "%lld elements not a multiple of 1/1024\n",
                 path, spots_ok, spots, rows_ok, n, cols_ok, n, inexact);

@@ -518,6 +518,18 @@ mod tests {
     }
 
     #[test]
+    fn the_product_at_1024_is_the_size_the_lab_says() {
+        // The autocast question: C at n = 1 024 runs from -7 816 to 8 923
+        // in units of 1/1024 (-7.63 to 8.71), and 370 428 of its 1 048 576
+        // elements are 2 or more in size (2 048 units), where float16's 11
+        // significant bits no longer reach down to 1/1024.
+        let c = reference(1024);
+        assert_eq!(c.iter().min(), Some(&-7816));
+        assert_eq!(c.iter().max(), Some(&8923));
+        assert_eq!(c.iter().filter(|v| v.abs() >= 2048).count(), 370_428);
+    }
+
+    #[test]
     fn the_reference_is_exact() {
         let n = 48;
         let c = reference(n);

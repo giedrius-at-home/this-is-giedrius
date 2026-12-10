@@ -44,7 +44,7 @@ that hangs (leave it out on a Mac without it).
 | `src/bin/sectors.rs` | `sectors [--bandwidth GBS]`: sectors a warp's load touches, and the useful GB/s they predict |
 | `src/bin/occupancy.rs` | `occupancy THREADS REGISTERS [SHARED_BYTES]`: each limit's blocks, the one that binds |
 | `src/bin/reference.rs` | `reference N`: the expected values of C = A B (five elements, every row sum and column sum, in units of 1/1024) |
-| `cuda/common.h` | A and B as `src/lib.rs` makes them, the check against the expected file, timing with CUDA events, the occupancy API |
+| `cuda/common.h` | A and B as `src/lib.rs` makes them, the check against the expected file (it reads the file's n first and refuses a file for another n before looking anything up), timing with CUDA events, the occupancy API |
 | `cuda/vadd.cu` | `vadd` checks c = a + b against the CPU at awkward sizes; `vadd time` times it three ways |
 | `cuda/matmul_naive.cu`, `cuda/matmul_tiled.cu`, `cuda/matmul_blas.cu` | `./<name> N expected-N.txt [SECONDS]`: one thread an element; 16 × 16 tiles in shared memory, for any n; `cublasSgemm`. Each prints its time (median of 9 after a warm-up) and its check; SECONDS repeats the product that long; `-` instead of the file skips the check |
 | `torchlab.py` | `matmul`, `profile`, `copy`, `autocast`: the PyTorch steps |
@@ -53,8 +53,10 @@ that hangs (leave it out on a Mac without it).
 `cargo test --release` checks the launcher against a loop (and the 24
 threads past the end without the guard), that the repaired histograms count
 every element, that the tiled product equals the plain one with T times
-fewer reads, the sector counts, the occupancy of the course's lesson, and
-that the reference is the exact product.
+fewer reads, the sector counts, the occupancy of the course's lesson, that
+the reference is the exact product, and the size of that product at
+n = 1024 (from -7816 to 8923 in units of 1/1024; 370428 elements of 2 or
+more in size), which the lab's question on autocast uses.
 
 ## Part one, the commands
 
@@ -87,15 +89,15 @@ timeout 30 cargo run -q --release --bin sectors
 ```
 
 ```bash
+timeout 30 cargo run -q --release --bin occupancy -- 256 64
+```
+
+```bash
 timeout 30 cargo run -q --release --bin occupancy -- 256 40
 ```
 
 ```bash
 timeout 30 cargo run -q --release --bin occupancy -- 256 37 2048
-```
-
-```bash
-timeout 30 cargo run -q --release --bin occupancy -- 256 64
 ```
 
 ```bash
@@ -113,8 +115,10 @@ root, with micromamba from NVIDIA's conda channel, as the lesson "Writing
 and launching a kernel" does, into a folder that lesson calls `~/cuda`; it
 is used by sourcing `~/cuda/env.sh` in the shell, which changes nothing for
 good. Ubuntu's own package (`sudo apt install nvidia-cuda-toolkit`, version
-12.4.131 on Ubuntu 26.04) would do too, with the differences the lab lists;
-it was not tried.
+12.4.131~12.4.1-8 on Ubuntu 26.04) is the other route, with the differences
+the lab lists from the package pages and NVIDIA's documentation (host
+compiler g++-13, no `env.sh` and no `-rpath`, the profilers as separate
+packages); it was not run by the course's author.
 
 Copy the GPU material to laptopone (from wherever part one ran):
 
@@ -172,7 +176,9 @@ the output. Nsight Compute ran twice, each time as `sudo -n env PATH=...
 timeout 60 .../ncu ...` exactly as the lab prints it, because the driver
 restricts the GPU's performance counters to administrators by default
 (`RmProfilingAdminOnly: 1`); nothing else was run as root and nothing was
-changed on the machine.
+changed on the machine. Under `sudo`, `ncu` starts the program it profiles
+as root too: profile this way only programs you wrote and built yourself,
+from a folder only you can write to.
 
 NOT RUN: Ubuntu's `nvidia-cuda-toolkit` package (CUDA 12.4); the module
 option `NVreg_RestrictProfilingToAdminUsers=0`, which would open the
@@ -193,9 +199,13 @@ cd ~ && rm -rf ~/gpus-lab
 
 On laptopone, `rm -rf ~/gpus-lab` removes the programs, the expected files
 and the Nsight Systems reports. Nsight Compute run with `sudo` leaves files
-owned by root: the reports in your folder (`rm -f naive.ncu-rep
-tiled.ncu-rep` removes them, since the folder is yours), and in `tmp/` the
-directories `nvidia/nsight_compute` with its lock files. The lock files can
-be removed (`rm -f tmp/nvidia/nsight_compute/lock*`), the two directories
-cannot without root: they are empty and harmless, and `rm -rf ~/gpus-lab`
-will report them; whoever has root on the machine can remove them.
+owned by root. The reports sit in your folder, so plain `rm -f naive.ncu-rep
+tiled.ncu-rep` removes them (and plain `cp` copies them), and plain
+`rm -f tmp/nvidia/nsight_compute/lock*` removes its lock files. The two
+directories `tmp/nvidia` (root's, mode 755) and `tmp/nvidia/nsight_compute`
+(root's, mode 777) stay: a plain `rmdir` fails, because `tmp/nvidia` is
+root's. On a machine of your own, `sudo rmdir tmp/nvidia/nsight_compute
+tmp/nvidia` removes them; the course's author did not run that, and left
+the two empty directories in place. Nsight Systems, run as yourself,
+leaves `/tmp/nsys-<user>` and `/tmp/nvidia/nsight_systems`, owned by you
+and harmless.
