@@ -199,7 +199,7 @@ No test marks it. The starter's README has its rubric, five lines, each missing,
         rubric(
             "r2_adapters",
             "Adapters around two of your own builds",
-            "Wrap at least two of your earlier builds in this crate's traits, \"A log like Kafka's, and a stream processor on it\" as the event log, say, and \"A mini map-reduce with a real shuffle\" as the trainer (or \"A transaction log with time travel\" as the table, once that build is written), and run the same contract tests on them through the same macros. What an adapter cannot promise is written beside it, with the test that shows it.
+            "Wrap at least two of your earlier builds in this crate's traits, \"A log like Kafka's, and a stream processor on it\" as the event log, say, and \"A mini map-reduce with a real shuffle\" as the trainer (or \"A transaction log with time travel\" as the table), and run the same contract tests on them through the same macros. What an adapter cannot promise is written beside it, with the test that shows it.
 
 No test of this crate marks it: your own crate runs the contract tests, and the README's rubric marks the rest. This is *The data path* and *The training path* with your own parts.",
         ),
