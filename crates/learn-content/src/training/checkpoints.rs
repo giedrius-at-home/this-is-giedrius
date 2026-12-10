@@ -135,7 +135,7 @@ python3 train.py "$1"
 echo "wrapper: python ended with $?"
 
 # fgtrap.sh
-trap 'echo "wrapper: trap runs"; kill -TERM "$child" 2>/dev/null' TERM
+trap 'echo "wrapper: trap runs"; kill -TERM "$child" 2>/dev/null' TERM   # $child is never set here
 python3 train.py "$1"
 echo "wrapper: python ended with $?"
 
@@ -195,8 +195,8 @@ def save(path, ddp_model, opt, sched, scaler, epoch, step):
         torch.save(state, path + ".tmp")
         with open(path + ".tmp", "rb") as f:
             os.fsync(f.fileno())
-        os.replace(path + ".tmp", path)
-    # every rank keeps its own generators: dropout masks differ by rank
+        os.replace(path + ".tmp", path)             # and fsync the directory, as below
+    # every rank keeps its own generators: they need not be equal across ranks
     rng = {"python": random.getstate(), "cpu": torch.get_rng_state(),
            "cuda": torch.cuda.get_rng_state_all()}
     torch.save(rng, f"{path}.rng{rank}")
@@ -219,7 +219,8 @@ def load(path, model, opt, sched, scaler, sampler, device):
 const SBATCH: &str = r#"#!/bin/bash
 #SBATCH --job-name=desk
 #SBATCH --ntasks=1
-#SBATCH --time=00:03:00
+#SBATCH --time=00:05:00
+#SBATCH --nodelist=laptopthree
 #SBATCH --signal=USR1@120
 #SBATCH --requeue
 #SBATCH --open-mode=append
@@ -235,8 +236,6 @@ fi"#;
 /// The training script the batch script runs, PyTorch 2.15.0 on a CPU.
 /// NOT RUN.
 const TRAIN_PY: &str = r#"import os, signal, sys, time
-import torch
-from torch import nn
 
 path, stop = sys.argv[1], False
 
@@ -244,16 +243,20 @@ def on_signal(signum, frame):
     global stop
     stop = True
 
-signal.signal(signal.SIGUSR1, on_signal)
+signal.signal(signal.SIGUSR1, on_signal)                # before the slow import
 signal.signal(signal.SIGTERM, on_signal)
 
+import torch
+from torch import nn
+
+torch.set_num_threads(1)                                 # the same order of additions everywhere
 torch.manual_seed(0)
 model = nn.Sequential(nn.Linear(64, 128), nn.ReLU(), nn.Dropout(0.1), nn.Linear(128, 8))
 opt = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9)
 sched = torch.optim.lr_scheduler.StepLR(opt, step_size=1000, gamma=0.5)
 g = torch.Generator().manual_seed(1)
 x, y = torch.randn(4096, 64, generator=g), torch.randint(0, 8, (4096,), generator=g)
-step, total = 0, 3000
+step, total = 0, 6000
 
 if os.path.exists(path):
     ck = torch.load(path, weights_only=True)
@@ -271,6 +274,9 @@ def save():
     with open(path + ".tmp", "rb") as f:
         os.fsync(f.fileno())
     os.replace(path + ".tmp", path)
+    fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+    os.fsync(fd)                                          # the rename itself, made durable
+    os.close(fd)
 
 while step < total:
     order = torch.randperm(4096, generator=torch.Generator().manual_seed(1000 + step // 64))
@@ -404,10 +410,10 @@ The help desk's model is not where this bites: an epoch of its {} tickets is {} 
 1. **The weights**: `model.state_dict()`.
 2. **The optimiser's state**: momentum buffers, Adam's two moments and its step count (Adam's bias correction depends on the step). Left out: they start from zero and the next steps differ. No error.
 3. **The learning-rate scheduler**: `scheduler.state_dict()`, which holds its count. Left out: the schedule starts again, so a decayed rate jumps back to its start, or the warm-up runs twice.
-4. **The gradient scaler** of mixed precision (lesson 7): `GradScaler.state_dict()`, which returns (source at v2.15.0) the current `scale` and its `_growth_tracker`, the count of steps since the scale last changed. Left out: the scale starts again from its initial value.
+4. **The gradient scaler** of mixed precision (lesson 7): `GradScaler.state_dict()`, which returns (source at v2.15.0), among its five entries, the current `scale` and its `_growth_tracker`, the count of steps since the scale last changed. Left out: the scale starts again from its initial value.
 5. **The epoch and the step.**
 6. **The random number generators**: Python's `random`, NumPy's, PyTorch's on the CPU (`torch.get_rng_state()`, which "Returns the random number generator state as a torch.ByteTensor") and on each GPU (`torch.cuda.get_rng_state_all()`, "Return a list of ByteTensor representing the random number states of all devices"). Dropout masks, augmentation and a shuffled order are drawn from them. Left out: other masks, another order. No error.
-7. **The position in the data**: the sampler's epoch and how far into it you were. The 2.15.0 page of `torch.utils.data` documents no `state_dict` for a DataLoader or its samplers, so you save the epoch and the step yourself, call `set_epoch(epoch)` (*Data loading as the usual bottleneck*: the order comes from seed + epoch) and skip the batches already done. Left out: the epoch starts again, and the tickets before the checkpoint are trained on twice. No error.
+7. **The position in the data**: the sampler's epoch and how far into it you were. The 2.15.0 page of `torch.utils.data` documents no `state_dict` for a DataLoader or its samplers, so you save the epoch and the step yourself, call `set_epoch(epoch)` (*Data loading as the usual bottleneck*: the order comes from seed + epoch) and skip the batches already done. Skipping restores the order exactly; any randomness in the dataset or its workers is drawn again from another state, so an exact resume in the middle of an epoch also needs loading without randomness, or you resume at epoch boundaries. Left out: the epoch starts again, and the tickets before the checkpoint are trained on twice. No error.
 
 Seven items, and only the first stops you when it is missing. Try them on a real small model.
 "#,
@@ -467,9 +473,9 @@ A length in the header and a checksum over the payload catch a torn file before 
     .hint("Read the line for each omission: how many weights differ, and how many tickets were seen more than 3 times.")
     .text(&format!(
         r#"
-**In PyTorch.** `torch.save` pickles a dictionary, and `torch.load` unpickles it. Its signature at 2.15.0: `torch.load(f, map_location=None, pickle_module=pickle, *, weights_only=True, mmap=None, **pickle_load_args)`. The note "Serialization semantics": "Starting in version 2.6, torch.load will use weights_only=True if the pickle_module argument is not passed", because unpickling can run code from the file, and "weights_only=True narrows the surface of remote code execution attacks": the restricted unpickler "is not allowed to dynamically import anything during unpickling" and loads "only tensors, primitive types, dictionaries" and what you allow with `add_safe_globals`. The `torch.load` page: "Never load data from an untrusted source." Weights you share or download belong in **safetensors** instead, the format *Autoscaling and cold starts* loaded, which holds tensors and a header and no code.
+**In PyTorch.** `torch.save` pickles a dictionary, and `torch.load` unpickles it. Its signature at 2.15.0: `torch.load(f, map_location=None, pickle_module=pickle, *, weights_only=True, mmap=None, **pickle_load_args)`. The note "Serialization semantics": "Starting in version 2.6, torch.load will use weights_only=True if the pickle_module argument is not passed", because unpickling can run code from the file, and "weights_only=True narrows the surface of remote code execution attacks": the restricted unpickler "is not allowed to dynamically import anything during unpickling" and loads (the `torch.load` page's words) "only tensors, primitive types, dictionaries" and what you allow with `add_safe_globals`. The `torch.load` page: "Never load data from an untrusted source." Weights you share or download belong in **safetensors** instead, the format *Autoscaling and cold starts* loaded, which holds tensors and a header and no code.
 
-Under **DDP** every rank holds the same weights and optimiser state, so one rank writes them. The tutorial "Getting Started with Distributed Data Parallel" (v2.15.0): "save the model in only one process and then load it on all processes", and "make sure no process starts loading before the saving is finished", which its code does with `dist.barrier()`; on loading "you need to provide an appropriate map_location argument", or every rank loads the tensors onto the GPU they were saved from. Two more things. `ddp_model.state_dict()` names every key with a `module.` prefix, the wrapped model's attribute; save `ddp_model.module.state_dict()` (the tutorial's advice for DataParallel: "save the model.module.state_dict()") and the file loads into a plain model too. And the generators are *not* the same on every rank (each draws its own dropout masks), so each rank saves its own. NOT RUN, written from those pages:
+Under **DDP** every rank holds the same weights and optimiser state, so one rank writes them. The tutorial "Getting Started with Distributed Data Parallel" (v2.15.0): "save the model in only one process and then load it on all processes", and "make sure no process starts loading before the saving is finished", which its code does with `dist.barrier()`; on loading "you need to provide an appropriate map_location argument", or every rank loads the tensors onto the GPU they were saved from. Two more things. `ddp_model.state_dict()` names every key with a `module.` prefix, the wrapped model's attribute; save `ddp_model.module.state_dict()` (the tutorial's advice for DataParallel: "save the model.module.state_dict()") and the file loads into a plain model too. And the generators need not be the same on every rank (seed each rank with its rank and each draws its own dropout masks), so each rank saves its own. NOT RUN, written from those pages:
 
 ```python
 {TORCH_CODE}
@@ -501,7 +507,7 @@ Two more habits. **Keep the last k**: a checkpoint that was written whole can st
 
 **How big, and how long.** A checkpoint is the weights plus the optimiser's state: bytes = parameters × bytes a value × (1 + the optimiser's share). Adam keeps two values a parameter, so in fp32 the help desk's model is {} × 4 × 3 = {} bytes, {}: three times the 475 MiB of weights. At 1 GB/s, the model's choice for a local NVMe disk, that is {} s, the time of {} steps. For the 7.5-billion-parameter model in mixed precision, the fp16 weights can be rebuilt from the fp32 master copy, so what must be saved is the master weights and Adam's two moments, 12 bytes a parameter.
 
-Under ZeRO or FSDP (lesson 5) every rank holds a shard of that, and every rank writes its shard: a **sharded checkpoint**. PyTorch's `torch.distributed.checkpoint` (DCP) "supports loading and saving models from multiple ranks in parallel", and "It handles load-time resharding which enables saving in one cluster topology and loading into another." Its `async_save` "first de-stages the state_dict on to the staging storage (defaults to CPU memory)" and writes from there while training goes on: an **asynchronous checkpoint** costs the step only the copy to the CPU. Where it all goes is a parallel file system that every job on the machine shares, so your job's rate is a share that changes with what the others do. This lesson takes 2 GB/s for it: the model's choice, not LUMI's figure.
+Under ZeRO or FSDP (lesson 5) every rank holds a shard of that, and every rank writes its shard: a **sharded checkpoint**. PyTorch's `torch.distributed.checkpoint` (DCP) "supports loading and saving models from multiple ranks in parallel", and "It handles load-time resharding which enables saving in one cluster topology and loading into another." Its `async_save` (marked experimental at 2.15) "first de-stages the state_dict on to the staging storage (defaults to CPU memory)" and writes from there while training goes on: an **asynchronous checkpoint** costs the step only the copy to the CPU. Where it all goes is a parallel file system that every job on the machine shares, so your job's rate is a share that changes with what the others do. This lesson takes 2 GB/s for it: the model's choice, not LUMI's figure.
 "#,
         grouped(DESK_PARAMS as u128),
         grouped(desk as u128),
@@ -550,7 +556,7 @@ For failures with exponentially spaced gaps there is an exact expectation to tes
 {SIM_RUN}
 ```
 
-The three seeds agree with the expectation to about 0.1 percentage point, and all have their least waste near 1 050 to 1 150 s; Young says 1 156 s, 4% above the exact optimum, and the curve is so flat there that the difference costs nothing. Note also how lopsided it is: a quarter of the best interval wastes twice as much, four times it nearly as much. Without checkpoints this job would expect 6 × 10¹⁰ s, about 1 900 years.
+The three seeds agree with the expectation to 0.2 percentage point at most, and all have their least waste near 1 050 to 1 150 s; Young says 1 156 s, 4% above the exact optimum, and the curve is so flat there that the difference costs nothing. Note also how lopsided it is: a quarter of the best interval wastes twice as much, four times it nearly as much. Without checkpoints this job would expect 6 × 10¹⁰ s, about 1 900 years.
 "#,
         tidy(llama, 2),
     ))
@@ -653,7 +659,7 @@ What it printed (some lines of each left out):
 {HANDLER_RUN}
 ```
 
-Python alone saved at step 5 and exited 99. Behind a plain bash script, bash died of the signal (−15) and Python, which never heard of it, ran all 60 steps: under Slurm, it would be killed with nothing saved. A trap on a foreground child is no better: bash runs the trap only after the child ends. What works: `exec`, so that Python *is* the process signalled (same pid, 2234271), or the child in the background with `wait`, whose trap forwards the signal at once. Under Slurm the simplest is to run Python as a job step with `srun`, which `--signal` without `B:` reaches directly.
+Python alone saved at step 5 and exited 99. Behind a plain bash script, bash died of the signal (−15) and Python, which never heard of it, ran all 60 steps. That is what happens wherever only one process is signalled: with `--signal=B:…`, which signals the batch shell alone, or to the first process of a container; when the time limit's SIGKILL follows, nothing was saved. (A job step started by `srun` is signalled as a whole, by Slurm's documentation of `--signal`: "By default all job steps will be signaled, but not the batch shell itself".) A trap on a foreground child is no better: bash runs the trap only after the child ends. What works: `exec`, so that Python *is* the process signalled (same pid, 2234271), or the child in the background with `wait`, whose trap forwards the signal at once. Under Slurm the simplest is to run Python as a job step with `srun`, which `--signal` without `B:` reaches directly.
 
 **Restarts without a scheduler.** torchrun can restart the workers itself: `--max-restarts`, "Maximum number of worker group restarts before failing", default 0 in `torch/distributed/run.py` at v2.15.0, and "if k<=n workers fail all workers are stopped and restarted up to max_restarts"; `TORCHELASTIC_RESTART_COUNT` is "The number of worker group restarts so far". Every restart begins at your script's start, so the script must load the newest checkpoint first, as its page shows. Kubernetes does the same with pods (*Schedulers: Slurm and Kubernetes*).
 
@@ -681,20 +687,20 @@ Python alone saved at step 5 and exited 99. Behind a plain bash script, bash die
         r#"
 Make a job save, exit and requeue itself on your laptops. NOT RUN: written from PyTorch 2.15.0's and Slurm 25.11.2's documentation. Slurm 25.11.2 is installed on the laptops from Ubuntu's packages; run this only once your cluster's controller and a node are up (`sinfo` lists a partition in state `idle`).
 
-1. On the node that will run it (laptopthree, no GPU needed), install PyTorch's CPU wheel as in the earlier lessons (`python3 -m venv .venv`, `. .venv/bin/activate`, then `pip3 install torch --index-url https://download.pytorch.org/whl/cpu`), make `mkdir -p ~/ckpt`, and save this as `train.py`:
+1. On the node that will run it (laptopthree, no GPU needed, which the script names with `--nodelist`), install PyTorch's CPU wheel as in the earlier lessons (`python3 -m venv .venv`, `. .venv/bin/activate`, then `pip3 install torch --index-url https://download.pytorch.org/whl/cpu`), make `mkdir -p ~/ckpt`, and save this as `train.py`:
 
 ```python
 {TRAIN_PY}
 ```
 
 2. Run it once without Slurm to get the uninterrupted answer: `python3 train.py /tmp/ref.pt`, and note the line `done:`. Then `rm /tmp/ref.pt*`.
-3. Save this as `desk.sh` and submit it with `sbatch desk.sh`:
+3. Save this as `desk.sh` and submit it with `sbatch desk.sh` from the shell in which the virtual environment is active (sbatch passes your environment on, so `python3` finds torch):
 
 ```bash
 {SBATCH}
 ```
 
-4. Predict, then watch with `squeue --me` and `cat desk-*.out`: about a minute in, USR1 (with `--time` of 3 minutes and `@120`, give or take Slurm's 60 s); `signal: saved at step …`, exit 99, `scontrol requeue`, and the job pending again with the same id; then `start: restart count 1`, `resumed at step …`, and at the end the same `done:` line as step 2, to the last digit, if everything that decides a step was saved. `scontrol show job <id>` shows its `Restarts=`.
+4. Predict, then watch with `squeue --me` and `cat desk-*.out`: USR1 comes 120 s before the end of the 5 minutes, or up to 60 s earlier (Slurm's resolution), so two to three minutes in; `signal: saved at step …`, exit 99, `scontrol requeue`, and the job pending again with the same id, for about two minutes (slurm.conf's `cred_expire`, 120 s by default, "also controls how long a requeued job must wait before starting again"). The 6 000 steps need at least five minutes of running, so expect `start: restart count 1`, `resumed at step …`, perhaps a `2`, and at the end the same `done:` line as step 2, to the last digit, if everything that decides a step was saved (the script uses one thread so that the run outside Slurm and the runs inside add in the same order; PyTorch does not promise equal bits across machines). `scontrol show job <id>` shows its `Restarts=`.
 5. Then break it on purpose: take `"rng": torch.get_rng_state()` out of `save()` and the `set_rng_state` line out of the load, and run steps 2 to 4 again. Dropout masks after the restart are other ones: predict whether the `done:` line still matches.
 "#
     ))
