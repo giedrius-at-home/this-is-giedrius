@@ -99,7 +99,7 @@ fn kubernetes() -> Lesson {
 
 The parts, in the words of the 1.37 documentation's page *Kubernetes Components*:
 
-- **kube-apiserver**: "The core component server that exposes the Kubernetes HTTP API." Every other part is its client; none talks to another directly.
+- **kube-apiserver**: "The core component server that exposes the Kubernetes HTTP API." Every other part is its client, and the others talk only through it (it calls the kubelets itself, for logs and `exec`).
 - **etcd**: "Consistent and highly-available key value store for all API server data." What you asked for (each object's `spec`) and what was observed (its `status`) live here, and only the API server reads and writes it.
 - **kube-scheduler**: "Looks for Pods not yet bound to a node, and assigns each Pod to a suitable node."
 - **kube-controller-manager**: "Runs controllers to implement Kubernetes API behavior." The ReplicaSet controller, the Job controller and many more, in one process.
@@ -163,12 +163,12 @@ The guide to writing controllers (`controllers.md` in `kubernetes/community`) st
 4. **Expectations**: after creating 2 pods it expects to see 2 pod events, and it does not manage replicas again until it has, or until 5 minutes pass (`ExpectationsTimeout` in `controller_utils.go`). Without that, a second sync before the cache caught up would create 2 more.
 5. **Resync**: every 12 to 24 hours (`MinResyncPeriod` of 12 h, times a random factor between 1 and 2) the informer hands every cached ReplicaSet to `updateRS` again, which queues it; the source's comment: "a full informer resync can requeue any replica set".
 
-Nothing in step 3 asks what changed. A lost event costs time and no more: the next event for that ReplicaSet, or the resync at the latest, makes the controller look again, and looking is enough.
+Nothing in step 3 asks what changed. A lost notification costs time and no more: the informer's cache still holds the change, and the next event for that ReplicaSet, or the resync at the latest (which replays the cache, without asking the API server), makes the controller look again, and looking is enough. A watch that breaks is resumed or relisted, so the cache itself catches up.
 "##,
     )
     .figure(
         fig("k8s-loop"),
-        "The ReplicaSet controller as a model: `model-api` with `spec.replicas` 3. Press a pod to delete it, move **spec.replicas**, and press **Run the controller** for one turn of a worker. **Lose the next event** drops the next watch event on its way to the controller; the change itself is stored all the same. Press **Informer resync** for the resync of every 12 to 24 hours. **Controller** switches between the source's level-triggered sync and a toy of mine that counts events instead: one pod more for each deletion it hears of, and the difference for each change of `spec.replicas` it hears of. The model sees its own creations at once (the source waits on its expectations, up to 5 minutes), creates in one batch, and deletes the newest pod first (the source ranks them as the text says).",
+        "The ReplicaSet controller as a model: `model-api` with `spec.replicas` 3. Press a pod to delete it, move **spec.replicas**, and press **Run the controller** for one turn of a worker. **Lose the next event** drops the next notification on its way from the informer to the controller's handlers; the change itself is stored all the same, and the informer's cache holds it. Press **Informer resync** for the resync of every 12 to 24 hours, which replays that cache. **Controller** switches between the source's level-triggered sync and a toy of mine that counts events instead: one pod more for each deletion it hears of, and the difference for each change of `spec.replicas` it hears of. The model sees its own creations at once (the source waits on its expectations, up to 5 minutes), creates in one batch, and deletes the newest pod first (the source ranks them as the text says).",
     )
     .goal(
         "repaired",
@@ -186,7 +186,7 @@ Nothing in step 3 asks what changed. A lost event costs time and no more: the ne
         "pods",
         &format!(
             "{edge}. The toy hears only \"replicas 3 → 5\" and adds the difference, 2, to the 2 pods that exist: {edge}. And it stays one short: every event it does hear moves the pods and the spec by the same amount, so the missing pod stays missing (until a scale to 0, when it cannot delete the pod that is not there).
-\nThe level-triggered sync lists the pods, finds 2 where 5 are wanted, and creates 3: {level}. If you answered {level}, you answered for the source's controller, not the toy; if 6, you added 2 to the 3 pods there were before the deletion. Both are in the figure."
+\nThe level-triggered sync lists the pods, finds 2 where 5 are wanted, and creates 3: {level}. If you answered {level}, you answered for the source's controller, or added 2 to the 3 pods there were before the deletion; the toy never heard of the deletion, and only 2 pods were left to add to. Both controllers are in the figure."
         ),
     )
     .hint("The toy adds the difference between the old and the new spec.replicas to the pods that exist now.")
@@ -202,32 +202,32 @@ Pods wait in a queue (`pkg/scheduler/backend/queue/`) of three parts:
 
 One pod at a time leaves activeQ for a **scheduling cycle**, through the extension points of the *Scheduling Framework* page: PreFilter; **Filter** for each node ("If any filter plugin marks the node as infeasible, the remaining plugins will not be called for that node"); **PostFilter** if no node passed, where preemption lives; then PreScore, **Score**, NormalizeScore, Reserve and Permit. The **binding cycle** (PreBind, Bind, PostBind) then runs on its own, so the next pod's cycle need not wait for the API server.
 
-The plugins on by default at `v1.37.4` (`default_plugins.go`), in order, with the weights of those that score: SchedulingGates, PrioritySort, NodeName, NodeUnschedulable, TaintToleration (3), NodeAffinity (2), NodePorts, NodeResourcesFit (1), VolumeRestrictions, NodeVolumeLimits, VolumeBinding, VolumeZone, PodTopologySpread (2), InterPodAffinity (2), DefaultPreemption, NodeResourcesBalancedAllocation (1), ImageLocality (1) and DefaultBinder; DynamicResources (2) joins them when Dynamic Resource Allocation is enabled.
+The plugins on by default at `v1.37.4` (`default_plugins.go`), in order, with the weights of those that score: SchedulingGates, PrioritySort, NodeName, NodeUnschedulable, TaintToleration (3), NodeAffinity (2), NodePorts, NodeResourcesFit (1), VolumeRestrictions, NodeVolumeLimits, VolumeBinding, VolumeZone, PodTopologySpread (2), InterPodAffinity (2), DefaultPreemption, NodeResourcesBalancedAllocation (1), ImageLocality (1) and DefaultBinder, with DynamicResources (2) just before DefaultPreemption and NodeDeclaredFeatures at the end: both are always on in 1.37, because their feature gates are GA and locked. Neither scores a pod without resource claims. Enabling `GenericWorkload` adds GangScheduling.
 "##,
     )
     .text(&format!(
         r##"
 **How a node is filtered and scored.** For a pod with requests, the filters that matter here, in their order:
 
-- **TaintToleration**: a node with a `NoSchedule` or `NoExecute` taint the pod does not tolerate fails with "node(s) had untolerated taint(s)". Control-plane nodes carry `node-role.kubernetes.io/control-plane:NoSchedule`; administrators commonly taint GPU nodes too, here with `nvidia.com/gpu=present:NoSchedule`.
+- **TaintToleration**: a node with a `NoSchedule` or `NoExecute` taint the pod does not tolerate fails with "node(s) had untolerated taint(s)". kubeadm taints control-plane nodes with `node-role.kubernetes.io/control-plane:NoSchedule`; administrators commonly taint GPU nodes too, here with `nvidia.com/gpu=present:NoSchedule`.
 - **NodeAffinity**: a `nodeSelector` (or required affinity) that the node's labels do not meet: "node(s) didn't match Pod's node affinity/selector".
 - **NodeResourcesFit**: each request against what is left, allocatable minus the requests of the pods already bound: "Insufficient cpu", "Insufficient memory", every shortfall listed. Requests, not use: an idle pod that asked for 8 CPUs holds 8.
 
 When no node passes, the pod's message is `0/5 nodes are available:` and, for each reason, the number of nodes that gave it, sorted as text, then what preemption found (`FitError` in `framework/types.go`). Each node that passed is then scored from 0 to 100 by each plugin, times the plugin's weight:
 
-- **NodeResourcesFit**, strategy `LeastAllocated` by default (cpu and memory, weight 1 each): for each resource `(allocatable − requested) × 100 / allocatable`, where requested includes the new pod, in whole numbers, and the average of the two, rounded down. `MostAllocated` takes `requested × 100 / allocatable` instead, and `RequestedToCapacityRatio` a shape you give; both are set in a `KubeSchedulerConfiguration`.
+- **NodeResourcesFit**, strategy `LeastAllocated` by default (cpu and memory, weight 1 each): for each resource `(allocatable − requested) × 100 / allocatable`, where requested includes the new pod, in whole numbers, and the average of the two, rounded down. A container without requests counts here as 100m of CPU and 200 MiB (`DefaultMilliCPURequest`, `DefaultMemoryRequest`); BalancedAllocation uses the real requests. `MostAllocated` takes `requested × 100 / allocatable` instead, and `RequestedToCapacityRatio` a shape you give; both are set in a `KubeSchedulerConfiguration`.
 - **NodeResourcesBalancedAllocation**: how evenly the node's CPU and memory are requested, with the pod and without: each is `(1 − |f_cpu − f_mem| / 2) × 100`, rounded down, and the score `50 + (50 + with − without) / 2`. A pod that keeps the balance as it was gets 75.
 - **TaintToleration** counts the `PreferNoSchedule` taints a node has that the pod does not tolerate; with none anywhere, every node gets 100, so 300 after the weight.
-- The rest give nothing to choose by here: PodTopologySpread and InterPodAffinity skip a pod with no constraints (a Job's pod gets no default spreading, which needs a Service or a ReplicaSet selecting it), NodeAffinity has no preferences to score, and ImageLocality gives 0 for an image no node has yet.
+- The rest give nothing to choose by here: PodTopologySpread skips a pod with no constraints of its own, since the system's default spreading needs a Service, a ReplicaSet or the like selecting the pod, and a Job's pod has none; InterPodAffinity would also score the preferred terms of pods already running, and there are none, so it gives 0 everywhere; NodeAffinity has no preferences to score; and ImageLocality gives 0 for an image no node has yet.
 
-So for a task of the nightly build, 4 CPU and 16 GiB, on `cpu-2` (16 CPU and 64 GiB, with 4 CPU and 16 GiB requested already): CPU `({c16} − {c8}) × 100 / {c16} = 50`, memory the same, so fit {c2_fit}; balance {c2_bal}; total {c2_fit} + {c2_bal} + 300 = {c2_total}. On `cpu-1` (6 CPU and 20 GiB requested) it is {c1_fit} + {c1_bal} + 300 = {c1_total}; on `cpu-3` (8 CPU, 32 GiB) {c3_total}. `cpu-2` wins. On a tie, the *Kubernetes Scheduler* page says "kube-scheduler selects one of these at random"; in the source at `v1.37.4` the scores go into a heap that is randomised only when scheduler extenders are configured, so without them a tie goes to whichever node the heap yields first.
+So for a task of the nightly build, 4 CPU and 16 GiB, on `cpu-2` (16 CPU and 64 GiB, with 4 CPU and 16 GiB requested already): CPU `({c16} − {c8}) × 100 / {c16} = 50`, memory the same, so fit {c2_fit}; balance {c2_bal}; total {c2_fit} + {c2_bal} + 300 = {c2_total}. On `cpu-1` (6 CPU and 20 GiB requested) it is {c1_fit} + {c1_bal} + 300 = {c1_total}; on `cpu-3` (8 CPU, 32 GiB) {c3_total}. `cpu-2` wins. On a tie, the *Kubernetes Scheduler* page says "kube-scheduler selects one of these at random"; in the source at `v1.37.4` the scores go into a heap that is randomised only when scheduler extenders are configured, so without them a tie goes to whichever node the heap yields first, which depends on the order the parallel filter returned the nodes in: arbitrary, not deliberately random.
 "##,
         c16 = grouped(16_000),
         c8 = grouped(8_000),
     ))
     .figure(
         fig("k8s-score"),
-        "kube-scheduler's Filter and Score as a model, for a task of the nightly build (a Job's pod) on five nodes: `cp-1`, a control-plane node; `cpu-1` to `cpu-3`; and `gpu-1`, tainted for GPU work. Each node's bars show the CPU and memory already requested, and the pod's on the nodes that pass. Set the pod's requests, its **Rules** (a toleration of the GPU taint, a `nodeSelector` for zone `ams-a`, or both) and the **Scoring** strategy; `RequestedToCapacityRatio` scores cpu and memory with the shape of the *Resource Bin Packing* page, utilisation 0 → 0 and 100 → 10. A struck node shows the reason of the first plugin that failed it. **Schedule this pod** binds it where the scheduler would, and its requests then count. The total is NodeResourcesFit plus BalancedAllocation plus 300 from TaintToleration; on a tie the model takes the first node in its list.",
+        "kube-scheduler's Filter and Score as a model, for a task of the nightly build (a Job's pod) on five nodes: `cp-1`, a control-plane node; `cpu-1` to `cpu-3`; and `gpu-1`, tainted for GPU work. Each node's bars show the CPU and memory already requested, and the pod's on the nodes that pass. Set the pod's requests, its **Rules** (a toleration of the GPU taint, a `nodeSelector` for zone `ams-a`, or both) and the **Scoring** strategy; `RequestedToCapacityRatio` scores cpu and memory with the shape of the *Resource Bin Packing* page, utilisation 0 → 0 and 100 → 10. A struck node shows the reason of the first plugin that failed it. **Schedule this pod** binds it where the scheduler would, and its requests then count. The total is NodeResourcesFit plus BalancedAllocation plus 300 from TaintToleration; on a tie the model takes the first node in its list, its own choice for a case the source leaves arbitrary.",
     )
     .number(
         "fit",
@@ -268,7 +268,7 @@ So for a task of the nightly build, 4 CPU and 16 GiB, on `cpu-2` (16 CPU and 64 
         r##"
 **Requests, limits and the cgroups of *Resources*.** A container's `resources.requests` are what the scheduler adds up against a node's allocatable; its `resources.limits` are what the kernel enforces. The kubelet makes a cgroup for each pod (with the systemd driver, a Burstable pod's is `/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod<uid>.slice`, the example in `cgroup_manager_linux.go`) and writes into it, by `ResourceConfigForPod` in `pkg/kubelet/cm/helpers_linux.go`:
 
-- **CPU request → weight.** `shares = milliCPU × 1024 / 1000` (at least 2), and on cgroup v2 `cpu.weight = 1 + (shares − 2) × 9999 / 262142`. A request of 4 CPU is 4096 shares, `cpu.weight` {w4}; 1 CPU gives {w1}. A weight is a share under contention, not a cap.
+- **CPU request → weight.** `shares = milliCPU × 1024 / 1000` (at least 2), and on cgroup v2 `cpu.weight = 1 + (shares − 2) × 9999 / 262142`. A request of 4 CPU is 4096 shares, `cpu.weight` {w4}; 1 CPU gives {w1}. A weight is a share under contention, not a cap. That is the pod's cgroup. Each container's cgroup below it is written by the container runtime, and the library Kubernetes 1.37.4 pins for this, `opencontainers/cgroups` v0.0.7, converts shares with a curved formula instead (`ConvertCPUSharesToCgroupV2Value`): 1024 shares give 100 and 4096 give 303, so a 1-CPU container may read 100 there.
 - **CPU limit → cap.** `cpu.max` of `milliCPU × 100` µs in every {p} µs: a limit of 4 CPU writes `400000 100000`. No limit, no cap.
 - **Memory limit → `memory.max`.** The hard limit of *Resources*, with the OOM killer behind it. A memory request writes no limit; it counts for scheduling and for eviction. (MemoryQoS, Beta and on by default in 1.37, can also set `memory.high`; the documentation says the default kubelet configuration does not.)
 
@@ -325,7 +325,7 @@ The *Node-pressure Eviction* page states the same, and adds: "The kubelet does n
         r##"
 **Priority, preemption and the Job.** A `PriorityClass` gives a name a number, up to 1 000 000 000 for your own (the built-in `system-cluster-critical` is 2 000 000 000 and `system-node-critical` 2 000 001 000); a pod names one in `priorityClassName`, and without one gets 0, or the class marked `globalDefault`. Priority orders activeQ, and it lets a pod that fits nowhere **preempt**: PostFilter's DefaultPreemption looks for a node where evicting pods of lower priority makes room, sets the pod's `status.nominatedNodeName`, and the victims get their graceful termination period. `preemptionPolicy: Never` keeps the place in the queue without the evicting.
 
-A `Job` (`batch/v1`) runs pods until enough succeed: `completions` of them in all, `parallelism` at a time, both 1 by default. With `completionMode: Indexed` each pod gets an index from 0, in the environment variable `JOB_COMPLETION_INDEX`. A failed pod is replaced after a back-off of "10s, 20s, 40s ... capped at ten minutes", until `backoffLimit`, 6 by default, is used up. The nightly feature build as a Job, with requests equal to limits:
+A `Job` (`batch/v1`) runs pods until enough succeed: `completions` of them in all, `parallelism` at a time, both 1 by default. With `completionMode: Indexed` each pod gets an index from 0, in the environment variable `JOB_COMPLETION_INDEX`. A failed pod is replaced after a back-off of "10s, 20s, 40s ... capped at ten minutes", until `backoffLimit`, 6 by default, is used up. For an array of tasks, `backoffLimitPerIndex` retries each index on its own (with `maxFailedIndexes` to give up early), while `backoffLimit` counts every failure in the Job. The nightly feature build as a Job, with requests equal to limits:
 
 ```yaml
 apiVersion: batch/v1
@@ -336,7 +336,8 @@ spec:
   completionMode: Indexed
   completions: 365
   parallelism: 12
-  backoffLimit: 6
+  backoffLimitPerIndex: 2
+  maxFailedIndexes: 10
   template:
     spec:
       restartPolicy: Never
@@ -354,12 +355,12 @@ The sweep has the same shape, with `completions: 24` and a GPU in each pod's lim
     )
     .text(
         r##"
-**What the default scheduler does not do.** It places one pod per cycle, now or not at all. It keeps no queue of jobs with quotas, no fair share between groups, no reservation of a node for a later start, and so no backfill: everything *Priority, fair share and backfill* built up in Slurm. And it does not know that four pods belong together. A distributed training job whose workers wait for each other at the start can be partly placed, its placed pods holding GPUs and doing nothing, and two such jobs can each hold part of the cluster and wait for ever.
+**What the default scheduler does not do.** It places one pod per cycle, now or not at all. It keeps no queue of jobs with quotas, no fair share between groups, no reservation of a node for a later start, and so no backfill: everything *Priority, fair share and backfill* built up in Slurm. And it does not know that four pods belong together. A distributed training job whose workers wait for each other at the start can be partly placed, its placed pods holding GPUs and doing nothing, and two such jobs can each hold part of the cluster and wait for ever. (On a real cluster the stuck workers usually time out and fail, and are retried, which repeats the deadlock rather than ending it: that is general practice, not a rule of the source.)
 
 Kubernetes 1.37 has the start of an answer, all of it off by default. From the documentation and `pkg/features/kube_features.go`:
 
-- **Gang scheduling**: Beta in 1.37, disabled by default, gate `GenericWorkload` "for all relevant components" (the release post names kube-apiserver, kube-controller-manager and kube-scheduler). The `Workload` and `PodGroup` APIs are in `scheduling.k8s.io/v1beta1`, and a PodGroup with a gang policy has a `minCount`. "The scheduler holds Pods in the PreEnqueue phase until" the PodGroup exists and has at least `minCount` pods; the group then gets one scheduling cycle, and "If it cannot find enough placements to satisfy the minCount requirement, none of the Pods are scheduled." A group's longest back-off is 10 s times the square root of its size (`backoff_queue.go`).
-- **A gang policy on a Job**: Alpha since 1.36, gate `WorkloadWithJob`. The Job controller turns `.spec.scheduling` into the Workload and PodGroup; an omitted `minCount` "defaults to the Job's .spec.parallelism". From the Job page:
+- **Gang scheduling**: Beta in 1.37, disabled by default, gate `GenericWorkload` "for all relevant components" (the release post names kube-apiserver, kube-controller-manager and kube-scheduler), and the page also requires the `scheduling.k8s.io/v1beta1` API group to be enabled, which a beta API is not by default (`--runtime-config` on kube-apiserver). The `Workload` and `PodGroup` APIs are in that group, and a PodGroup with a gang policy has a `minCount`. "The scheduler holds Pods in the PreEnqueue phase until" the PodGroup exists and has at least `minCount` pods; the group then gets one scheduling cycle, and "If it cannot find enough placements to satisfy the minCount requirement, none of the Pods are scheduled." A group's longest back-off is 10 s times the square root of its size (`backoff_queue.go`).
+- **A gang policy on a Job**: Alpha since 1.36, gate `WorkloadWithJob`, which `kube_features.go` makes depend on `GenericWorkload`. The Job controller turns `.spec.scheduling` into the Workload and PodGroup; an omitted `minCount` "defaults to the Job's .spec.parallelism". From the Job page:
 
 ```yaml
   scheduling:
@@ -382,7 +383,7 @@ On a stock 1.37 cluster none of this is on; *Batch on Kubernetes: Kueue and Volc
         fig("k8s-gang"),
         "deadlock=1",
         &format!(
-            "The default scheduler, with interleaved arrival. A0, B0, A1, B1, A2 and B2 each find a free GPU, and after 6 steps all 6 are held, each job with 3 of its 4 workers. A3 and B3 find no GPU and wait as unschedulable; the {stuck} placed workers wait for their missing peers; nothing will ever free a GPU. The scheduler broke none of its own rules, pod by pod, and nothing preempts, since all the pods have the same priority.
+            "The default scheduler, with interleaved arrival. A0, B0, A1, B1, A2 and B2 each find a free GPU, and after 6 steps all 6 are held, each job with 3 of its 4 workers. A3 and B3 find no GPU and wait as unschedulable; the {stuck} placed workers wait for their missing peers; in the model nothing will ever free a GPU. (On a real cluster the stuck workers usually time out and fail, and are retried, which repeats the deadlock rather than ending it: general practice, not the source.) The scheduler broke none of its own rules, pod by pod, and nothing preempts, since all the pods have the same priority.
 \nArriving one job after the other, the same scheduler gives A its 4, and B's first 2 hold GPUs idle only until A finishes. Under gang scheduling A's group is placed whole once its 4th pod exists, and B's waits whole: no GPU is ever held by a job that cannot train."
         ),
     )
@@ -404,16 +405,16 @@ On a stock 1.37 cluster none of this is on; *Batch on Kubernetes: Kueue and Volc
 
 1. **What you hand over.** Slurm: a job script, to a queue. Kubernetes: an object, to the API server, kept in etcd.
 2. **What is placed.** Slurm: a job's whole allocation at once. Kubernetes: one pod per cycle, a group only with gang scheduling.
-3. **Order of waiting work.** Slurm: multifactor priority with fair share. kube-scheduler: a PriorityClass's number, then arrival, and no fair share.
-4. **Filling gaps.** Slurm backfills, planning with time limits. Kubernetes has no time limits to plan with, and no backfill.
-5. **The future.** Slurm reserves nodes for the top job's expected start. The default scheduler places now or not at all.
+3. **Order of waiting work.** Slurm: multifactor priority, with fair share where the site weights it. kube-scheduler: a PriorityClass's number, then the time the pod was last added to the queue, and no fair share.
+4. **Filling gaps.** Slurm backfills, planning with time limits. Kubernetes has deadlines (`activeDeadlineSeconds`) that end a pod or a Job, but the scheduler never plans with them, and there is no backfill.
+5. **The future.** Slurm's backfill reserves nodes for the expected start of every job it tests and cannot start now (conservative by default; `bf_job_part_count_reserve=1` makes it EASY). The default scheduler places now or not at all.
 6. **Asking for resources.** Slurm: `--cpus-per-task`, `--mem`, `--gres`. Kubernetes: requests and limits for each container.
-7. **Enforcing them.** Both through cgroup v2. Slurm writes the job's memory request into `memory.max`; Kubernetes writes the limit there, and a request only reserves.
+7. **Enforcing them.** Both through cgroup v2. Slurm, with `ConstrainRAMSpace=yes` in `cgroup.conf`, writes the job's memory request into `memory.max`; Kubernetes writes the limit there, and a request only reserves.
 8. **Running short of memory.** Slurm: the OOM killer in the job's cgroup. Kubernetes: the kubelet's eviction ranking first, then the OOM killer, steered by `oom_score_adj`.
 9. **When something dies.** Slurm requeues by its rules (`JobRequeue`) or ends the job. Kubernetes' controllers see a difference from the spec and make up for it, for as long as the object exists.
 10. **Records.** Slurm keeps accounting in slurmdbd, for `sacct` and for fair share. Kubernetes keeps objects until they are deleted, and no usage history of its own.
 
-Nothing in this lesson needs a cluster, and none is installed on your machines. To try one later on a laptop, the documentation of each offers: **kind** v0.33.0, which runs a cluster in containers, with node image `kindest/node:v1.37.0` by default, using Docker, Podman or nerdctl, started with `kind create cluster`; or **k3s** v1.37.3+k3s1, installed as a service by `curl -sfL https://get.k3s.io | sh -`, which writes its kubeconfig to `/etc/rancher/k3s/k3s.yaml`. Both **not run**.
+Nothing in this lesson needs a cluster, and none is installed on your machines. To try one later on a laptop, the documentation of each offers: **kind** v0.33.0, which runs a cluster in containers, with node image `kindest/node:v1.37.0` by default, using Docker, Podman or nerdctl, started with `kind create cluster`; or **k3s** v1.37.3+k3s1, installed as a service by `curl -sfL https://get.k3s.io | sh -`, which writes its kubeconfig to `/etc/rancher/k3s/k3s.yaml` and, on a single server, keeps its state in an embedded SQLite database rather than etcd. Both **not run**.
 "##,
     )
     .text(
@@ -2503,6 +2504,44 @@ mod tests {
         f.resync();
         f.run();
         assert_eq!(f.pods.len(), 2);
+    }
+
+    #[test]
+    fn the_slips_of_the_edge_question() {
+        // The toy: 2 pods left, plus the 2 it heard of.
+        assert_eq!(after_lost_delete(false), 2 + 2);
+        // 5 is the level-triggered answer, and also 2 added to the 3
+        // pods there were before the deletion.
+        assert_eq!(after_lost_delete(true), 5);
+        assert_eq!(3 + 2, after_lost_delete(true));
+        // Had the toy heard the deletion, it too would reach 5.
+        let mut f = Loop::start(false);
+        f.kill(0);
+        f.scale(5);
+        f.run();
+        assert_eq!(f.pods.len(), 5);
+    }
+
+    /// `ConvertCPUSharesToCgroupV2Value` of `opencontainers/cgroups` v0.0.7.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn runtime_weight(shares: u64) -> u64 {
+        if shares <= 2 {
+            return 1;
+        }
+        if shares >= 262_144 {
+            return 10_000;
+        }
+        let l = (shares as f64).log2();
+        let exponent = (l * l + 125.0 * l) / 612.0 - 7.0 / 34.0;
+        10f64.powf(exponent).ceil() as u64
+    }
+
+    #[test]
+    fn the_runtime_curves_the_container_weight() {
+        assert_eq!(runtime_weight(1024), 100);
+        assert_eq!(runtime_weight(4096), 303);
+        // The pod's cgroup, by the kubelet's linear formula.
+        assert_eq!(cpu_weight(1024), 39);
     }
 
     #[test]
