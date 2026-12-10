@@ -54,7 +54,7 @@ fn lab() -> Lesson {
             "`/sys/firmware/dmi/tables/DMI`, the raw SMBIOS table",
         ],
         &[0, 1, 4],
-        "The serial, the UUID and the raw table. The kernel exports each SMBIOS field as its own file and makes the ones that identify one machine (the serials and the UUID) readable by root only; the model name and the firmware version are for everyone. The raw table is root's for the same reason: it holds every field, the serials and the UUID among them, so reading it would get round the per-field rule.\n\nThe tempting slip is to think a virtual machine has nothing to hide. It may well have a serial and a UUID, set by the hypervisor, and the kernel guards the files the same way; what a VM hides is the host, which none of these files describe.",
+        "The serial, the UUID and the raw table. The kernel exports each SMBIOS field as its own file and makes the ones that identify one machine (the serials and the UUID) readable by root only (asset tags stay readable); the model name and the firmware version are for everyone. The raw table is root's for the same reason: it holds every field, the serials and the UUID among them, so reading it would get round the per-field rule.\n\nThe tempting slip is to think a virtual machine has nothing to hide. It may well have a serial and a UUID, set by the hypervisor, and the kernel guards the files the same way; what a VM hides is the host, which none of these files describe.",
     )
     .task(
         r##"**Get the lab, and let the virtual machine describe itself.** From the root of the repository, on your server:
@@ -220,7 +220,7 @@ On the course's server (cut at `...`):
 0000:18:00.0 now 2.5 GT/s PCIe x1, max 2.5 GT/s PCIe x1, AER corrected -
 ```
 
-Read it as the previous question did. The empty virtual root ports claim 16 GT/s x32: emulated links carry no lanes, and these are numbers QEMU reports, not anything measured. `05.7` is the port with a device behind it, and it trained at 2.5 GT/s x1 because the device behind it, `18:00.0`, can do no more. That is the rule for every link: it trains to the lower of both ends, so a port below its max is a fault only when the device could do more. `00:02.0` is not a PCIe device at all (`Unknown`), and devices with `-` have no AER capability to count with.
+Read it as the previous question did. The empty virtual root ports claim 16 GT/s x32: emulated links carry no lanes, and these are numbers QEMU reports, not anything measured. `05.7` is the port with a device behind it, and it trained at 2.5 GT/s x1 because the device behind it, `18:00.0`, can do no more. That is the rule for every link: it trains to the lower of both ends, so a port below its max is a fault only when the device could do more. `00:02.0`, QEMU's USB controller, is a PCIe device with no link of its own on the root bus: the kernel shows the link files for every PCIe device (`pcie_dev_attrs_are_visible()` in `drivers/pci/pci-sysfs.c`) and prints `Unknown` (and x255, its "width unknown") when there is no link to report. The devices the loop skipped (`00:00.0`, `00:01.0`, `00:06.0`) have no PCIe capability and so no link files. Devices with `-` have no AER capability to count with.
 
 The firmware's own list of what it could update, through fwupd (read only; `refresh` and `update` are not part of this lab on the server: `refresh` downloads, `update` flashes):
 
@@ -228,9 +228,10 @@ The firmware's own list of what it could update, through fwupd (read only; `refr
 fwupdmgr get-devices
 ```
 
-On the course's server, fwupd 2.1.6 (identifiers replaced by `(removed)`):
+On the course's server, fwupd 2.1.6 (identifiers replaced by `(removed)`; cut at `...`):
 
 ```
+...
 QEMU KVM Virtual Machine
 │
 ├─Unknown Device:
@@ -486,7 +487,7 @@ The record IDs print in hex (11h is 17). The reading's 40 degrees comes from the
 
 Three things a server has that these laptops do not, checked on all three: no BMC (Run 28: no `/dev/ipmi*`, no IPMI class, nothing in SMBIOS type 38), one power supply (an adapter and a battery, not two supplies that can each carry the load), and no ECC (Run 29: `Error Correction Type: None` from `sudo dmidecode -t 16` on all three, and `/sys/devices/system/edac/mc` holding only `power`, `subsystem` and `uevent`, no memory controller). That is what these two Acers and this ThinkPad said. Check yours with the same two reads before you assume either way.
 
-Rules for every load in part two: on AC power, on a hard surface with the vents clear, one load at a time, temperatures watched, a limit chosen before you start and below what your machine reports as its own, and the load stopped at once past it. No load at all on a laptop whose fan does not report or does not turn: laptopthree's fan read `0 RPM` in `sensors` (Run 34), so it ran read-only commands only. The packages part two uses are in the README; install them as you see fit (the lab's run unpacked them into its own folder instead, and installed nothing)."#,
+Rules for every load in part two: on AC power, on a hard surface with the vents clear, one load at a time, temperatures watched, a limit chosen before you start and below what your machine reports as its own, and the load stopped at once past it. No load at all on a laptop whose fan does not report or does not turn: laptopthree's fan read `0 RPM` at idle in `sensors` (Run 34), which may be a fan the firmware stops while the machine is cool; the lab did not load it to find out, and ran read-only commands only there. The packages part two uses are in the README, with what three of them change at boot (`openipmi` loads the IPMI drivers at every start, `fwupd` adds an hourly catalogue download and a module): read it before you install anything, and note what you already have so that you can remove only what you added. The lab's run unpacked them into its own folder instead, and installed nothing. Do not run `sensors-detect` for this lab: its manual says it scans buses and chips for sensors and that two of its steps "can cause trouble on some systems"; `sensors` reads what the kernel already loaded."#,
     )
     .choice(
         "trained",
@@ -501,7 +502,13 @@ Rules for every load in part two: on AC power, on a hard surface with the vents 
         "Nothing. A link trains to what both ends support, and this port is wired for 8 lanes: the GPU's x16 can never be used in this laptop. lspci's `(downgraded)` compares the status with the device's own capability only, not with its port. At 8 GT/s with 128b/130b coding, 8 lanes carry about 63 Gb/s each way (8 × 8 × 128 / 130).\n\nThe tempting slip is the idle GPU: that is what laptoptwo's MX150 does with its speed (`LnkSta: Speed 2.5GT/s (downgraded)` at idle in power state P8, Run 11), which a GPU lowers to save power and raises under load. A width that matches the port is the design, not a power state. Reseating is for a link below what both ends can do.",
     )
     .task(
-        r##"**Inventory.** On each laptop, as root, what it is made of. The firmware's tables (types 0, 1, 4 and 17: firmware, system, processor, memory devices):
+        r##"**Inventory.** First, before you install anything for part two, note which of its packages each laptop already has, so that at the end you remove only what you added (the README lists them and what three of them change at boot):
+
+```bash
+dpkg -l lm-sensors lshw usbutils pciutils smartmontools nvme-cli stress-ng memtester fio ipmitool openipmi python3-venv linux-tools-common fwupd 2>/dev/null | grep ^ii
+```
+
+Then, on each laptop, as root, what it is made of. The firmware's tables (types 0, 1, 4 and 17: firmware, system, processor, memory devices):
 
 ```bash
 sudo dmidecode -t 0,1,4,17
@@ -559,6 +566,7 @@ sensors
 laptopone's `sensors` (Run 34, cut at `...`):
 
 ```
+...
 nvme-pci-0200
 Adapter: PCI adapter
 Composite:    +37.9 C  (low  =  -0.1 C, high = +76.8 C)
@@ -634,7 +642,7 @@ Sources: Run 34 for `dmidecode`, `lshw`, `lsusb` and `sensors`; Run 11 and Run 2
     .task(
         r##"**Power: the package, the GPU, and the wall.** A plug-in energy meter between the wall and the adapter is the only reading of the whole laptop. If you have one, read it at idle, under the CPU load and under the GPU load of the next task. **Not run** in this lab: none of the three laptops had a meter.
 
-RAPL, the processor's own energy counter, through turbostat. `--no-msr` tells turbostat not to read the processor's model-specific registers itself; it still loaded the `msr` module on laptopone (`lsmod` showed it after, not before), so check first:
+RAPL, the processor's own energy counter, through turbostat. `--no-msr` tells turbostat not to read the processor's model-specific registers itself, but it still loads the `msr` module: its `check_msr_driver()` runs `modprobe msr` whatever `--no-msr` says (`tools/power/x86/turbostat/turbostat.c`, kernel 7.0), and on laptopone `lsmod` showed `msr` after, not before. So check first, and note the answer:
 
 ```bash
 lsmod | grep -c '^msr '
@@ -654,13 +662,7 @@ Busy%	Bzy_MHz	PkgWatt
 ...
 ```
 
-If the first command printed 0 and `msr` is loaded now, unload it again (it is a module turbostat loaded, nothing else of yours uses it):
-
-```bash
-sudo rmmod msr
-```
-
-Without turbostat, RAPL's counter can be read twice and divided by the time between (the file is root's: `-r--------`, Run 18):
+The burn-in runs turbostat once more; unloading `msr` comes after that. Without turbostat, RAPL's counter can be read twice and divided by the time between (the file is root's: `-r--------`, Run 18):
 
 ```bash
 sudo cat /sys/class/powercap/intel-rapl:0/energy_uj
@@ -679,10 +681,10 @@ laptopone's RTX 3050 Ti read 16.06 W just after `nvidia-smi` woke it (Run 18); l
         "stress-ng's manual says, of the number of workers: \"specifying a zero value will select the number of processors available as defined by sysconf(_SC_NPROCESSORS_CONF)\". On a laptop with 8 cores and 2 hardware threads per core, all online, how many CPU workers does `stress-ng --cpu 0` start?",
         16.0,
         "workers",
-        "16. `_SC_NPROCESSORS_CONF` counts the processors the kernel configured, and to the kernel each hardware thread is a processor: 8 cores × 2 threads. laptopone's run said so: `dispatching hogs: 16 cpu`.\n\nThe tempting answer is 8, the cores: `dmidecode` and `lscpu` both print the cores, but the kernel schedules threads, and stress-ng counts what the kernel counts.",
+        "16. `_SC_NPROCESSORS_CONF` counts the processors the kernel configured, and to the kernel each hardware thread is a processor: 8 cores × 2 threads. laptopone's run said so: `dispatching hogs: 16 cpu`.\n\nThe tempting answer is 8, the cores: `dmidecode`'s Core Count and `lscpu`'s Core(s) per socket both print the cores, but the kernel schedules threads, and stress-ng counts what the kernel counts.",
     )
     .task(
-        r##"**A burn-in, inside limits you set.** Short and bounded: two minutes of CPU, one pass over 256 MB of memory, one gigabyte written to a file, one minute of GPU. A real burn-in runs for hours with the vendor's tools; this one shows the method. On AC power, on a hard surface. First choose your limit: below the `high` or `crit` that `sensors` prints, and below your processor maker's stated maximum (look yours up). laptopone printed none for its CPU; the lab chose 95 C there. Health before:
+        r##"**A burn-in, inside limits you set.** Short and bounded: two minutes of CPU, one pass over 256 MB of memory, one gigabyte written to a file, one minute of GPU. A real burn-in runs for hours with the vendor's tools; this one shows the method. On AC power, on a hard surface. First the limits. Every sensor has its own: the drive's are lower than the processor's (laptopone's NVMe: `high` 76.8 C, `crit` 79.8 C). `temps.py` gives each sensor its `crit` minus 5 C, or its `high` if lower, and prints them at the start; check that list before the load begins. A sensor that states no limit gets none unless you give one: the processor's limit is its maker's stated maximum for your processor (look yours up), and below any `high` or `crit` that `sensors` prints for it. laptopone's `k10temp` printed none, and the lab chose 95 C there without a maker's figure. Health before:
 
 ```bash
 sudo nvme smart-log /dev/nvme0
@@ -696,17 +698,17 @@ ls /sys/devices/system/edac/mc
 sudo dmesg | grep -c -i -E 'mce|machine check|hardware error|edac.*(CE|UE)|aer.*error'
 ```
 
-laptopone printed `1` for the last (a boot line), and the same after the burn-in. The CPU, in the background under `timeout`, then the watcher at once, which stops the load (`$!`, the `timeout` process, which passes the signal on) if any sensor reaches your limit. Not as root: stress-ng's manual warns that as root it "will adjust out of memory settings on Linux systems to make the stressors unkillable in low memory situations":
+laptopone printed `1` for the last, and the same after the burn-in. The CPU, in the background under `timeout`, then the watcher at once, which stops the load (`$!`, the `timeout` process, which passes the signal on) if any sensor reaches its limit. Not as root: stress-ng's manual warns that as root it "will adjust out of memory settings on Linux systems to make the stressors unkillable in low memory situations":
 
 ```bash
 timeout 130 stress-ng --cpu 0 --timeout 120s --metrics-brief &
 ```
 
 ```bash
-python3 -I temps.py 170 --every 5 --limit 95 --stop $!
+python3 -I temps.py 170 --every 5 --limit k10temp=95 --stop $!
 ```
 
-laptopone, Run 34 (its watcher started 10 s before the load; cut at `...`):
+`--limit k10temp=95` is laptopone's choice; name your own processor's sensor and limit, or none if it states one. laptopone, Run 34, ran an earlier `temps.py` that applied one limit, 95 C, to every sensor, so its output has no list of limits; the per-device limits were tested on a fake sensor tree, not on a laptop. Its watcher started 10 s before the load (cut at `...`):
 
 ```
 # degrees C, the hottest reading of each hwmon device
@@ -723,6 +725,7 @@ laptopone, Run 34 (its watcher started 10 s before the load; cut at `...`):
 ```
 
 ```
+...
 stress-ng: info:  [318723] dispatching hogs: 16 cpu
 ...
 stress-ng: info:  [318723] passed: 16: cpu (16)
@@ -730,7 +733,7 @@ stress-ng: info:  [318723] failed: 0
 ...
 ```
 
-The processor reached 84 C within 15 s, peaked at 84.9 C, then settled near 75 C while still fully busy. turbostat, 70 s in, read 100% busy at 3201 MHz and 24.94 W for the package, where Run 18's 10-second load read 32.90 W. My reading, not from documentation: the firmware let the package run hot and high for about a minute, then held it to a lower sustained power.
+k10temp's `Tctl` reached 84.2 C within 5 s of the load's start (15.0 s on the watcher's clock), peaked at 84.9 C, then settled near 75 C while still fully busy. `Tctl` is AMD's control temperature, the value the platform steers its cooling by; the kernel's k10temp documentation quotes AMD that it "does _not_ represent an actual physical temperature", and on some AMD processors it is offset from the die's. turbostat, run 70 s into the load from a second terminal with the same command as the idle reading, read 100% busy at 3201 MHz and 24.94 W for the package, where Run 18's 10-second load read 32.90 W. My reading, not from documentation: the firmware let the package run hot and high for about a minute, then held it to a lower sustained power.
 
 Memory: one pass over 256 MB, as root so that memtester can lock the memory it tests (its manual: "Run memtester as root so that it can mlock the memory it tests"). Keep it well under what `free -m` shows as available:
 
@@ -741,6 +744,7 @@ sudo timeout 600 memtester 256M 1
 laptopone (its progress counters cut):
 
 ```
+...
 want 256MB (268435456 bytes)
 got  256MB (268435456 bytes), trying mlock ...locked.
 Loop 1/1:
@@ -750,11 +754,17 @@ Loop 1/1:
 Done.
 ```
 
-The drive: one gigabyte to a file in the lab's folder, never to a device, written and read back with a checksum, and then removed:
+The drive: one gigabyte to a file in the lab's folder, never to a device, written and read back with a checksum, and then removed, with the watcher on (the drive's own limits are the ones that matter here). `--direct=1` bypasses the page cache, and fails on a home folder that does not offer it (tmpfs, eCryptfs): run it elsewhere on the drive then, not without the flag. laptopone ran fio without the watcher; the command for you:
 
 ```bash
-fio --name=burn --filename=fio.dat --size=1G --rw=write --bs=1M --direct=1 --ioengine=libaio --iodepth=8 --verify=crc32c
+timeout 300 fio --name=burn --filename=fio.dat --size=1G --rw=write --bs=1M --direct=1 --ioengine=libaio --iodepth=8 --verify=crc32c &
 ```
+
+```bash
+python3 -I temps.py 120 --every 5 --stop $!
+```
+
+laptopone's fio (cut at `...`):
 
 ```
 burn: (groupid=0, jobs=1): err= 0: pid=319436: Thu Dec 10 07:42:56 2026
@@ -768,19 +778,20 @@ burn: (groupid=0, jobs=1): err= 0: pid=319436: Thu Dec 10 07:42:56 2026
 rm fio.dat
 ```
 
-`err= 0`; the read line is fio reading the file back to verify it. NVMe's Data Units Written went from 33481415 to 33483573: 2158 units of 1000 × 512 bytes (the NVMe specification's unit, rounded up), about 1.1 GB, the gigabyte and its file system's writes. The GPU: one minute through the driver's own library, watched with its temperature and power (laptops with an Nvidia GPU only):
+`err= 0`; the read line is fio reading the file back to verify it. NVMe's Data Units Written went from 33481415 to 33483573: 2158 units of 1000 × 512 bytes (the NVMe specification's unit, rounded up), about 1.1 GB, the gigabyte and other writes in that interval. Against the 17.14 TB the drive had written in its life, 1 GiB is negligible wear. The GPU: one minute through the driver's own library, watched with its temperature and power (laptops with an Nvidia GPU only):
 
 ```bash
 timeout 70 python3 -I gpuload.py 60 &
 ```
 
 ```bash
-python3 -I temps.py 100 --every 5 --gpu --limit 95 --stop $!
+python3 -I temps.py 100 --every 5 --gpu --limit k10temp=95 --stop $!
 ```
 
-`temps.py` stops the load only on the hwmon sensors; the GPU's own temperature is in its line for you to watch against `nvidia-smi -q`'s slowdown temperature. laptopone (its watcher ran without `--limit` here, and started 10 s before the load; the clock-event bit mask masked; cut at `...`):
+`temps.py` stops the load only on the hwmon sensors; the GPU's own temperature is in its line for you to watch against `nvidia-smi -q`'s slowdown temperature. laptopone (its watcher ran without `--limit` here, and started 10 s before the load; the clock-event bit mask masked; cut at `...`). Its first line, k10temp 85.4 C just after memtester and fio, was the run's highest reading:
 
 ```
+   0.0 s  nvme 33.9  k10temp 85.4  mt7921_phy0 40.0  amdgpu 48.0  gpu 47, 16.82 W, (removed)
    5.0 s  nvme 32.9  k10temp 71.6  mt7921_phy0 40.0  amdgpu 47.0  gpu 48, 15.69 W, (removed)
 ...
   15.0 s  nvme 32.9  k10temp 59.8  mt7921_phy0 40.0  amdgpu 50.0  gpu 65, 59.96 W, (removed)
@@ -795,14 +806,18 @@ NVIDIA GeForce RTX 3050 Ti Laptop GPU: 1024 blocks of 256 threads, 20000 multipl
 26551 launches in 60.0 s, longest 2.5 ms, about 4640 GFLOP/s
 ```
 
-The GPU held 60 W and rose to 79 C, 18 below its slowdown temperature. After all four, the same three reads as before: laptopone showed no change in `media_errors` (0), no EDAC controller to count, and no new error lines. On a server with ECC, a corrected-error count that grows under the burn-in is the finding (*Reading hardware errors*).
+The GPU held 60 W and rose to 79 C, 18 below its slowdown temperature. After all four, the same three reads as before: laptopone showed no change in `media_errors` (0), no EDAC controller to count, and no new error lines. On a server with ECC, a corrected-error count that grows under the burn-in is the finding (*Reading hardware errors*). Last, the `msr` module: if `lsmod` printed 0 before the first turbostat, unload it again (turbostat loaded it; nothing else of yours uses it):
+
+```bash
+sudo rmmod msr
+```
 
 Optional and **not run**: memtest86+ from a USB stick, overnight. It runs instead of the operating system, so it reaches memory that memtester cannot (memtester's manual: "the maximum amount of memory that memtester can test will be less than the total amount of memory installed in the system"); it needs a reboot into it, which this lab's run did not do. Its own site gives the image and instructions."##,
     )
     .text(
         r#"**Before any firmware update.** A firmware update that fails or does not fit the machine can leave it unable to start. So, if you update at all: only an update made for your exact model and hardware revision, its release notes read first, the adapter connected and the battery charged, and nothing else running. The update is optional and your decision; this lab is complete without it.
 
-Two consequences to settle before, not after. A disk key sealed to the TPM may depend on the firmware: systemd-cryptenroll's manual (systemd 262) describes PCR 0 as "Core system firmware executable code; changes on firmware updates" and PCR 7 as "Secure Boot state; changes when UEFI SecureBoot mode is enabled/disabled", and advises: "In order to allow firmware and OS version updates, it is typically not advisable to use PCRs such as 0 and 2." If your disk's key is sealed to PCR 0, an update means it will not unseal at the next boot: have the passphrase or the recovery key at hand first. And Secure Boot itself is a setting this lab never changes."#,
+Two consequences to settle before, not after. A disk key sealed to the TPM may depend on the firmware: systemd-cryptenroll's manual (systemd 262) describes PCR 0 as "Core system firmware executable code; changes on firmware updates" and PCR 7 as "Secure Boot state; changes when UEFI SecureBoot mode is enabled/disabled, or firmware certificates (PK, KEK, db, dbx, …) changes.", and advises: "In order to allow firmware and OS version updates, it is typically not advisable to use PCRs such as 0 and 2, …". If your disk's key is sealed to PCR 0, or to PCR 7 and the update changes db or dbx, it will not unseal at the next boot: have the passphrase or the recovery key at hand first. And Secure Boot itself is a setting this lab never changes."#,
     )
     .task(
         r##"**Firmware: what is there, and what is offered.** fwupd lists the devices it can update, fetches the vendors' catalogue, and compares. **Not run** on the laptops: fwupd is installed on none of the three (Run 27), and installing it was outside this lab's run. What follows is from fwupd 2.1.6's own help on the course's server, where `get-devices` was run in part one. If you want it:
@@ -827,7 +842,7 @@ fwupdmgr refresh
 fwupdmgr get-updates
 ```
 
-"Gets the list of updates for all specified devices, or all devices if unspecified": it lists, does not install. A laptop whose maker does not publish there gets nothing here; its updates come from the maker's own site, by the maker's own method. Installing is `fwupdmgr update` ("Updates all specified devices to latest firmware version"): read the text step above again before you type it. Without fwupd, the versions are still readable: laptopone's `dmidecode -t 0` said `Version: V1.08`, `Release Date: 09/15/2021`; the drive's firmware is in `sudo nvme id-ctrl /dev/nvme0` as `fr`, the GPU's VBIOS in `nvidia-smi -q` (Run 27)."##,
+"Gets the list of updates for all specified devices, or all devices if unspecified": it lists, does not install. A laptop whose maker does not publish there gets nothing here; its updates come from the maker's own site, by the maker's own method. Installing is `fwupdmgr update` ("Updates all specified devices to latest firmware version, or all devices if unspecified"): read the text step above again before you type it, and name the one device you mean: `fwupdmgr update <DEVICE-ID>`. Installing fwupd also enables its hourly catalogue download and loads `i2c_dev` at every start (see the README); `sudo apt purge fwupd` when you are done, if you installed it for this lab. Without fwupd, the versions are still readable: laptopone's `dmidecode -t 0` said `Version: V1.08`, `Release Date: 09/15/2021`; the drive's firmware is in `sudo nvme id-ctrl /dev/nvme0` as `fr`, the GPU's VBIOS in `nvidia-smi -q` (Run 27)."##,
     )
     .choice(
         "cipher0",
@@ -892,7 +907,7 @@ The same walker, a different tree: 258 resources, and here the system rolls its 
 kill $MOCK
 ```
 
-**IPMI.** From the `openipmi` package, `ipmi_sim` with its example `lan.conf` and `ipmisim1.emu` (in `/etc/ipmi/` when installed). Copy both into the lab's folder and remove the line that names `lan_config_program` from your copy (it would run a helper script that changes a network interface). The simulator keeps its state in a folder of its own:
+**IPMI.** From the `openipmi` package, `ipmi_sim` with its example `lan.conf` and `ipmisim1.emu` (in `/etc/ipmi/` when installed). Copy both into the lab's folder and remove from your copy the line that names `lan_config_program` (it would run a helper script that changes a network interface) and the `startcmd` lines (each would launch a QEMU virtual machine); send the simulator no `chassis power` commands. If you installed `openipmi` rather than unpacking it, its boot script now loads the IPMI drivers at every start: `sudo systemctl disable openipmi`, or purge it at the end. The simulator keeps its state in a folder of its own:
 
 ```bash
 mkdir state
@@ -902,7 +917,7 @@ mkdir state
 ipmi_sim -c lan.conf -f ipmisim1.emu -s state
 ```
 
-It takes the terminal as its console (`IPMI Simulator version 1.0.13`, `Opened UDP port 9001`). In a second terminal, the user and password are the example's own:
+It takes the terminal as its console (`IPMI Simulator version 1.0.13`, `Opened UDP port 9001`). (Ubuntu's openipmi is 2.0.37; `ipmi_sim` prints the simulator's own version, 1.0.13, set in `lanserv/Makefile.am` and unchanged in 2.0.39.) In a second terminal, the user and password are the example's own:
 
 ```bash
 ipmitool -I lanplus -U ipmiusr -P test -p 9001 -H localhost mc info
@@ -957,6 +972,8 @@ ipmitool -I lanplus -U ipmiusr -P test -p 9001 -H localhost channel getciphers i
 
 It lists suites 0 to 11: suite 0 among them, suite 17 not. ipmitool asks for 17 when a BMC offers it, and 3 otherwise.
 
+Run the next two only against the simulator on your own loopback. Trying a login with a wrong password against a BMC you do not administer, even to "test" cipher 0, is unauthorised access to a computer and an offence in the Netherlands and most other countries. To check a real BMC, read its suites with `channel getciphers` as its administrator.
+
 ```bash
 ipmitool -I lanplus -C 0 -U ipmiusr -P wrong -p 9001 -H localhost mc info
 ```
@@ -990,7 +1007,19 @@ sudo nvme smart-log /dev/nvme0
 ls /sys/devices/system/edac/mc
 ```
 
-The same memory, the same drive with no new media errors, and no new controller: the machine as it was. When you are done with the whole lab, on each machine:
+The same memory, the same drive with no new media errors, and no new controller: the machine as it was. When you are done with the whole lab, on each machine, undo what you installed for it. If you installed `openipmi` and keep it, stop its boot script from loading the IPMI drivers at every start:
+
+```bash
+sudo systemctl disable openipmi
+```
+
+Otherwise remove the packages you installed for this lab, only those missing from the list you noted from `dpkg -l` before (this line names two as an example; name yours):
+
+```bash
+sudo apt purge openipmi fwupd
+```
+
+Then the lab's folder:
 
 ```bash
 rm -rf ~/datacentre-lab
@@ -1177,7 +1206,10 @@ mod tests {
             assert!(!c.contains("modprobe"), "{c}");
             assert!(!c.contains("fwupdmgr update") && !c.contains("fwupdmgr install"));
             // Every load is bounded, and stress-ng never runs as root.
-            for load in ["stress-ng", "memtester", "gpuload.py"] {
+            if c.starts_with("dpkg -l ") {
+                continue;
+            }
+            for load in ["stress-ng", "memtester", "gpuload.py", "fio --name"] {
                 if c.contains(load) {
                     assert!(c.contains("timeout "), "{c}");
                 }
@@ -1192,10 +1224,31 @@ mod tests {
         }
         // memtester tests a small, fixed amount, once.
         assert!(cmds.iter().any(|c| c.ends_with("memtester 256M 1")));
-        // fio writes a file in the lab's folder, which is then removed.
-        let fio = cmds.iter().position(|c| c.starts_with("fio ")).unwrap();
+        // fio writes a file in the lab's folder, watched, then removed.
+        let fio = cmds
+            .iter()
+            .position(|c| c.starts_with("timeout 300 fio "))
+            .unwrap();
         assert!(cmds[fio].contains("--filename=fio.dat --size=1G"));
-        assert_eq!(cmds[fio + 1], "rm fio.dat");
+        assert!(cmds[fio + 1].starts_with("python3 -I temps.py"));
+        assert_eq!(cmds[fio + 2], "rm fio.dat");
+        // Every watcher of a load stops it; none sets one limit for all.
+        for c in cmds.iter().filter(|c| c.contains("temps.py")) {
+            assert!(c.contains("--stop $!"), "{c}");
+            assert!(!c.contains("--limit 9"), "{c}");
+        }
+        // msr is unloaded only after the last turbostat; and what the lab
+        // installed is purged before the folder goes.
+        let all = tasks();
+        assert!(all.find("sudo rmmod msr").unwrap() > all.rfind("turbostat --quiet").unwrap());
+        assert!(
+            all.find("sudo rmmod msr").unwrap() > all.find("same command as the idle").unwrap()
+        );
+        assert!(all.contains("sudo systemctl disable openipmi"));
+        assert!(cmds.iter().any(|c| c.starts_with("sudo apt purge")));
+        // The cipher-0 experiment is fenced by its warning.
+        let warn = all.find("is unauthorised access to a computer").unwrap();
+        assert!(warn < all.find("-C 0 -U ipmiusr -P wrong").unwrap());
         // The load's PID is taken at once, from the command before.
         for (i, c) in cmds.iter().enumerate() {
             if c.contains("--stop $!") {

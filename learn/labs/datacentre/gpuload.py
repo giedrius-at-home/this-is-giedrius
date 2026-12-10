@@ -63,6 +63,8 @@ def main():
         sys.exit(__doc__)
     seconds = min(float(sys.argv[1]), 60.0)
     fmas = int(sys.argv[2]) if len(sys.argv) > 2 else 20000
+    if seconds <= 0 or fmas < 1:
+        sys.exit("SECONDS must be above 0 and FMAS at least 1")
     cuda = ctypes.CDLL("libcuda.so.1")
     dev, ctx, mod, fn = ctypes.c_int(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     out = ctypes.c_uint64()
