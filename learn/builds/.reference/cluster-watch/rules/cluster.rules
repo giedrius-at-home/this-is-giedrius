@@ -53,7 +53,9 @@ for: 5m
 labels: severity=page
 
 # Xid 48 is a double-bit ECC error (WORKFLOW_XID_DBE): page at once. Xid 63
-# and 94 alone happen on healthy GPUs.
+# (a row remapping) asks for a GPU reset at the next available opportunity
+# (RESET_GPU_DEFERRED): a ticket, not a page. 94 is a contained error
+# (RESTART_APP): the application restarts, the GPU goes on.
 alert: GpuEccErrors
 expr: increase(gpu_xid_errors_total{xid="48"}[10m]) > 0
 labels: severity=page

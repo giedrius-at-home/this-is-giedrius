@@ -456,3 +456,47 @@ fn the_stats_count_bytes() {
         "the lesson's counter is 22 bytes"
     );
 }
+
+#[test]
+fn exactly_32_leading_zeros_are_written_as_31() {
+    // The XOR is 1 << 31: 32 leading zeros, which 5 bits cannot hold
+    // either. Written as 31 ('11111'), then 2 significant bits ('000010'
+    // and '01'): '11' '11111' '000010' '01' = 0xfe 0x12.
+    let v = f64::from_bits(1.0f64.to_bits() ^ (1 << 31));
+    let want = [
+        0x00, 0x02, 0x00, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x07, 0xfe, 0x12,
+    ];
+    assert_eq!(bytes_of(&[(0, 1.0), (1000, v)]), want);
+    assert_eq!(chunk::decode(&want).unwrap()[1].1.to_bits(), v.to_bits());
+}
+
+#[test]
+fn the_window_is_reused_with_exactly_its_leading_zeros() {
+    // The first XOR (0b11 << 40) stores a window of 22 leading and 40
+    // trailing zeros. The second (0b10 << 40) has 22 leading zeros, not
+    // more, and 41 trailing: it fits, so '0' (delta of deltas), then '10'
+    // and the window's 2 bits: '0' '10' '10'.
+    let v1 = f64::from_bits(1.0f64.to_bits() ^ (0b11 << 40));
+    let v2 = f64::from_bits(v1.to_bits() ^ (0b10 << 40));
+    let want = [
+        0x00, 0x03, 0x00, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x07, 0xec, 0x16,
+        0xa0,
+    ];
+    assert_eq!(bytes_of(&[(0, 1.0), (1000, v1), (2000, v2)]), want);
+    let back = chunk::decode(&want).unwrap();
+    assert_eq!(back[2].1.to_bits(), v2.to_bits());
+}
+
+#[test]
+fn truncation_keeps_a_chunk_that_ends_at_the_cut() {
+    let mut s = Store::new();
+    let a = series("x", &[]);
+    for k in 0..300 {
+        s.append(&a, k * 1000, 1.0).unwrap();
+    }
+    // The first chunk ends at 119 s: not older than 119 s, so it stays.
+    s.truncate_before(119_000);
+    assert_eq!(s.stats().chunks, 3);
+    s.truncate_before(119_001);
+    assert_eq!(s.stats().chunks, 2);
+}

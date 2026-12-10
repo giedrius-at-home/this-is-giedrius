@@ -25,6 +25,8 @@
 //! **Aggregations (milestone 5).** `sum`, `avg`, `max`, `min`, `count`
 //! over groups: `by (…)` keeps only those labels, `without (…)` drops those
 //! and the metric name. `max` and `min` replace a NaN with any later value.
+//! `sum` and `avg` are plain sums; Prometheus uses Kahan summation
+//! (`kahansum.Inc` in `promql/engine.go`), so the last digits may differ.
 //!
 //! **Operators (milestone 5).** Between numbers, the arithmetic (a
 //! comparison gives 1 or 0, with its required `bool`). Between a vector

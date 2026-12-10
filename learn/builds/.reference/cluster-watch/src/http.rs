@@ -1,13 +1,25 @@
 //! Milestone 8: a scrape over HTTP/1.1, with `std::net::TcpStream`.
 //!
 //! Enough of HTTP/1.1 (RFC 9112) to fetch a page: a `GET` with a `Host`
-//! header and `Connection: close`; a response read to its end, which is
-//! given by `Content-Length`, or by `Transfer-Encoding: chunked` (chunks of
-//! a hexadecimal size line, CRLF, the bytes, CRLF, until a chunk of size
-//! 0, then optional trailer lines and an empty line), or else by the
-//! server closing the connection. One timeout bounds the whole exchange,
-//! connecting included: past it the scrape fails, as Prometheus's
-//! `scrape_timeout` does.
+//! header and `Connection: close`, and a response read to its end. The
+//! framing is given, and follows RFC 9112 6.3 in its order: interim `1xx`
+//! responses before the final one are skipped (RFC 9110 15.2); a 204 or
+//! 304 has no body; with `Transfer-Encoding` (an error in HTTP/1.0), the
+//! body is chunked if the last coding is `chunked` (chunks of a size line
+//! of `1*HEXDIG`, CRLF, the bytes, CRLF, until a chunk of size 0, then
+//! optional trailer lines and an empty line) and otherwise ends when the
+//! server closes the connection, whatever `Content-Length` says; else
+//! `Content-Length`, `1*DIGIT` with no sign, its values all the same
+//! number (repeated or listed); else the close. A header line that starts
+//! with a space or a tab continues the field before it (`obs-fold`,
+//! replaced by a space, RFC 9112 5.2). Codings other than `chunked` are
+//! decoded: [`request`] asks for none (`Accept-Encoding: identity`; a
+//! request without the field accepts any coding, RFC 9110 12.5.3), and a
+//! gzipped page fails the scrape as not UTF-8 or not a page.
+//!
+//! You write [`get`]: one timeout bounds the whole exchange, connecting
+//! included: past it the scrape fails, as Prometheus's `scrape_timeout`
+//! does.
 //!
 //! [`scrape`] then decides whether the answer is a page: status 200, and a
 //! `Content-Type` that is the text format (`text/plain`, any parameters).
@@ -97,7 +109,7 @@ pub fn parse_url(url: &str) -> Result<Url, HttpError> {
 /// The request [`get`] sends for `url`.
 pub fn request(url: &Url) -> String {
     format!(
-        "GET {} HTTP/1.1\r\nHost: {}:{}\r\nAccept: text/plain\r\nConnection: close\r\nUser-Agent: cluster-watch\r\n\r\n",
+        "GET {} HTTP/1.1\r\nHost: {}:{}\r\nAccept: text/plain\r\nAccept-Encoding: identity\r\nConnection: close\r\nUser-Agent: cluster-watch\r\n\r\n",
         url.path, url.host, url.port
     )
 }
@@ -112,41 +124,127 @@ fn head_end(bytes: &[u8]) -> Option<usize> {
 }
 
 // Given in the starter.
-/// Whether `bytes` hold a complete response; `Err` if they cannot become
-/// one.
-fn complete(bytes: &[u8]) -> Result<bool, HttpError> {
-    let Some(end) = head_end(bytes) else {
-        return Ok(false);
-    };
-    let (status, headers) = parse_head(&bytes[..end])?;
-    let body = &bytes[end..];
-    let header = |name: &str| {
-        headers
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.trim())
-    };
-    if status == 204 || status == 304 || (100..200).contains(&status) {
-        return Ok(true);
-    }
-    if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
-        return match decode_chunked(body) {
-            Ok(_) => Ok(true),
-            Err(HttpError::Malformed(m)) if m == "incomplete" => Ok(false),
-            Err(e) => Err(e),
-        };
-    }
-    if let Some(len) = header("content-length") {
-        let len: usize = len
-            .parse()
-            .map_err(|_| HttpError::Malformed("Content-Length".to_owned()))?;
-        return Ok(body.len() >= len);
-    }
-    Ok(false)
+/// A response's status line and header fields.
+struct Head {
+    /// `HTTP/1.0`, which cannot use `Transfer-Encoding`.
+    http10: bool,
+    status: u16,
+    headers: Vec<(String, String)>,
 }
 
 // Given in the starter.
-fn parse_head(head: &[u8]) -> Result<(u16, Vec<(String, String)>), HttpError> {
+/// Where a response's body ends (RFC 9112 6.3).
+enum Framing {
+    /// A 204 or 304: no body.
+    Empty,
+    /// `Transfer-Encoding` whose last coding is `chunked`: at the last chunk.
+    Chunked,
+    /// `Content-Length` bytes.
+    Length(usize),
+    /// When the server closes the connection.
+    Close,
+}
+
+// Given in the starter.
+/// The final response's head in `bytes` and where its body starts, after
+/// any interim `1xx` responses (RFC 9110 15.2), which have no body and are
+/// skipped; `None` if its head has not all arrived.
+fn final_head(bytes: &[u8]) -> Result<Option<(Head, usize)>, HttpError> {
+    let mut start = 0;
+    loop {
+        let Some(end) = head_end(&bytes[start..]) else {
+            return Ok(None);
+        };
+        let head = parse_head(&bytes[start..start + end])?;
+        start += end;
+        if !(100..200).contains(&head.status) {
+            return Ok(Some((head, start)));
+        }
+    }
+}
+
+// Given in the starter.
+/// Every value of the fields named `name`, repeated fields and comma
+/// lists alike.
+fn field_values<'a>(head: &'a Head, name: &str) -> Vec<&'a str> {
+    head.headers
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+        .flat_map(|(_, v)| v.split(','))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+// Given in the starter.
+/// `1*DIGIT` (or `1*HEXDIG`) and nothing else: no sign, no blank.
+fn digits(text: &str, radix: u32) -> Option<usize> {
+    if text.is_empty() || !text.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    usize::from_str_radix(text, radix).ok()
+}
+
+// Given in the starter.
+/// RFC 9112 6.3, in its order: no body for a 204 or 304; with
+/// `Transfer-Encoding` (an error in HTTP/1.0), chunked if its last coding
+/// is `chunked`, else to the close, whatever `Content-Length` says; then
+/// `Content-Length`, whose values must all be the same number; else to the
+/// close.
+fn framing(head: &Head) -> Result<Framing, HttpError> {
+    if head.status == 204 || head.status == 304 {
+        return Ok(Framing::Empty);
+    }
+    let codings = field_values(head, "transfer-encoding");
+    if let Some(last) = codings.last() {
+        if head.http10 {
+            return Err(HttpError::Malformed(
+                "HTTP/1.0 with Transfer-Encoding".to_owned(),
+            ));
+        }
+        return Ok(if last.eq_ignore_ascii_case("chunked") {
+            Framing::Chunked
+        } else {
+            Framing::Close
+        });
+    }
+    let lengths = field_values(head, "content-length");
+    let Some(first) = lengths.first() else {
+        return Ok(Framing::Close);
+    };
+    let bad = |what: &str| HttpError::Malformed(format!("Content-Length {what}"));
+    let length = digits(first, 10).ok_or_else(|| bad(first))?;
+    if lengths.iter().any(|l| digits(l, 10) != Some(length)) {
+        return Err(bad("values differ"));
+    }
+    Ok(Framing::Length(length))
+}
+
+// Given in the starter.
+/// Whether `bytes` hold a complete response; `Err` if they cannot become
+/// one.
+fn complete(bytes: &[u8]) -> Result<bool, HttpError> {
+    let Some((head, start)) = final_head(bytes)? else {
+        return Ok(false);
+    };
+    let body = &bytes[start..];
+    match framing(&head)? {
+        Framing::Empty => Ok(true),
+        Framing::Chunked => match decode_chunked(body) {
+            Ok(_) => Ok(true),
+            Err(HttpError::Malformed(m)) if m == "incomplete" => Ok(false),
+            Err(e) => Err(e),
+        },
+        Framing::Length(n) => Ok(body.len() >= n),
+        Framing::Close => Ok(false),
+    }
+}
+
+// Given in the starter.
+/// The status line and the header fields. A line that starts with a space
+/// or a tab continues the field before it (`obs-fold`), which a client
+/// replaces with a space (RFC 9112 5.2).
+fn parse_head(head: &[u8]) -> Result<Head, HttpError> {
     let text = std::str::from_utf8(head).map_err(|_| HttpError::Malformed("head".to_owned()))?;
     let mut lines = text.split("\r\n");
     let status_line = lines.next().unwrap_or_default();
@@ -160,47 +258,53 @@ fn parse_head(head: &[u8]) -> Result<(u16, Vec<(String, String)>), HttpError> {
         .and_then(|s| s.parse::<u16>().ok())
         .filter(|s| (100..600).contains(s))
         .ok_or_else(|| HttpError::Malformed(format!("status line {status_line:?}")))?;
-    let mut headers = Vec::new();
+    let mut headers: Vec<(String, String)> = Vec::new();
     for line in lines.filter(|l| !l.is_empty()) {
+        if line.starts_with([' ', '\t']) {
+            let (_, value) = headers
+                .last_mut()
+                .ok_or_else(|| HttpError::Malformed(format!("a folded line first: {line:?}")))?;
+            value.push(' ');
+            value.push_str(line.trim());
+            continue;
+        }
         let (name, value) = line
             .split_once(':')
             .ok_or_else(|| HttpError::Malformed(format!("header {line:?}")))?;
         headers.push((name.trim().to_owned(), value.trim().to_owned()));
     }
-    Ok((status, headers))
+    Ok(Head {
+        http10: version == "HTTP/1.0",
+        status,
+        headers,
+    })
 }
 
 // Given in the starter.
-/// Parses a whole response (as read until the server closed or the length
-/// was reached).
+/// Parses a whole response (as read until the server closed or the
+/// response was complete), after any interim responses.
 pub fn parse_response(bytes: &[u8]) -> Result<Response, HttpError> {
-    let end = head_end(bytes).ok_or_else(|| HttpError::Malformed("no end of head".to_owned()))?;
-    let (status, headers) = parse_head(&bytes[..end])?;
-    let mut response = Response {
-        status,
-        headers,
-        body: Vec::new(),
-    };
-    let body = &bytes[end..];
-    if response
-        .header("transfer-encoding")
-        .is_some_and(|v| v.eq_ignore_ascii_case("chunked"))
-    {
-        response.body = decode_chunked(body)?;
-    } else if let Some(len) = response.header("content-length") {
-        let len: usize = len
-            .parse()
-            .map_err(|_| HttpError::Malformed("Content-Length".to_owned()))?;
-        if body.len() < len {
-            return Err(HttpError::Malformed(
-                "body shorter than Content-Length".to_owned(),
-            ));
+    let (head, start) =
+        final_head(bytes)?.ok_or_else(|| HttpError::Malformed("no end of head".to_owned()))?;
+    let body = &bytes[start..];
+    let body = match framing(&head)? {
+        Framing::Empty => Vec::new(),
+        Framing::Chunked => decode_chunked(body)?,
+        Framing::Length(n) => {
+            if body.len() < n {
+                return Err(HttpError::Malformed(
+                    "body shorter than Content-Length".to_owned(),
+                ));
+            }
+            body[..n].to_vec()
         }
-        response.body = body[..len].to_vec();
-    } else {
-        response.body = body.to_vec();
-    }
-    Ok(response)
+        Framing::Close => body.to_vec(),
+    };
+    Ok(Response {
+        status: head.status,
+        headers: head.headers,
+        body,
+    })
 }
 
 // Given in the starter.
@@ -217,8 +321,8 @@ pub fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, HttpError> {
         let line = std::str::from_utf8(&body[..line_end])
             .map_err(|_| HttpError::Malformed("chunk size".to_owned()))?;
         let size_text = line.split(';').next().unwrap_or_default().trim();
-        let size = usize::from_str_radix(size_text, 16)
-            .map_err(|_| HttpError::Malformed(format!("chunk size {size_text:?}")))?;
+        let size = digits(size_text, 16)
+            .ok_or_else(|| HttpError::Malformed(format!("chunk size {size_text:?}")))?;
         body = &body[line_end + 2..];
         if size == 0 {
             // Trailer lines, then an empty line.
@@ -233,7 +337,7 @@ pub fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, HttpError> {
                 }
             }
         }
-        if body.len() < size + 2 {
+        if body.len() < size.saturating_add(2) {
             return Err(incomplete());
         }
         if &body[size..size + 2] != b"\r\n" {

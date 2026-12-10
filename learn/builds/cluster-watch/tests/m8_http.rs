@@ -1,14 +1,41 @@
-//! Milestone 8: a scrape over HTTP/1.1. Parsing is tested on bytes; the
-//! exchange on 127.0.0.1 with a small server in a thread (skipped, with a
-//! line saying so, if the test cannot listen on the loopback).
+//! Milestone 8: a scrape over HTTP/1.1. The given framing is tested on
+//! bytes, and passes before you write anything; your `get` and `scrape`
+//! on 127.0.0.1, with a small server in a thread. A machine where the
+//! tests cannot listen on the loopback fails those tests, unless
+//! `WATCH_ALLOW_NO_SOCKET=1` is set: then each skips, with a line on the
+//! terminal that counts them.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use watch::cluster::ScrapeFailure;
 use watch::http::{self, HttpError, Url, decode_chunked, parse_response, parse_url};
+
+static SKIPPED: AtomicUsize = AtomicUsize::new(0);
+
+/// A listener on the loopback, or `None` (with a line on the terminal)
+/// when it cannot listen and `WATCH_ALLOW_NO_SOCKET=1` allows skipping.
+fn listen() -> Option<TcpListener> {
+    match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => Some(l),
+        Err(e) if std::env::var("WATCH_ALLOW_NO_SOCKET").as_deref() == Ok("1") => {
+            let n = SKIPPED.fetch_add(1, Ordering::SeqCst) + 1;
+            // Straight to the terminal: the test harness hides what a
+            // passing test prints.
+            let _ = writeln!(
+                std::io::stderr(),
+                "m8: skipped socket test {n} of 4: cannot listen on 127.0.0.1 ({e})"
+            );
+            None
+        }
+        Err(e) => panic!(
+            "cannot listen on 127.0.0.1 ({e}): these tests need the loopback; set WATCH_ALLOW_NO_SOCKET=1 to skip them"
+        ),
+    }
+}
 
 #[test]
 fn urls() {
@@ -98,16 +125,75 @@ fn chunked_bodies() {
     );
 }
 
+#[test]
+fn a_length_is_digits_only_and_one_number() {
+    let head = "HTTP/1.1 200 OK\r\nContent-Length: ";
+    let r = |rest: &str| parse_response(format!("{head}{rest}").as_bytes());
+    assert!(r("+5\r\n\r\nhello").is_err(), "no sign (1*DIGIT)");
+    assert!(
+        r("5\r\nContent-Length: 6\r\n\r\nhello!").is_err(),
+        "two lengths that differ"
+    );
+    assert!(r("5, 6\r\n\r\nhello!").is_err(), "a list that differs");
+    assert_eq!(
+        r("5\r\nContent-Length: 5\r\n\r\nhello").unwrap().body,
+        b"hello",
+        "the same twice is one"
+    );
+    assert_eq!(r("5, 5\r\n\r\nhello").unwrap().body, b"hello");
+}
+
+#[test]
+fn a_chunk_size_is_hex_digits_only() {
+    assert!(
+        matches!(decode_chunked(b"+5\r\nhello\r\n0\r\n\r\n"), Err(HttpError::Malformed(m)) if m != "incomplete")
+    );
+    assert!(
+        matches!(decode_chunked(b"0x5\r\nhello\r\n0\r\n\r\n"), Err(HttpError::Malformed(m)) if m != "incomplete")
+    );
+    assert!(
+        matches!(decode_chunked(b"ffffffffffffffffff\r\n"), Err(HttpError::Malformed(m)) if m != "incomplete")
+    );
+}
+
+#[test]
+fn a_coding_after_chunked_is_read_to_the_close() {
+    // RFC 9112 6.3: Transfer-Encoding overrides Content-Length; a last
+    // coding that is not chunked ends at the close.
+    let r = parse_response(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nabcd",
+    )
+    .unwrap();
+    assert_eq!(r.body, b"abcd");
+    let r = parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\nContent-Length: 2\r\n\r\n3\r\nabc\r\n0\r\n\r\n").unwrap();
+    assert_eq!(r.body, b"abc");
+    assert!(
+        parse_response(b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n").is_err(),
+        "HTTP/1.0 cannot"
+    );
+}
+
+#[test]
+fn interim_responses_are_skipped() {
+    let r = parse_response(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi").unwrap();
+    assert_eq!((r.status, r.body.as_slice()), (200, b"hi".as_slice()));
+    assert!(
+        parse_response(b"HTTP/1.1 100 Continue\r\n\r\n").is_err(),
+        "no final response yet"
+    );
+}
+
+#[test]
+fn a_folded_header_line_continues_the_field() {
+    let r = parse_response(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain;\r\n  version=0.0.4\r\nContent-Length: 0\r\n\r\n").unwrap();
+    assert_eq!(r.header("content-type"), Some("text/plain; version=0.0.4"));
+    assert!(parse_response(b"HTTP/1.1 200 OK\r\n folded: first\r\n\r\n").is_err());
+}
+
 /// Serves `responses`, one per connection, on a loopback port; `None` if
-/// the test cannot listen.
+/// the test cannot listen and may skip.
 fn serve(responses: Vec<Vec<u8>>) -> Option<String> {
-    let listener = match TcpListener::bind("127.0.0.1:0") {
-        Ok(l) => l,
-        Err(e) => {
-            println!("skipped: cannot listen on 127.0.0.1 ({e})");
-            return None;
-        }
-    };
+    let listener = listen()?;
     let addr = listener.local_addr().ok()?;
     thread::spawn(move || {
         for response in responses {
@@ -164,6 +250,8 @@ fn a_scrape_over_the_loopback() {
             PAGE.len()
         )
         .into_bytes(),
+        ok("text/html; charset=utf-8"),
+        b"HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\n\r\n".to_vec(),
     ]) else {
         return;
     };
@@ -181,16 +269,20 @@ fn a_scrape_over_the_loopback() {
         matches!(http::scrape(&url, t), Err(ScrapeFailure::BadResponse(_))),
         "so does a missing one"
     );
+    assert!(
+        matches!(http::scrape(&url, t), Err(ScrapeFailure::BadResponse(_))),
+        "and HTML"
+    );
+    assert!(
+        matches!(http::scrape(&url, t), Err(ScrapeFailure::BadResponse(m)) if m.contains("204")),
+        "Prometheus wants 200, not any 2xx"
+    );
 }
 
 #[test]
 fn a_server_that_does_not_answer_times_out() {
-    let listener = match TcpListener::bind("127.0.0.1:0") {
-        Ok(l) => l,
-        Err(e) => {
-            println!("skipped: cannot listen on 127.0.0.1 ({e})");
-            return;
-        }
+    let Some(listener) = listen() else {
+        return;
     };
     let url = format!("http://{}/metrics", listener.local_addr().unwrap());
     let holder = thread::spawn(move || {
@@ -214,14 +306,45 @@ fn a_server_that_does_not_answer_times_out() {
 }
 
 #[test]
-fn a_closed_port_is_a_connection_failure() {
-    let port = match TcpListener::bind("127.0.0.1:0") {
-        Ok(l) => l.local_addr().unwrap().port(),
-        Err(e) => {
-            println!("skipped: cannot listen on 127.0.0.1 ({e})");
-            return;
-        }
+fn one_deadline_bounds_a_slow_answer() {
+    // A server that sends a byte every 100 ms: each read is quick, but the
+    // whole exchange is not. A timeout per read would wait for all of it.
+    let Some(listener) = listen() else {
+        return;
     };
+    let url = format!("http://{}/metrics", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            read_request(&mut stream);
+            let answer =
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\n";
+            for byte in answer.iter().take(30) {
+                if stream.write_all(&[*byte]).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+    let start = Instant::now();
+    assert_eq!(
+        http::scrape(&url, Duration::from_millis(300)),
+        Err(ScrapeFailure::Timeout)
+    );
+    let took = start.elapsed();
+    assert!(
+        took < Duration::from_millis(800),
+        "one deadline for the whole exchange: {took:?}"
+    );
+}
+
+#[test]
+fn a_closed_port_is_a_connection_failure() {
+    let Some(listener) = listen() else {
+        return;
+    };
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
     // The listener is closed: nothing listens on the port now.
     let got = http::scrape(
         &format!("http://127.0.0.1:{port}/metrics"),

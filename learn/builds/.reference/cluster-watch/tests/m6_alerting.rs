@@ -307,12 +307,13 @@ fn resolved_is_sent_and_the_group_ends() {
     let times = drive(&mut am, 40, |m| match m {
         0..=9 => vec![firing(&a)],
         10 => vec![resolved(&a)],
-        11..=19 => vec![],
+        11..=21 => vec![],
         _ => vec![firing(&a)],
     });
-    // Page at 30 s; resolved at the flush of 10 min 30 s; a new group at
-    // 20 min waits group_wait again.
-    assert_eq!(times, [30, 630, 1_230]);
+    // Page at 30 s; resolved at the flush of 10 min 30 s, and the group,
+    // empty, ends. The alert again at 22 min makes a new group, which
+    // waits group_wait: 22 min 30 s, not the old group's flush at 25:30.
+    assert_eq!(times, [30, 630, 1_350]);
     let n = &am.notifications()[1];
     assert!(n.firing.is_empty());
     assert_eq!(n.resolved, [labels(&a)]);
@@ -537,6 +538,157 @@ fn a_silence_mutes_for_its_time() {
         .map(|n| (n.group.get("node").to_owned(), n.at_ms / 1_000))
         .collect();
     assert_eq!(sent, [("a".to_owned(), 30), ("b".to_owned(), 20 * 60 + 30)]);
+}
+
+#[test]
+fn a_silence_is_over_at_its_end_time() {
+    // Alertmanager's StateAt: "The start is inclusive. The end is
+    // exclusive." A flush exactly at the end is not muted.
+    let mut am = Alertmanager::new(by_node(), vec![]);
+    am.add_silence(Silence {
+        matchers: vec![Matcher::equal("node", "b")],
+        starts_at_ms: 0,
+        ends_at_ms: 20 * 60_000 + 30_000,
+    });
+    let b = [("alertname", "DiskFull"), ("node", "b")];
+    let times = drive(&mut am, 30, |_| vec![firing(&b)]);
+    assert_eq!(times, [20 * 60 + 30]);
+}
+
+#[test]
+fn a_missing_label_in_equal_is_the_empty_value() {
+    // "A missing label and a label with an empty value are the same
+    // thing": a NodeDown without `node` is not equal to node01.
+    let mut am = Alertmanager::new(by_node(), vec![node_down_inhibits()]);
+    am.receive(
+        0,
+        &[
+            firing(&[("alertname", "NodeDown"), ("severity", "page")]),
+            firing(&[("alertname", "X"), ("node", "node01"), ("severity", "page")]),
+        ],
+    );
+    am.advance(60_000);
+    let groups: Vec<String> = am
+        .notifications()
+        .iter()
+        .map(|n| n.group.get("alertname").to_owned())
+        .collect();
+    assert_eq!(groups, ["NodeDown", "X"]);
+}
+
+#[test]
+fn one_alert_resolving_in_a_group_is_notified() {
+    let mut am = Alertmanager::new(root(None), vec![]);
+    let a = [("alertname", "X"), ("node", "a")];
+    let b = [("alertname", "X"), ("node", "b")];
+    let times = drive(&mut am, 10, |m| match m {
+        0 | 1 => vec![firing(&a), firing(&b)],
+        2 => vec![firing(&a), resolved(&b)],
+        _ => vec![firing(&a)],
+    });
+    assert_eq!(times, [30, 330]);
+    let n = &am.notifications()[1];
+    assert_eq!(n.firing, [labels(&a)]);
+    assert_eq!(n.resolved, [labels(&b)]);
+}
+
+#[test]
+fn a_flap_inside_group_wait_after_all_resolved_sends_nothing() {
+    let mut am = Alertmanager::new(root(None), vec![]);
+    let a = [("alertname", "X"), ("node", "a")];
+    drive(&mut am, 29, |m| match m {
+        0 | 1 => vec![firing(&a)],
+        2 => vec![resolved(&a)],
+        _ => vec![],
+    });
+    assert_eq!(am.notifications().len(), 2, "the page and all resolved");
+    am.receive(30 * 60_000, &[firing(&a)]);
+    am.receive(30 * 60_000 + 10_000, &[resolved(&a)]);
+    am.advance(40 * 60_000);
+    assert_eq!(
+        am.notifications().len(),
+        2,
+        "fired and resolved within group_wait, after an all-resolved notification: nothing new"
+    );
+}
+
+#[test]
+fn two_routes_to_one_receiver_notify_twice() {
+    // Each route has its own groups and its own entries in the log.
+    let tree = Route {
+        receiver: Some("oncall".to_owned()),
+        group_by: Some(vec!["alertname".to_owned()]),
+        routes: vec![
+            Route {
+                matchers: vec![Matcher::equal("severity", "page")],
+                continue_matching: true,
+                ..Route::default()
+            },
+            Route {
+                matchers: vec![Matcher::equal("team", "gpu")],
+                ..Route::default()
+            },
+        ],
+        ..Route::default()
+    };
+    let mut am = Alertmanager::new(tree, vec![]);
+    am.receive(
+        0,
+        &[firing(&[
+            ("alertname", "GpuHot"),
+            ("severity", "page"),
+            ("team", "gpu"),
+        ])],
+    );
+    am.advance(60_000);
+    let receivers: Vec<&str> = am
+        .notifications()
+        .iter()
+        .map(|n| n.receiver.as_str())
+        .collect();
+    assert_eq!(receivers, ["oncall", "oncall"]);
+}
+
+/// Evaluates `rule` once a minute with `x` = 2 (hot) or 0 (cool) as
+/// `hot(minute)` says; the alert's state after each evaluation.
+fn minutes(rule: &str, n: i64, hot: impl Fn(i64) -> bool) -> Vec<Option<AlertState>> {
+    let mut store = Store::new();
+    let mut ruler = Ruler::new(parse_rules(rule).unwrap());
+    let x = series("x", &[]);
+    (0..n)
+        .map(|m| {
+            let t = m * 60_000;
+            store.append(&x, t, if hot(m) { 2.0 } else { 0.0 }).unwrap();
+            ruler.eval(&mut store, t);
+            ruler.alerts().first().map(|a| a.state)
+        })
+        .collect()
+}
+
+#[test]
+fn keep_firing_for_starts_again_after_the_condition_returns() {
+    // Hot at 0 to 3, cool at 4, hot at 5, cool from 6. The return at 5
+    // clears keep_firing_since: the alert keeps firing until 8, 2 minutes
+    // after 6, not until 6, 2 minutes after 4.
+    let run = minutes("alert: Hot\nexpr: x > 1\nkeep_firing_for: 2m\n", 10, |m| {
+        m <= 3 || m == 5
+    });
+    assert_eq!(run[6], Some(AlertState::Firing));
+    assert_eq!(run[7], Some(AlertState::Firing));
+    assert_eq!(run[8], None);
+}
+
+#[test]
+fn keep_firing_for_does_not_hold_a_pending_alert() {
+    // for 3m, hot for 2 minutes: pending, then gone; it never fires.
+    let run = minutes(
+        "alert: Hot\nexpr: x > 1\nfor: 3m\nkeep_firing_for: 2m\n",
+        8,
+        |m| m <= 1,
+    );
+    assert_eq!(run[0], Some(AlertState::Pending));
+    assert_eq!(run[1], Some(AlertState::Pending));
+    assert!(run[2..].iter().all(Option::is_none), "{run:?}");
 }
 
 #[test]

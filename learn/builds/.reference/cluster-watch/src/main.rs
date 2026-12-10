@@ -3,7 +3,8 @@
 //! ```text
 //! watch scrape <url>                 one scrape over HTTP, the page parsed and written back
 //! watch run --config <file> [--minutes <n>]
-//!                                    scrape, evaluate and notify in real time
+//!                                    scrape, evaluate and notify in real time,
+//!                                    printing what each recording rule wrote
 //! watch measure bytes                bytes per sample in the store
 //! watch measure speed                appends and queries per second
 //! watch measure detect [seeds]       how soon each fault pages, your rules
@@ -93,6 +94,13 @@ fn run(config_file: &str, minutes: Option<u64>) -> Result<(), String> {
         Some(file) => rules_file(&path.parent().unwrap_or(Path::new(".")).join(file))?,
         None => Vec::new(),
     };
+    let recorded: Vec<String> = rules
+        .iter()
+        .filter_map(|r| match r {
+            Rule::Recording(r) => Some(r.record.clone()),
+            Rule::Alerting(_) => None,
+        })
+        .collect();
     let mut scrapers: Vec<(String, Scraper)> = config
         .targets
         .iter()
@@ -143,6 +151,14 @@ fn run(config_file: &str, minutes: Option<u64>) -> Result<(), String> {
             }
             for a in ruler.alerts() {
                 eprintln!("alert {:?} {}", a.state, a.labels);
+            }
+            // What each recording rule wrote, to compare with Prometheus.
+            for name in &recorded {
+                if let Ok(watch::Value::Vector(v)) = watch::query(&store, name, now) {
+                    for s in v {
+                        println!("record {} = {} at {now}", s.labels, s.value);
+                    }
+                }
             }
             am.receive(now, &e.to_send);
             next_eval += config.evaluation_interval_ms;
@@ -210,17 +226,9 @@ fn scraped(seed: u64, minutes: i64) -> Store {
     store
 }
 
+/// The constant series first: it needs only milestone 2. The simulated
+/// cluster needs scrapes too (milestones 1 and 3).
 fn measure_bytes() -> Result<(), String> {
-    let store = scraped(1, 24 * 60);
-    let st = store.stats();
-    println!(
-        "simulated cluster, 1 day at 1m: {} series, {} samples, {} chunks, {} bytes: {:.2} bytes a sample",
-        st.series,
-        st.samples,
-        st.chunks,
-        st.chunk_bytes,
-        st.chunk_bytes as f64 / st.samples as f64
-    );
     let mut constant = Store::new();
     let l = Labels::from_pairs(&[("__name__", "x")]);
     for k in 0..120 * 100 {
@@ -236,6 +244,16 @@ fn measure_bytes() -> Result<(), String> {
         st.chunk_bytes as f64 / st.samples as f64
     );
     println!("Gorilla's paper: 1.37 bytes a sample on Facebook's data; uncompressed: 16");
+    let store = scraped(1, 24 * 60);
+    let st = store.stats();
+    println!(
+        "simulated cluster, 1 day at 1m: {} series, {} samples, {} chunks, {} bytes: {:.2} bytes a sample",
+        st.series,
+        st.samples,
+        st.chunks,
+        st.chunk_bytes,
+        st.chunk_bytes as f64 / st.samples as f64
+    );
     Ok(())
 }
 
@@ -345,6 +363,7 @@ fn measure_detect(seeds: u64) -> Result<(), String> {
 fn measure_false(days: i64) -> Result<(), String> {
     for name in ["cluster.rules", "naive.rules"] {
         let rules = crate_rules(name)?;
+        // Every notification counts, to `oncall` (pages) and to `tickets`.
         let mut by_alert: BTreeMap<String, usize> = BTreeMap::new();
         let mut pages = 0;
         // Ten-day runs with their own seeds, so a long measure is many
@@ -364,7 +383,7 @@ fn measure_false(days: i64) -> Result<(), String> {
             seed += 1;
         }
         println!(
-            "{name}: {pages} pages over {days} healthy days of {NODES} nodes ({:.2} a day); by alert: {by_alert:?}",
+            "{name}: {pages} notifications (pages and tickets) over {days} healthy days of {NODES} nodes ({:.2} a day); by alert: {by_alert:?}",
             pages as f64 / days as f64
         );
     }

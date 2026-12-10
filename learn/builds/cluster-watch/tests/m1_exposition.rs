@@ -468,3 +468,28 @@ fn twenty_thousand_damaged_pages_never_panic() {
         "only {refused} of 20 000 damaged pages refused"
     );
 }
+
+#[test]
+fn equal_bounds_written_differently_are_out_of_order() {
+    // 1 and 1.0 are the same bound: the second does not follow the first.
+    assert_eq!(
+        kind(
+            "# TYPE h histogram\nh_bucket{le=\"1\"} 0\nh_bucket{le=\"1.0\"} 0\nh_bucket{le=\"+Inf\"} 0\nh_count 0\n"
+        ),
+        ErrorKind::BucketsOutOfOrder
+    );
+}
+
+#[test]
+fn help_after_the_samples_is_refused_too() {
+    let e = parse("x 1\n# HELP x t\n").unwrap_err();
+    assert_eq!((e.kind, e.line), (ErrorKind::MetadataAfterSamples, 2));
+}
+
+#[test]
+fn a_bare_sample_is_not_part_of_a_histogram() {
+    // A histogram's samples are its _bucket, _sum and _count; a bare `h`
+    // after them is another family of the same name.
+    let e = parse("# TYPE h histogram\nh_bucket{le=\"+Inf\"} 1\nh_count 1\nh 3\n").unwrap_err();
+    assert_eq!((e.kind, e.line), (ErrorKind::NotGrouped, 4));
+}

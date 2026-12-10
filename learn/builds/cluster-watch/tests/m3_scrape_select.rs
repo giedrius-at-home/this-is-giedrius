@@ -63,6 +63,18 @@ fn a_page_label_the_target_also_sets_is_renamed_exported() {
 }
 
 #[test]
+fn every_target_label_is_renamed_on_a_clash_instance_too() {
+    let mut store = Store::new();
+    let mut scraper = Scraper::new(target());
+    scraper.ingest(&mut store, 0, Ok("x{instance=\"pushed\"} 1\n"), 1);
+    let v = vector(&store, "x", 0);
+    assert_eq!(
+        v[0].0,
+        "x{exported_instance=\"pushed\", instance=\"127.0.0.1:19464\", job=\"lab\"}"
+    );
+}
+
+#[test]
 fn page_timestamps_are_ignored_and_the_scrape_time_used() {
     let mut store = Store::new();
     let mut scraper = Scraper::new(target());

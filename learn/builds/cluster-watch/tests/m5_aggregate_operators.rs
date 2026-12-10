@@ -326,3 +326,27 @@ fn a_number_is_recorded_as_one_series_and_a_clash_is_an_error() {
         "the third rule reads the first's series"
     );
 }
+
+#[test]
+fn a_rule_that_fails_leaves_its_last_series_readable() {
+    // Prometheus's Group.Eval returns on an error before its stale
+    // markers: the series last written stay for the lookback.
+    let mut s = Store::new();
+    let rules = parse_rules("record: share\nexpr: used / on (rack) limit\n").unwrap();
+    let mut ruler = Ruler::new(rules);
+    let used = |node: &str| series("used", &[("node", node), ("rack", "r1")]);
+    let limit = series("limit", &[("rack", "r1")]);
+    s.append(&used("a"), 0, 50.0).unwrap();
+    s.append(&limit, 0, 100.0).unwrap();
+    assert!(ruler.eval(&mut s, 0).errors.is_empty());
+    // A second node on the rack: many-to-one, an error.
+    s.append(&used("a"), 60_000, 50.0).unwrap();
+    s.append(&used("b"), 60_000, 30.0).unwrap();
+    s.append(&limit, 60_000, 100.0).unwrap();
+    assert_eq!(ruler.eval(&mut s, 60_000).errors.len(), 1);
+    assert_eq!(
+        vector(&s, "share", 90_000),
+        [("share{rack=\"r1\"}".to_owned(), 0.5)],
+        "no stale marker on an error"
+    );
+}

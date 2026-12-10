@@ -44,8 +44,8 @@ pub fn project() -> Build {
             ),
             measure(
                 "false",
-                "Pages on 100 healthy simulated days, your rules and the naive threshold set",
-                "pages",
+                "Notifications (pages and tickets) on 100 healthy simulated days, your rules and the naive threshold set",
+                "notifications",
                 true,
             ),
         ],
@@ -55,7 +55,7 @@ pub fn project() -> Build {
 
 const BRIEF: &str = "You are going to write the system that watches a cluster for its operators, and then break the cluster to see whether it pages you.
 
-A **monitoring system** in Rust, in the manner of Prometheus and Alertmanager, with nothing but the standard library. A parser for the **text format** that every exporter serves, with typed errors and never a panic. A **time-series store** whose chunks are Prometheus's float chunk, bit for bit as `tsdb/chunkenc/xor.go` at v3.16.0 writes it: the compression of Facebook's Gorilla, behind an inverted index over the labels. **PromQL's selectors** with the 5-minute lookback and stale markers, `rate` and `increase` as Prometheus extrapolates them, `predict_linear` and `histogram_quantile`, aggregations and one-to-one matching. **Rules** that record series and raise alerts through `for` and `keep_firing_for`. An **Alertmanager** that routes, groups, waits, reminds, inhibits and silences, as Alertmanager 0.35.1 does. And at the end the real thing: a scrape over HTTP/1.1 on a `TcpStream`.
+A **monitoring system** in Rust, in the manner of Prometheus and Alertmanager, with nothing but the standard library. A parser for the **text format** that every exporter serves, with typed errors and never a panic. A **time-series store** whose chunks are Prometheus's float chunk, bit for bit as this build reads `tsdb/chunkenc/xor.go` at v3.16.0: the compression of Facebook's Gorilla, behind an inverted index over the labels. **PromQL's selectors** with the 5-minute lookback and stale markers, `rate` and `increase` as Prometheus extrapolates them, `predict_linear` and `histogram_quantile`, aggregations and one-to-one matching. **Rules** that record series and raise alerts through `for` and `keep_firing_for`. An **Alertmanager** that routes, groups, waits, reminds, inhibits and silences, as Alertmanager 0.35.1 does. And at the end the real thing: a scrape over HTTP/1.1 on a `TcpStream`.
 
 The starter gives you a **simulated cluster**: sixteen nodes with a GPU each and a Slurm-like controller, healthy with daily cycles, bursts, noisy sensors and the odd missed scrape, so that a naive threshold pages for nothing. And a **fault injector**: a disk filling, a memory leak, a failed fan, a flapping link, a storm of ECC errors, a drifting clock, a node gone silent. Your rules must page each fault, on the right node, within its deadline, from the signals the nodes expose and nothing else, and stay quiet through twenty healthy days. Time is virtual: days of the cluster in seconds, and the same answer on every machine.
 
@@ -71,23 +71,23 @@ Every lesson of the course has its place in it. *Metrics, logs and alerts* is mi
 
 **How to start**
 
-The starter is in this repository, in `learn/builds/cluster-watch`. Copy it into a new repository of your own, so that the build is yours from its first commit:
+The starter is in this repository, in `learn/builds/cluster-watch`. Copy it into a new repository of your own, so that the build is yours from its first commit. From the course repository's root:
 
 ```bash
-cp -r learn/builds/cluster-watch ~/code/cluster-watch
+mkdir -p ~/code && cp -r learn/builds/cluster-watch ~/code/cluster-watch
 ```
 
 ```bash
 cd ~/code/cluster-watch && git init && cargo test --test m1_exposition
 ```
 
-Every test fails, each at the `todo!` of a function you have yet to write. `src/` holds the whole interface with its documentation, one module for each part, and each module says which file of Prometheus or Alertmanager it follows; open `src/exposition.rs` beside `tests/m1_exposition.rs` and make the tests pass one at a time. The starter's `README.md` has the rest: the cluster's model, the faults and their deadlines, Gorilla's classes beside Prometheus's, what the build leaves out, and how to run the program.
+Every test fails, each at the `todo!` of a function you have yet to write, with one exception: `m8_http`'s tests of the given HTTP framing pass from the start. (`m7_drill`'s check of your rules' metric names needs no code of yours, but it fails on the empty rules file until there is an alerting rule for each fault.)`m8_http`'s four tests on the loopback fail where they cannot listen on 127.0.0.1; `WATCH_ALLOW_NO_SOCKET=1` skips them instead, with a line on the terminal that counts them, and the course's CI listens and runs them all. `src/` holds the whole interface with its documentation, one module for each part, and each module says which file of Prometheus or Alertmanager it follows; open `src/exposition.rs` beside `tests/m1_exposition.rs` and make the tests pass one at a time. The starter's `README.md` has the rest: the cluster's model, the faults and their deadlines, Gorilla's classes beside Prometheus's, what the build leaves out, and how to run the program.
 
 **The rules**
 
 1. **Write it yourself.** Do not copy from Prometheus, Alertmanager, VictoriaMetrics or any other implementation, and do not have an assistant write the code. Reading their source to understand a rule is allowed, as the module documentation does; ask for an explanation of an error message or a piece of Rust, as you would ask a colleague. A build you did not write teaches you nothing and is worth nothing in a portfolio.
 2. **The tests are the specification.** Do not change them. Take the milestones in order; each stands on the ones before it. A milestone is done when its command passes and all the earlier ones still do. Then tick it here.
-3. **Predict, then measure, and record both here.** The bytes a sample after milestone 2, appends and queries after milestone 5, detection and false pages after milestone 7. Each with the number you predicted and a note saying how you got it.
+3. **Predict, then measure, and record both here.** The bytes a sample of the constant series after milestone 2 and of the simulated cluster after milestone 3, appends after milestone 2 and queries after milestone 5, detection and false notifications after milestone 7. Each with the number you predicted and a note saying how you got it.
 4. **Publish it with a write-up.** Push the repository when all eight pass, write its README for a stranger (what it is, the chunk's classes beside Gorilla's, your rules and why each `for`, the table with your predictions beside it and the machine it is from, what it does not do), and enter its address here.
 
 > The repository also holds a reference solution, in `learn/builds/.reference`. It is there to prove that the tests can pass. Do not open it before you have finished.
@@ -98,7 +98,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 - **The scrape's time, always.** A timestamp on the page is ignored; Prometheus honours it by default.
 - **Floats only, in memory.** No native histograms, no write-ahead log and no blocks on disk; a chunk is cut at 120 samples and not at a time boundary.
 - **Its own rules format.** The fields of Prometheus's YAML, one `key: value` a line, so that no YAML parser is needed. The reader is given.
-- **An Alertmanager without its edges.** No immediate flush for an alert older than `group_wait`, no periodic resends from the rules, no templates, retries, `resolve_timeout` or clustering.
+- **An Alertmanager without its edges.** No immediate flush for an alert older than `group_wait`, and no resends: the ruler sends every firing alert at each evaluation and a resolved one once, where Prometheus resends after `--rules.alert.resend-delay` (1m) and keeps resending resolved alerts for 15 minutes. No templates, retries, `resolve_timeout` or clustering.
 
 **The tests say right, not fast**
 
@@ -114,13 +114,13 @@ cargo run --release -- measure bytes
 
 The starter's `README.md` gives the command for each measure and the course's own numbers.
 
-**Bytes a sample.** Predict from Gorilla's 1.37 bytes a point and from what changes between two scrapes of each metric: a counter's fraction, a rounded gauge, a value that never moves. A constant series needs two bits a sample once its chunk has started.
+**Bytes a sample.** `measure bytes` prints the constant series after milestone 2, the simulated cluster after milestone 3. Predict from Gorilla's 1.37 bytes a point and from what changes between two scrapes of each metric: a counter's fraction, a rounded gauge, a value that never moves. A constant series needs two bits a sample once its chunk has started.
 
 **Appends and queries.** Predict where the time goes: hashing a label set for each append, decoding a chunk for each window.
 
 **Detection.** For each fault, predict the minutes from its start to the page from your rule's window, its `for` and the 30 s of `group_wait`, against the deadline.
 
-**False pages.** Predict how often the naive set pages on healthy days, from the noise the README describes: a missed scrape in 500, a sensor glitch in 2 000, an Xid 63 every 10 days.";
+**False notifications.** Predict how often the naive set notifies, pages and tickets, on healthy days, from the noise the README describes: a missed scrape in 500, a sensor glitch in 2 000, an Xid 63 every 10 days.";
 
 fn milestones() -> Vec<Milestone> {
     vec![
@@ -190,9 +190,9 @@ Afterwards you have rules you can defend line by line, and a number for what eac
         milestone(
             "m8_http",
             "A real scrape",
-            "Write `get` and `scrape` in `http.rs`. The starter gives the framing: the URL, the request with its `Host` header and `Connection: close`, and a response read to its `Content-Length` or through its chunks. You open the `TcpStream`, hold one deadline over the whole exchange, connecting included, read until the framing says the response is complete, and decide whether it is a page: status 200 and a `text/plain` content type, as Prometheus 3 wants, and a timeout told apart from a refused connection. The program's `scrape` and `run` stand on it.
+            "Write `get` and `scrape` in `http.rs`. The starter gives the framing: the URL, the request with its `Host` header and `Connection: close`, and a response read past any interim `1xx` responses to its end, which RFC 9112's section 6.3 sets by `Transfer-Encoding`, `Content-Length` or the close. You open the `TcpStream`, hold one deadline over the whole exchange, connecting included, read until the framing says the response is complete, and decide whether it is a page: status 200 and a `text/plain` content type, as Prometheus 3 wants, and a timeout told apart from a refused connection. The program's `scrape` and `run` stand on it.
 
-The tests check the given framing on responses with a length, chunked with extensions and trailers, and cut at every byte; then a server in a thread on 127.0.0.1 answers five scrapes, one too slow and none on a closed port. Without a socket to bind, the test says so in one line and passes.
+The tests check the given framing on responses with a length, chunked with extensions and trailers, cut at every byte, and on the cases the RFC settles: a signed or doubled length, a coding after `chunked`, interim responses, a folded header line. These pass before you write anything. Then a server in a thread on 127.0.0.1 answers seven scrapes, among them HTML and a 204, which are not pages; one server is too slow to answer, another answers a byte every 100 ms, and a closed port answers nothing. Where the tests cannot listen on the loopback, those four fail; with `WATCH_ALLOW_NO_SOCKET=1` they skip instead, each with a line on the terminal that counts them.
 
 Afterwards you can point the program at the node_exporter of the lab's laptops and watch your own rules evaluate. That part is optional and not tested; the README says why its `rate` may differ from Prometheus's at the same instant. This is the scrape of *Metrics, logs and alerts*.",
         ),
@@ -346,7 +346,8 @@ mod tests {
         for measure in &build.measures {
             assert!(!measure.label.is_empty() && !measure.unit.is_empty());
             assert!(measure.entries.is_empty());
-            // A rate is better higher; bytes, minutes and pages lower.
+            // A rate is better higher; bytes, minutes and notifications
+            // lower.
             assert_eq!(
                 measure.lower_is_better,
                 !matches!(measure.id.as_str(), "appends" | "queries"),
@@ -394,7 +395,9 @@ mod tests {
             );
         }
         assert!(
-            !readme.contains("RUNTIME") && !readme.contains("\nMEASURES\n"),
+            !readme.contains("RUNTIME")
+                && !readme.contains("FALSE_TIME")
+                && !readme.contains("\nMEASURES\n"),
             "a placeholder is left in the README"
         );
         // The program reads no clock but in scrape, run and speed, and
@@ -735,10 +738,12 @@ mod tests {
         assert!(m7.contains("5 * DAY_MS"));
         assert!(body(6).contains("each fault on three seeds and the healthy days on four"));
 
-        // m8: five scrapes on the loopback.
+        // m8: seven scrapes on the loopback, and the skip only when asked.
         let m8 = test("m8_http");
-        assert!(body(7).contains("answers five scrapes"));
-        assert_eq!(m8.matches("http::scrape(&url, t)").count(), 5);
+        assert!(body(7).contains("answers seven scrapes"));
+        assert_eq!(m8.matches("http::scrape(&url, t)").count(), 7);
+        assert!(m8.contains("std::env::var(\"WATCH_ALLOW_NO_SOCKET\").as_deref() == Ok(\"1\")"));
+        assert!(build.brief.contains("`WATCH_ALLOW_NO_SOCKET=1` skips them"));
     }
 
     #[test]
