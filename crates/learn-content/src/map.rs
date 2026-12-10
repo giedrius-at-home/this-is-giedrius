@@ -30,37 +30,6 @@ pub struct StageDef {
     pub courses: Vec<CourseDef>,
 }
 
-fn none() -> Vec<Lesson> {
-    Vec::new()
-}
-
-fn no_reading() -> Vec<Reading> {
-    Vec::new()
-}
-
-/// A course that is planned and not written.
-const fn planned(
-    id: &'static str,
-    title: &'static str,
-    about: &'static str,
-    hours: u32,
-    build: (&'static str, &'static str),
-    topics: &'static [&'static str],
-) -> CourseDef {
-    CourseDef {
-        id,
-        title,
-        about,
-        hours,
-        outcomes: &[],
-        topics,
-        build,
-        lessons: none,
-        project: None,
-        reading: no_reading,
-    }
-}
-
 /// Every stage, in order.
 pub fn stages() -> Vec<StageDef> {
     vec![

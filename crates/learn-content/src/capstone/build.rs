@@ -584,6 +584,8 @@ mod tests {
             include_str!("../parallel/mod.rs"),
             include_str!("../training/mod.rs"),
             include_str!("../serving/mod.rs"),
+            include_str!("../schedulers/mod.rs"),
+            include_str!("../operations/mod.rs"),
         ]
         .concat();
         for title in [
