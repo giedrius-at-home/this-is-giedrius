@@ -24,9 +24,9 @@
 //! and `systemd.exec(5)`; Canonical's "Restricted unprivileged user
 //! namespaces are coming to Ubuntu 23.10"; EGI CSIRT's "Attacks on
 //! multiple HPC sites" (last update 2020-05-18); ARCHER's service status
-//! page as the Internet Archive kept it on 2 June 2020; and ARCHER2's
+//! page as the Internet Archive kept it on 15 May and 2 June 2020; and ARCHER2's
 //! "Connecting to ARCHER2". Every command shown as run ran on the course's
-//! server as the ordinary user `dev`; nothing of Slurm, PAM, sshd or
+//! server as an ordinary user; nothing of Slurm, PAM, sshd or
 //! Apptainer ran. The figures run the kernel's and OpenSSH's rules as
 //! models, and their users, sites and keys are the model's.
 
@@ -1092,14 +1092,22 @@ impl Cert {
         PRINCIPALS[self.princ].split(',').collect()
     }
 
-    /// sshd's decision for anna on `server`, in the order of its checks:
-    /// the KRL, the validity (`valid_after <= now < valid_before`), then
-    /// the principals.
+    /// sshd's decision for anna on `server`, in the order of OpenSSH
+    /// 10.2p1's checks: the KRL (`user_key_allowed`); with a principals
+    /// file, its names (`user_cert_trusted_ca`); then the validity
+    /// (`valid_after <= now < valid_before`) and, without a file, the user
+    /// name (`sshkey_cert_check_authority`).
     fn verdict(&self, server: usize) -> Result<(), String> {
         let (_, file) = SERVERS[server];
         let (_, start, end) = VALIDITY[self.valid];
+        let names = self.principals();
         if self.revoked.contains(&self.serial) {
             return Err("revoked".to_owned());
+        }
+        if let Some(p) = file
+            && !names.contains(&p)
+        {
+            return Err(format!("no {p} principal"));
         }
         if self.now < start {
             return Err("not yet valid".to_owned());
@@ -1107,13 +1115,10 @@ impl Cert {
         if self.now >= end {
             return Err("expired".to_owned());
         }
-        let names = self.principals();
-        match file {
-            Some(p) if names.contains(&p) => Ok(()),
-            Some(p) => Err(format!("no {p} principal")),
-            None if names.contains(&"anna") => Ok(()),
-            None => Err("anna not a principal".to_owned()),
+        if file.is_none() && !names.contains(&"anna") {
+            return Err("anna not a principal".to_owned());
         }
+        Ok(())
     }
 
     fn accepted(&self) -> Vec<&'static str> {
@@ -1647,7 +1652,7 @@ fn security() -> Lesson {
         .summary("Find the holes in a shared login node and close them: set a project directory's mode, setgid and sticky bits and predict who may read, write and delete, explain the /tmp race and what each fs.protected sysctl refuses, hide other users' command lines, keep compute nodes to users with a job there, guard the cluster's key, issue SSH certificates that expire by themselves, and read an intrusion for what it teaches.")
         .text(
             r#"
-The last lesson ended on the people on the machine. A cluster is shared by hundreds of users who are not administrators: they log in to the same login nodes, write to the same file systems and run on the same compute nodes. One of them may be careless, one curious, and one may be someone else who has their password. In the intrusions at the end of this lesson nobody broke in from outside: the attackers logged in, as ordinary users, with ordinary users' credentials.
+The last lesson ended on the people on the machine. A cluster is shared by hundreds of users who are not administrators: they log in to the same login nodes, write to the same file systems and run on the same compute nodes. One of them may be careless, one curious, and one may be someone else who has their password. In the intrusions at the end of this lesson the attackers did not need a hole in the software to get in: they logged in with users' stolen SSH credentials, and only then looked for a way to root.
 
 This lesson walks the boundaries such a machine has, from the inside out: the modes of the file system, the shared `/tmp`, the process table, the compute nodes, the cluster's own key, SSH access that expires by itself, and the credentials at the edge. Then one real intrusion, read for what it teaches. The kernel facts are from Linux v7.0's documentation and source; SSH is OpenSSH 10.2p1, the release on the course's server:
 
@@ -1663,33 +1668,33 @@ Slurm is 25.11.2, the release on your laptops. What ran, ran on the server as an
             r#"
 **The file system is the first boundary.** *Names, inodes and permissions* gave you the nine bits, the umask and the setgid and sticky bits. Here is the check as the kernel makes it, in `acl_permission_check` (`fs/namei.c`, v7.0): if you own the inode, the owner bits decide, and only they ("Are we the owner? If so, ACL's don't matter"); otherwise, if the inode's group is one of yours, the group bits; otherwise the other bits. The classes are exclusive and tried in that order, so a file at 044 can be read by its group and by everyone else, but not by its owner. A path is walked a directory at a time, each needing x in your class. Creating a name needs w and x on the directory (`may_create_dentry`), and so does deleting one (`may_delete_dentry`); neither looks at the file's own bits.
 
-A project directory, made in a scratch folder on the server (I am in no group but my own here, so the group stays `dev`; what shows is the s, and that a new directory inherits it):
+A project directory, made in a scratch folder on the server (the account there is in no group but its own, so the group stays its own; what shows is the s, and that a new directory inherits it). The account name and uid in the output are replaced with `you` and 1000:
 
 ```
 $ id
-uid=1002(dev) gid=1002(dev) groups=1002(dev)
+uid=1000(you) gid=1000(you) groups=1000(you)
 $ umask
 0022
 $ mkdir project
 $ stat -c '%a %A %U %G %n' project
-755 drwxr-xr-x dev dev project
+755 drwxr-xr-x you you project
 $ chmod 2770 project
 $ touch project/a.csv
 $ mkdir project/sub
 $ stat -c '%a %A %U %G %n' project project/a.csv project/sub
-2770 drwxrws--- dev dev project
-644 -rw-r--r-- dev dev project/a.csv
-2755 drwxr-sr-x dev dev project/sub
+2770 drwxrws--- you you project
+644 -rw-r--r-- you you project/a.csv
+2755 drwxr-sr-x you you project/sub
 $ umask 007
 $ touch project/b.csv
 $ stat -c '%a %A %U %G %n' project/b.csv
-660 -rw-rw---- dev dev project/b.csv
+660 -rw-rw---- you you project/b.csv
 $ chmod +t project
 $ stat -c '%a %A %U %G %n' project
-3770 drwxrws--T dev dev project
+3770 drwxrws--T you you project
 ```
 
-Under umask 022, `a.csv` is 644: the group may read it, not change it. The capital `T` is the sticky bit over an other-class without x. Where groups are too coarse, **ACLs** add named users and groups to a file: `setfacl -m u:lisa:r file` is the first example of `setfacl(1)`, `-d` makes an operation apply to a directory's Default ACL, the one new files in it start from, and in the kernel's check an ACL is consulted after the owner test and before the group and other bits. (`setfacl` is not installed on the server, so none of it ran.) And a home directory is a project directory nobody planned: at 755 every user may list it, and under umask 022 read every file in it.
+Under umask 022, `a.csv` is 644: the group may read it, not change it. The capital `T` is the sticky bit over an other-class without x. Where groups are too coarse, **ACLs** add named users and groups to a file: `setfacl -m u:lisa:r file` is the first example of `setfacl(1)`, `-d` makes an operation apply to a directory's Default ACL, the one new files in it start from, and in the kernel's check an ACL, when the file has one, decides for everyone but the owner (named users, then the groups, then other), the named users and groups each limited by a mask entry that `ls -l` shows in the group bits (acl(5)). (`setfacl` is not installed on the server, so none of it ran.) And a home directory is a project directory nobody planned: at 755 every user may list it, and under umask 022 read every file in it.
 "#,
         )
         .number(
@@ -1769,7 +1774,7 @@ $ cat /proc/sys/fs/protected_symlinks /proc/sys/fs/protected_hardlinks /proc/sys
         )
         .figure(
             fig("sec-tmp"),
-            "The race as a model, played by the kernel's rules (`do_open`, `may_create_in_sticky`, `may_follow_link`, `may_linkat` at v7.0). anna's job writes its results to a fixed name with umask 077, as a shell's `>` or Python's `open(path, 'w')` does: create if missing, truncate if present. bram plants that name first; in the model he always wins the race. The shared directory is `/tmp` (`root:root` 1777) or a project scratch directory (`root:vision` 3770, bram a member). His file and FIFO are mode 666; his own link target sits in his own directory, mode 666; anna's `~/results.csv` is hers, mode 600, in a directory he can search. **mktemp** gives a name nobody can know, opened with `O_EXCL` (the model assumes it is never guessed); **Private /tmp** gives the job its own `/tmp`, and does nothing for the project directory.",
+            "The race as a model, played by the kernel's rules (`do_open`, `may_create_in_sticky`, `may_follow_link`, `may_linkat` at v7.0). anna's job writes its results to a fixed name with umask 077, as a shell's `>` or Python's `open(path, 'w')` does: create if missing, truncate if present. bram plants that name first; in the model he always wins the race. The shared directory is `/tmp` (`root:root` 1777) or a project scratch directory (`root:vision` 3770, bram a member). His file and FIFO are mode 666; his own link target sits in his own directory, mode 666; anna's `~/results.csv` is hers, mode 600, in a directory he can search (the model puts `~` and `/tmp` on one file system; on most clusters they are different file systems and a hard link between them fails anyway). **mktemp** gives a name nobody can know, opened with `O_EXCL` (the model assumes it is never guessed); **Private /tmp** gives the job its own `/tmp`, and does nothing for the project directory.",
         )
         .goal(
             "tmpleak",
@@ -1801,7 +1806,7 @@ $ stat -c '%a %A %n' ./out.GGZzKmzGEL
 600 -rw------- ./out.GGZzKmzGEL
 ```
 
-**Then in the site: a `/tmp` per job, per login, per service.** Slurm 25.11's `namespace.html`: "When enabled on the cluster, a filesystem namespace will be created for each job with a unique, private instance of /tmp and /dev/shm for the job to use", whose contents "will be removed at job termination". It takes `PrologFlags=contain` and `NamespaceType=namespace/linux` in `slurm.conf`, configured in `namespace.yaml`; the plugin was "added 25.11", and the older one is now `namespace/tmpfs` ("formerly job_container/tmpfs"). On a login node, `pam_namespace(8)` "sets up a private namespace for a session with polyinstantiated directories": a line of `namespace.conf` such as `/tmp /tmp-inst/ user root,adm` gives each user an instance of `/tmp` (written from `namespace.conf(5)`'s field description). For a service, systemd's `PrivateTmp=`: "/tmp/ and /var/tmp/ directories inside it are not shared with processes outside of the namespace". None of these ran here.
+**Then in the site: a `/tmp` per job, per login, per service.** Slurm 25.11's `namespace.html`: "When enabled on the cluster, a filesystem namespace will be created for each job with a unique, private instance of /tmp and /dev/shm for the job to use", whose contents "will be removed at job termination". It takes `PrologFlags=contain` and `NamespaceType=namespace/linux` in `slurm.conf`, configured in `namespace.yaml`; the plugin was "added 25.11", and the older one is now `namespace/tmpfs` ("formerly job_container/tmpfs"). On a login node, `pam_namespace(8)` "sets up a private namespace for a session with polyinstantiated directories": a line of `namespace.conf` such as `/tmp /tmp-inst/ user root,adm` gives each user except root and adm an instance of `/tmp` (`/tmp-inst` must exist, mode 000; the fourth field lists the users for whom polyinstantiation is not performed; the line is written from `namespace.conf(5)`'s field description). For a service, systemd's `PrivateTmp=`: "/tmp/ and /var/tmp/ directories inside it are not shared with processes outside of the namespace". None of these ran here.
 "#,
         )
         .text(
@@ -1877,7 +1882,7 @@ $ ssh-keygen -Q -f krl user.pub
 user.pub (throwaway-lab-user): ok
 ```
 
-The server's clock is UTC, so `Valid` is 08:00 to 16:00 UTC, a working day of eight hours; `no-port-forwarding` shows as `permit-port-forwarding` missing from the extensions. The KRL revoked the certificate by serial and not the key under it, which a CA could sign again. On a server, `sshd_config(5)`: `TrustedUserCAKeys` names the CAs, and a certificate signed by one "may be used for authentication for any user listed in the certificate's principals list"; with `AuthorizedPrincipalsFile` it must instead carry one of the names in that file, and without one, "the username of the user must appear in a certificate's principals list"; "certificates that lack a list of principals will not be permitted"; `RevokedKeys` names the KRL, and "if this file is not readable, then public key authentication will be refused for all users". In `sshkey.c` a certificate is valid from `valid_after` up to, not including, `valid_before`.
+`ssh-keygen` prints times in the system's local time; the server's clock is UTC, so `Valid` is 08:00 to 16:00 UTC, a working day of eight hours; `no-port-forwarding` shows as `permit-port-forwarding` missing from the extensions. The KRL revoked the certificate by serial and not the key under it, which a CA could sign again. On a server, `sshd_config(5)`: `TrustedUserCAKeys` names the CAs, and a certificate signed by one "may be used for authentication for any user listed in the certificate's principals list"; with `AuthorizedPrincipalsFile` it must instead carry one of the names in that file, and without one, "the username of the user must appear in a certificate's principals list"; "certificates that lack a list of principals will not be permitted"; `RevokedKeys` names the KRL, and "if this file is not readable, then public key authentication will be refused for all users". In `sshkey.c` a certificate is valid from `valid_after` up to, not including, `valid_before`.
 "#,
         )
         .number(
@@ -1892,7 +1897,7 @@ The server's clock is UTC, so `Valid` is 08:00 to 16:00 UTC, a working day of ei
         .hint("The interval runs from start to end; how far before signing does it start?")
         .figure(
             fig("sec-cert"),
-            "A user certificate for anna and four servers, as a model of OpenSSH 10.2p1's rules. Every server lists the CA in `TrustedUserCAKeys` and reads the same KRL in `RevokedKeys`. `login1` has an `AuthorizedPrincipalsFile` listing `login` for anna, `cn01` and `cn02` list `compute`, and `dtn1`, a data-transfer node, has none, so there anna's user name must be a principal. Picking principals or a validity signs a new certificate with the next serial, at time 0. **Wait** moves the clock 4 hours; **Revoke** adds the current serial to the KRL. A server checks the KRL, then the validity, then the principals.",
+            "A user certificate for anna and four servers, as a model of OpenSSH 10.2p1's rules. Every server lists the CA in `TrustedUserCAKeys` and reads the same KRL in `RevokedKeys`. `login1` has an `AuthorizedPrincipalsFile` listing `login` for anna, `cn01` and `cn02` list `compute`, and `dtn1`, a data-transfer node, has none, so there anna's user name must be a principal. Picking principals or a validity signs a new certificate with the next serial, at time 0. **Wait** moves the clock 4 hours; **Revoke** adds the current serial to the KRL. A server checks as `sshd` 10.2p1 does: the KRL first; with a principals file, the principals and then the validity; without one, the validity and then the user name.",
         )
         .goal(
             "oneday",
@@ -1915,9 +1920,9 @@ The server's clock is UTC, so `Valid` is 08:00 to 16:00 UTC, a working day of ei
             r#"
 **May 2020.** EGI CSIRT's page "Attacks on multiple HPC sites" (last updated 2020-05-18) covers "TWO security incidents that may or may not be correlated". In incident #EGI20200421 "A malicious group is currently targeting academic data centers for CPU mining purposes. The attacker is hopping from one victim to another using compromised SSH credentials." Compromised hosts became XMR mining hosts, XMR proxies, SOCKS proxy hosts ("running a microSOCKS instance on a high port") and SSH tunnel hosts. The attackers hid their activity with tools "including a malicious Linux Kernel Module" (the page links Diamorphine); "It is not fully understood how SSH credentials are stolen, although some (but not all) victims have discovered compromised SSH binaries"; and "At least in one case, the malicious XMR activity is configured (CRON) to operate only during night times to avoid detection." There were "victims in China, Europe and North America". Incident #EGI2020512, "for unknown purpose", again hopped "from one victim to another using compromised SSH credentials", and among its files the page lists a "suid binary for privileged escalation" and a "Log cleaner, capable of removing logs and entries matching specific users (during some time period) in most log files".
 
-ARCHER, since superseded by ARCHER2, came back on 21 May 2020 (its status page, as archived on 2 June 2020): "ARCHER users will be required to use two credentials to access the service: an SSH key with a passphrase and their ARCHER password. It is imperative that you do not reuse a previously used password or SSH key with a passphrase." The day before: "The ARCHER login nodes have been rebuilt".
+ARCHER, since superseded by ARCHER2, was down at the same time. Its status page, on Thursday 14 May (as archived on 15 May 2020): "the ARCHER incident is part of a much broader issue involving many other sites in the UK and internationally." It came back on 21 May 2020 (the page as archived on 2 June 2020): "ARCHER users will be required to use two credentials to access the service: an SSH key with a passphrase and their ARCHER password. It is imperative that you do not reuse a previously used password or SSH key with a passphrase." The day before: "The ARCHER login nodes have been rebuilt".
 
-The lessons, as an operator takes them: credentials are the perimeter; a key without a passphrase on a shared file system is a credential lying in the open; a miner shows in *Metrics, logs and alerts* as CPU busy at night on a node with no job; and authentication logs must leave the node as they are written, because what the attacker cleans is the node's own copy.
+The lessons, as an operator takes them: credentials are the perimeter; a key without a passphrase on a shared file system is a credential lying in the open (EGI does not say how the keys were taken); a miner shows in *Metrics, logs and alerts* as CPU busy at night on a node with no job; and authentication logs must leave the node as they are written, because what the attacker cleans is the node's own copy.
 "#,
         )
         .figure(
@@ -1929,7 +1934,7 @@ The lessons, as an operator takes them: credentials are the perimeter; a key wit
             "Stop the attacker at site A with the fewest changes to the keys.",
             fig("sec-spread"),
             "done=1&sites=1&changes=2",
-            "Two changes: passphrases on K1 and K2, the two keys readable from ines's account on A. K1 is in her own home; K2 is jan's, in a project directory she can read. Unreused, either still opens one account elsewhere, so reuse cannot stop the spread; it only sets how far one key goes. Left alone, the attacker holds 9 of the 12 accounts at all four sites after 2 steps.\n\nThe project key is the one people miss: the attacker never had jan's password, and jan never knew ines could read it. And the model is kind: with a trojaned `ssh`, as some 2020 victims found, a passphrase is caught when typed, which is why ARCHER added a password and ARCHER2 a one-time code on top of the key.",
+            "Two changes: passphrases on K1 and K2, the two keys readable from ines's account on A. K1 is in her own home; K2 is jan's, in a project directory she can read. Unreused, either still opens one account elsewhere, so reuse cannot stop the spread; it only sets how far one key goes. Left alone, the attacker holds 9 of the 12 accounts at all four sites after 2 steps.\n\nThe project key is the one people miss: the attacker never had jan's password, and jan never knew ines could read it. And the model is kind: with a trojaned `ssh`, as some 2020 victims found, a passphrase is caught when typed. ARCHER came back requiring a password as well as the key, and ARCHER2 asks for a one-time code on top of it (neither page gives its reasons; the link to trojaned binaries is mine).",
         )
         .hint("Which keys can the attacker read before leaving site A?")
         .text(
@@ -2042,6 +2047,8 @@ mod tests {
         assert!(!all.contains("\\u{3"));
         // No fingerprint or key blob from the certificate run.
         assert!(!all.contains("SHA256:") && !all.contains("AAAA"));
+        // Nor the server's account name or uid.
+        assert!(!all.contains("(dev)") && !all.contains("1002") && !all.contains(" dev dev "));
     }
 
     #[test]
@@ -2362,6 +2369,19 @@ mod tests {
         assert_eq!(c.verdict(0), Err("revoked".to_owned()));
         c.act(&choose("valid", 3));
         assert_eq!(c.accepted().len(), 3, "a new serial is not in the KRL");
+        // sshd's order: with a principals file the principals come before
+        // the validity; without one the validity comes before the name.
+        let mut c = Cert::new(&fig("sec-cert"));
+        c.act(&choose("valid", 2));
+        c.act(&press("wait"));
+        c.act(&press("wait"));
+        assert_eq!(c.verdict(0), Err("no login principal".to_owned()));
+        assert_eq!(c.verdict(3), Err("expired".to_owned()));
+        c.act(&choose("princ", 1));
+        c.act(&press("wait"));
+        c.act(&press("wait"));
+        assert_eq!(c.verdict(1), Err("expired".to_owned()));
+        assert_eq!(c.verdict(3), Err("expired".to_owned()));
         assert_eq!(span(-5), "\u{2212}5 min");
         assert_eq!(span(52 * 7 * 24 * 60), "+52 w");
         let (_, start, end) = VALIDITY[3];
