@@ -5,11 +5,17 @@
 //! only [`figure`], so a lesson's words are not shipped with the app.
 
 pub mod bits;
+pub mod dataflow;
+pub mod formats;
 pub mod kit;
+pub mod lakehouse;
+pub mod links;
 pub mod linux;
 pub mod map;
 pub mod performance;
+pub mod query;
 pub mod rust;
+pub mod streaming;
 
 use learn_types::{Build, FigureSpec, Lesson};
 
@@ -20,6 +26,11 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         linux::figure,
         rust::figure,
         performance::figure,
+        formats::figure,
+        query::figure,
+        dataflow::figure,
+        streaming::figure,
+        lakehouse::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))

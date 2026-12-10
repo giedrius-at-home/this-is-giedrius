@@ -1,0 +1,8 @@
+trip_id,card_id,station,fare_cents
+10,c22,Gouda,250
+11,c41,Delft,560
+12,c03,Amersfoort,310
+13,c17,Delft,640
+14,c22,Utrecht Centraal,180
+15,c41,Gouda,250
+16,c03,Delft,420

@@ -1,0 +1,7 @@
+target
+data
+*.db
+*.duckdb
+*.duckdb.wal
+*.tmp
+profile.json
