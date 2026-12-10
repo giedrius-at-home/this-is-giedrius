@@ -14,8 +14,9 @@ receivers:
       - url: http://127.0.0.1:19095/
         send_resolved: true
 
-# A node that is down mutes its own other alerts, not other nodes'.
+# A node that is down mutes its own other alerts, not other nodes', and
+# not its own NodeDown.
 inhibit_rules:
   - source_matchers: [alertname="NodeDown"]
-    target_matchers: [severity=~"page|ticket"]
+    target_matchers: [severity=~"page|ticket", alertname!="NodeDown"]
     equal: [node]

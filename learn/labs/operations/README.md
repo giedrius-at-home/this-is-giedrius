@@ -19,8 +19,8 @@ program with `kill` and the PID that `$!` gave you.
 
 | File | What it is |
 |---|---|
-| `netboot/dnsmasq-cable.conf` | dnsmasq 2.92 as a full DHCP and TFTP server on the cable only, iPXE chainloading. Checked with `dnsmasq --test -C`; never started in the lab. |
-| `netboot/dnsmasq-proxy.conf` | dnsmasq as a proxy DHCP server beside a house router: no addresses, only boot information. Checked, never started. |
+| `netboot/dnsmasq-cable.conf` | dnsmasq 2.92 as a full DHCP and TFTP server on the cable only, iPXE chainloading. Put your cable's interface in `interface=` (shipped as `CABLE-IF`). Checked with `dnsmasq --test -C`; never started in the lab. |
+| `netboot/dnsmasq-proxy.conf` | dnsmasq as a proxy DHCP server beside a house router, on one interface: no addresses, only boot information. Shipped with `HOUSE-IF` and `HOUSE.SUBNET.0`, so it refuses to load until you put in yours. Never started. |
 | `netboot/boot.ipxe` | An iPXE script that loads Ubuntu 26.04's netboot kernel and initrd over HTTP. Not run. |
 | `ansible/local.ini` | An inventory of one laptop talking to itself (`ansible_connection=local`). |
 | `ansible/inventory.ini` | The three laptops; needs ssh with keys between them. Written, not run. |
@@ -58,11 +58,12 @@ If you choose to install instead, know the side effects first:
   26.04 REMOVES systemd-timesyncd (`apt-get install --simulate chrony`
   shows it), adds two groups, a user and a system user, writes under
   `/opt`, `/usr/local/bin`, `/var/lib/node_exporter` and
-  `/etc/systemd/system`, and enables node_exporter at boot.
-- Grafana 13.4.0 sends usage counters to stats.grafana.org every 24 hours
-  and checks GitHub and grafana.com for updates every ten minutes unless
-  told not to; `grafana/custom.ini` turns those off. Its tarball is about
-  500 MB.
+  `/etc/systemd/system`, and enables node_exporter at boot. The lab's
+  task on Ansible gives the commands that undo it (not run).
+- Grafana 13.4.0, unless told not to, sends usage counters to
+  stats.grafana.org every 24 hours, asks grafana.com for a new Grafana at
+  start and every 24 hours, and for plugin updates every ten minutes;
+  `grafana/custom.ini` turns those off. Its tarball is about 500 MB.
 
 ## Removing it
 

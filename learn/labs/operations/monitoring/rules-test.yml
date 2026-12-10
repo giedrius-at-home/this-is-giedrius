@@ -8,7 +8,7 @@ evaluation_interval: 15s
 tests:
   - interval: 15s
     input_series:
-      # Up for 4 samples (0 to 45 s), down for 31 (60 s to 7m30s), then up.
+      # Up for 4 samples (0 to 45 s), down for 31 (60 s to 8m30s), then up.
       - series: 'up{job="node", node="n1"}'
         values: '1x3 0x30 1x20'
       # 100 bytes free of 100, then 4 from 60 s on.

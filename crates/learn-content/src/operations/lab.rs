@@ -41,7 +41,7 @@ fn lab() -> Lesson {
 
 **Part one** needs one Linux machine and no root: your server. You serve metrics from a small exporter, scrape it as Prometheus would and compute `rate()` by hand, run the scrape from a systemd timer, throttle a load inside a cgroup and read its pressure, and sort a kernel log's GPU and disk errors. Every output quoted in part one came from the course's server, a 2-core ARM virtual machine (aarch64, kernel 7.0, Python 3.14.4, systemd 259), whose host name is shown as `(server)`. Nothing in part one needs sudo, installs anything or loads a kernel module; everything that listens binds 127.0.0.1.
 
-**Part two** needs your laptops, and sudo on laptopone for one step. It checks a network-boot set-up without starting it, keeps a laptop as code with Ansible, runs Prometheus and Alertmanager over the cable between laptopone and laptoptwo, and breaks four things on purpose. Its first step says which parts were run and which were not."#,
+**Part two** needs your laptops, and sudo on laptopone for two steps: Ansible's check run, which runs its modules as root but changes nothing, and the loop-file break. It checks a network-boot set-up without starting it, keeps a laptop as code with Ansible, runs Prometheus and Alertmanager over the cable between laptopone and laptoptwo, and breaks four things on purpose. Its first step says which parts were run and which were not."#,
     )
     .task(
         r##"**Get the lab, and serve some metrics.** From the root of the repository, on your server:
@@ -158,7 +158,7 @@ On the course's server, 13 lines and the result (the counter had reached 28 from
 over (32.50, 62.50]: 6 samples, 0 resets, increase 6.0000, rate 0.2000 a second
 ```
 
-Now the restart. Run the scraper in the background into a file, wait for its 45 s line, then stop the exporter by its process ID and start it again:
+Now the restart. Run the scraper in the background into a file, wait for its 45 s line (or the first after it), then stop the exporter by its process ID and start it again:
 
 ```bash
 python3 -I scrape.py http://127.0.0.1:19464/metrics > scrape.log &
@@ -169,7 +169,7 @@ S=$!
 ```
 
 ```bash
-until grep -q '^ 45.00 s' scrape.log; do sleep 0.2; done
+until grep -q '^ 4[5-9]\.' scrape.log; do sleep 0.2; done
 ```
 
 ```bash
@@ -192,7 +192,7 @@ wait $S
 cat scrape.log
 ```
 
-The course's run read 7 to 16, then 1, 2, 3, and printed `over (32.50, 62.50]: 6 samples, 1 resets, increase 6.0000, rate 0.2000 a second` (that run came before a fix to the plural; yours prints `1 reset`). Do it once more with a gap: the same commands, but put `sleep 6` between `kill $EXP` and starting the exporter, so that the 50 s scrape finds nothing listening:
+The course's run, with an exporter started afresh just before (so its counter began low), read 7 to 16, then 1, 2, 3, and printed `over (32.50, 62.50]: 6 samples, 1 resets, increase 6.0000, rate 0.2000 a second` (that run came before a fix to the plural; yours prints `1 reset`). Do it once more with a gap: the same commands, but put `sleep 6` between `kill $EXP` and starting the exporter, so that the 50 s scrape finds nothing listening:
 
 ```bash
 sleep 6
@@ -210,7 +210,7 @@ On the course's server:
 over (32.50, 62.50]: 5 samples, 1 reset, increase 4.8000, rate 0.1600 a second
 ```
 
-Five samples, 11, 12, 13, 1, 2: an increase of 2 − 11 + 13 = 4 over 25 s, extended to 30 s, 4.8. The request that the failed scrape would have made was never made, so it is in no counter: the rate is low because the work was not done, which is right. A window of 30 s at a 5 s interval is six intervals, above lesson 3's floor of four, which is why one missed scrape still leaves a rate. If yours differs by a sample, the restart fell on the other side of a scrape: the reset is still added back."##,
+Five samples, 11, 12, 13, 1, 2: an increase of 2 − 11 + 13 = 4 over 25 s, extended to 30 s, 4.8. The request that the failed scrape would have made was never made, so it is in no counter: the rate is low because the work was not done, which is right. A window of 30 s at a 5 s interval is six intervals, above the four intervals lesson 3 quotes from Grafana's advice, which is why one missed scrape still leaves a rate. If yours differs by a sample, the restart fell on the other side of a scrape: the reset is still added back."##,
     )
     .choice(
         "timer",
@@ -400,7 +400,7 @@ disk sdb: 3 errors, sectors 81920, 81928
 drain the node: line 9 (Xid 79, CONTACT_SUPPORT); line 10 (Xid 154: 0x2 (node Reboot Required))
 ```
 
-Each Xid with its two actions from NVIDIA's catalogue (what to do now, and what to look into); 14 is not in the lab's small table, so look it up rather than guess. Xids 13 and 94 ask to restart the application: no drain. 79 and the 154 that follows it drain the node, by the lab's rule (lesson 5's, not NVIDIA's). The disk's sector 81920 failed twice, once as a medium error: one bad place, worth a SMART read, not yet a dead disk. Your own kernel's log:
+Each Xid with its two actions from NVIDIA's catalogue (what to do now, and what to look into); 14 is not in the lab's small table, so look it up rather than guess. Xids 13 and 94 ask to restart the application: no drain. 79 and the 154 that follows it drain the node, by the lab's rule (lesson 4's, *GPU health*, not NVIDIA's). The disk's sector 81920 failed twice, once as a medium error: one bad place, worth a SMART read, not yet a dead disk. Your own kernel's log:
 
 ```bash
 dmesg
@@ -452,7 +452,7 @@ rm -rf ~/ops-lab
 ```"##,
     )
     .text(
-        r#"**Part two** runs on your laptops. On 10 December 2026 the course's author ran these parts on laptopone, laptoptwo and laptopthree as Run 37 of the laptop runs, and the output below is quoted from it with the laptop's name: the dnsmasq syntax checks and the cable's settings; Ansible 2.22.1 in a virtual environment on laptopone, with `site.yml` in check mode only and a small playbook that writes only into its own folder run for real; node_exporter 1.13.1 on all three, Prometheus 3.16.0 and Alertmanager 0.35.1 on laptopone over the cable; and four breaks with their repairs on laptopone and laptoptwo. laptopthree ran node_exporter and read-only commands only. Addresses on the house network and the tailnet were replaced by `(removed)` on the laptop before the output left it: do the same before you paste yours anywhere.
+        r#"**Part two** runs on your laptops. On 10 December 2026 the course's author ran these parts on laptopone, laptoptwo and laptopthree as Run 37 of the laptop runs (and the corrected dnsmasq files as Run 38), and the output below is quoted from them with the laptop's name: the dnsmasq syntax checks and the cable's settings; Ansible 2.22.1 in a virtual environment on laptopone, with `site.yml` in check mode only and a small playbook that writes only into its own folder run for real; node_exporter 1.13.1 on all three, Prometheus 3.16.0 and Alertmanager 0.35.1 on laptopone over the cable; and four breaks with their repairs on laptopone and laptoptwo. laptopthree ran node_exporter and read-only commands only. Addresses on the house network and the tailnet were replaced by `(removed)` on the laptop before the output left it: do the same before you paste yours anywhere.
 
 **Not run** in that run, and said so where each comes: a network boot in QEMU (QEMU is not installed on laptopone), a real network boot and dnsmasq serving on a real interface, `site.yml` for real, the three-laptop inventory, Grafana, Loki, NVIDIA's dcgm-exporter, a pulled cable, and setting a clock by hand.
 
@@ -465,16 +465,22 @@ The author's run shows that each step works on one set of machines, once. Your o
 dpkg -l 'qemu-system*' | grep -c '^ii'
 ```
 
-`0`. If you have QEMU, the boot is this, from QEMU's own documentation ("Invocation", `-netdev user`), Ubuntu's netboot files and iPXE v2.0.0; it was not run, so no output is quoted. QEMU's user-mode network gives the guest the network 10.0.2.0/24, with the host at 10.0.2.2, a built-in DHCP server, and a built-in read-only TFTP server: `tftp=DIR` serves a folder, `bootfile=FILE` names the boot file in the DHCP answer, and `-boot n` boots from the network card. iPXE's release v2.0.0 offers `ipxeboot.tar.gz`, "Network boot server files" meant to be unpacked onto a TFTP or HTTP server. Ubuntu 26.04's `netboot/amd64/` folder on releases.ubuntu.com holds `linux` and `initrd`; Ubuntu's netboot guide adds to the kernel line `url=`, the address of the live-server ISO, which the installer downloads into memory, so the guest needs several GB of it. The lab's script for iPXE, with the host at 10.0.2.2:
+`0`. If you have QEMU, the boot is below, from QEMU's `qemu-options.hx` (`-netdev user`) and Ubuntu's netboot files; it was not run, so no output is quoted. QEMU's user-mode network gives the guest the network 10.0.2.0/24, with the host at 10.0.2.2, a built-in DHCP server, and a built-in read-only TFTP server: `tftp=DIR` serves a folder, `bootfile=FILE` names the boot file in the DHCP answer, and `-boot n` boots from the network card. The card's ROM already is iPXE (*Booting over the network*), so the DHCP answer can name the lab's iPXE script directly; there is no iPXE binary to load first. Ubuntu 26.04's `netboot/amd64/` folder on releases.ubuntu.com holds `linux` and `initrd`, and its `pxelinux.cfg/default` gives the kernel line `root=/dev/ram0 ramdisk_size=1500000 ip=dhcp iso-url=https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso ---`: the installer downloads that ISO, about 2.9 GB, into the guest's memory. The lab's script has the same arguments, with the host at 10.0.2.2:
 
 ```bash
 cat lab/netboot/boot.ipxe
 ```
 
-What you would expect, from those documents: QEMU's firmware gets an address from the built-in DHCP server and loads iPXE by TFTP; iPXE runs its own DHCP, then fetches `linux` and `initrd` over HTTP from a server on the host (for example `python3 -m http.server` bound to 127.0.0.1); the kernel's messages follow on the serial console. If iPXE loads itself again and again, its DHCP answer named iPXE once more: the endless chain-load of *Booting over the network*, which the cable's configuration in the next task breaks with a tag."##,
+**Not run**: the boot itself, with no disk attached, so the installer has nothing to erase; `-m 8192` is the lab's guess at room for the 2.9 GB ISO in memory, not a tested figure:
+
+```bash
+qemu-system-x86_64 -m 8192 -nographic -boot n -device virtio-net-pci,netdev=n0 -netdev user,id=n0,tftp=lab/netboot,bootfile=boot.ipxe
+```
+
+What you would expect, from those documents: the card's iPXE gets an address and the file name `boot.ipxe` from QEMU's DHCP server, fetches the script by TFTP from `lab/netboot` and runs it; the script's own `dhcp` gets the same answer, but the script goes on to fetch `linux` and `initrd` over HTTP from a server on the host at port 8080 (which you would start, holding the two files), so nothing loads twice; the kernel's messages follow on the serial console. Stop QEMU with Ctrl-A, then X."##,
     )
     .task(
-        r##"**A real network boot: check, do not start (not run).** Before any real boot: a DHCP server answers every DISCOVER it hears, so a second full DHCP server on your house network hands out addresses beside your router's, and the devices that take them lose the internet. So the lab's full DHCP set-up is for the cable only, and on a house network you would run dnsmasq as a **proxy**, which hands out no address and answers only clients that ask to boot from the network. A laptop with Secure Boot on refuses an unsigned iPXE; iPXE v2.0.0 adds "support for UEFI Secure Boot via a dedicated iPXE shim". **Not run** in the lab: a real network boot, and dnsmasq serving on any interface. What was run, on laptopone: a syntax check of both files, which reads them and starts nothing (dnsmasq 2.92's manual: "Read and syntax check configuration file(s). Exit with code 0 if all is OK, or a non-zero code otherwise. Do not start up dnsmasq.").
+        r##"**A real network boot: check, do not start (not run).** Before any real boot: a DHCP server answers every DISCOVER it hears, so a second full DHCP server on your house network hands out addresses beside your router's, and the devices that take them lose the internet. So the lab's full DHCP set-up is for the cable only, and on a house network you would run dnsmasq as a **proxy**, which hands out no address and answers only clients that ask to boot from the network. A laptop with Secure Boot on refuses an unsigned iPXE; iPXE v2.0.0 adds "support for UEFI Secure Boot via a dedicated iPXE shim". A real network boot runs an installer that can erase the target's disk, and it needs the target's firmware boot order changed to the network first (and Secure Boot considered): that is your own choice to make, on a laptop whose disk you can lose, and you put the boot order back in the firmware's setup screen afterwards. **Not run** in the lab: a real network boot, and dnsmasq serving on any interface. What was run, on laptoptwo: a syntax check of both files as shipped, which reads them and starts nothing (dnsmasq 2.92's manual: "Read and syntax check configuration file(s). Exit with code 0 if all is OK, or a non-zero code otherwise. Do not start up dnsmasq.").
 
 ```bash
 dnsmasq --test -C lab/netboot/dnsmasq-cable.conf
@@ -484,7 +490,13 @@ dnsmasq --test -C lab/netboot/dnsmasq-cable.conf
 dnsmasq --test -C lab/netboot/dnsmasq-proxy.conf
 ```
 
-Both printed `dnsmasq: syntax check OK.` Read the cable's file: `port=0` turns DNS off, `interface=` with `bind-interfaces` keeps it to the cable, and two `dhcp-boot` lines send firmware to `ipxe.efi` but iPXE, which says so with option 175, to its HTTP script, so it never loads itself again. A typo is caught: with `dhcp-match=set:ipxe,option:175` in a copy of the file, laptopone printed `dnsmasq: bad dhcp-option at line 17 of broken.conf` and exit status 1. Before you ever start dnsmasq on the cable, check that nothing else serves DHCP there; a NetworkManager connection in `shared` mode runs a dnsmasq of its own:
+The cable's file printed `dnsmasq: syntax check OK.`, exit 0. The proxy file refused, exit 1:
+
+```
+dnsmasq: bad dhcp-range at line 12 of dnsmasq-proxy.conf
+```
+
+It ships with `interface=HOUSE-IF` and `dhcp-range=HOUSE.SUBNET.0,proxy`, so it loads only once you put in your house network's interface and subnet (`ip -br addr` lists both); with no `interface=` at all, dnsmasq 2.92's manual says it "listens on all available interfaces", and `enable-tftp` without an argument serves TFTP on the same interfaces as DHCP. Put your cable's interface in `interface=` of the cable's file too: it ships as `CABLE-IF`, and `--test`, which checks the syntax only, passed it although laptoptwo has no interface of that name; what a start does with a name that does not exist was not run, and the manual does not say. Read the cable's file: `port=0` turns DNS off, `interface=` with `bind-interfaces` keeps it to the cable, and two `dhcp-boot` lines send firmware to `ipxe.efi` but iPXE, which says so with option 175, to its HTTP script, so it never loads itself again. A typo is caught: with `dhcp-match=set:ipxe,option:175` in a copy of the file (still with a real interface name, in Run 37), laptopone printed `dnsmasq: bad dhcp-option at line 17 of broken.conf` and exit status 1. Before you ever start dnsmasq on the cable, check that nothing else serves DHCP there; a NetworkManager connection in `shared` mode runs a dnsmasq of its own:
 
 ```bash
 nmcli -g ipv4.method connection show 'Wired connection 1'
@@ -505,7 +517,21 @@ laptopone printed `manual` for its cable connection (name yours as `nmcli connec
         "It fails. Check mode runs every task against the machine as it is, and each module reports what it would change; a module that needs what an earlier task would have made finds it missing. laptopone printed `Could not find the requested service chrony: host`, and without more the play stops there, which says nothing about the later tasks.\n\nAnsible's documentation gives the remedy: `ignore_errors: \"{{ ansible_check_mode }}\"` on such tasks, which ignores their errors in check mode only. `site.yml` has it on the five that depend on an earlier task (the handler among them), so the check runs to the end, and its recap counts them as `ignored`. A check-mode run that passes is a strong hint, not a proof: what it skipped is exactly what it could not test.",
     )
     .task(
-        r##"**Keep a laptop as code with Ansible.** On laptopone, in `~/opslab`. ansible-core 2.22.1 needs Python 3.13 or later; it goes into a virtual environment in the lab's folder. Ubuntu 26.04 without the `python3-venv` package cannot make one with pip inside (`python3 -m venv venv` stops with `ensurepip is not available`), so make it without pip and take pip from Ubuntu's `python3-pip-whl` package, downloaded and unpacked, not installed (no maintainer script runs):
+        r##"**Keep a laptop as code with Ansible.** On laptopone, in `~/opslab`. ansible-core 2.22.1 needs Python 3.13 or later; it goes into a virtual environment in the lab's folder. The plain route (**not run**) installs Ubuntu's `python3-venv`, which adds a package to the laptop:
+
+```bash
+sudo apt install python3-venv
+```
+
+```bash
+python3 -m venv venv
+```
+
+```bash
+venv/bin/pip install ansible-core==2.22.1
+```
+
+The lab's run installed nothing, so it took a workaround: without `python3-venv`, `python3 -m venv venv` stops with `ensurepip is not available`, so it made the environment without pip and took pip from Ubuntu's `python3-pip-whl` package, downloaded and unpacked, not installed (no maintainer script runs):
 
 ```bash
 apt-get download python3-pip-whl
@@ -526,7 +552,7 @@ venv/bin/python pipwhl/usr/share/python-wheels/pip-*.whl/pip install ansible-cor
 The lab's run fetched the wheels on laptoptwo, whose Wi-Fi was faster, and installed them on laptopone from a folder; ansible-core's wheel matched PyPI's SHA-256. Keep Ansible's own files in the lab's folder too:
 
 ```bash
-export ANSIBLE_HOME=~/opslab/ansible-home ANSIBLE_LOCAL_TEMP=~/opslab/ansible-tmp
+export ANSIBLE_HOME=~/opslab/ansible-home ANSIBLE_LOCAL_TEMP=~/opslab/ansible-tmp ANSIBLE_REMOTE_TEMP=~/opslab/ansible-tmp
 ```
 
 ```bash
@@ -552,7 +578,45 @@ The following NEW packages will be installed:
 ...
 ```
 
-Installing chrony on Ubuntu 26.04 removes systemd-timesyncd. `site.yml` would also add two groups, a user and a system user, write under `/opt`, `/usr/local/bin`, `/var/lib/node_exporter` and `/etc/systemd/system`, and enable node_exporter at boot; in this lab it runs in check mode only. It uses sudo (`become`): if yours asks for a password, add `--ask-become-pass`.
+Installing chrony on Ubuntu 26.04 removes systemd-timesyncd. `site.yml` would also add two groups, a user and a system user, write under `/opt`, `/usr/local/bin`, `/var/lib/node_exporter` and `/etc/systemd/system`, and enable node_exporter at boot; in this lab it runs in check mode only. Should you ever run it for real, this undoes it (**not run**): chrony out and systemd-timesyncd back, the unit stopped, disabled and removed, the files and folders removed, then the users and the groups.
+
+```bash
+sudo apt install systemd-timesyncd
+```
+
+```bash
+sudo systemctl disable --now node_exporter
+```
+
+```bash
+sudo rm /etc/systemd/system/node_exporter.service /usr/local/bin/node_exporter
+```
+
+```bash
+sudo systemctl daemon-reload
+```
+
+```bash
+sudo rm -r /opt/node_exporter-1.13.1.linux-amd64 /opt/node_exporter-1.13.1.linux-amd64.tar.gz /var/lib/node_exporter
+```
+
+```bash
+sudo userdel -r labuser
+```
+
+```bash
+sudo userdel node_exporter
+```
+
+```bash
+sudo groupdel proj-vision
+```
+
+```bash
+sudo groupdel proj-speech
+```
+
+The check below runs its modules as root through `become`, which uses sudo: if yours asks for a password, add `--ask-become-pass`.
 
 ```bash
 ../../venv/bin/ansible-playbook -i local.ini site.yml --check --diff
@@ -675,7 +739,7 @@ prometheus-3.16.0.linux-amd64/promtool test rules lab/monitoring/rules-test.yml
 alertmanager-0.35.1.linux-amd64/amtool check-config lab/monitoring/alertmanager.yml
 ```
 
-laptopone: `SUCCESS: 8 rules found`, `SUCCESS: 7 rules found`, then `SUCCESS` for the test, and `Checking 'lab/monitoring/alertmanager.yml'  SUCCESS` with `1 inhibit rules` and `1 receivers`. The test checks `rules.yml`'s NodeDown in virtual time, lesson 3's way: pending from 60 s, firing at 6m, held at 10m30s by `keep_firing_for: 2m` after the node came back at 8m45s, gone at 11m. Now start the webhook, node_exporter with a folder for the textfile collector, Alertmanager with its cluster port off (by default it listens on 0.0.0.0:9094 for peers), and Prometheus:
+laptopone: `SUCCESS: 8 rules found`, `SUCCESS: 7 rules found`, then `SUCCESS` for the test, and `Checking 'alertmanager.yml'  SUCCESS` (it was run from inside `lab/monitoring`) with `1 inhibit rules` and `1 receivers`. The test checks `rules.yml`'s NodeDown in virtual time, lesson 3's way: pending from 60 s, firing at 6m, held at 10m30s by `keep_firing_for: 2m` after the node came back at 8m45s, gone at 11m. Now start the webhook, node_exporter with a folder for the textfile collector, Alertmanager with its cluster port off (by default it listens on 0.0.0.0:9094 for peers), and Prometheus:
 
 ```bash
 mkdir -p textfile prom-data am-data
@@ -722,7 +786,7 @@ up{instance="10.42.0.1:19100", job="node", node="laptoptwo"} => 1 @[1796890941.3
 up{instance="10.42.0.2:19100", job="node", node="laptopone"} => 1 @[1796890941.354]
 ```
 
-Both ends of the cable, scraped every 5 s. The GPU's readings come in through the textfile collector: a loop under `timeout` writes them every 5 s, for at most 600 s, into a file node_exporter reads at each scrape. Check first that no one else's program uses the GPU (the list must be empty):
+Both ends of the cable, scraped every 5 s. With one laptop: run node_exporter on 127.0.0.1:19100, change both targets in `prometheus.yml` to that one, and skip the cable and, if `nvidia-smi` is absent, the GPU break. The GPU's readings come in through the textfile collector: a loop under `timeout` writes them every 5 s, for at most 600 s, into a file node_exporter reads at each scrape. Check first that no one else's program uses the GPU (the list must be empty):
 
 ```bash
 nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
@@ -751,7 +815,7 @@ lab_gpu_power_watts{gpu="0"} 14.68
 lab_gpu_utilization_ratio{gpu="0"} 0
 ```
 
-laptopthree has no cable, so laptopone cannot scrape it; there node_exporter listens on loopback only and you read it there, then stop it with `kill` and its PID. On laptopthree, `curl -s http://127.0.0.1:19100/metrics` held `node_timex_offset_seconds -6.403e-06`, `node_timex_sync_status 1` and `node_pressure_memory_waiting_seconds_total 0.108371`: the clock and pressure series the rules use. **Not run**: NVIDIA's dcgm-exporter, which a GPU cluster would run in place of this loop; Grafana 13.4.0, which by default sends usage counters to stats.grafana.org every 24 hours and checks GitHub and grafana.com for updates every ten minutes, and whose 496 MB tarball would not cross laptopone's Wi-Fi in the lab's two-minute runs (`lab/grafana/custom.ini` turns all of that off, listens on 127.0.0.1:19300, and `lab/grafana/prometheus.yaml` adds the lab's Prometheus as a data source); and Loki, which also reports usage to Grafana by default, with Promtail, whose page says it is end of life since 2 March 2026 in favour of Grafana Alloy.
+laptopthree has no cable, so laptopone cannot scrape it; there node_exporter listens on loopback only and you read it there, then stop it with `kill` and its PID. On laptopthree, `curl -s http://127.0.0.1:19100/metrics` held `node_timex_offset_seconds -6.403e-06`, `node_timex_sync_status 1` and `node_pressure_memory_waiting_seconds_total 0.108371`: the clock and pressure series the rules use. **Not run**: NVIDIA's dcgm-exporter, which a GPU cluster would run in place of this loop; Grafana 13.4.0, which by default sends usage counters to stats.grafana.org every 24 hours, asks grafana.com for a new Grafana at start and every 24 hours, and for plugin updates every ten minutes, and whose 496 MB tarball would not cross laptopone's Wi-Fi in the lab's two-minute runs (`lab/grafana/custom.ini` turns all of that off, listens on 127.0.0.1:19300, and `lab/grafana/prometheus.yaml` adds the lab's Prometheus as a data source); and Loki, which also reports usage to Grafana by default, with Promtail, whose page says it is end of life since 2 March 2026 in favour of Grafana Alloy.
 
 ```bash
 cat lab/grafana/custom.ini
@@ -774,7 +838,7 @@ cat lab/grafana/custom.ini
             "It runs at full speed: `MemoryMax` counts only the file cache",
         ],
         1,
-        "It runs to the end, slowly. `memory.max` is a hard limit, but the kernel's cgroup documentation says the OOM killer is invoked only when usage \"reaches this limit and can't be reduced\". Anonymous memory can be reduced by swapping it out, and `memory.swap.max` read `max`, so the kernel kept the scope at 100 MB and swapped the other 100 MB, page by page, every time the program came back to it. Each of those waits is memory pressure.\n\nOn a machine without swap, or with `MemorySwapMax=0`, the first answer would be right: nothing could be reduced, and the OOM killer would end the program inside its scope, leaving the rest of the machine alone. That is why the hog runs only inside a limit you set first.",
+        "It runs to the end, slowly. `memory.max` is a hard limit, but the kernel's cgroup documentation says the OOM killer is invoked only when usage \"reaches this limit and can't be reduced\". Anonymous memory can be reduced by swapping it out, and `memory.swap.max` read `max`, so the kernel kept the scope at about 100 MB and pushed the rest out to swap, page by page, every time the program came back to it. Each of those waits is memory pressure.\n\nOn a machine without swap, or with `MemorySwapMax=0`, the first answer would be right: nothing could be reduced, and the OOM killer would end the program inside its scope, leaving the rest of the machine alone. That is why the hog runs only inside a limit you set first.",
     )
     .task(
         r##"**Break four things, and watch each alert fire and resolve.** For each break, write down what you expect first. Keep the webhook's output in view: `webhook.py` was started with its output in your terminal (or send it to a file and `tail -f` it). To see a rule's state without a browser:
@@ -796,7 +860,7 @@ laptoptwo stopped it at 08:23:05. On laptopone, NodeDown was `pending` from 08:2
     firing   NodeDown on laptoptwo since 08:23:39
 ```
 
-44 s, inside the 50 s worked out. The inhibition in `alertmanager.yml` would have muted laptoptwo's other alerts while it was down, but none was firing, so this run did not test it. Start node_exporter on laptoptwo again (the same two commands as before); the webhook printed `08:24:50 UTC  resolved  group {alertname=NodeDown, node=laptoptwo}`. **Not run**: pulling the cable instead, where the scrape would wait out its 4 s `scrape_timeout` rather than be refused at once, and laptopone's own exporter would stay up.
+44 s, inside the 50 s worked out. The inhibition in `alertmanager.yml` would have muted laptoptwo's other alerts while it was down, but none was firing, so this run did not test it. Start node_exporter on laptoptwo again (the same two commands as before); the webhook printed `08:24:50 UTC  resolved  group {alertname=NodeDown, node=laptoptwo}`. **Not run**: pulling the cable. Expect both targets to go down, since the cable addresses usually leave with the link. Which alerts fire depends on that.
 
 **Two: a GPU under load.** Check again that the GPU runs nothing of anyone else's (`nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv` lists no process), then 30 s of load with the datacentre lab's program, bounded by `timeout`:
 
@@ -812,7 +876,7 @@ timeout 40 python3 -I ../datacentre-lab/gpuload.py 30
 08:26:20 lab_gpu_temperature_celsius{gpu="0"} 67 lab_gpu_sm_clock_hertz{gpu="0"} 1657000000 lab_gpu_sm_clock_max_hertz{gpu="0"} 2100000000 lab_gpu_power_watts{gpu="0"} 59.94 lab_gpu_utilization_ratio{gpu="0"} 1 | alertname="GpuHot", alertstate="pending" alertname="GpuClockLow", alertstate="firing"
 ```
 
-GpuClockLow fired: the clock stayed near 1.66 to 1.70 GHz, under 90% of 2.1 GHz, with the GPU fully busy, while the power held at about 60 W from the first reading on and the temperature never passed 67 C. That points to a power limit, not heat; `nvidia-smi -q -d PERFORMANCE` would name the reason (not run). A laptop GPU that never reaches its highest clock under load is normal: the rule's threshold must suit the hardware it watches. GpuHot (lab threshold 60 C) reached `firing` once, at 08:26:25, after the load had ended, and resolved at the next evaluation; the webhook printed nothing for it, while GpuClockLow came and went: `08:26:23 UTC  firing` and `08:26:53 UTC  resolved`. An alert that resolves within the group's first 10 s may never be sent, which is what `group_wait` is for.
+GpuClockLow fired: the clock stayed near 1.66 to 1.70 GHz, under 90% of 2.1 GHz, with the GPU fully busy, while the power held at about 60 W from the first reading on and the temperature never passed 67 C. That points to a power limit, not heat; `nvidia-smi -q -d PERFORMANCE` would name the reason (not run). A laptop GPU that never reaches its highest clock under load is normal: the rule's threshold must suit the hardware it watches. GpuHot (lab threshold 60 C) reached `firing` once, at 08:26:25, after the load had ended, and resolved at the next evaluation; the webhook printed nothing for it, while GpuClockLow came and went: `08:26:23 UTC  firing` and `08:26:53 UTC  resolved`. An alert resolved before its group's first `group_wait` is over is never sent: Alertmanager's documentation says so, to reduce the noise of flapping alerts.
 
 **Three: a file system fills.** A 64 MiB file in the lab's folder, made into ext4 and mounted on a loop device. The loop device's name is read back from `losetup` into a file, and every later command uses that name, never one typed by hand: another program (snaps, for instance) may hold `/dev/loop0`.
 
@@ -826,6 +890,12 @@ mkfs.ext4 -q -L opslab disk.img
 
 ```bash
 mkdir -p mnt
+```
+
+`losetup -j disk.img` must print nothing: the file is not attached yet.
+
+```bash
+losetup -j disk.img
 ```
 
 ```bash
@@ -869,7 +939,7 @@ sudo umount mnt
 ```
 
 ```bash
-sudo losetup -d "$(losetup -n -O NAME -j disk.img)"
+for l in $(losetup -n -O NAME -j disk.img); do sudo losetup -d "$l"; done
 ```
 
 ```bash
@@ -900,7 +970,7 @@ CG=/sys/fs/cgroup$(systemctl --user show learn-hog.scope -p ControlGroup --value
 cat $CG/memory.max $CG/memory.swap.max
 ```
 
-`104857600` and `max`. Read `$CG/memory.current`, `$CG/memory.swap.current` and the first line of `$CG/memory.pressure` a few times. On laptopone: about 104 MB in memory and 214 MB in swap throughout (the program's 200 MB and Python's own), the scope's `some avg10` rising from 7.02 to 21.91, and the system's rate of `node_pressure_memory_waiting_seconds_total` over 30 s up to 0.18, above the lab's 0.05: MemoryPressure went `pending` at 08:30:13 and `firing` at 08:30:28; the webhook printed `08:30:34 UTC  firing  group {alertname=MemoryPressure, node=laptopone}`.
+`104857600` and `max`. Read `$CG/memory.current`, `$CG/memory.swap.current` and the first line of `$CG/memory.pressure` a few times. On laptopone: about 104 MB in memory and 214 MB of swap charged to the scope throughout; the two overlap, because a page read back from swap can keep its swap slot; the scope's `some avg10` rising from 7.02 to 21.91, and the system's rate of `node_pressure_memory_waiting_seconds_total` over 30 s up to 0.18, above the lab's 0.05: MemoryPressure went `pending` at 08:30:13 and `firing` at 08:30:28; the webhook printed `08:30:34 UTC  firing  group {alertname=MemoryPressure, node=laptopone}`.
 
 ```bash
 wait $H
@@ -985,6 +1055,11 @@ mod tests {
     const SITE_YML: &str = include_str!("../../../../learn/labs/operations/ansible/site.yml");
     const CABLE_CONF: &str =
         include_str!("../../../../learn/labs/operations/netboot/dnsmasq-cable.conf");
+    const PROXY_CONF: &str =
+        include_str!("../../../../learn/labs/operations/netboot/dnsmasq-proxy.conf");
+    const RULES_TEST: &str =
+        include_str!("../../../../learn/labs/operations/monitoring/rules-test.yml");
+    const BOOT_IPXE: &str = include_str!("../../../../learn/labs/operations/netboot/boot.ipxe");
     const GRAFANA_INI: &str = include_str!("../../../../learn/labs/operations/grafana/custom.ini");
     // Everything but site.yml, whose node_exporter checksum is a long hex run
     // on purpose.
@@ -1006,8 +1081,8 @@ mod tests {
         CABLE_CONF,
         GRAFANA_INI,
         include_str!("../../../../learn/labs/operations/README.md"),
-        include_str!("../../../../learn/labs/operations/monitoring/rules-test.yml"),
-        include_str!("../../../../learn/labs/operations/netboot/dnsmasq-proxy.conf"),
+        RULES_TEST,
+        PROXY_CONF,
         include_str!("../../../../learn/labs/operations/ansible/drift.yml"),
     ];
 
@@ -1211,7 +1286,15 @@ mod tests {
             // enabled, no clock set, nothing on all interfaces.
             assert!(!c.contains("of=/dev"), "{c}");
             assert!(!c.contains("modprobe"), "{c}");
-            assert!(!c.contains("apt install"), "{c}");
+            // The only installs are the two the learner may choose, both
+            // marked not run.
+            if c.contains("apt install") {
+                assert!(
+                    c == "sudo apt install python3-venv"
+                        || c == "sudo apt install systemd-timesyncd",
+                    "{c}"
+                );
+            }
             assert!(!c.contains("systemctl --user enable"), "{c}");
             assert!(!c.contains("date -s"), "{c}");
             assert!(!c.contains("0.0.0.0"), "{c}");
@@ -1266,6 +1349,7 @@ mod tests {
             .iter()
             .position(|c| c == "sudo losetup --find --show disk.img > loop.txt")
             .unwrap();
+        assert_eq!(cmds[l - 1], "losetup -j disk.img");
         assert_eq!(cmds[l + 1], "LOOP=$(cat loop.txt)");
         assert_eq!(cmds[l + 2], "echo \"${LOOP:?}\"");
         // Background programs are stopped by the PID kept at once.
@@ -1393,6 +1477,12 @@ mod tests {
         // The inhibition is by node, and the timers are lesson 3's defaults
         // in the comments.
         assert!(ALERTMANAGER_YML.contains("equal: [node]"));
+        // NodeDown does not mute itself.
+        assert!(ALERTMANAGER_YML.contains("alertname!=\"NodeDown\""));
+        // 31 samples at 15 s from 60 s end at 8m30s.
+        assert_eq!(60 + 30 * 15, 8 * 60 + 30);
+        assert!(RULES_TEST.contains("down for 31 (60 s to 8m30s)"));
+        assert!(tasks().contains("`Checking 'alertmanager.yml'  SUCCESS`"));
         assert!(ALERTMANAGER_YML.contains("group_interval: 30s # default 5m"));
         assert!(ALERTMANAGER_YML.contains("repeat_interval: 1h # default 4h"));
         // Every lab rule's for: gives its production value beside it, except
@@ -1451,6 +1541,36 @@ mod tests {
 
     #[test]
     fn everything_listens_where_it_should() {
+        // Neither netboot file names a home network or a real interface;
+        // the proxy is bound to one interface, which the learner must name.
+        for conf in [CABLE_CONF, PROXY_CONF] {
+            assert!(!conf.contains("192.168."));
+            for word in conf.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+                for real in ["enp", "eno", "ens", "eth", "wlp", "wlan"] {
+                    assert!(!word.starts_with(real), "{word}");
+                }
+            }
+        }
+        assert!(CABLE_CONF.contains("\ninterface=CABLE-IF\n"));
+        assert!(PROXY_CONF.contains("\ninterface=HOUSE-IF\n"));
+        assert!(PROXY_CONF.contains("\nbind-interfaces\n"));
+        assert!(PROXY_CONF.contains("\ndhcp-range=HOUSE.SUBNET.0,proxy\n"));
+        let all = tasks();
+        assert!(all.contains("dnsmasq: bad dhcp-range at line 12 of dnsmasq-proxy.conf"));
+        // The QEMU boot names the script directly and attaches no disk.
+        let qemu = commands()
+            .into_iter()
+            .find(|c| c.starts_with("qemu-system-x86_64"))
+            .unwrap();
+        assert!(qemu.contains("tftp=lab/netboot,bootfile=boot.ipxe"));
+        assert!(!qemu.contains("-hda") && !qemu.contains("-drive"));
+        // boot.ipxe has the arguments of Ubuntu's pxelinux.cfg/default.
+        assert!(BOOT_IPXE.contains("root=/dev/ram0 ramdisk_size=1500000 ip=dhcp iso-url=https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso"));
+        // The one-laptop fallback.
+        assert!(all.contains("With one laptop: run node_exporter on 127.0.0.1:19100"));
+        // Grafana's checks as its source has them.
+        assert!(!everything().contains("checks GitHub"));
+        assert!(GRAFANA_INI.contains("at start and every 24 h"));
         assert!(EXPORTER_PY.contains("\"127.0.0.1\""));
         assert!(WEBHOOK_PY.contains("\"127.0.0.1\""));
         assert!(PROMETHEUS_YML.contains("\"127.0.0.1:19093\""));
@@ -1479,6 +1599,56 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn the_undo_names_all_site_yml_makes() {
+        let version = value(SITE_YML, "ne_version:").trim_matches('"').to_owned();
+        let cmds = commands();
+        let undo: Vec<&String> = cmds
+            .iter()
+            .filter(|c| {
+                c.starts_with("sudo rm")
+                    || c.starts_with("sudo userdel")
+                    || c.starts_with("sudo groupdel")
+                    || c.starts_with("sudo systemctl disable")
+                    || c.starts_with("sudo apt install systemd-timesyncd")
+            })
+            .collect();
+        let has = |what: &str| undo.iter().any(|c| c.split(' ').any(|w| w == what));
+        // Every path site.yml writes.
+        for line in SITE_YML.lines() {
+            let line = line.trim();
+            for key in ["dest: ", "path: "] {
+                if let Some(v) = line.strip_prefix(key) {
+                    let v = v.trim_matches('"').replace("{{ ne_version }}", &version);
+                    if v == "/opt" {
+                        continue;
+                    }
+                    assert!(has(&v), "{v}");
+                }
+            }
+        }
+        // The unpacked folder.
+        assert!(has(&format!("/opt/node_exporter-{version}.linux-amd64")));
+        // Its users, groups and unit, and chrony's removal undone.
+        for name in ["labuser", "node_exporter", "proj-vision", "proj-speech"] {
+            assert!(SITE_YML.contains(name), "{name}");
+            assert!(has(name), "{name}");
+        }
+        assert!(cmds.iter().any(|c| c == "sudo userdel -r labuser"));
+        assert!(
+            cmds.iter()
+                .any(|c| c == "sudo systemctl disable --now node_exporter")
+        );
+        assert!(SITE_YML.contains("name: chrony"));
+        assert!(has("systemd-timesyncd"));
+        // Marked not run, and the export keeps Ansible's files in the folder.
+        assert!(tasks().contains("this undoes it (**not run**)"));
+        assert!(
+            cmds.iter()
+                .any(|c| c.contains("ANSIBLE_REMOTE_TEMP=~/opslab/ansible-tmp"))
+        );
     }
 
     #[test]
