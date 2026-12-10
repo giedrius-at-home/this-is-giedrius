@@ -172,9 +172,10 @@ fn apply(rng: &mut Rng, s: &mut State, kind: u8) -> Fault {
             s.gpus[i] = (false, 0);
             let bus = &model::SLOTS[i].address[..10];
             let at = rng.unit() * UPTIME;
+            let pci = fleet::xid_prefix(s.index);
             s.log.push(LogLine {
                 at,
-                text: format!("NVRM: Xid ({bus}): 79, no pid"),
+                text: format!("NVRM: Xid ({pci}{bus}): 79, no pid"),
             });
             Fault::GpuOffBus { gpu }
         }
@@ -298,7 +299,11 @@ fn degraded_link(rng: &mut Rng, s: &mut State) -> Fault {
         link.aer.push(("BadDLLP", rng.range(50, 300)));
     }
     // pcie_report_downtraining(): available against capable, in the
-    // kernel's integer Mb/s a lane (PCIE_SPEED2MBS_ENC).
+    // kernel's integer Mb/s a lane (PCIE_SPEED2MBS_ENC). The device the
+    // line names after "link at" is the one pcie_bandwidth_available()
+    // finds limiting, walking up from the card: the farthest upstream
+    // with as little bandwidth, which for a card on a narrow link is the
+    // port above it (as in the errors lesson's line).
     let lane = if riser { 15_753u32 } else { 31_507 };
     let avail = lane * 8;
     let capable = 31_507u32 * 16;
@@ -314,7 +319,7 @@ fn degraded_link(rng: &mut Rng, s: &mut State) -> Fault {
             slot.address,
             avail / 1000,
             avail % 1000,
-            slot.address,
+            fleet::root_port(slot.address),
             capable / 1000,
             capable % 1000
         ),

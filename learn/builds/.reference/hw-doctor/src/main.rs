@@ -4,6 +4,9 @@
 //!
 //! ```text
 //! cargo run --release -- measure          the three measurements
+//! cargo run --release -- measure decode   decoding rate (milestones 1 to 3)
+//! cargo run --release -- measure requests GETs of a crawl (milestone 5)
+//! cargo run --release -- measure found    faults found and accused (7)
 //! cargo run --release -- report SEED      the report for fleet SEED
 //! cargo run --release -- smbios EP TABLE  decode an entry point and table
 //! cargo run --release -- nvme PAGE        decode a saved SMART log page
@@ -29,10 +32,29 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str);
     let result = match arg(0) {
-        Some("measure") => {
-            measure();
-            Ok(())
-        }
+        Some("measure") => match arg(1) {
+            None => {
+                measure_decode();
+                measure_requests();
+                measure_found();
+                Ok(())
+            }
+            Some("decode") => {
+                measure_decode();
+                Ok(())
+            }
+            Some("requests") => {
+                measure_requests();
+                Ok(())
+            }
+            Some("found") => {
+                measure_found();
+                Ok(())
+            }
+            Some(other) => Err(format!(
+                "no measurement {other:?}: decode, requests or found"
+            )),
+        },
         Some("report") => {
             let seed = arg(1).and_then(|s| s.parse().ok()).unwrap_or(1);
             print!("{}", report::report_fleet(&Fleet::generate(seed)));
@@ -48,7 +70,7 @@ fn main() {
         },
         Some("links") => local_links(),
         _ => Err(
-            "usage: hwdoc measure | report SEED | smbios EP TABLE | nvme PAGE | links".to_owned(),
+            "usage: hwdoc measure [decode|requests|found] | report SEED | smbios EP TABLE | nvme PAGE | links".to_owned(),
         ),
     };
     if let Err(e) = result {
@@ -62,9 +84,12 @@ fn main() {
 
 const SEEDS: u64 = 100;
 
-fn measure() {
-    // 1. Requests: your crawl against one that keeps no list of what it
-    // has read, only of the path it took to get there.
+// Each measurement needs only its own milestones: `decode` milestones 1
+// to 3, `requests` 5, `found` all of 1 to 7.
+
+fn measure_requests() {
+    // Requests: your crawl against one that keeps no list of what it has
+    // read, only of the path it took to get there.
     let fleet = Fleet::generate(1);
     let tree = &fleet.servers[0].redfish;
     tree.reset_counts();
@@ -79,8 +104,10 @@ fn measure() {
         "requests for one server's tree ({} resources): yours {yours}, a crawl without a list of what it read {naive}",
         crawl.resources.len()
     );
+}
 
-    // 2. Findings over 100 fleets: your rules against naive ones.
+fn measure_found() {
+    // Findings over 100 fleets: your rules against naive ones.
     let mut mine = Score::default();
     let mut theirs = Score::default();
     for seed in 1..=SEEDS {
@@ -101,8 +128,10 @@ fn measure() {
         theirs.missed,
         theirs.false_accusations
     );
+}
 
-    // 3. Decoding speed: SMBIOS structures, SDR sensors, SEL records and
+fn measure_decode() {
+    // Decoding speed: SMBIOS structures, SDR sensors, SEL records and
     // NVMe pages, over a whole fleet, repeated.
     let fleet = Fleet::generate(2);
     let start = Instant::now();

@@ -61,14 +61,14 @@ It is about 1 200 lines of Rust for you, in one crate with no dependencies.
 
 A failing DIMM, a fan, a supply, a worn drive, a GPU off the bus, a card on a bad riser: these are most of what goes wrong in a hall, and each leaves its traces in records that this build reads. After it, `dmidecode`, `ipmitool sel elist`, `nvme smart-log`, an EDAC line and a Redfish tree are formats you have decoded yourself, and a replacement ticket is something you can defend with evidence. It is also the difference between a technician who pulls the DIMM the label names and one who pulls the DIMM that failed.
 
-Every lesson of the course has its place in it. *Inside a server: board, CPUs, memory, drives, cards* is milestone 1's tables and milestone 4's links. *Inside a GPU server* is the GPUs and their risers. *Remote management: BMC, IPMI, Redfish* is milestones 2, 5 and 8. *Reading hardware errors: memory, disks, GPUs* is milestones 3, 4 and 6, down to its DIMM map and its replacement rule. *Firmware and burn-in* is milestone 7's firmware. *Power: from the grid to the rail* is why a supply without input matters on a node that is N+N. *GPU health: errors, temperatures, throttling* is the Xids. *Failure: what breaks, how often, how to tell* is what the planter breaks, and a good paragraph for the write-up.
+Every lesson of the course has its place in it. *Inside a server: board, CPUs, memory, drives, cards* is milestone 1's tables and milestone 4's links. *Inside a GPU server* is the GPUs and their risers. *Remote management: BMC, IPMI, Redfish* is milestones 2, 5 and 8. *Reading hardware errors: memory, disks, GPUs* is milestones 3, 4 and 6, down to its DIMM map and its replacement rule. *Firmware and burn-in* is milestone 7's firmware. *Power: from the grid to the rail* is why a supply without input matters on a node that is N+N. From the operations course, *GPU health: errors, temperatures, throttling* is the Xids, and *Failure: what breaks, how often, how to tell* is what the planter breaks, and a good paragraph for the write-up.
 
 **How to start**
 
 The starter is in this repository, in `learn/builds/hw-doctor`. Copy it into a new repository of your own, so that the build is yours from its first commit:
 
 ```bash
-cp -r learn/builds/hw-doctor ~/code/hw-doctor
+mkdir -p ~/code && cp -r learn/builds/hw-doctor ~/code/hw-doctor
 ```
 
 ```bash
@@ -81,7 +81,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 
 1. **Write it yourself.** Do not copy from dmidecode, ipmitool, nvme-cli, the kernel, a Redfish library or any other code, and do not have an assistant write the code. Ask for an explanation of an error message or a piece of Rust, as you would ask a colleague. A build you did not write teaches you nothing and is worth nothing in a portfolio.
 2. **The tests are the specification.** Do not change them. Take the milestones in order; each stands on the ones before it. A milestone is done when its command passes and all the earlier ones still do. Then tick it here.
-3. **Predict, then measure, and record both here.** The requests after milestone 5, the faults found and the parts accused after milestone 7, the decoding rate after milestone 3. Each with the number you predicted and a note saying how you got it.
+3. **Predict, then measure, and record both here.** The decoding rate once milestones 1 to 3 pass (`hwdoc measure decode`), the requests once milestone 5 passes (`hwdoc measure requests`), the faults found and the parts accused once milestones 1 to 7 pass (`hwdoc measure found`); each stops at the first `todo!` it meets, so none can be taken earlier. Each with the number you predicted and a note saying how you got it.
 4. **Publish it with a write-up.** Push the repository when all eight pass, write its README for a stranger (what it reads, one record decoded byte by byte, the table with your predictions beside it and the machine it is from, what it does not do), and enter its address here.
 
 > The repository also holds a reference solution, in `learn/builds/.reference`. It is there to prove that the tests can pass. Do not open it before you have finished.
@@ -106,8 +106,18 @@ cargo build --release && alias hwdoc=target/release/hwdoc
 ```
 
 ```bash
-hwdoc measure
+hwdoc measure decode
 ```
+
+```bash
+hwdoc measure requests
+```
+
+```bash
+hwdoc measure found
+```
+
+Once all eight milestones pass, `hwdoc measure` takes the three at once.
 
 **Requests.** Predict how many GETs a crawl that remembers nothing but its own path makes against one that reads each resource once, from the tree's shape: which resources are reached by two links.
 
@@ -156,7 +166,7 @@ Afterwards you can take a line from `dmesg` to the DIMM in your hand. This is *R
         milestone(
             "m5_redfish",
             "A Redfish client",
-            "Write `links`, `crawl`, `schema` and the `Crawl` readers. Start at `/redfish/v1/` and follow every `@odata.id` the service gives, each resource once, a fragment cut off, a failed link noted and passed; read each part's own `Status.Health`, not the rollup, and its label from `Location.PartLocation.ServiceLabel`.
+            "Write `links`, `crawl`, `schema` and the `Crawl` readers. Start at `/redfish/v1/` and follow every `@odata.id` the service gives, and a long collection's `Members@odata.nextLink` to its next page, each resource once, a fragment cut off, a failed link noted and passed; read each part's own `Status.Health`, not the rollup, and its label from `Location.PartLocation.ServiceLabel`.
 
 The tests count the GETs at the service: on the model's tree every resource is read exactly once. A service whose paths no client would guess must be read whole, a broken resource and a missing one must not end the crawl, and a chassis whose `HealthRollup` is `Critical` while its own `Health` is `OK` is not a second fault.
 
@@ -183,9 +193,9 @@ Afterwards you have the list a technician works down. This is *Firmware and burn
         milestone(
             "m8_http",
             "Over a real socket",
-            "Write `base64`, `read_response` and `HttpClient`. The same client now speaks HTTP/1.1 to a service on 127.0.0.1: a request with `Host`, a response's body ended by its `Content-Length` or by its last chunk, Transfer-Encoding over Content-Length when both are sent, the connection kept open for the next request, Basic authentication or a Redfish session's token, and a timeout.
+            "Write `base64`, `read_response` and `HttpClient`. The same client now speaks HTTP/1.1 to a service on 127.0.0.1: a request with `Host`, a response's body ended by its `Content-Length`, by its last chunk or by the close, as RFC 9112 orders them, interim 1xx responses passed over, the connection kept open for the next request and opened again when the service closes it, Basic authentication or a Redfish session's token, and a timeout.
 
-The tests take RFC 4648's base64 vectors and RFC 7617's `QWxhZGRpbjpvcGVuIHNlc2FtZQ==`, a chunked body with an extension and a trailer, then crawl the model's tree over one kept connection, log in once with a session, read a service that sends chunked bodies under a wrong length, and give up on a silent one within its 300 ms. Without a socket to bind, in a sandbox, each such test says so in one line and passes.
+The tests take RFC 4648's base64 vectors and RFC 7617's `QWxhZGRpbjpvcGVuIHNlc2FtZQ==`, a chunked body with an extension and a trailer, a folded header, a signed length and two lengths that differ, then crawl the model's tree over one kept connection, log in once with a session, read a service that sends chunked bodies under a wrong length, obey `Connection: close`, reconnect after a silent close, and give up on a silent service within its 300 ms. They need to bind 127.0.0.1, and fail where they cannot; in a sandbox that forbids it, `HWDOC_ALLOW_NO_SOCKET=1` lets each say in one line that it skipped and pass, and then milestone 8 is not tested. The course's CI binds and runs them all.
 
 Afterwards you can point the client at a real BMC, or at DMTF's Redfish Mockup Server. This is *Remote management: BMC, IPMI, Redfish*.",
         ),
@@ -344,7 +354,11 @@ mod tests {
         for command in [
             "alias hwdoc=target/release/hwdoc",
             "hwdoc measure\n",
-            "nvme get-log /dev/nvme0 --log-id=2 --log-len=512 --raw-binary > smart.bin",
+            "hwdoc measure decode",
+            "hwdoc measure requests",
+            "hwdoc measure found",
+            "HWDOC_ALLOW_NO_SOCKET=1",
+            "nvme get-log /dev/nvme0 --log-id=2 --log-len=512 --rae --raw-binary > smart.bin",
             "NOT RUN",
         ] {
             assert!(

@@ -315,17 +315,168 @@ fn health_is_the_parts_own_not_its_rollup() {
     assert_eq!(all, ["Front bay 0", "P1-DIMMB1"], "in path order");
 }
 
+/// A root with one collection of `members`, given whole.
+fn small_tree(members: Vec<Value>) -> Tree {
+    let mut tree = Tree::new();
+    tree.insert(
+        "/redfish/v1/",
+        &resource(
+            "/redfish/v1/",
+            "#ServiceRoot.v1_22_0.ServiceRoot",
+            vec![("Things", link("/redfish/v1/Things"))],
+        ),
+    );
+    tree.insert(
+        "/redfish/v1/Things",
+        &resource(
+            "/redfish/v1/Things",
+            "#ProcessorCollection.ProcessorCollection",
+            vec![("Members", Value::Array(members))],
+        ),
+    );
+    tree
+}
+
+#[test]
+fn unhealthy_is_any_schemas_own_health_and_never_a_rollup() {
+    let status = |pairs: Vec<(&str, &str)>| {
+        json::object(
+            pairs
+                .into_iter()
+                .map(|(k, v)| (k, Value::from(v)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut tree = small_tree(vec![
+        link("/redfish/v1/Things/cpu0"),
+        link("/redfish/v1/Things/rollup"),
+    ]);
+    tree.insert(
+        "/redfish/v1/Things/cpu0",
+        &resource(
+            "/redfish/v1/Things/cpu0",
+            "#Processor.v1_22_0.Processor",
+            vec![
+                ("Id", Value::from("cpu0")),
+                ("Status", status(vec![("Health", "Critical")])),
+            ],
+        ),
+    );
+    tree.insert(
+        "/redfish/v1/Things/rollup",
+        &resource(
+            "/redfish/v1/Things/rollup",
+            "#Chassis.v1_29_0.Chassis",
+            vec![
+                ("Id", Value::from("rollup")),
+                ("Status", status(vec![("HealthRollup", "Critical")])),
+            ],
+        ),
+    );
+    let mut t = &tree;
+    let crawl = redfish::crawl(&mut t).unwrap();
+    let ids: Vec<String> = crawl.unhealthy().into_iter().map(|c| c.id).collect();
+    assert_eq!(
+        ids,
+        ["cpu0"],
+        "a Processor is a part too; a rollup alone is not health"
+    );
+}
+
+#[test]
+fn a_member_with_more_than_its_odata_id_is_followed() {
+    let member = json::object([
+        ("@odata.id", Value::from("/redfish/v1/Things/1")),
+        ("Name", Value::from("the first")),
+    ]);
+    let mut tree = small_tree(vec![member]);
+    tree.insert(
+        "/redfish/v1/Things/1",
+        &resource(
+            "/redfish/v1/Things/1",
+            "#Processor.v1_22_0.Processor",
+            vec![("Up", link("/redfish/v1"))],
+        ),
+    );
+    let mut t = &tree;
+    let crawl = redfish::crawl(&mut t).unwrap();
+    assert!(crawl.resources.contains_key("/redfish/v1/Things/1"));
+    // "/redfish/v1" is the root (DSP0266 Table 5): read once, not failed.
+    assert!(crawl.failed.is_empty(), "{:?}", crawl.failed);
+    assert_eq!(tree.served("/redfish/v1/"), 1);
+    assert_eq!(tree.served("/redfish/v1"), 0);
+}
+
+#[test]
+fn a_paged_collection_is_read_to_its_last_page() {
+    // DSP0266 7.2.2: each page but the last carries Members@odata.nextLink,
+    // a URI string; its value is opaque.
+    // Every page answers with the collection's own @odata.id.
+    let page = |members: Vec<Value>, next: Option<&str>| {
+        let mut rest = vec![
+            ("Members@odata.count", Value::Int(5)),
+            ("Members", Value::Array(members)),
+        ];
+        if let Some(n) = next {
+            rest.push(("Members@odata.nextLink", Value::from(n)));
+        }
+        resource(
+            "/redfish/v1/Things",
+            "#ProcessorCollection.ProcessorCollection",
+            rest,
+        )
+    };
+    let member = |i: u32| link(&format!("/redfish/v1/Things/{i}"));
+    let mut tree = small_tree(Vec::new());
+    tree.insert(
+        "/redfish/v1/Things",
+        &page(
+            vec![member(0), member(1)],
+            Some("/redfish/v1/Things?$skiptoken=x7"),
+        ),
+    );
+    tree.insert(
+        "/redfish/v1/Things?$skiptoken=x7",
+        &page(
+            vec![member(2), member(3)],
+            Some("/redfish/v1/Things?$skiptoken=q2"),
+        ),
+    );
+    tree.insert(
+        "/redfish/v1/Things?$skiptoken=q2",
+        &page(vec![member(4)], None),
+    );
+    for i in 0..5 {
+        let path = format!("/redfish/v1/Things/{i}");
+        tree.insert(
+            &path,
+            &resource(&path, "#Processor.v1_22_0.Processor", vec![]),
+        );
+    }
+    let mut t = &tree;
+    let crawl = redfish::crawl(&mut t).unwrap();
+    assert!(crawl.failed.is_empty(), "{:?}", crawl.failed);
+    assert_eq!(crawl.of_kind("Processor").len(), 5);
+    assert_eq!(tree.served("/redfish/v1/Things?$skiptoken=q2"), 1);
+    assert!(tree.served_twice().is_empty());
+}
+
 #[test]
 fn the_log_services_are_followed() {
-    let fleet = Fleet::generate(2);
-    let tree = &fleet.servers[3].redfish;
+    // The first server whose event log fills more than one page of the
+    // SEL collection: each page but the last links the next.
+    let server = (1..=20)
+        .flat_map(|seed| Fleet::generate(seed).servers)
+        .find(|s| s.sel.len() / 16 > hwdoc::fleet::SEL_PAGE)
+        .expect("a server with a paged event log");
+    let tree = &server.redfish;
+    assert!(tree.paths().iter().any(|p| p.contains("?$skip=")));
     let mut t = tree;
     let crawl = redfish::crawl(&mut t).unwrap();
     let entries = crawl.of_kind("LogEntry");
-    assert!(!entries.is_empty());
     assert_eq!(
         entries.len(),
-        fleet.servers[3].sel.len() / 16,
+        server.sel.len() / 16,
         "one entry for each SEL record"
     );
     assert_eq!(

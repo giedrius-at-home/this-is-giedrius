@@ -7,12 +7,26 @@
 //! resource names every other resource it links to by an object holding
 //! just `@odata.id`, anywhere in its body: `"Memory": {"@odata.id":
 //! "/redfish/v1/Systems/node07/Memory"}`, a collection's `Members` array,
-//! `Links`. Start at `/redfish/v1/` and follow those, and you reach
-//! everything; build paths yourself and you reach only what this vendor
-//! happened to name your way.
+//! `Links`. Start at `/redfish/v1/` and follow those, and the next pages
+//! of a long collection (below), and you reach everything; build paths
+//! yourself and you reach only what this vendor happened to name your
+//! way.
 //!
 //! An `@odata.id` with a fragment (`.../Power#/PowerSupplies/0`) points
 //! into a resource, not at one: the resource is the part before `#`.
+//!
+//! Two more rules of DSP0266 1.25.0, the version read for this build:
+//!
+//! - **Paging** (clause 7.2.2): a service "might not be able to return all
+//!   of the contents of a resource collection request in a single response
+//!   body"; then the page carries `Members@odata.nextLink`, "the URI to the
+//!   next set of members", a string, not an object with `@odata.id`. Its
+//!   value is opaque (clause 9.6.12: "Clients shall not interpret or
+//!   construct `$skiptoken`"): follow it as given, query and all, to the
+//!   last page, which has none.
+//! - **The root without its slash** (clause 6.7, Table 5): a service shall
+//!   treat `/redfish/v1` as `/redfish/v1/` (or redirect it). Other paths
+//!   are taken as given.
 //!
 //! What this client reads from the resources it finds, by schema:
 //!
@@ -49,17 +63,23 @@ pub struct Crawl {
     pub failed: Vec<(String, String)>,
 }
 
-/// The path of every resource `body` links to, in the order they appear,
-/// fragments cut off, its own path left out; only paths under
-/// `/redfish/v1`.
+/// The path of every resource `body` links to, in the order they appear:
+/// each `@odata.id` below the top, and a page's `Members@odata.nextLink`;
+/// fragments cut off, `/redfish/v1` as `/redfish/v1/`, its own path left
+/// out; only paths under `/redfish/v1`.
 pub fn links(body: &Value) -> Vec<String> {
-    let own = body.get("@odata.id").and_then(Value::as_str);
+    let own = body.get("@odata.id").and_then(Value::as_str).map(root);
     let mut out = Vec::new();
     collect(body, true, &mut out);
     out.retain(|p| Some(p.as_str()) != own && p.starts_with("/redfish/v1"));
     let mut seen = BTreeSet::new();
     out.retain(|p| seen.insert(p.clone()));
     out
+}
+
+/// `/redfish/v1` is the root, `/redfish/v1/` (DSP0266 Table 5).
+fn root(path: &str) -> &str {
+    if path == "/redfish/v1" { ROOT } else { path }
 }
 
 fn collect(value: &Value, top: bool, out: &mut Vec<String>) {
@@ -69,7 +89,11 @@ fn collect(value: &Value, top: bool, out: &mut Vec<String>) {
                 if key == "@odata.id" {
                     if !top && let Some(p) = v.as_str() {
                         let base = p.split('#').next().unwrap_or(p);
-                        out.push(base.to_owned());
+                        out.push(root(base).to_owned());
+                    }
+                } else if key == "Members@odata.nextLink" {
+                    if top && let Some(p) = v.as_str() {
+                        out.push(p.to_owned());
                     }
                 } else {
                     collect(v, false, out);

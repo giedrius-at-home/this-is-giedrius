@@ -14,7 +14,9 @@
 //! else is 401. Its [`Options`] can send bodies chunked (with a chunk
 //! extension and a trailer, both allowed), send both `Content-Length`
 //! and `Transfer-Encoding` (Transfer-Encoding is the one that counts),
-//! or never answer at all.
+//! say `Connection: close` and answer nothing more on that connection,
+//! close the connection after every response without saying so, or never
+//! answer at all.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -38,6 +40,12 @@ pub struct Options {
     pub conflicting_length: bool,
     /// Read requests and never answer.
     pub silent: bool,
+    /// Answer every request with `Connection: close`, then read nothing
+    /// more and close a second later.
+    pub announce_close: bool,
+    /// Close the connection after every response without saying so, as a
+    /// server may whose idle timeout is short.
+    pub drop_after: bool,
 }
 
 struct Shared {
@@ -180,7 +188,8 @@ fn handle(s: &Shared, stream: TcpStream) -> std::io::Result<()> {
         let mut parts = request_line.split_whitespace();
         let method = parts.next().unwrap_or("");
         let path = parts.next().unwrap_or("");
-        let close = header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
+        let close = s.options.announce_close
+            || header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
 
         let basic = format!(
             "Basic {}",
@@ -264,7 +273,14 @@ fn handle(s: &Shared, stream: TcpStream) -> std::io::Result<()> {
         }
         writer.write_all(out.as_bytes())?;
         writer.flush()?;
-        if close {
+        if s.options.announce_close {
+            // Read nothing more, and close a second later: a client that
+            // sends its next request here waits for an answer that never
+            // comes (RFC 9112 9.6: it must not send one).
+            thread::sleep(Duration::from_secs(1));
+            return Ok(());
+        }
+        if close || s.options.drop_after {
             return Ok(());
         }
     }

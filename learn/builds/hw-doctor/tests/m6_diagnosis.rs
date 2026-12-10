@@ -200,6 +200,61 @@ fn the_corrected_error_limit_is_100() {
 }
 
 #[test]
+fn the_page_limit_is_10_exactly() {
+    // 100 corrected errors over exactly 10 pages: a finding.
+    let mut s = clean();
+    for k in 0..10u32 {
+        s.kernel_log.push_str(&ce(
+            f64::from(k + 1),
+            0,
+            0,
+            0,
+            10,
+            "CPU1_DIMM_A1",
+            0x500 + u64::from(k),
+        ));
+    }
+    assert_eq!(
+        found(&s),
+        [(dimm("CPU1_DIMM_A1"), Problem::CorrectableErrorsSpreading)]
+    );
+    // 108 over 9 pages: none.
+    let mut s = clean();
+    for k in 0..9u32 {
+        s.kernel_log.push_str(&ce(
+            f64::from(k + 1),
+            0,
+            0,
+            0,
+            12,
+            "CPU1_DIMM_A1",
+            0x500 + u64::from(k),
+        ));
+    }
+    assert_eq!(found(&s), NONE);
+}
+
+#[test]
+fn a_dimm_redfish_calls_unhealthy_is_named_with_a_clean_log() {
+    // The rule: Redfish Health Warning is a DIMM to replace soon, the
+    // corrected-error finding; Critical is the uncorrectable one.
+    for (health, problem) in [
+        ("Warning", Problem::CorrectableErrorsSpreading),
+        ("Critical", Problem::UncorrectableErrors),
+    ] {
+        let mut s = clean();
+        let mut t = &s.redfish;
+        let crawl = hwdoc::redfish::crawl(&mut t).unwrap();
+        let dimm0 = crawl.components("Memory").remove(0);
+        let body = s.redfish.resource(&dimm0.path).unwrap().to_json();
+        let changed = body.replace("\"Health\":\"OK\"", &format!("\"Health\":\"{health}\""));
+        assert_ne!(body, changed);
+        s.redfish.insert_text(&dimm0.path, &changed);
+        assert_eq!(found(&s), [(dimm(&dimm0.label), problem)], "{health}");
+    }
+}
+
+#[test]
 fn one_uncorrectable_error_is_enough() {
     let mut s = clean();
     s.kernel_log.push_str(&log_line(
@@ -270,6 +325,15 @@ fn a_supply_that_got_its_input_back_is_fine() {
     assert_eq!(found(&s), NONE);
     s.sel.extend(psu_event(1_796_830_000, 2, false));
     assert_eq!(found(&s), [(Part::Psu(2), Problem::NoInput)]);
+}
+
+#[test]
+fn another_supplys_blip_does_not_clear_a_lost_one() {
+    let mut s = clean();
+    s.sel.extend(psu_event(1_796_820_000, 3, false));
+    s.sel.extend(psu_event(1_796_821_000, 1, false));
+    s.sel.extend(psu_event(1_796_821_004, 1, true));
+    assert_eq!(found(&s), [(Part::Psu(3), Problem::NoInput)]);
 }
 
 #[test]
@@ -408,6 +472,39 @@ fn a_riser_and_a_loose_card_are_told_apart() {
             (Part::Card("GPU3".to_owned()), Problem::RiserSuspect),
             (Part::Card("NIC2".to_owned()), Problem::NotSeated),
         ]
+    );
+}
+
+#[test]
+fn the_riser_limits_are_reached_at_their_values() {
+    // Narrow at full speed with exactly 100 corrected errors: the riser.
+    let mut s = clean();
+    set_link(&mut s, "0000:4b:00.0", "32.0 GT/s PCIe", 8, 100);
+    assert_eq!(
+        found(&s),
+        [(Part::Card("NIC2".to_owned()), Problem::RiserSuspect)]
+    );
+    set_link(&mut s, "0000:4b:00.0", "32.0 GT/s PCIe", 8, 99);
+    assert_eq!(
+        found(&s),
+        [(Part::Card("NIC2".to_owned()), Problem::NotSeated)]
+    );
+    // x8 at 32 GT/s, the card's full speed, with 1 200 errors.
+    set_link(&mut s, "0000:4b:00.0", "32.0 GT/s PCIe", 8, 1_200);
+    assert_eq!(
+        found(&s),
+        [(Part::Card("NIC2".to_owned()), Problem::RiserSuspect)]
+    );
+}
+
+#[test]
+fn a_gpu_at_p2_is_busy_and_its_slow_link_is_the_riser() {
+    let mut s = clean();
+    set_link(&mut s, "0000:1b:00.0", "2.5 GT/s PCIe", 16, 0);
+    s.nvidia_smi = gpus(&[2, 0, 0, 0]);
+    assert_eq!(
+        found(&s),
+        [(Part::Card("GPU1".to_owned()), Problem::RiserSuspect)]
     );
 }
 

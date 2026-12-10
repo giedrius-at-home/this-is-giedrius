@@ -151,6 +151,29 @@ fn the_lessons_status_word() {
         kernel::decode_status(0x0000_0000_0000_1095).memory(),
         Some((1, 5))
     );
+    // The count is bits 52:38 and no more: bit 53 is outside it.
+    assert_eq!(kernel::decode_status(1 << 53 | 1 << 38).corrected_count, 1);
+    // 0E8Fh is 0000 1110 1000 1111: bit 11 set, a bus and interconnect
+    // error (0000 1PPT RRRR IILL), not the memory controller's 000F 0000
+    // 1MMM CCCC, though bit 7 is set.
+    assert_eq!(kernel::decode_status(0x0E8F).memory(), None);
+}
+
+#[test]
+fn the_address_line_may_come_after_a_rip_line() {
+    // __print_mce() prints a RIP line between the first and the TSC line
+    // when the machine check has an instruction pointer.
+    let log = [
+        log_line(5.0, "mce: [Hardware Error]: CPU 2: Machine Check Exception: 5 Bank 1: bd80000000100134"),
+        log_line(5.0, "mce: [Hardware Error]: RIP 10:<ffffffffc0a1b2c3> {model_driver+0x123/0x456}"),
+        log_line(5.0, "mce: [Hardware Error]: TSC 1c3b ADDR 1f00a40 MISC 86 "),
+        log_line(5.0, "mce: [Hardware Error]: PROCESSOR 2:a10f11 TIME 1796893200 SOCKET 0 APIC 4 microcode aa000123"),
+    ]
+    .concat();
+    let checks = kernel::machine_checks(&log);
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].addr, Some(0x1f0_0a40));
+    assert_eq!(checks[0].socket, Some(0));
 }
 
 #[test]
@@ -195,6 +218,14 @@ fn xids_are_nvidias_alone() {
     assert_eq!(xids[0].code, 79);
     assert_eq!(xids[0].at, 100.5);
     assert_eq!(xids[1].code, 13);
+    // NVIDIA's pages also show the address after "PCI:".
+    let pci = kernel::xids(&log_line(
+        1.0,
+        "NVRM: Xid (PCI:0000:9c:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.",
+    ));
+    assert_eq!(pci.len(), 1);
+    assert_eq!(pci[0].address, "0000:9c:00");
+    assert_eq!(pci[0].code, 79);
 }
 
 #[test]
@@ -233,6 +264,17 @@ fn link_speeds_compare_as_numbers() {
     assert_eq!(fine.aer.len(), 8);
     let unknown = kernel::link(&device("Unknown", "32.0 GT/s PCIe", 16)).unwrap();
     assert!(!unknown.degraded(false), "an unknown speed is no evidence");
+    // A maximum width of 255 is PCIE_LNK_WIDTH_UNKNOWN: the kernel could
+    // not read the link's capability. x0 of x255 is not a narrow link.
+    let mut d = device("Unknown", "Unknown", 0);
+    for (name, text) in &mut d.files {
+        if name == "max_link_width" {
+            *text = "255\n".to_owned();
+        }
+    }
+    let link = kernel::link(&d).unwrap();
+    assert_eq!((link.width, link.max_width), (0, 255));
+    assert!(!link.degraded(false));
 }
 
 #[test]
@@ -287,6 +329,15 @@ fn a_planted_degraded_link_shows_in_sysfs() {
     let link = kernel::link(device).unwrap();
     assert_eq!((link.width, link.max_width), (8, 16));
     assert!(link.degraded(true));
+    // The kernel's own line names the device that limits the link: the
+    // port above the card, not the card.
+    let line = s
+        .kernel_log
+        .lines()
+        .find(|l| l.contains(&format!("pci {address}: ")) && l.contains("limited by"))
+        .unwrap();
+    let at = line.split(" link at ").nth(1).unwrap();
+    assert!(!at.starts_with(address), "{line}");
     let healthy = Fleet::healthy(3);
     for s in &healthy.servers {
         for d in &s.pcie {

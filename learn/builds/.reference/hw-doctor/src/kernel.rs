@@ -5,7 +5,16 @@
 //! **The log.** `dmesg` prints each line as `[seconds.micros] text`.
 //!
 //! **EDAC lines** (`drivers/edac/edac_mc.c`): a memory controller's
-//! corrected (CE) or uncorrected (UE) errors, as
+//! corrected (CE) or uncorrected (UE) errors. The source's format strings
+//! are
+//!
+//! ```text
+//! "%d CE %s%son %s (%s page:0x%lx offset:0x%lx grain:%ld syndrome:0x%lx%s%s)\n"
+//! "%d UE %s%son %s (%s page:0x%lx offset:0x%lx grain:%ld%s%s)\n"
+//! ```
+//!
+//! each printed after the prefix `EDAC MC%d: ` that `edac_mc_printk`
+//! (`drivers/edac/edac_mc.h`) puts first. Filled in:
 //!
 //! ```text
 //! EDAC MC0: 1 CE on CPU1_DIMM_A1 (csrow:0 channel:0 page:0x283 offset:0xce0 grain:8 syndrome:0x6ec3)
@@ -36,11 +45,19 @@
 //! 59 MISCV, 58 ADDRV, 57 PCC; bits 52:38 the corrected error count;
 //! bits 15:0 the MCA error code, which for a memory controller is the
 //! compound code `000F 0000 1MMM CCCC`: MMM the transaction (100 is
-//! memory scrubbing) and CCCC the channel.
+//! memory scrubbing) and CCCC the channel. A real log seldom shows both
+//! for one corrected memory error: `mce/core.c` prints these lines only
+//! `if (mca_cfg.print_all || !(err->m.kflags))`, and an error that EDAC
+//! or the kernel's corrected-error collector has handled is flagged. The
+//! fleet prints both, to teach them side by side; a real machine would
+//! with `mce=print_all`.
 //!
 //! **Xid lines**, from NVIDIA's driver: `NVRM: Xid (0000:9c:00): 79, ...`,
-//! the GPU's PCI address without its function, then the code. The prefix
-//! is case-sensitive: other drivers print "XID" for other things.
+//! the GPU's PCI address without its function, then the code. NVIDIA's
+//! pages show the address both bare and as `PCI:0000:9c:00` (the
+//! operations course's *GPU health* lesson); the address kept is the
+//! bare one. The prefix is case-sensitive: other drivers print "XID" for
+//! other things.
 //!
 //! **PCIe links in sysfs** (`drivers/pci/pci-sysfs.c`): each device's
 //! `current_link_speed` and `max_link_speed` read like `32.0 GT/s PCIe`
@@ -288,7 +305,8 @@ pub fn machine_checks(log: &str) -> Vec<MachineCheck> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Xid {
     pub at: f64,
-    /// The address as printed, without its function.
+    /// The address as printed, without its function and without a
+    /// `PCI:` in front.
     pub address: String,
     pub code: u32,
 }
@@ -300,6 +318,7 @@ pub fn xids(log: &str) -> Vec<Xid> {
             let (at, text) = split_line(line)?;
             let rest = text.strip_prefix("NVRM: Xid (")?;
             let (address, rest) = rest.split_once("): ")?;
+            let address = address.strip_prefix("PCI:").unwrap_or(address);
             let code = rest
                 .split(|c: char| !c.is_ascii_digit())
                 .next()?
@@ -366,16 +385,23 @@ pub fn link(device: &PcieDevice) -> Option<Link> {
     })
 }
 
+/// The width the kernel writes when it cannot read a device's link
+/// capability: `PCIE_LNK_WIDTH_UNKNOWN`, FFh (`include/linux/pci.h`).
+pub const WIDTH_UNKNOWN: u32 = 0xFF;
+
 impl Link {
     /// Trained below what it can do: narrower than its maximum width, or
     /// slower than its maximum speed when the device is not idle (an idle
-    /// GPU drops its link's speed by design, never its width).
+    /// GPU drops its link's speed by design, never its width). A maximum
+    /// width of [`WIDTH_UNKNOWN`] is no maximum, and an unknown speed is
+    /// no evidence.
     pub fn degraded(&self, idle: bool) -> bool {
         let slow = match (self.speed, self.max_speed) {
             (Some(s), Some(m)) => s < m,
             _ => false,
         };
-        self.width < self.max_width || (slow && !idle)
+        let narrow = self.max_width != WIDTH_UNKNOWN && self.width < self.max_width;
+        narrow || (slow && !idle)
     }
 }
 

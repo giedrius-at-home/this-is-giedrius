@@ -3,10 +3,12 @@
 //! Run: `cargo test --test m8_http`
 //!
 //! The tests that need a socket start the given service on 127.0.0.1 on
-//! a port the system picks; where that cannot be bound, they say so on
-//! one line and pass.
+//! a port the system picks. Where that cannot be bound they fail, unless
+//! `HWDOC_ALLOW_NO_SOCKET=1` is set: then each says on one line that it
+//! skipped, with how many have skipped so far, and passes.
 
 use std::io::{BufReader, Cursor};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use hwdoc::fleet::Fleet;
@@ -80,6 +82,40 @@ fn transfer_encoding_overrides_content_length() {
 }
 
 #[test]
+fn a_list_of_one_length_is_that_length() {
+    let r = read(b"HTTP/1.1 200 OK\r\nContent-Length: 5, 5\r\n\r\nhello").unwrap();
+    assert_eq!(r.body, b"hello");
+}
+
+#[test]
+fn a_coding_other_than_chunked_last_runs_to_the_close() {
+    // RFC 9112 6.3, item 4: chunked is not last, so the body ends at the
+    // close, whatever Content-Length says.
+    let r = read(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nabcdef")
+        .unwrap();
+    assert_eq!(r.body, b"abcdef");
+    assert!(r.close);
+}
+
+#[test]
+fn a_folded_header_is_joined_with_a_space() {
+    // RFC 9112 5.2: each obs-fold is replaced with SP.
+    let r = read(b"HTTP/1.1 200 OK\r\nX-A: one\r\n two\r\nContent-Length: 0\r\n\r\n").unwrap();
+    assert_eq!(r.header("x-a"), Some("one two"));
+}
+
+#[test]
+fn an_interim_response_is_skipped() {
+    // RFC 9110 15.2: a 1xx comes before the final response.
+    let r = read(
+        b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+    )
+    .unwrap();
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body, b"{}");
+}
+
+#[test]
 fn without_a_length_the_body_runs_to_the_close() {
     let r = read(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nall of it").unwrap();
     assert_eq!(r.body, b"all of it");
@@ -97,6 +133,14 @@ fn a_broken_response_is_an_error() {
         b"SSH-2.0-OpenSSH\r\n\r\n",
         b"HTTP/1.1 2000 OK\r\n\r\n",
         b"HTTP/1.1 200 OK\r\nNo colon here\r\n\r\n",
+        // 1*DIGIT and 1*HEXDIG: no sign.
+        b"HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\nhello",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n+5\r\nhello\r\n0\r\n\r\n",
+        // Two lengths that differ (RFC 9112 6.3, item 5).
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5, 6\r\n\r\nhello!",
+        // Transfer-Encoding in an HTTP/1.0 message (RFC 9112 6.1).
+        b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
     ] {
         assert!(
             matches!(read(bad), Err(TransportError::Protocol(_))),
@@ -106,14 +150,23 @@ fn a_broken_response_is_an_error() {
     }
 }
 
-/// The model's first server behind the given service, or `None` (with a
-/// line saying so) when 127.0.0.1 cannot be bound.
+static SKIPPED: AtomicU32 = AtomicU32::new(0);
+
+/// The model's first server behind the given service. When 127.0.0.1
+/// cannot be bound: a failure, or with `HWDOC_ALLOW_NO_SOCKET=1`, `None`
+/// and a line saying so.
 fn start(options: Options) -> Option<Service> {
     let tree = Fleet::generate(1).servers[0].redfish.clone();
     match server::serve(tree, "admin", "model-password", options) {
         Ok(s) => Some(s),
         Err(e) => {
-            eprintln!("skipped: cannot bind 127.0.0.1 ({e})");
+            let allowed = std::env::var("HWDOC_ALLOW_NO_SOCKET").is_ok_and(|v| v == "1");
+            assert!(
+                allowed,
+                "cannot bind 127.0.0.1 ({e}); set HWDOC_ALLOW_NO_SOCKET=1 to skip"
+            );
+            let n = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
+            println!("skipped: cannot bind 127.0.0.1 ({e}); {n} skipped so far");
             None
         }
     }
@@ -191,7 +244,7 @@ fn a_chunked_service_with_a_wrong_length_reads_whole() {
     let Some(service) = start(Options {
         chunked: Some(700),
         conflicting_length: true,
-        silent: false,
+        ..Options::default()
     }) else {
         return;
     };
@@ -199,7 +252,9 @@ fn a_chunked_service_with_a_wrong_length_reads_whole() {
     let crawl = redfish::crawl(&mut client).unwrap();
     assert_eq!(crawl.resources.len(), service.tree().paths().len());
     assert!(crawl.failed.is_empty());
-    assert_eq!(service.connections(), 1);
+    // A client may close after each such response (the safer choice) or
+    // keep the connection; either way it opened at least one.
+    assert!(service.connections() >= 1);
     let missing = client.get("/redfish/v1/Nothing").unwrap();
     assert_eq!(missing.status, 404);
 }
@@ -219,4 +274,39 @@ fn a_silent_service_times_out() {
         Err(TransportError::Timeout)
     ));
     assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn a_service_that_says_close_gets_a_connection_a_request() {
+    let Some(service) = start(Options {
+        announce_close: true,
+        ..Options::default()
+    }) else {
+        return;
+    };
+    // The service answers nothing more on a connection it said `close`
+    // on: a client that sends a second request there times out.
+    let mut client = HttpClient::new(service.addr(), basic(), Duration::from_millis(300));
+    for _ in 0..3 {
+        assert_eq!(client.get("/redfish/v1/").unwrap().status, 200);
+    }
+    assert_eq!(service.connections(), 3, "Connection: close is obeyed");
+    assert_eq!(service.requests(), 3);
+}
+
+#[test]
+fn a_connection_closed_without_a_word_is_opened_again() {
+    let Some(service) = start(Options {
+        drop_after: true,
+        ..Options::default()
+    }) else {
+        return;
+    };
+    let mut client = HttpClient::new(service.addr(), basic(), TIMEOUT);
+    assert_eq!(client.get("/redfish/v1/").unwrap().status, 200);
+    // The kept connection was closed at the far end: the second GET finds
+    // that out and succeeds on a new one.
+    assert_eq!(client.get("/redfish/v1/Systems").unwrap().status, 200);
+    assert_eq!(service.requests(), 2);
+    assert_eq!(service.connections(), 2);
 }

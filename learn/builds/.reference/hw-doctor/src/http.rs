@@ -9,19 +9,34 @@
 //!   requires `Host`.
 //! - **A response** is a status line `HTTP/1.1 200 OK`, header lines,
 //!   an empty line, then the body. Field names are case-insensitive.
-//! - **Where the body ends** (RFC 9112 6.3): with `Transfer-Encoding:
-//!   chunked`, at the last chunk, *whatever* `Content-Length` says (a
-//!   message with both "ought to be handled as an error", and
-//!   Transfer-Encoding wins); else after `Content-Length` bytes; else (a
-//!   response) when the server closes the connection. A 204 or 304 has
-//!   no body.
-//! - **Chunked** (RFC 9112 7.1): each chunk is its size in hex, optional
-//!   `;name=value` extensions, CRLF, that many bytes, CRLF; a last chunk
-//!   of size 0 (one or more `0`s), then optional trailer fields, then an
-//!   empty line.
+//! - **A folded header** (RFC 9112 5.2): a header line that starts with a
+//!   space or tab continues the one before it (`obs-fold`, obsolete but
+//!   still sent); a user agent "MUST replace each received obs-fold with
+//!   one or more SP octets prior to interpreting the field value".
+//! - **Interim responses** (RFC 9110 15.2): a `1xx` response (`100
+//!   Continue`) has no body and is not the answer; a client must be able
+//!   to read one or more before the final response, and skips them.
+//! - **Where the body ends** (RFC 9112 6.3): a 204 or 304 has none. With
+//!   `Transfer-Encoding` whose last coding is `chunked`, at the last
+//!   chunk, *whatever* `Content-Length` says (a message with both "ought
+//!   to be handled as an error"; Transfer-Encoding wins, and closing the
+//!   connection after such a response is the safer choice). With
+//!   `Transfer-Encoding` whose last coding is not `chunked` (6.3, item
+//!   4), when the server closes the connection. Else after
+//!   `Content-Length` bytes: `1*DIGIT`, no sign, and several values
+//!   (repeated headers or a list) only when all are the same (item 5);
+//!   else when the server closes the connection. An HTTP/1.0 response
+//!   with `Transfer-Encoding` has faulty framing (6.1): an error.
+//! - **Chunked** (RFC 9112 7.1): each chunk is its size, `1*HEXDIG`,
+//!   optional `;name=value` extensions, CRLF, that many bytes, CRLF; a
+//!   last chunk of size 0 (one or more `0`s), then optional trailer
+//!   fields, then an empty line.
 //! - **Keep-alive**: HTTP/1.1 keeps the connection open after a response,
 //!   so reading "to the end" waits forever; the client sends its next
-//!   request on the same connection.
+//!   request on the same connection, unless the response said
+//!   `Connection: close`, came as HTTP/1.0, or ended at the close. A
+//!   server may also close a kept connection without saying so: the
+//!   client then sends the request again on a new one, once.
 //! - **Basic authentication** (RFC 7617): `Authorization: Basic ` and the
 //!   base64 (RFC 4648 section 4) of `user:password`.
 //! - **Redfish sessions** (DSP0266): POST `{"UserName": ..., "Password":
@@ -64,6 +79,10 @@ pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The connection can carry no further response: the response said
+    /// `Connection: close`, came as HTTP/1.0 without `keep-alive`, ran to
+    /// the close, or had both `Transfer-Encoding` and `Content-Length`.
+    pub close: bool,
 }
 
 impl HttpResponse {
@@ -98,15 +117,12 @@ fn line<R: BufRead>(r: &mut R) -> Result<String, TransportError> {
     String::from_utf8(bytes).map_err(|_| protocol("header not UTF-8"))
 }
 
-/// Reads one response from `r`, and no more: the next response on the
-/// connection is left unread.
-///
-/// # Errors
-///
-/// [`TransportError::Protocol`] for a malformed status line, header,
-/// length or chunk, or a connection closed before the body is whole;
-/// [`TransportError::Io`] or `Timeout` from the reader.
-pub fn read_response<R: BufRead>(r: &mut R) -> Result<HttpResponse, TransportError> {
+/// A response's version, status and header fields.
+type Head = (String, u16, Vec<(String, String)>);
+
+/// The status line and header fields of one response, folded lines
+/// joined with a space.
+fn head<R: BufRead>(r: &mut R) -> Result<Head, TransportError> {
     let status_line = line(r)?;
     let mut parts = status_line.splitn(3, ' ');
     let version = parts.next().unwrap_or("");
@@ -115,38 +131,112 @@ pub fn read_response<R: BufRead>(r: &mut R) -> Result<HttpResponse, TransportErr
     }
     let status: u16 = parts
         .next()
+        .filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse().ok())
-        .filter(|s| (100..1000).contains(s))
+        .filter(|s| (100..600).contains(s))
         .ok_or_else(|| protocol(format!("bad status: {status_line}")))?;
-    let mut headers = Vec::new();
+    let mut headers: Vec<(String, String)> = Vec::new();
     loop {
         let l = line(r)?;
         if l.is_empty() {
             break;
         }
+        if l.starts_with([' ', '\t']) {
+            // obs-fold: the line continues the field before it.
+            let (_, value) = headers
+                .last_mut()
+                .ok_or_else(|| protocol(format!("a folded line with no field: {l}")))?;
+            value.push(' ');
+            value.push_str(l.trim());
+            continue;
+        }
         let (name, value) = l
             .split_once(':')
             .ok_or_else(|| protocol(format!("bad header: {l}")))?;
-        headers.push((name.trim().to_owned(), value.trim().to_owned()));
+        if name.is_empty() || name.ends_with([' ', '\t']) {
+            return Err(protocol(format!("bad header name: {l}")));
+        }
+        headers.push((name.to_owned(), value.trim().to_owned()));
     }
+    Ok((version.to_owned(), status, headers))
+}
+
+/// Every value of every field named `name`, split at commas.
+fn values<'a>(headers: &'a [(String, String)], name: &str) -> Vec<&'a str> {
+    headers
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+        .flat_map(|(_, v)| v.split(','))
+        .map(str::trim)
+        .collect()
+}
+
+/// A number of `1*DIGIT` (decimal) or `1*HEXDIG` (radix 16), nothing else.
+fn digits(text: &str, radix: u32) -> Option<usize> {
+    if text.is_empty() || !text.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    usize::from_str_radix(text, radix).ok()
+}
+
+/// Reads one response from `r`, and no more: the next response on the
+/// connection is left unread. Interim (1xx) responses before it are read
+/// and skipped.
+///
+/// # Errors
+///
+/// [`TransportError::Protocol`] for a malformed status line, header,
+/// length or chunk, faulty framing, or a connection closed before the
+/// body is whole; [`TransportError::Io`] or `Timeout` from the reader.
+pub fn read_response<R: BufRead>(r: &mut R) -> Result<HttpResponse, TransportError> {
+    let (version, status, headers) = loop {
+        let (version, status, headers) = head(r)?;
+        if status >= 200 {
+            break (version, status, headers);
+        }
+    };
+    let codings: Vec<String> = values(&headers, "Transfer-Encoding")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let lengths: Vec<String> = values(&headers, "Content-Length")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let connection = values(&headers, "Connection");
+    let says = |word: &str| connection.iter().any(|c| c.eq_ignore_ascii_case(word));
+    let http10 = version == "HTTP/1.0";
+    if http10 && !codings.is_empty() {
+        return Err(protocol("HTTP/1.0 with Transfer-Encoding: faulty framing"));
+    }
+    let close = says("close") || (http10 && !says("keep-alive"));
     let mut response = HttpResponse {
         status,
         headers,
         body: Vec::new(),
+        close,
     };
-    if status == 204 || status == 304 || status < 200 {
+    if status == 204 || status == 304 {
         return Ok(response);
     }
-    let chunked = response
-        .header("Transfer-Encoding")
-        .and_then(|v| v.split(',').next_back())
-        .is_some_and(|last| last.trim().eq_ignore_ascii_case("chunked"));
-    if chunked {
+    if !codings.is_empty() {
+        let chunked = codings
+            .last()
+            .is_some_and(|c| c.eq_ignore_ascii_case("chunked"));
+        if !lengths.is_empty() {
+            response.close = true;
+        }
+        if !chunked {
+            // Not chunked last: the body runs to the close.
+            r.read_to_end(&mut response.body)?;
+            response.close = true;
+            return Ok(response);
+        }
         loop {
             let size_line = line(r)?;
-            let size = size_line.split(';').next().unwrap_or("").trim();
-            let size = usize::from_str_radix(size, 16)
-                .map_err(|_| protocol(format!("bad chunk size: {size_line}")))?;
+            let size = size_line.split(';').next().unwrap_or("").trim_end();
+            let size =
+                digits(size, 16).ok_or_else(|| protocol(format!("bad chunk size: {size_line}")))?;
             if size == 0 {
                 // Trailers, to the empty line.
                 while !line(r)?.is_empty() {}
@@ -160,15 +250,18 @@ pub fn read_response<R: BufRead>(r: &mut R) -> Result<HttpResponse, TransportErr
                 return Err(protocol("chunk longer than its size"));
             }
         }
-    } else if let Some(length) = response.header("Content-Length") {
-        let length: usize = length
-            .parse()
-            .map_err(|_| protocol(format!("bad Content-Length: {length}")))?;
+    } else if let Some(first) = lengths.first() {
+        let length =
+            digits(first, 10).ok_or_else(|| protocol(format!("bad Content-Length: {first}")))?;
+        if lengths.iter().any(|l| digits(l, 10) != Some(length)) {
+            return Err(protocol("Content-Length values differ"));
+        }
         response.body.resize(length, 0);
         r.read_exact(&mut response.body)
             .map_err(|_| protocol("body cut short"))?;
     } else {
         r.read_to_end(&mut response.body)?;
+        response.close = true;
     }
     Ok(response)
 }
@@ -236,10 +329,7 @@ impl HttpClient {
             };
             match result {
                 Ok(response) => {
-                    if response
-                        .header("Connection")
-                        .is_some_and(|c| c.eq_ignore_ascii_case("close"))
-                    {
+                    if response.close {
                         self.conn = None;
                     }
                     return Ok(response);

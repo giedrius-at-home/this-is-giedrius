@@ -360,3 +360,90 @@ fn a_table_longer_than_its_maximum_is_refused() {
         Err(SmbiosError::TableTooLong { .. })
     ));
 }
+
+#[test]
+fn a_firmware_release_of_ffh_ffh_is_none() {
+    // Type 0, 14h and 15h: 0FFh when the firmware does not use them.
+    let release = |major: u8, minor: u8| {
+        let mut table = structure(
+            0,
+            1,
+            &formatted(0x18, &[(0x04, &[1]), (0x14, &[major, minor])]),
+            &["Vendor"],
+        );
+        table.extend(end_of_table(2));
+        smbios::firmware(&smbios::structures(&table).unwrap()[0]).release
+    };
+    assert_eq!(release(0xFF, 0xFF), None);
+    assert_eq!(release(2, 9), Some((2, 9)));
+}
+
+#[test]
+fn a_socket_is_populated_by_status_bit_6_alone() {
+    let status = |byte: u8| {
+        let mut table = structure(4, 1, &formatted(0x1A, &[(0x18, &[byte])]), &[]);
+        table.extend(end_of_table(2));
+        smbios::processor(&smbios::structures(&table).unwrap()[0]).populated
+    };
+    // 01h: "CPU Enabled" in bits 2:0, but bit 6 clear: an empty socket.
+    assert!(!status(0x01));
+    assert!(status(0x40));
+    assert!(status(0x41));
+}
+
+#[test]
+fn an_anchor_in_the_last_16_bytes_is_no_entry_point() {
+    let mut region = vec![0u8; 0x40];
+    region[0x30..0x35].copy_from_slice(b"_SM3_");
+    assert_eq!(
+        smbios::find_entry_point(&region),
+        Err(SmbiosError::NoEntryPoint)
+    );
+    assert_eq!(
+        smbios::parse_entry_point(&region[0x30..]),
+        Err(SmbiosError::NoEntryPoint)
+    );
+}
+
+#[test]
+fn core_count_ffh_in_a_structure_too_short_for_core_count_2_is_none() {
+    // Length 2Ah: Core Count (23h) is there, Core Count 2 (2Ah) is not.
+    let mut table = structure(
+        4,
+        1,
+        &formatted(0x2A, &[(0x23, &[0xFF]), (0x25, &[0xFF])]),
+        &[],
+    );
+    table.extend(end_of_table(2));
+    let p = smbios::processor(&smbios::structures(&table).unwrap()[0]);
+    assert_eq!(p.cores, None);
+    assert_eq!(p.threads, None);
+}
+
+#[test]
+fn a_speed_of_ffffh_is_in_the_extended_speed() {
+    // DSP0134 3.10.0, type 17: Speed at 15h, "FFFFh = the speed is 65,535
+    // MT/s or greater, and the actual speed is stored in the Extended
+    // Speed field"; Extended Speed at 54h, bits 30:0 (7.18.14).
+    let speed = |word: u16, extended: u32| {
+        let mut table = structure(
+            17,
+            1,
+            &formatted(
+                0x5C,
+                &[(0x15, &word.to_le_bytes()), (0x54, &extended.to_le_bytes())],
+            ),
+            &[],
+        );
+        table.extend(end_of_table(2));
+        smbios::memory_device(&smbios::structures(&table).unwrap()[0]).speed_mts
+    };
+    assert_eq!(speed(6_400, 0), Some(6_400));
+    assert_eq!(speed(0, 0), None);
+    assert_eq!(speed(0xFFFF, 70_000), Some(70_000));
+    assert_eq!(
+        speed(0xFFFF, 0x8000_0000 | 70_000),
+        Some(70_000),
+        "bit 31 is reserved"
+    );
+}

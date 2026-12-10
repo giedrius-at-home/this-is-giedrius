@@ -16,6 +16,8 @@ fn versions_compare_as_numbers() {
         ("2.10.0", "2.9.4", Greater),
         ("5.9.3", "5.12.0", Less),
         ("22.39.1002", "22.41.1000", Less),
+        // More digits is the larger number, not the smaller string.
+        ("22.41.1000", "22.41.998", Greater),
         ("1.2", "1.2.0", Equal),
         ("1.2.1", "1.2", Greater),
         ("2.8.12", "2.8.12", Equal),

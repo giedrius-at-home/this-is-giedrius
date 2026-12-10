@@ -194,8 +194,10 @@ pub struct MemoryDevice {
     pub total_width: Option<u16>,
     pub data_width: Option<u16>,
     pub size: MemorySize,
-    /// MT/s; `None` when 0 (unknown) or absent.
-    pub speed_mts: Option<u16>,
+    /// MT/s; `None` when 0 (unknown) or absent. A Speed of FFFFh means
+    /// 65 535 MT/s or more, in the Extended Speed at 54h (bits 30:0;
+    /// clause 7.18.14).
+    pub speed_mts: Option<u32>,
     pub manufacturer: Option<String>,
     pub serial: Option<String>,
     pub part_number: Option<String>,
@@ -224,10 +226,10 @@ pub fn parse_entry_point(bytes: &[u8]) -> Result<EntryPoint, SmbiosError> {
 }
 
 /// Finds the entry point in a region of memory, as firmware without UEFI
-/// leaves it (in F0000h to FFFFFh, "on a 16-byte boundary": DSP0134's
-/// Annex A). Looks at every 16-byte boundary for the anchor, and takes
-/// the first whose entry point is valid; an anchor whose checksum fails
-/// is passed over. Returns its offset in `region`.
+/// leaves it (in F0000h to FFFFFh, "on paragraph (16-byte) boundaries":
+/// DSP0134 3.10.0 clause 5.2.2). Looks at every 16-byte boundary for the
+/// anchor, and takes the first whose entry point is valid; an anchor
+/// whose checksum fails is passed over. Returns its offset in `region`.
 ///
 /// # Errors
 ///

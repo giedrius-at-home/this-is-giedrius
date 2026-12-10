@@ -18,7 +18,12 @@
 //! - `kernel_log`: the kernel's ring buffer as `dmesg` prints it, with
 //!   EDAC lines in the shape `drivers/edac/edac_mc.c` prints at Linux
 //!   v7.0, machine-check summaries as `arch/x86/kernel/cpu/mce/core.c`
-//!   prints them, and NVIDIA's Xid lines;
+//!   prints them, and NVIDIA's Xid lines (the address bare on half the
+//!   servers, after `PCI:` on the other half). A corrected memory error shows
+//!   as both an EDAC line and a machine check here, to teach the two side
+//!   by side; a real kernel prints the machine check of an error that
+//!   EDAC or its corrected-error collector has handled only when booted
+//!   with `mce=print_all`;
 //! - `pcie`: for each PCIe device, the sysfs files `current_link_speed`,
 //!   `current_link_width`, `max_link_speed`, `max_link_width` and
 //!   `aer_dev_correctable`, as Linux v7.0 writes them;
@@ -336,6 +341,8 @@ pub(crate) struct State {
 /// The SEL's clock: 10:00 UTC on 9 December 2026, one day before the
 /// collection.
 pub(crate) const SEL_START: u32 = 1_796_810_400;
+/// SEL entries on one page of the Redfish collection.
+pub const SEL_PAGE: usize = 2;
 /// Seconds the kernel has been up when the log is collected (a day).
 pub(crate) const UPTIME: f64 = 86_400.0;
 
@@ -543,7 +550,8 @@ impl State {
             let at = rng.unit() * UPTIME;
             let bus = &model::SLOTS[gpu].address[..10];
             let pid = rng.range(1_000, 60_000);
-            self.line(at, format!("NVRM: Xid ({bus}): {xid}, pid {pid}"));
+            let pci = xid_prefix(self.index);
+            self.line(at, format!("NVRM: Xid ({pci}{bus}): {xid}, pid {pid}"));
         }
         // A few corrected errors on a good link.
         if rng.chance(0.3) {
@@ -650,7 +658,9 @@ impl State {
             &f,
             &["Learn Model Firmware", bios.as_str(), "11/02/2026"],
         ));
-        // Type 1, System Information, length 1Bh.
+        // Type 1, System Information, length 1Bh. The UUID, like every
+        // serial number in these tables, is synthetic: made from the
+        // server's index, not taken from any machine.
         let mut f = vec![0u8; 0x1B - 4];
         f[0] = 1;
         f[1] = 2;
@@ -747,6 +757,7 @@ impl State {
                     // DIMMs on each channel.
                     f[0x20 - 4..0x22 - 4].copy_from_slice(&4_400u16.to_le_bytes());
                     let name = locator(place);
+                    // A synthetic serial: server, socket, channel, slot.
                     let serial = format!(
                         "{:02X}{:02X}{:02X}{:02X}",
                         self.index, socket, channel, slot
@@ -1397,10 +1408,39 @@ impl State {
             tree.insert(&path, &json::object(body));
             members.push(link(&path));
         }
-        tree.insert(
-            &entries,
-            &collection(&entries, "LogEntryCollection", "SEL entries", members),
-        );
+        // The SEL's entries come a page at a time (DSP0266 7.2.2): each
+        // page holds up to SEL_PAGE members and, but for the last, a
+        // `Members@odata.nextLink` to the next. Every page answers with
+        // the collection's own `@odata.id` and the full count.
+        let count = members.len();
+        let pages: Vec<Vec<Value>> = if members.is_empty() {
+            vec![Vec::new()]
+        } else {
+            members.chunks(SEL_PAGE).map(<[Value]>::to_vec).collect()
+        };
+        let last = pages.len() - 1;
+        for (k, page) in pages.into_iter().enumerate() {
+            let path = if k == 0 {
+                entries.clone()
+            } else {
+                format!("{entries}?$skip={}", k * SEL_PAGE)
+            };
+            let mut body = vec![
+                ("@odata.id", Value::from(entries.as_str())),
+                (
+                    "@odata.type",
+                    Value::from("#LogEntryCollection.LogEntryCollection"),
+                ),
+                ("Name", Value::from("SEL entries")),
+                ("Members@odata.count", Value::Int(count as i64)),
+                ("Members", Value::Array(page)),
+            ];
+            if k < last {
+                let next = format!("{entries}?$skip={}", (k + 1) * SEL_PAGE);
+                body.push(("Members@odata.nextLink", Value::from(next)));
+            }
+            tree.insert(&path, &json::object(body));
+        }
         tree.insert(
             &sel,
             &json::object([
@@ -1504,6 +1544,21 @@ impl State {
 
 // ----------------------------------------------------------------------
 // Helpers shared with the planter.
+
+/// How this server's driver writes the GPU's address in an Xid line:
+/// NVIDIA's pages show it both bare and after `PCI:`, so half the fleet
+/// writes one form and half the other.
+pub(crate) fn xid_prefix(index: usize) -> &'static str {
+    if index.is_multiple_of(2) { "PCI:" } else { "" }
+}
+
+/// The root port above a slot, which the kernel names as the device that
+/// limits a downtrained link: on the model, device 01h, function 0, on
+/// the bus below the slot's.
+pub(crate) fn root_port(address: &str) -> String {
+    let bus = u8::from_str_radix(&address[5..7], 16).unwrap_or(1);
+    format!("0000:{:02x}:01.0", bus.wrapping_sub(1))
+}
 
 /// The inlet's upper non-critical threshold, raw: 35 degrees C.
 pub(crate) const INLET_UNC: u8 = 74;
@@ -1631,7 +1686,9 @@ pub fn full_sensor(
     r[12] = sensor_type;
     r[13] = 0x01; // threshold event/reading type
     // Bytes 18 and 19: the readable and settable threshold masks, bit 0
-    // lnc, 1 lcr, 2 lnr, 3 unc, 4 ucr, 5 unr.
+    // lnc, 1 lcr, 2 lnr, 3 unc, 4 ucr, 5 unr. The model's BMC lets an
+    // operator set only the non-critical thresholds, so the two differ:
+    // which thresholds the record holds is the readable mask's to say.
     let order = [5, 4, 3, 2, 1, 0];
     let mut mask = 0u8;
     for (i, t) in thresholds.iter().enumerate() {
@@ -1640,7 +1697,7 @@ pub fn full_sensor(
         }
     }
     r[18] = mask;
-    r[19] = mask;
+    r[19] = mask & 0b0000_1001;
     r[20] = 0x00; // unsigned, no rate, no modifier
     r[21] = unit;
     r[23] = 0x00; // linear
@@ -1719,14 +1776,16 @@ mod tests {
             let tree = &server.redfish;
             for path in tree.paths() {
                 let body = tree.resource(&path).expect("every resource is JSON");
-                assert_eq!(
-                    body.get("@odata.id").and_then(Value::as_str),
-                    Some(path.as_str())
-                );
+                // A later page of a collection answers with the
+                // collection's own path.
+                let own = path.split('?').next().unwrap_or(&path);
+                assert_eq!(body.get("@odata.id").and_then(Value::as_str), Some(own));
                 let text = body.to_json();
-                for piece in text.split("\"@odata.id\":\"").skip(1) {
-                    let target = &piece[..piece.find('"').unwrap()];
-                    assert!(tree.resource(target).is_some(), "{target} is not served");
+                for key in ["\"@odata.id\":\"", "\"Members@odata.nextLink\":\""] {
+                    for piece in text.split(key).skip(1) {
+                        let target = &piece[..piece.find('"').unwrap()];
+                        assert!(tree.resource(target).is_some(), "{target} is not served");
+                    }
                 }
             }
         }

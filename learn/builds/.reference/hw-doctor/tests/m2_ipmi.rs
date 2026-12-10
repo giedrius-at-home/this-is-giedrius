@@ -258,6 +258,87 @@ fn a_cut_repository_is_an_error() {
     assert_eq!(ipmi::parse_sdr(&[]), Ok(Vec::new()));
 }
 
+#[test]
+fn a_full_record_too_short_for_its_fields_is_truncated_not_skipped() {
+    let mut r = full_sensor(
+        1,
+        0x01,
+        0x01,
+        Factors {
+            m: 1,
+            b: 0,
+            b_exp: 0,
+            r_exp: 0,
+        },
+        [None; 6],
+        "t",
+    );
+    // A type 01h record whose length says 40 bytes after the header:
+    // whole as a record, too short for a full sensor record's fields.
+    r.truncate(45);
+    r[4] = 40;
+    assert_eq!(ipmi::parse_sdr(&r), Err(IpmiError::Truncated { offset: 0 }));
+}
+
+fn plain() -> Factors {
+    Factors {
+        m: 1,
+        b: 0,
+        b_exp: 0,
+        r_exp: 0,
+    }
+}
+
+#[test]
+fn each_readable_mask_bit_is_its_own_threshold() {
+    // Bit 0 alone: lower non-critical, and no other.
+    let s = one(full_sensor(
+        1,
+        0x04,
+        0x12,
+        plain(),
+        [None, None, None, None, None, Some(9)],
+        "Fan",
+    ));
+    let t = s.thresholds;
+    assert_eq!(t.lower_non_critical, Some(9));
+    assert_eq!(
+        (
+            t.lower_critical,
+            t.lower_non_recoverable,
+            t.upper_non_critical,
+            t.upper_critical,
+            t.upper_non_recoverable
+        ),
+        (None, None, None, None, None)
+    );
+    // Bit 5 alone: upper non-recoverable.
+    let s = one(full_sensor(
+        1,
+        0x01,
+        0x01,
+        plain(),
+        [Some(90), None, None, None, None, None],
+        "Temp",
+    ));
+    assert_eq!(s.thresholds.upper_non_recoverable, Some(90));
+    assert_eq!(s.thresholds.lower_non_critical, None);
+}
+
+#[test]
+fn the_readable_mask_is_byte_18_not_the_settable_one() {
+    let fleet = Fleet::generate(1);
+    let sdr = &fleet.servers[0].sdr;
+    // The model's BMC lets only the non-critical thresholds be set, so its
+    // first record's settable mask (byte 19) holds fewer bits than its
+    // readable one (byte 18).
+    assert_ne!(sdr[18], sdr[19]);
+    let inlet = &ipmi::parse_sdr(sdr).unwrap()[0];
+    assert_eq!(inlet.thresholds.upper_critical, Some(84));
+    assert_eq!(inlet.thresholds.upper_non_recoverable, Some(94));
+    assert_eq!(inlet.thresholds.upper_non_critical, Some(74));
+}
+
 fn record(bytes: [u8; 16]) -> SelRecord {
     let mut all = ipmi::parse_sel(&bytes).unwrap();
     assert_eq!(all.len(), 1);
@@ -314,6 +395,14 @@ fn the_direction_bit_is_not_part_of_the_event_type() {
         panic!()
     };
     assert_eq!(e.description(), None);
+    // Offset 3 of a sensor-specific event means "AC lost" only on a power
+    // supply (sensor type 08h); on memory (0Ch) it is something else.
+    memory[13] = 0x03;
+    let SelRecord::System(e) = record(memory) else {
+        panic!()
+    };
+    assert_eq!((e.event_type, e.offset), (0x6F, 3));
+    assert_ne!(e.description(), Some("Power Supply AC lost"));
 }
 
 #[test]

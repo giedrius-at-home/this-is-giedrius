@@ -1,1 +1,3 @@
 target
+# Bytes saved from your own machines: they hold their serial numbers.
+*.bin
