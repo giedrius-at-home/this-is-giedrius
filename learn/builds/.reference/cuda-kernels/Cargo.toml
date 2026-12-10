@@ -1,0 +1,34 @@
+[package]
+name = "cuda-kernels"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "CUDA kernels, profiled: a SIMT executor with shared memory, barriers that order, race detection and warp address traces; SAXPY, matrix products, a convolution, a reduction and a histogram as kernels; sector, occupancy and read-count analysis; reference data for the same kernels in CUDA C++"
+publish = false
+
+[lib]
+name = "cuda_kernels"
+
+# The program that writes the reference data and prints the analysis.
+[[bin]]
+name = "cuda-kernels"
+path = "src/main.rs"
+
+[dependencies]
+
+# The executor runs every thread of every block one after another, and the
+# tests launch some hundred thousand threads: unoptimised, they would take
+# minutes instead of seconds. Level 1 keeps every float operation as
+# written (Rust never reorders or fuses float arithmetic), so the bits are
+# those of a release build.
+[profile.dev]
+opt-level = 1
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# A future polled by hand, a `RefCell` shared by a block's threads, and
+# files: the standard library offers all of it safely.
+[lints.rust]
+unsafe_code = "forbid"

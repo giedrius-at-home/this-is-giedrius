@@ -1,0 +1,33 @@
+[package]
+name = "grad-average"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Data-parallel training by hand: a training loop, a distributed sampler, gradient averaging, ring and tree all-reduce over channels and TCP, ranks that train in step, exact checkpoints, gradient accumulation and a half-precision exchange with a loss scale"
+publish = false
+
+[lib]
+name = "grad_average"
+
+# The program that trains, counts and times: the measurements.
+[[bin]]
+name = "grad-average"
+path = "src/main.rs"
+
+[dependencies]
+
+# The model's arithmetic is a few hundred thousand multiply-adds a ticket:
+# unoptimised, the tests would take minutes instead of seconds. Level 1
+# keeps every operation as written (Rust never reorders float arithmetic),
+# so the bits are the same as in a release build.
+[profile.dev]
+opt-level = 1
+
+# This crate stands alone: wherever the folder is copied, Cargo does not go
+# looking for a workspace in the folders above it.
+[workspace]
+
+# Threads, channels, sockets, files and arithmetic are all this needs, and
+# the standard library offers them safely.
+[lints.rust]
+unsafe_code = "forbid"

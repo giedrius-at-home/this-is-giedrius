@@ -1,0 +1,17 @@
+# The lab of the course "Parallel programming": a counter that races, the
+# heat equation's plate swept on threads, ranks over TCP on 127.0.0.1 (a
+# ring, an exchange that can hang, a halo exchange) and a scaling run. It
+# stands outside the repository's workspace, so the folder can be copied
+# anywhere and built there. The standard library only.
+[package]
+name = "parallel-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+
+# A workspace of its own, so it builds the same wherever the folder is put,
+# even inside another Cargo project.
+[workspace]

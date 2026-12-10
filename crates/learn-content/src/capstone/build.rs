@@ -577,8 +577,15 @@ mod tests {
             );
         }
         // The builds and courses of stages three and four, and the build of
-        // the lakehouse course, are named by their titles in the map only.
-        let map = include_str!("../map.rs");
+        // the lakehouse course, are named by their titles in the map, or in
+        // the course's own module where the map takes the course from it.
+        let map = [
+            include_str!("../map.rs"),
+            include_str!("../parallel/mod.rs"),
+            include_str!("../training/mod.rs"),
+            include_str!("../serving/mod.rs"),
+        ]
+        .concat();
         for title in [
             "A heat solver with a scaling study",
             "Data-parallel training, by hand and then with DDP",

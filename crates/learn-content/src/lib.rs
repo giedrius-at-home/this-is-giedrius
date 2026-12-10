@@ -8,16 +8,20 @@ pub mod bits;
 pub mod capstone;
 pub mod dataflow;
 pub mod formats;
+pub mod gpus;
 pub mod kit;
 pub mod lakehouse;
 pub mod links;
 pub mod linux;
 pub mod map;
+pub mod parallel;
 pub mod performance;
 pub mod quantum;
 pub mod query;
 pub mod rust;
+pub mod serving;
 pub mod streaming;
+pub mod training;
 
 use learn_types::{Build, FigureSpec, Lesson};
 
@@ -33,6 +37,10 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         dataflow::figure,
         streaming::figure,
         lakehouse::figure,
+        parallel::figure,
+        serving::figure,
+        training::figure,
+        gpus::figure,
         quantum::figure,
         capstone::figure,
     ]
