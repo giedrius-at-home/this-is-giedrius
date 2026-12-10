@@ -137,7 +137,7 @@ fn bursts() -> Lesson {
         .summary("Compute a checkpoint's size and its time at the bandwidth a job really gets, size the checkpoint interval by Young's and Daly's rules and the waste that follows, say when a burst buffer helps and how fast it must drain, and recognise the fast tiers, Slurm directives and libraries that put one in front of a parallel filesystem.")
         .text(&format!(
             r#"
-Lesson 6 ended with the storage under a training run's checkpoints. What goes into a checkpoint and how a framework writes it is the course *Distributed training*'s lesson "Checkpoints, restarts and preemption". This lesson is what the storage sees: every rank writing at once, at fixed intervals, while the job stands still, and the files read back only after a failure.
+Lesson 6 ended with the storage under a training run's checkpoints. What goes into a checkpoint and how a framework writes it is the subject of the lesson "Checkpoints, restarts and preemption" in the course *Distributed training*. This lesson is what the storage sees: every rank writing at once, at fixed intervals, while the job stands still, and the files read back only after a failure.
 
 The course's example, 1.3 billion parameters with fp32 weights and Adam's two moments, 12 bytes a parameter, is {} GB; on 64 ranks, {} MB a rank. A 70-billion-parameter model is {} GB. Lesson 4 put that through a whole LUMI-P filesystem at its rated 240 GB/s: {} s, if the job had all of it, which it never has.
 "#,
@@ -157,7 +157,7 @@ The course's example, 1.3 billion parameters with fp32 weights and Adam's two mo
             busy_s,
             "s",
             &format!(
-                "{} s. Each OST holds 840 / 32 = {} GB. The free ones finish in {} s, the shared one at 1.875 GB/s takes {} s, and the checkpoint is not done until it is.\n\nThe tempting 3.5 s is the whole filesystem's 240 GB/s; the tempting {} s takes the average of 31 free and one shared OST, as if the free ones could help the slow one. With a file per rank and stripe count 1 (LUMI's advice for this pattern, lesson 5), a rank's file is on one OST and nobody else can write its bytes.",
+                "{} s. Each OST holds 840 / 32 = {} GB. The free ones finish in {} s, the shared one at 1.875 GB/s takes {} s, and the checkpoint is not done until it is.\n\nThe tempting 3.5 s is the whole filesystem's 240 GB/s; the tempting {} s takes the average of 31 free and one shared OST, as if the free ones could help the slow one. With a file per rank and stripe count 1 (LUMI's advice for this pattern, lesson 5), a rank's file is on one OST (set with `lfs setstripe -c 1`: since May 2026 LUMI's default layout stripes a file over 4 OSTs past 256 MB, lesson 5) and nobody else can write its bytes.",
                 tidy(busy_s, 1),
                 tidy(per_ost / 1e9, 2),
                 tidy(per_ost / 7.5e9, 1),
@@ -170,7 +170,7 @@ The course's example, 1.3 billion parameters with fp32 weights and Adam's two mo
             r#"
 **Failures.** A job of many nodes fails when any one of them does. If each node fails at random, independently of the others, with a mean time between failures M_node (an exponential distribution, no memory: the next failure is as near after an hour without one as after a minute), the first failure among N nodes is exponential too, with mean M = M_node / N. A thousand nodes that each fail once in a few years make a job that fails every day or two. Independence is an assumption: a power or cooling fault, a switch or a bad software update takes many nodes at once, and then M is shorter.
 
-After a failure the job restarts from its last checkpoint (Slurm requeues a batch job on a node failure by default, and it starts again from the beginning of its script: *Schedulers: Slurm and Kubernetes*, "A job, a queue, a partition"), reads the checkpoint back, and recomputes everything since it was written.
+After a failure the job restarts from its last checkpoint. Slurm requeues a batch job whose node fails unless the job used `--no-requeue` or the site set `JobRequeue=0` (the default is 1; *Schedulers: Slurm and Kubernetes*, "Slurm from the inside: daemons and their state"), and `sbatch`'s manual (26.11) says: "When a job is requeued, the batch script is initiated from its beginning with the same job ID." The job reads the checkpoint back and recomputes everything since it was written.
 "#,
         )
         .about(
@@ -187,7 +187,7 @@ After a failure the job restarts from its last checkpoint (Slurm requeues a batc
         .hint("Any one node's failure stops the job: the rates add.")
         .text(&format!(
             r#"
-**Young's interval.** Checkpoint too often and δ eats the run; too rarely and each failure throws away more work. J. W. Young (CACM 17(9), 1974) took failures as "a Poisson process" with mean time T_f between them, a time T_s to save a checkpoint, and failures that may strike during the work or the save. Assuming "T_s << T_f" and dropping a term T_s² as of second order, he got the interval of computation between checkpoints
+**Young's interval.** Checkpoint too often and δ eats the run; too rarely and each failure throws away more work. J. W. Young (CACM 17(9), 1974) took failures as "a Poisson process" with mean time T_f between them, a time T_s to save a checkpoint, and failures that may strike during the work or the save. Assuming T_s much smaller than T_f (his condition, paraphrased here from the scanned text) and dropping a term T_s² as of second order, he got the interval of computation between checkpoints
 
 τ = √(2δM)    (Young's T_c = √(2 T_s T_f))
 
@@ -199,7 +199,7 @@ with no time for the restart itself. For δ = 60 s and M = 24 h: √(2 × 60 × 
 
 which he states keeps the error in the total run time under 0.2%. The restart time R drops out of it. Here it gives {} s. The two differ by {} s at this δ; they part where δ is a sizeable share of M.
 
-The share of time wasted, to first order, is δ/τ for the checkpoints plus τ/(2M) for the work lost per failure, on average half an interval. It holds for τ + δ ≪ M and ignores the restart and failures during checkpoints. At Young's τ both terms are equal, and the waste is √(2δ/M): {}% here. The figure uses Daly's exact expected run time instead (his eq. 20), which for the same case and a restart as long as δ gives {}% at the optimum.
+The share of time wasted, to first order, is δ/τ for the checkpoints plus τ/(2M) for the work lost per failure, on average half an interval (a standard first-order estimate, derived here: Daly's §2 cost function with no restart and the checkpoint left out of the lost work). It holds for τ + δ ≪ M and ignores the restart and failures during checkpoints. At Young's τ both terms are equal, and the waste is √(2δ/M): {}% here. The figure uses Daly's exact expected run time instead (his eq. 20), which for the same case and a restart as long as δ gives {}% at the optimum.
 "#,
             tidy(y60, 0),
             tidy(y60 / 60.0, 1),
@@ -252,7 +252,7 @@ The share of time wasted, to first order, is δ/τ for the checkpoints plus τ/(
                 over,
                 tidy(d_over / 60.0, 0),
                 tidy(optimum(d_over, m_over) / 60.0, 0),
-                tidy(waste(optimum(d_over, m_over), d_over, m_over, d_over) * 100.0, 1),
+                tidy(waste(optimum(d_over, m_over), d_over, m_over, d_over) * 100.0, 2),
                 tidy(young(d_over, m_over) / 60.0, 0),
                 tidy(daly(d_over, m_over) / 60.0, 0),
                 tidy((2.0 * d_over / m_over).sqrt() * 100.0, 1),
@@ -270,10 +270,10 @@ A **burst buffer** is a fast tier in front of the slow one. Liu et al. ("On the 
             r#"
 **Fast tiers on European machines**, from their operators' pages, read on 10 December 2026:
 
-- **LUMI**: LUMI-F, 8 PB of flash with "an aggregate bandwidth of 1 740 GB/s", beside each LUMI-P filesystem's 240 GB/s, 7.25 times as fast; and "The flash storage backed by LUMI-F is billed at a 3x rate compared to the main storage". On the GPU and CPU nodes, "There is no local storage on the compute nodes in LUMI-G"; "The `/tmp` directory on the compute nodes resides in memory", and "The memory used for `/tmp` is included in the job memory allocation."
-- **JUPITER** (Jülich): ExaFLASH, 29 PB of flash on IBM Storage Scale, aiming at "more than 2 TB/s write and 3TB/s read", in front of the disks of ExaSTORE. Its filesystem page offers `$FSCRATCH`, "the compute project's fast scratch directory inside GPFS", deleted after 30 days; the page does not say which hardware holds it.
+- **LUMI**: LUMI-F, 8 PB of flash with "an aggregate bandwidth of 1 740 GB/s", beside each LUMI-P filesystem's 240 GB/s, 7.25 times as fast; and "The flash storage backed by LUMI-F is billed at a 3x rate compared to the main storage". "There is no local storage on the compute nodes in LUMI-G" (and LUMI-C's page says the same of LUMI-C); "The `/tmp` directory on the compute nodes resides in memory", and "The memory used for `/tmp` is included in the job memory allocation."
+- **JUPITER** (Jülich): ExaFLASH, 29 PB of flash on IBM Storage Scale, aiming at "more than 2 TB/s write and 3TB/s read" (Jülich's JUPITER technical page, fz-juelich.de/en/jsc/jupiter/tech), beside the disks of ExaSTORE. Its filesystem page offers `$FSCRATCH`, "the compute project's fast scratch directory inside GPFS", deleted after 30 days; the page does not say which hardware holds it.
 - **Leonardo** (CINECA): the DCGP nodes have "local SSD disks ... (3 TB of capacity)"; a job asks for space with `--gres=tmpfs:XX`, gets a private `/tmp` (`TMPDIR=/tmp`) that is unmounted "at the end of the job (all data will be lost)", and pays for it from its budget. The GPU booster nodes are "diskless". The shared storage has a "Fast Tier" of 5.7 PiB on SSDs before a "Capacity Tier" of 106 PiB on disks.
-- **MPCDF**'s Viper-GPU (Max Planck, Garching) has a burst buffer in the strict sense, through Slurm: "flash accelerators", volumes "attached individually to individual compute nodes using NVMe over Fabrics (NVMe-oF)", asked for with a `#BB_LUA` line in the job script; "An ephemeral buffer has a lifetime that ends as soon as the job that uses it ends."
+- **MPCDF**'s Viper-GPU (Max Planck, Garching) has a Slurm burst buffer (MPCDF calls it SBF, a "storage buffer"): "flash accelerators", volumes "attached individually to individual compute nodes using NVMe over Fabrics (NVMe-oF)", asked for with a `#BB_LUA` line in the job script; "An ephemeral buffer has a lifetime that ends as soon as the job that uses it ends."
 
 MareNostrum 5's pages refused this server and SURF's Snellius page needs a login: neither is described here. The classic burst buffer was Cray's **DataWarp**, SSDs in service nodes of a Cray XC system ("Cray's DataWarp technology provides an intermediate storage capability, sitting between on node memory and the parallel file system", NERSC at CUG 2016); no HPE page about it could be read, so nothing is said of its present state.
 
@@ -290,7 +290,8 @@ Node-local NVMe is the cheapest burst buffer: 840 GB over 512 nodes is 1.64 GB a
             fig("bb-drain"),
             "firststall=3",
             &format!(
-                "With 2 TB and a 10-minute interval, a drain of 0.4 GB/s or less: each interval drains only 0.4 × 602 = 241 GB of an 840 GB checkpoint, so about 600 GB stay behind each time. After two checkpoints about 1.2 TB is still in the buffer, and the third does not fit in the 0.8 TB left. From then on the job writes at the drain's pace and waits about {} s at every checkpoint. A smaller buffer brings the first wait forward; a bigger one only postpones it.\n\nWhat prevents it is not capacity but bandwidth: the drain must move a checkpoint per interval, the next question.",
+                "With 2 TB and a 10-minute interval, a drain of 0.4 GB/s or less: each interval drains only 0.4 × 602 = 241 GB of an 840 GB checkpoint, so about 600 GB stay behind each time. After two checkpoints about 1.2 TB is still in the buffer, and the third does not fit in the 0.8 TB left: the job waits about {} s there, and from the fourth on, with the buffer full, about {} s at every checkpoint. A smaller buffer brings the first wait forward; a bigger one only postpones it.\n\nWhat prevents it is not capacity but bandwidth: the drain must move a checkpoint per interval, the next question.",
+                tidy(Drain::of(2.0, 0.4, 10).stalls()[2], 0),
                 tidy(Drain::of(2.0, 0.4, 10).stalls().last().copied().unwrap_or(0.0), 0),
             ),
         )
@@ -330,7 +331,10 @@ step 30: checkpoint to tmpfs 0.134 s at 6.28 s, drain started
 step 40: checkpoint to tmpfs 0.134 s at 8.39 s, drain started
 40 steps in 8.80 s; waited 0.000 s for a drain
 step while draining: mean 208 ms (4 steps); without: mean 196 ms (36 steps)
+...
 ```
+
+(Four lines cut at the end: `on disk: ckpt-10 400 MiB` and the same for 20, 30 and 40.)
 
 (The drain lines come first only because the script's own output went through a pipe and was buffered; the children printed theirs at once.)
 "#
@@ -401,7 +405,7 @@ and `#BB` lines create or destroy a persistent buffer (`#BB create_persistent na
         )
         .text(&format!(
             r#"
-**The program's own fast tier.** PyTorch's Distributed Checkpoint (2.15 documentation) has `torch.distributed.checkpoint.async_save`, which "first de-stages the state_dict on to the staging storage (defaults to CPU memory), and then calls the save in a separate thread" and returns a future: the host's RAM is the burst buffer, δ shrinks to the copy from GPU to CPU, and the page's example waits on it with `.result()`. That the loop must wait before its next save, or two drains overlap, is my reading; the page does not say what an earlier second save does. (The page also says "This feature is experimental and subject to change", and in one place that `async_save` returns an `AsyncSaveResponse` instead.)
+**The program's own fast tier.** PyTorch's Distributed Checkpoint (2.15 documentation) has `torch.distributed.checkpoint.async_save` (defined in `state_dict_saver`), which "first de-stages the state_dict on to the staging storage (defaults to CPU memory), and then calls the save in a separate thread" and returns a future: the host's RAM is the burst buffer, δ shrinks to the copy from GPU to CPU, and the page's example waits on it with `.result()`. That the loop must wait before its next save, or two drains overlap, is my reading; the page does not say what an earlier second save does. (The page also says "This feature is experimental and subject to change", and in one place that `async_save` returns an `AsyncSaveResponse` instead.)
 
 **SCR**, LLNL's Scalable Checkpoint/Restart library (latest release 3.1.0, August 2024), does it in levels: "SCR caches checkpoints in scalable storage, which is faster but less reliable than the parallel file system. It applies a redundancy scheme to the cache such that checkpoints can be recovered after common system failures": a copy on a partner node, XOR or Reed-Solomon parity across nodes (lesson 3's codes), with RAM disk or node-local SSD as the cache, and only some checkpoints flushed to the parallel filesystem. **PLFS** (Bent et al., SC 2009) was an older fix for the N-to-1 pattern of lesson 5: a "virtual parallel log structured file system" that "remaps an application's preferred data layout into one which is optimized for the underlying file system", and "can reduce checkpoint time by an order of magnitude" on PanFS, Lustre and GPFS. **DAOS** 2.8 (lesson 4) is a store built for this load: in its architecture page, "checkpoints and bulk data" go to NVMe.
 
@@ -423,7 +427,7 @@ The same arithmetic sets how fast the slow tier must be. With node-local flash, 
             fig("bb-size"),
             "params=70&nodes=512&mtbf=1&smallest_under=2",
             &format!(
-                "{} GB/s. The job's M is 8 760 / 512 = {} h; at {} GB/s, δ = 840 / {} = {} s, Daly's τ is {} minutes, and the waste {}%. At 5 GB/s less it is just over 2%.\n\nTry 1 024 nodes: M halves and the bandwidth needed doubles, to {} GB/s; at 256 nodes it is {} GB/s. To first order the waste is √(2δ/M), and δ/M grows with the nodes both ways, so the bandwidth must grow in proportion to the job. LUMI-P's 240 GB/s is a whole filesystem shared by all its users; the fast tiers of the last steps are how a site gives a big job tens of GB/s of its own.",
+                "{} GB/s. The job's M is 8 760 / 512 = {} h; at {} GB/s, δ = 840 / {} = {} s, Daly's τ is {} minutes, and the waste {}%. At 5 GB/s less it is just over 2%.\n\nTry 1 024 nodes: M halves and the bandwidth needed doubles, to {} GB/s; at 256 nodes it is {} GB/s. To first order the waste is √(2δ/M); M falls as 1/N while δ stays the same, so to hold δ/M the bandwidth must grow in proportion to the nodes. (The nodes' links, nodes × 12.5 GB/s, cap the bandwidth in the figure only with 16 nodes above 200 GB/s.) LUMI-P's 240 GB/s is a whole filesystem shared by all its users; the fast tiers of the last steps are how a site gives a big job tens of GB/s of its own.",
                 size_goal,
                 tidy(YEAR_H / 512.0, 1),
                 size_goal,
@@ -1636,6 +1640,11 @@ mod tests {
         assert_eq!(g.first_stall(), Some(3));
         let last = g.stalls().last().copied().unwrap_or(0.0);
         assert!(close(last, 1498.0, 1.0), "{last}");
+        // The third waits about 94 s; from the fourth on, about 1498 s each.
+        let waits = g.stalls();
+        assert!(close(waits[2], 93.7, 0.05), "{}", waits[2]);
+        assert!(waits[3..].iter().all(|&w| close(w, 1497.9, 0.05)));
+        assert!(waits[..2].iter().all(|&w| w.abs() < 1e-9));
         // 0.4 × 602.1 ≈ 241 GB drained a cycle.
         assert!(close(0.4 * (600.0 + 2.1), 240.8, 0.1));
         // 1.4 GB/s: always empty; 1.3: never waits in 8 but not empty.
@@ -1721,5 +1730,10 @@ mod tests {
         g.act(&set("nodes", 4.0));
         g.act(&set("bw", 400.0));
         assert!(g.draw().contains("Links cap it: 16 × 12.5 = 200 GB/s"));
+        // The links bind only at 16 nodes above 200 GB/s.
+        for nodes in 4..=10_u32 {
+            let links = f64::from(1_u32 << nodes) * LINK;
+            assert_eq!(links < f64::from(MAX_BW), nodes == 4, "{nodes}");
+        }
     }
 }
