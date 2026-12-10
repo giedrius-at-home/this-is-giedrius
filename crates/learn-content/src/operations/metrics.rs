@@ -1665,7 +1665,7 @@ After `sleep 10`, the second scrape's CPU line read `node_pressure_waiting_secon
             r##"
 **Four types.** A **counter**'s "value can only increase or be reset to zero on restart": requests served, seconds waited, bytes sent. Its value means little; its rate is everything. A **gauge** "can arbitrarily go up and down": a temperature, a load average, memory in use. A **histogram** counts observations into buckets you choose in advance, as above. A **summary** computes quantiles in the client itself, and "you cannot aggregate quantiles" from many of them (the practices page on histograms), so for a cluster of servers the histogram wins.
 
-**Cardinality.** Every distinct set of labels is a new series, held in memory and in the index. The naming guide: "Do not use labels to store dimensions with high cardinality (many different label values), such as user IDs, email addresses, or other unbounded sets of values." On a cluster the trap is a Slurm job id or a user name as a label: every job then creates new series that live on after it ends. One node_exporter 1.13.1 on `laptopthree` gave Prometheus 902 samples a scrape (`scrape_samples_scraped`), from one laptop with its default collectors.
+**Cardinality.** Every distinct set of labels is a new series, held in memory and in the index. The naming guide: "Do not use labels to store dimensions with high cardinality (many different label values), such as user IDs, email addresses, or other unbounded sets of values." On a cluster the trap is a Slurm job id or a user name as a label: every job then creates new series, which stay in memory while the current block is open and, since each block's index "maps metric names and labels to the time series" in it (`docs/storage.md`), stay listed on disk for the whole retention (15 days by default), long after the job has ended (my reading of that page; it does not say it in so many words). One node_exporter 1.13.1 on `laptopthree` gave Prometheus 902 samples a scrape (`scrape_samples_scraped`), from one laptop with its default collectors.
 "##,
         )
         .number(
@@ -1692,7 +1692,7 @@ After `sleep 10`, the second scrape's CPU line read `node_pressure_waiting_secon
 4. For a counter, never extend below zero: "If the duration to the zero point is shorter than the durationToStart, we take the zero point as the start of the series, thereby avoiding extrapolation to negative counter values."
 5. Scale: result × (sampled time + both extensions) ÷ sampled time; `rate` then divides by the range.
 
-With fewer than two samples there is no result at all. Three things take other paths in 3.16 and are not modelled here: the `anchored` and `smoothed` modifiers ("No extrapolation or interpolation is applied" with `anchored`), and start timestamps from exporters that send them.
+On this default path, fewer than two samples give no result at all. Three things take other paths in 3.16 and are not modelled here: the `anchored` and `smoothed` modifiers ("No extrapolation or interpolation is applied" with `anchored`), and start timestamps from exporters that send them.
 "##,
         )
         .about(
@@ -1712,7 +1712,7 @@ With fewer than two samples there is no result at all. Three things take other p
         .hint("Add the reset back first, then scale by the window over the time the samples span.")
         .figure(
             fig("prom-rate"),
-            "A counter that counts one request a second, scraped at the interval you pick from 5 s on, as a model. A dot is a scrape: press it to make it a **missed** scrape (M), then a **restart** (R: the process restarted 5 s before that scrape and counts from 0), then normal again. The shaded window is (end − range, end]; the dashed accent lines are how far `extrapolatedRate`'s default path at v3.16.0 extends the result towards each edge. Below: last − first, the result with resets added back, `increase()` and `rate()`, and the truth.",
+            "A counter that counts one request a second, scraped from 5 s on, at the interval you pick, as a model. A dot is a scrape: press it to make it a **missed** scrape (M), then a **restart** (R: the process restarted 5 s before that scrape and counts from 0), then normal again. The shaded window is (end − range, end]; the dashed accent lines are how far `extrapolatedRate`'s default path at v3.16.0 extends the result towards each edge. Below: last − first, the result with resets added back, `increase()` and `rate()`, and the truth.",
         )
         .goal(
             "empty",
@@ -1748,11 +1748,11 @@ $ promtool query instant --time=1796867997 http://127.0.0.1:19090 "increase(lab_
 
 By the five steps: 73 − 78 + 108 = 103 over 105 s of samples, 15 s apart; the window starts 9.563 s before the first and ends 5.437 s after the last, both under 16.5 s, so 103 × 120 ÷ 105 = 117.714. The exporter counted one request a second, 120 in the window; the 1.4 s between the last scrape of the old process and its kill were counted by a process that no scrape saw again, so no query can find them.
 
-**How long a window?** Prometheus's documentation at v3.16.0 gives no rule; the arithmetic above gives the floor, two samples, so more than one interval and, to survive a missed scrape, at least three. Grafana's `$__rate_interval` is built to be "at least four times the scrape interval" (Grafana's announcement of version 7.2), a common choice. For an alert, `[5m]` over a 15 s scrape holds 20 samples.
+**How long a window?** Prometheus's documentation at v3.16.0 gives no rule; the arithmetic above gives the floor, two samples, so more than one interval and, to survive a missed scrape, at least three. Grafana's blog post "New in Grafana 7.2: $__rate_interval for Prometheus rate queries that just work" (Björn Rabenstein, September 2020) advises: "The range in a `rate` query should be at least four times the scrape interval", and defines `$__rate_interval` as the larger of `$__interval` plus the scrape interval and four times the scrape interval. For an alert, `[5m]` over a 15 s scrape holds 20 samples.
 
 **Percentiles from buckets.** `histogram_quantile(0.99, sum by (le) (rate(x_bucket[5m])))` estimates a quantile from the rates of a histogram's buckets. It is not the nearest-rank percentile of *Measuring a network*: the raw values are gone, so `BucketQuantile` in `promql/quantile.go` interpolates. Its comment: "The quantile value is interpolated assuming a linear distribution within a bucket. However, if the quantile falls into the highest bucket, the upper bound of the 2nd highest bucket is returned. A natural lower bound of 0 is assumed if the upper bound of the lowest bucket is greater 0." And "If 'buckets' has fewer than 2 elements, NaN is returned." In numbers: rank = q × count; find the first bucket whose cumulative count reaches the rank; answer = lower bound + width × (rank − count below) ÷ (count in the bucket). Every answer lies inside its bucket, so the bucket's width is the error bound: put bounds where your threshold is. On `laptopthree`, the exporter's histogram (99 of 100 requests at or under 0.5 s) gave `histogram_quantile(0.99, rate(lab_request_seconds_bucket[2m]))` as `0.5`, a bucket's edge.
 
-**Native histograms** (one series holding exponential buckets that need no bounds chosen in advance) need no feature flag in 3.16 (`--enable-feature=native-histograms` only logs that it "is a no-op"), but they are scraped only with `scrape_native_histograms: true`, which "default = false".
+**Native histograms** (one series holding exponential buckets that need no bounds chosen in advance) need no feature flag in 3.16 (`--enable-feature=native-histograms` only logs that it "is a no-op"), but they are scraped only with `scrape_native_histograms: true`, which defaults to false (`[ scrape_native_histograms: <bool> | default = false ]` in the configuration docs).
 "##,
         )
         .about(
@@ -1787,7 +1787,7 @@ By the five steps: 73 − 78 + 108 = 103 over 105 s of samples, 15 s apart; the 
         .hint("The error can be no larger than the width of the bucket the rank falls in.")
         .text(
             &r##"
-**Storage, in a paragraph.** "Ingested samples are grouped into two-hour blocks", and "The current block for incoming samples is kept in memory", secured by a write-ahead log (`docs/storage.md`). Samples are compressed as Facebook's Gorilla paper taught, with "delta-of-delta timestamps and XOR'd floating point values". Gorilla compressed "time series to an average of 1.37 bytes per point, a 12x reduction in size"; Prometheus's `docs/storage.md` says "an average of only 1-2 bytes per sample". 3.16 adds a second float chunk format, `xor2`, which "gives better disk compression than XOR for typical Prometheus workloads and can store start timestamps", chosen with `chunk_encoding.floats` (the default is still `xor` unless a feature flag picks `xor2`). At 1.37 bytes, the 120 000 GPU series of the question above, scraped every 15 s, take 120 000 × 5 760 × 1.37 = {per_day} bytes a day, about 1 GB.
+**Storage, in a paragraph.** "Ingested samples are grouped into two-hour blocks", and "The current block for incoming samples is kept in memory", secured by a write-ahead log (`docs/storage.md`). Samples are compressed as Facebook's Gorilla paper taught, with "delta-of-delta timestamps and XOR'd floating point values". Gorilla compressed "time series to an average of 1.37 bytes per point, a 12x reduction in size"; Prometheus's `docs/storage.md` says "an average of only 1-2 bytes per sample". 3.16 adds a second float chunk format, `xor2`, which "gives better disk compression than XOR for typical Prometheus workloads and can store start timestamps", chosen with `chunk_encoding.floats` (the default is still `xor` unless a feature flag picks `xor2`). At Gorilla's 1.37 bytes, the 120 000 GPU series of the question above, scraped every 15 s, take 120 000 × 5 760 × 1.37 = {per_day} bytes a day, about 1 GB.
 
 **Alerting rules** (`docs/configuration/alerting_rules.md` at v3.16.0):
 
@@ -1848,13 +1848,13 @@ inhibit_rules:
     equal: [instance]
 ```
 
-The **route** is a tree: an alert enters at the top and goes down the first child whose matchers it matches. Alerts with the same `group_by` labels form one **group**, sent as one notification. Its timer, in `dispatch/dispatch.go`: a new group waits `group_wait` (default 30s), to gather alerts that arrive together; then every `group_interval` (default 5m) it flushes, and `needsUpdate` in `notify/dedup_stage.go` decides whether to send: yes if an alert is new, or all have resolved; otherwise only if the last notification is older than `repeat_interval` (default 4h). A group whose alerts have all resolved is deleted after it says so, so the next firing starts a new group and waits `group_wait` again. Prometheus sends a firing alert with `StartsAt` its firing time and resends it every minute (`--rules.alert.resend-delay`, default `1m`).
+The **route** is a tree: an alert enters at the top and goes down the first child whose matchers it matches. Alerts with the same `group_by` labels form one **group**, sent as one notification. Its timer, in `dispatch/dispatch.go`: a new group waits `group_wait` (default 30s), to gather alerts that arrive together; then every `group_interval` (default 5m) it flushes, and `needsUpdate` in `notify/dedup_stage.go` decides whether to send: yes if an alert is new, or all have resolved, or (with `send_resolved`) some have resolved; otherwise only if the last notification is older than `repeat_interval` (default 4h). Only a flush can send it, and the log records a notification when its sending ends, so with `group_interval: 5m` and `repeat_interval: 30m` the reminder comes on the flush 35 minutes after the page, not 30. The documentation says a `repeat_interval` that is a multiple of `group_interval` is kept as it is ("If it's not, the repeat_interval is rounded up to the next multiple of the group_interval"); the source (`needsUpdate` compares strictly, `nflog.Log` stamps the entry after the send) adds one more interval. That is my reading of the source at v0.35.1, and the figure below follows it; no notification was sent in the laptop run. A group whose alerts have all resolved is deleted after it says so, so the next firing starts a new group and waits `group_wait` again. Prometheus sends a firing alert with `StartsAt` its firing time and resends it at the first evaluation more than `--rules.alert.resend-delay` (default `1m`) after the last send: every 75 s at a 15 s evaluation interval, every 2 minutes at the default 1 m (read from `needsSending` in `rules/alerting.go`, which compares strictly; not measured).
 
 **Inhibition** "mutes an alert (target) matching a set of matchers when an alert (source) exists that matches another set", where both "must have the same label values for the label names in the `equal` list": above, a node that is down mutes its own pages, not other nodes'. **Silences** "mute alerts for a given time", set by hand for maintenance. On `laptopthree`, after the temperature file read 95, `promtool query instant … "ALERTS"` showed `alertstate="pending"`, and a minute later:
 
 ```
 ALERTS{alertname="HotNode", alertstate="firing", instance="127.0.0.1:19464", job="lab", severity="page"} => 1 @[1796867909.406]
-$ ./alertmanager-0.35.1.linux-amd64/amtool --alertmanager.url=http://127.0.0.1:19093 alert query
+$ amtool --alertmanager.url=http://127.0.0.1:19093 alert query
 Alertname  Starts At                Summary                           State
 HotNode    2026-12-10 01:58:17 UTC  127.0.0.1:19464 is at 95 degrees  active
 ```
@@ -1862,7 +1862,7 @@ HotNode    2026-12-10 01:58:17 UTC  127.0.0.1:19464 is at 95 degrees  active
         )
         .figure(
             fig("prom-for"),
-            "One rule, `lab_temperature_celsius > 90`, evaluated every minute over 4 hours of two nodes, as a model of `rules/alerting.go` at v3.16.0 and Alertmanager 0.35.1's group timer and `needsUpdate`: one alert per group, `group_wait` 30 s, `group_interval` 5 min. The healthy node runs hot in short spikes (at most 4 minutes); the faulty one is hot from 1 h to 3 h, with dips of 3 and 2 minutes. The temperatures are the model's; only their side of 90 °C counts. The model sends a notification in 1 s and leaves out Prometheus's minute-by-minute resends, which change nothing here (a resolved alert resent to a deleted group makes a new group with nothing to say).",
+            "One rule, `lab_temperature_celsius > 90`, evaluated every minute over 4 hours of two nodes, as a model of `rules/alerting.go` at v3.16.0 and Alertmanager 0.35.1's group timer and `needsUpdate`: one alert per group, `group_wait` 30 s, `group_interval` 5 min. The healthy node runs hot in short spikes (at most 4 minutes); the faulty one is hot from 1 h to 3 h, with dips of 3 and 2 minutes. The temperatures are the model's; only their side of 90 °C counts. The model sends a notification in 1 s and leaves out Prometheus's periodic resends, which change nothing here (a resolved alert resent to a deleted group makes a new group with nothing to say).",
         )
         .goal(
             "shortfor",
@@ -1894,7 +1894,7 @@ HotNode    2026-12-10 01:58:17 UTC  127.0.0.1:19464 is at 95 degrees  active
 - page: 6 over 6 hours and over 30 minutes (5%);
 - ticket: 1 over 3 days and over 6 hours (10%).
 
-"A good guideline is to make the short window 1/12 the duration of the long window". The long window says enough budget has gone to matter; the short one that it is still going, so the page stops soon after the fault is fixed. As a rule, with `job:slo_errors_per_request:ratio_rate1h` a recording rule of the error ratio over 1 h:
+"A good guideline is to make the short window 1/12 the duration of the long window". The long window says enough budget has gone to matter; the short one that it is still going, so the page stops soon after the fault is fixed. In the workbook's rule, with `job:slo_errors_per_request:ratio_rate1h` a recording rule of the error ratio over 1 h, the first of its two conditions:
 
 ```
 expr: (
@@ -1928,7 +1928,7 @@ expr: (
             "Make an incident that never pages, yet opens the ticket.",
             fig("prom-burn"),
             "leak=1",
-            "A slow leak: a burn rate above 1 but below 6, for long enough. 0.2% of requests failing (burn rate 2) for 2 days does it: the 3-day window averages 0.1 × 1 ÷ 3 + 2 × 2 ÷ 3 ≈ 1.37 and the last 6 hours 2, both over 1, so the ticket fires; 2 is never above 6 or 14.4, so nothing pages. It spends 13.3% of the budget, more than the 5-minute disasters that page.
+            "A slow leak: a burn rate above 1 but below 6, for long enough. 0.2% of requests failing (burn rate 2) for 2 days does it: at the incident's end the 3-day window averages 0.1 × 1 ÷ 3 + 2 × 2 ÷ 3 ≈ 1.37 and the last 6 hours 2, both over 1, so the ticket fires; 2 is never above 6 or 14.4, so nothing pages. It spends 13.3% of the budget, more than the 5-minute disasters that page.
 \nThat is the design: a fast burn wakes someone, a slow one waits for working hours, and the ticket's 3-day window is long enough to see a leak that no hour-long window ever would. The other way round is in the figure too: 5% of requests failing for an hour pages, and an hour after it ended the 6-hour window still reads about 8.4, over 6, but the 30-minute window is clean, so the page has stopped.",
         )
         .hint("Which alert has a burn rate of 1? Stay below the pages' 6 for long enough to fill its window.")
@@ -1949,7 +1949,7 @@ Hint: You are currently not seeing messages from other users and the system.
 
 So a shipper runs with the rights to read them, and logs leave the node as they are written, which on a stateless node of the last lesson is the only way they survive a reboot. **Loki** (3.7.11) stores them centrally and cheaply because "Loki does not index the contents of the logs, but only indexes metadata about your logs as a set of labels for each log stream": find the stream by labels, then search its text. The cardinality rule holds for those labels too. Not run: nothing of Loki or Grafana (13.4.0 is current) ran for this lesson.
 
-The best log alert is a count. "GPU fell off the bus" in a kernel log means nothing as one line in a million; `count_over_time` of that line per node over 10 minutes, above 0, is a metric, and alerts like any other. *GPU health* reads those lines; the BMC and decoding hardware error records belong to the course after this one.
+The best log alert is a count. A kernel line of the form `NVRM: Xid (PCI:…): 79, …` (the form of the example in NVIDIA's "Xid Errors" pages, whose catalog describes Xid 79 as "GPU has fallen off the bus"; no such line was seen on the laptops) means nothing as one line in a million; `count_over_time` of lines matching `GPU has fallen off the bus` per node over 10 minutes, above 0, is a metric, and alerts like any other. *GPU health* reads those lines; the BMC and decoding hardware error records belong to the course after this one.
 
 **node_exporter** (1.13.1, listening on port 9100 by default) is the standard exporter for a node: its README lists among others `pressure` ("pressure stall statistics from `/proc/pressure/`"), `hwmon` (temperatures from `/sys/class/hwmon/`), `edac` (memory error correction counts), `timex` (the clock's adjtimex state), `filesystem`, `systemd` and `textfile`, which "Exposes statistics read from local disk" and needs `--collector.textfile.directory`: a cron job or a Slurm epilog writes a `.prom` file there, such as the `changed` count of a nightly check-mode playbook. On `laptopthree` it served `node_pressure_cpu_waiting_seconds_total 9.022934` and `node_load1 0.07`.
 "##,
