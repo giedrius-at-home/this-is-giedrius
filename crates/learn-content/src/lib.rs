@@ -7,6 +7,7 @@
 pub mod bits;
 pub mod dataflow;
 pub mod formats;
+pub mod gpus;
 pub mod kit;
 pub mod lakehouse;
 pub mod linux;
@@ -36,6 +37,7 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn kit::Figure>> {
         parallel::figure,
         serving::figure,
         training::figure,
+        gpus::figure,
     ]
     .into_iter()
     .find_map(|course| course(spec))

@@ -93,27 +93,7 @@ pub fn stages() -> Vec<StageDef> {
             about: "Many cores, many GPUs, many machines: training and serving models where one machine is not enough.",
             courses: vec![
                 crate::parallel::course(),
-                planned(
-                    "gpus",
-                    "GPUs",
-                    "What a GPU is, how a kernel runs on one, and how to find out why it is slow.",
-                    50,
-                    (
-                        "CUDA kernels, profiled",
-                        "Vector add to matrix multiply to a convolution: each written as a kernel, profiled, and compared with the library version.",
-                    ),
-                    &[
-                        "Why a GPU: throughput against latency",
-                        "Threads, blocks, grids and the hardware under them",
-                        "GPU memory: global, shared, registers",
-                        "Host and device: transfers and pinned memory",
-                        "Writing and launching a kernel",
-                        "Coalescing, occupancy and other reasons a kernel is slow",
-                        "Profiling a GPU program",
-                        "Mixed precision and tensor cores",
-                        "More than one GPU in a machine",
-                    ],
-                ),
+                crate::gpus::course(),
                 crate::training::course(),
                 crate::serving::course(),
             ],
