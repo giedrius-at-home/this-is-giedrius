@@ -569,7 +569,7 @@ fn tensor() -> Lesson {
     .summary("Say what a tensor core is and which precisions each GPU generation gives it, from NVIDIA's own pages; reach it from cuBLAS, autocast or TF32 and check that you did; predict from the roofline when halving the bytes pays and when a faster unit does not; meet the documented shape conditions; bound the error of TF32 and half precision; and read laptopone's measured rates in every precision.")
     .text(
         r#"
-**Beside the CUDA cores.** *Coalescing, occupancy and other reasons a kernel is slow* measured laptopone's arithmetic: 8.0 TFLOP/s in `float` from a kernel of dependent multiply-adds, 132 GFLOP/s in `double`. Its matrix products reached 0.14 to 0.79 TFLOP/s as your own kernels and 5.3 TFLOP/s through cuBLAS's `cublasSgemm`, at n = 1 024. This lesson is about the other units on the same chip, the **tensor cores**, which multiply small matrices instead of single numbers, and about the precisions they need.
+**Beside the CUDA cores.** *Coalescing, occupancy and other reasons a kernel is slow* measured laptopone's arithmetic: 8.0 TFLOP/s in `float` from a kernel of dependent multiply-adds, 132 GFLOP/s in `double`. Its matrix products reached 0.14 to 0.76 TFLOP/s as your own kernels and 5.3 TFLOP/s through cuBLAS's `cublasSgemm`, at n = 1 024. This lesson is about the other units on the same chip, the **tensor cores**, which multiply small matrices instead of single numbers, and about the precisions they need.
 
 *Mixed precision and gradient accumulation* in the training course gave the numerics: what half precision and bfloat16 can hold, why the weights stay in fp32, the gradient scaler, and autocast's lists. None of that is repeated here. This lesson is the hardware under it: what the unit is, as NVIDIA documents it; how code reaches it and how you check that it did; what it buys on laptopone, measured, and what it cannot buy for a kernel that waits on memory; and what it does to the answer.
 
@@ -578,7 +578,7 @@ Every number for laptopone was run for this lesson on that machine (RTX 3050 Ti 
     )
     .text(
         r#"
-**What a tensor core is, in NVIDIA's words.** The CUDA Programming Guide v13.2, section 5.4.11, *Warp Matrix Functions*: "C++ warp matrix operations leverage Tensor Cores to accelerate matrix problems of the form `D=A*B+C`. These operations are supported on mixed-precision floating point data for devices of compute capability 7.0 or higher." One instruction is a warp's: all 32 threads hold pieces of small matrices A, B and C, and together they multiply and add. The Ampere Tuning Guide v13.2 (1.4.1.5, *Improved Tensor Core Operations*) gives the shapes of those instructions, m × n × k: on Ampere, 16 × 8 × 16 for FP16 and BF16 inputs, 16 × 8 × 4 for TF32.
+**What a tensor core is, in NVIDIA's words.** The CUDA Programming Guide v13.2, section 5.4.11, *Warp Matrix Functions*: "C++ warp matrix operations leverage Tensor Cores to accelerate matrix problems of the form `D=A*B+C`. These operations are supported on mixed-precision floating point data for devices of compute capability 7.0 or higher." One instruction is a warp's: all 32 threads hold pieces of small matrices A, B and C, and together they multiply and add. The Ampere Tuning Guide v13.2 (1.4.1.5, *Improved Tensor Core Operations*) gives the shapes of the hardware's own instructions, m × n × k: on Ampere 16 × 8 × 8 and 16 × 8 × 16 for FP16 and BF16 inputs, 16 × 8 × 4 for TF32 (the warp matrix functions work on larger tiles, such as 16 × 16 × 16).
 
 What each generation takes, from the same table and the GA102 whitepaper:
 
@@ -601,7 +601,7 @@ The whitepaper's Table 6 counts the unit. A GA10x SM (its example is the RTX 308
             "A `float16` product on laptoptwo's MX150 (compute capability 6.1)",
         ],
         &[0, 3, 4],
-        "FP16 has had tensor cores since 7.0; INT8 since Turing, and Ampere keeps it (the tuning guide's IMMA row); FP64 only on the A100, whose tuning-guide row is DMMA; the whitepaper says the GA10x chips have none, and laptopone's GPU, not named there but of the same compute capability 8.6, ran `double` at the CUDA cores' 1:64 rate in the last lesson. BF16 arrived with Ampere: Turing's 16-bit row lists FP16 only. The MX150 is Pascal, 6.1, below the 7.0 where tensor cores begin (cuBLAS 2.1.11: \"Tensor cores were first introduced with Volta GPUs (compute capability 7.0 and above)\").\n\nThe tempting mistake is the FP64 on laptopone: the A100 has it, and both are \"Ampere\". The generation's name is not enough; the chip is.",
+        "FP16 has had tensor cores since 7.0; INT8 since Turing, and Ampere keeps it (the tuning guide's IMMA row); FP64 only on the A100, whose tuning-guide row is DMMA; the whitepaper says the GA10x chips have none, and laptopone's GPU, not named there but of the same compute capability 8.6, ran `double` at about the CUDA cores' 1:64 rate (60 to 1 measured) in *Coalescing, occupancy and other reasons a kernel is slow*. BF16 arrived with Ampere: Turing's 16-bit row lists FP16 only. The MX150 is Pascal, 6.1, below the 7.0 where tensor cores begin (cuBLAS 2.1.11: \"Tensor cores were first introduced with Volta GPUs (compute capability 7.0 and above)\").\n\nThe tempting mistake is the FP64 on laptopone: the A100 has it, and both are \"Ampere\". The generation's name is not enough; the chip is.",
     )
     .hint("Go generation by generation: what did Volta, Turing and Ampere each add, and which Ampere chip has FP64 tensor cores?")
     .text(&format!(
@@ -636,9 +636,9 @@ So an fp32 product in PyTorch 2.15 runs without TF32 unless you ask (the flag "d
 
 Read it against the expectation that tensor cores are always faster:
 
-- **No gain at small sizes.** At n = 128 every precision runs at about 0.4 TFLOP/s: a product of 4 MFLOP takes the GPU microseconds, and the loop's launches from Python, each about 5 µs in the last lesson, are the time. From n = 512 the precisions separate, and they reach their plateau at 2 048 to 4 096.
-- **fp16 and bf16: about 16 TFLOP/s**, four times fp32's 4.1 to 4.3 TFLOP/s. (bf16 ran twice; the first run had another process on the GPU and is not shown. Their medians at n = 2 048 and 4 096 differ by up to 17%, so read bf16's plateau as about 13 to 17.)
-- **TF32: 8.1 to 8.2 TFLOP/s**, twice PyTorch's fp32 product, but no more than the 8.0 TFLOP/s laptopone's CUDA cores reached in the last lesson's multiply-add kernel. On this GPU TF32 is not faster than the CUDA cores' peak; it is faster than the fp32 product kernel cuBLAS chose.
+- **No gain at small sizes.** At n = 128 every precision runs at about 0.4 TFLOP/s: a product of 4 MFLOP takes the GPU microseconds, and the loop's launches from Python are the time: 4.2 MFLOP at 0.4 TFLOP/s is about 10 µs a product, the pace at which Python issues them, not the GPU's. From n = 256 the precisions separate, and they reach their plateau at 2 048 to 4 096.
+- **fp16 and bf16: about 16 TFLOP/s**, four times fp32's 4.1 to 4.3 TFLOP/s. (bf16 ran twice; the first run had another process on the GPU and is not shown. Their medians at n = 2 048 and 4 096 differ by up to 17% (the first run is not shown), so read bf16's plateau as about 13 to 17.)
+- **TF32: 8.1 to 8.2 TFLOP/s**, twice PyTorch's fp32 product, but no more than the 8.0 TFLOP/s laptopone's CUDA cores reached in the multiply-add kernel of *Coalescing, occupancy and other reasons a kernel is slow*. On this GPU TF32 is not faster than the CUDA cores' peak; it is faster than the fp32 product kernel cuBLAS chose.
 - **autocast is slower than fp16 tensors**, most at small n: here `a` and `b` are fp32, and every call casts both (the profiler shows a `converting_copy_kernel` before the product). Read 4 and write 2 bytes an element, twice: 12 × 1 024² bytes at 192 GB/s is at least {cast:.1} µs, beside {fp16:.0} µs for the fp16 product. Together they predict {predicted:.1} TFLOP/s at n = 1 024; measured, 8.1. In a model the weights' copies are cached for the region (the training lesson's `cache_enabled`); the activations are cast where they arrive.
 
 **cuBLAS directly.** `gemm.cu` calls `cublasGemmEx` for one product in seven combinations of input type, output type and compute type; the cases differ only in a table row:
@@ -651,7 +651,7 @@ Read it against the expectation that tensor cores are always faster:
 {RUN_GEMM}
 ```
 
-At n = 4 096: fp32 4.0, TF32 8.0, fp16 with fp32 accumulation 16.4, fp16 with fp16 accumulation 32.6, bf16 16.8, int8 57 TOPS. And at n = 1 024 plain fp32 ran at 5.4, the 5.3 of the last lesson, while at 4 096 it ran at 4.0; this lesson did not find out why.
+At n = 4 096: fp32 4.0, TF32 8.0, fp16 with fp32 accumulation 16.4, fp16 with fp16 accumulation 32.6, bf16 16.8, int8 57 TOPS. And at n = 1 024 plain fp32 ran at 5.4, the 5.3 of that lesson, while at 4 096 it ran at 4.0; this lesson did not find out why.
 
 The ratios are the whitepaper's. Its RTX 3080 column (Table 2): "Peak FP16 Tensor TFLOPS with FP16 Accumulate" 119, "with FP32 Accumulate" 59.5, BF16 59.5, TF32 29.8, INT8 238, and "Peak FP32 TFLOPS (non-Tensor)" 29.8. So on a GeForce GA10x, FP32 accumulation runs at half the FP16 rate and TF32 at the CUDA cores' FP32 rate. (The RTX A6000 in Table 3 lists FP16 at 154.8 with either accumulator: the halving is the GeForce card's.) laptopone measured 32.6 : 16.4 : 8.0 : 57, the same 4 : 2 : 1, and 7 for int8 where the whitepaper has 8. As a model of its peaks, Table 6's 512 multiply-adds an SM × 20 SMs × 2 FLOP × 1.695 GHz = {t16} GFLOP/s with FP16 accumulation and {tpk} with FP32; measured, 94% and 95% of them.
 "#,
@@ -664,7 +664,7 @@ The ratios are the whitepaper's. Its RTX 3080 column (Table 2): "Peak FP16 Tenso
     .figure(
         fig("tc-roof"),
         &format!(
-            "A model: the roofline of *The roofline: compute bound or memory bound* for laptopone, with two arithmetic ceilings. The memory roof is 192 GB/s (the last lesson's figure by the Best Practices Guide's formula). The CUDA-core ceiling starts at that lesson's model of 8 680 GFLOP/s, and it also serves half-precision arithmetic outside the tensor cores (the whitepaper's RTX 3080 has the same \"Peak FP16 TFLOPS (non-Tensor)\" as FP32). The tensor-core ceiling starts at {} GFLOP/s, FP16 with FP32 accumulation by the model above. Pick a kernel: SAXPY on 2²⁴ elements, a matrix-vector product (GEMV) and matrix products (GEMM) of n = 256 and 4 096. Half precision halves each kernel's bytes; its products go to the tensor-core ceiling, everything else to the CUDA cores. The time is a bound, the larger of FLOP ÷ ceiling and bytes ÷ bandwidth.",
+            "A model: the roofline of *The roofline: compute bound or memory bound* for laptopone, with two arithmetic ceilings. The memory roof is 192 GB/s (the figure of *Coalescing, occupancy and other reasons a kernel is slow*, by the Best Practices Guide's formula). The CUDA-core ceiling starts at that lesson's model of 8 680 GFLOP/s, and it also serves half-precision arithmetic outside the tensor cores (the whitepaper's RTX 3080 has the same \"Peak FP16 TFLOPS (non-Tensor)\" as FP32). The tensor-core ceiling starts at {} GFLOP/s, FP16 with FP32 accumulation by the model above. Pick a kernel: SAXPY on 2²⁴ elements, a matrix-vector product (GEMV) and matrix products (GEMM) of n = 256 and 4 096. Half precision halves each kernel's bytes; its products go to the tensor-core ceiling, everything else to the CUDA cores. The time is a bound, the larger of FLOP ÷ ceiling and bytes ÷ bandwidth.",
             grouped(tpk as u128)
         ),
     )
@@ -674,7 +674,7 @@ The ratios are the whitepaper's. Its RTX 3080 column (Table 2): "Peak FP16 Tenso
         fig("tc-roof"),
         "half=1&gain=2&bound=memory",
         &format!(
-            "SAXPY, the GEMV, or the GEMM of n = 256. SAXPY reads and writes 12 bytes an element in fp32 and 6 in half; its 2 FLOP are nothing against either ceiling; so its bound halves, from 1.05 ms to 0.52 ms, and the tensor cores play no part: it has no product. The GEMV reads its 4 096 × 4 096 matrix once, 0.5 FLOP a byte in fp32, 1 in half, far left of any ridge: {} µs becomes {} µs. The small GEMM sits near the ridge in both precisions and stays memory bound.\n\nThe large GEMM also gains 2, but under the arithmetic ceiling: that gain is the tensor cores', and it would change if the tensor ceiling moved. A kernel at the memory roof gains exactly the ratio of its bytes, and nothing else.",
+            "SAXPY, the GEMV, or the GEMM of n = 256. SAXPY reads and writes 12 bytes an element in fp32 and 6 in half; its 2 FLOP are nothing against either ceiling; so its bound halves, from 1.05 ms to 0.52 ms, and the tensor cores play no part: it has no product. The GEMV reads its 4 096 × 4 096 matrix once, 0.5 FLOP a byte in fp32, 1 in half, far left of any ridge: {} µs becomes {} µs. The small GEMM sits near the ridge in both precisions and stays memory bound.\n\nThe large GEMM also gains 2, but under the arithmetic ceiling: that gain is the tensor cores', and it would change if the tensor ceiling moved. Measured, the large product gained 4, not 2: cuBLAS's fp32 product ran at 4.0 TFLOP/s, half the CUDA-core ceiling, so a ratio of bounds is not a limit on the gain. A kernel at the memory roof gains exactly the ratio of its bytes, and nothing else.",
             tidy(gemv32_us, 0),
             tidy(gemv_us, 0)
         ),
@@ -728,7 +728,7 @@ So today an odd size still reaches the tensor cores, through a slower kernel. `m
 {RUN_PROF}
 ```
 
-At n = 4 095 the profiler names `cutlass_75_tensorop_f16_s1688gemm_…_align1`: still `tensorop`, but a kernel for alignment 1, at 12.9 TFLOP/s against 16.0 at 4 096. 4 088 and 4 092 are multiples of 8 and 4 and ran at 14.6. A layer of 1 003 outputs pads to 1 008 for the cost of five rows. The names are also how you **check** the path: "Train With Mixed Precision" (its FAQ) says to look in a profile "for kernel names including the strings `[i|s|h]884` or `[i|s|h]1688`", written for Volta and Turing. On laptopone the tensor-core kernels say `tensorop`, `s1688` or `s16816`, the fp32 one `sgemm` without them. The kernel names are not documented as an interface; when in doubt, time it with and without, as `mm.py` does.
+At n = 4 095 the profiler names `cutlass_75_tensorop_f16_s1688gemm_…_align1`: still `tensorop`, but a kernel for alignment 1, at 12.9 TFLOP/s against 16.0 at 4 096. 4 088, a multiple of 8, and 4 092, a multiple of 4 only (8 bytes in fp16, which the rule calls unaligned), both ran at 14.6, slower than 4 096 but alike: on laptopone the clear penalty came at 4 095, with an `align1` kernel. The rule is the documentation's; this run does not show the line at 16 bytes. A layer of 1 003 outputs pads to 1 008 for the cost of five rows. The names are also how you **check** the path: "Train With Mixed Precision" (its FAQ) says to look in a profile "for kernel names including the strings `[i|s|h]884` or `[i|s|h]1688`", written for Volta and Turing. On laptopone the tensor-core kernels say `tensorop`, `s1688` or `s16816`, the fp32 one `sgemm` without them. The kernel names are not documented as an interface; when in doubt, time it with and without, as `mm.py` does.
 "#
     ))
     .figure(
@@ -737,7 +737,7 @@ At n = 4 095 the profiler names `cutlass_75_tensorop_f16_s1688gemm_…_align1`: 
     )
     .goal(
         "tf32fix",
-        "This layer is a `float32` product of a batch of 4 096 by a weight of 1 024 × 4 096 on laptopone, with PyTorch's defaults. Put it on the tensor cores at full alignment with one change, keeping its float32 tensors.",
+        "This layer is a `float32` product of a batch of 4 096 by a weight of 1 024 inputs by 4 096 outputs on laptopone, with PyTorch's defaults. Put it on the tensor cores at full alignment with one change, keeping its float32 tensors.",
         fig("tc-path").set("ty", 0).set("m", 4096).set("n", 4096).set("k", 1024),
         "tc=1&aligned=1&changes=1&ty=1",
         "Choose FP32 + TF32: in PyTorch, `torch.backends.cuda.matmul.allow_tf32 = True` or `torch.set_float32_matmul_precision(\"high\")`. The sizes are multiples of 4 already, the 16 bytes TF32 needs. On laptopone the flag took square products of n = 4 096 from about 4.1 to 8.2 TFLOP/s.\n\nFP16 or BF16 also reach the tensor cores, at twice that again, but they change the tensors' type (autocast, or `.half()`), and the error, as the next part shows. INT8 is a different model, quantised, not a flag.",
@@ -805,9 +805,9 @@ Inside the unit the sums are wider than the inputs. The tuning guide's table: Am
     .hint("Neighbours near 1 are 2⁻¹⁰ apart. How far can rounding to the nearest one move a number?")
     .text(&format!(
         r#"
-**Where autocast puts each layer.** The training lesson listed autocast's float16 and float32 operations from PyTorch's AMP page; on the hardware side the rule reads simply. The float16 list is the products, matrix multiplies and convolutions, the work tensor cores do. The float32 list is what overflows or sums long: softmax, the norms, the losses. Anything on no list runs "in the type defined by their inputs", and when those differ, PyTorch's ordinary type promotion takes the wider: a residual `x + y` of an fp32 input and an fp16 output is fp32.
+**Where autocast puts each layer.** The training lesson listed autocast's float16 and float32 operations from PyTorch's AMP page; on the hardware side the rule reads simply. The float16 list is the products, matrix multiplies and convolutions, the work tensor cores do. The float32 list is what overflows or sums long: softmax, layer and group norms, the losses. Anything on no list runs "in the type defined by their inputs", and when those differ, PyTorch's ordinary type promotion takes the wider: a residual `x + y` of an fp32 input and an fp16 output is fp32.
 
-**Channels last, for convolutions.** NVIDIA's "Convolutional Layers" guide (4.1): "convolutions implemented for Tensor Cores require NHWC layout and are fastest when input tensors are laid out in NHWC", while "NCHW layouts can still be operated on by Tensor Cores, but include some overhead due to automatic transpose operations". PyTorch's default is NCHW. `torch.channels_last` ("Tensor Attributes", 2.15) is "NHWC order", the channels densest; the tutorial "Channels Last Memory Format in PyTorch" converts with `model = model.to(memory_format=torch.channels_last)` once and `input = input.to(memory_format=torch.channels_last)` for every input, and reports "over 22% performance gains" with NVIDIA's AMP on Volta. On laptopone, `conv.py`, one 3 × 3 convolution of 64 channels on 32 images of 56 × 56:
+**Channels last, for convolutions.** NVIDIA's "Convolutional Layers" guide (4.1): "convolutions implemented for Tensor Cores require NHWC layout and are fastest when input tensors are laid out in NHWC", while "NCHW layouts can still be operated on by Tensor Cores, but include some overhead due to automatic transpose operations". PyTorch's default is NCHW. `torch.channels_last` ("Tensor Attributes", 2.15) is "NHWC order", the channels densest; the tutorial "Channels Last Memory Format in PyTorch" converts with `model = model.to(memory_format=torch.channels_last)` once and `input = input.to(memory_format=torch.channels_last)` for every input, and reports "over 22% performance gains" for ResNet-50 with NVIDIA's AMP on GPUs with tensor cores. On laptopone, `conv.py`, one 3 × 3 convolution of 64 channels on 32 images of 56 × 56:
 
 ```
 {RUN_CONV}
@@ -1161,7 +1161,7 @@ impl Figure for Roof {
             (8.0, 284.0),
             "lf-small lf-bold",
             &format!(
-                "half precision: {} times faster at best",
+                "half precision: the bounds differ {} times",
                 tidy(self.gain(), 2)
             ),
         );
@@ -1220,7 +1220,7 @@ impl Figure for Roof {
         let (_, _, t16, m16) = self.run(true);
         let word = |m: bool| if m { "memory" } else { "arithmetic" };
         format!(
-            "{name} is bound by {} in fp32, no faster than {}, and by {} in half precision, no faster than {}: at best {} times faster in half.",
+            "{name} is bound by {} in fp32, no faster than {}, and by {} in half precision, no faster than {}: the bounds differ {} times.",
             word(m32),
             time(t32),
             word(m16),
