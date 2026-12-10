@@ -10,8 +10,11 @@
 //! Part one was run on a 2-core ARM server shared with other work, Python
 //! 3.14.4, on 10 December 2026, and again in part on laptopone and
 //! laptoptwo. Part two was run on laptopone, with readings from laptoptwo
-//! and laptopthree, the same day (Run 33 of the laptop runs): packages
-//! installed and purged again, arrays only on loop devices over files.
+//! and laptopthree, the same day (Run 33 of the laptop runs), and its
+//! arrays, fio pairs and drive counters again as now written (Run 35):
+//! mdadm, blktrace and sysstat unpacked with `dpkg-deb -x`, not installed,
+//! arrays only on loop devices over files, every device name read from a
+//! file the lab wrote.
 //! Part three, BeeGFS 8.4.2 with IOR and mdtest, and the Ceph coda were not
 //! run: they are written from the BeeGFS 8.4 documentation (doc.beegfs.io,
 //! the download page, the release notes, the licensing page and the BeeGFS
@@ -51,7 +54,7 @@ fn lab() -> Lesson {
 
 **Part one** needs one Linux machine and no root: your server, or any Linux laptop. Seven small programs read what the device under a folder says about itself (*Disks and flash*), write and read a file in the ways *A filesystem on one machine* and lesson 8 compared and count what reached the device, show a file's extents and the safe replace with its system calls, encode a file with lesson 3's code and rebuild it, and do lesson 5's stripe arithmetic. Every output quoted in part one came from a 2-core ARM server that was running other work at the time (Ubuntu, kernel 7.0, Python 3.14.4, ext4 on a cloud block volume), on 10 December 2026. Where laptopone or laptoptwo printed something different, that is quoted too.
 
-**Part two** needs root on a Linux laptop: the drive's own counters, fio in pairs, Linux md's RAID 5 and 6 on loop devices, a block trace of one write, and ext4's data modes. It never touches a disk or a partition: every array is built from files. It was run on laptopone on 10 December 2026, with readings from laptoptwo and laptopthree, and its output is quoted with the laptop's name. Serial numbers and UUIDs show as `(removed)`.
+**Part two** needs root on a Linux laptop: the drive's own counters, fio in pairs, Linux md's RAID 5 and 6 on loop devices, a block trace of one write, and ext4's data modes. It never touches a disk or a partition: every array is built from files. It was run on laptopone on 10 December 2026, with readings from laptoptwo and laptopthree, and its output is quoted with the laptop's name. Serial numbers, firmware revisions and UUIDs show as `(removed)`.
 
 **Part three** deploys BeeGFS on the three laptops and measures it with fio, IOR and mdtest. It was not run; its first step says what that means."#,
     )
@@ -66,7 +69,7 @@ cp -r learn/labs/storage ~/storage-lab
 cd ~/storage-lab
 ```
 
-Read `README.md`, then `device.sh`: it finds the filesystem under a folder with `findmnt -T`, the disk under that with `lsblk -no PKNAME`, and prints the disk's `queue/` files. It only reads. Run it:
+Read `README.md`, then `device.sh`: it finds the filesystem under a folder with `findmnt -T`, the disk under that with `lsblk -no PKNAME`, and prints the disk's `queue/` files. It only reads. It expects the folder to be on a disk or a partition. By my reading of the programs, which was not tried: on btrfs, it and the two Python programs after it stop with an error, because btrfs reports no block device of its own; on LVM or LUKS they find the device-mapper device (`dm-0`), not the drive, or stop. Run it:
 
 ```bash
 sh device.sh .
@@ -91,7 +94,7 @@ hardware queue 1: cpus 1, tags 256
 /dev/sda1 ext4 rw,relatime,discard,errors=remount-ro,commit=30
 ```
 
-*Disks and flash* read the same server: 512-byte logical blocks on 4 KiB physical ones. `rotational: 1` is not a platter. The disk is a cloud provider's network volume (its model file says `BlockVolume`), and the flag is only what the virtual disk reports about itself. `write_cache: write through` says there is no volatile cache to flush, so the kernel sends no flushes to this disk; `fua: 0`, no forced-unit-access writes either. `discard_granularity` and the `discard` mount option: freed blocks are discarded in 32 KiB units as they are freed. `[none]`: no I/O scheduler. One hardware queue for each CPU, each with 256 tags, the requests it can have in flight. `read_ahead_kb` and `max_sectors_kb` come back in the next tasks: the read-ahead a buffered read may trigger, and the largest request the kernel will build.
+*Disks and flash* read the same server: 512-byte logical blocks on 4 KiB physical ones. `rotational: 1` is not a platter. The disk is a cloud provider's network volume (its model file says `BlockVolume`), and the flag is only what the virtual disk reports about itself. `write_cache: write through` says there is no volatile cache to flush, so the kernel sends no flushes to this disk; `fua: 0`, no forced-unit-access writes either. The `discard` mount option: ext4 tells the device which blocks it freed, after the journal commit that freed them; `discard_granularity` says the device handles such discards in units of 32 KiB. `[none]`: no I/O scheduler. One hardware queue for each CPU, each with 256 tags, the requests it can have in flight. `read_ahead_kb` and `max_sectors_kb` come back in the next tasks: the read-ahead a buffered read may trigger, and the largest request the kernel will build.
 
 laptopone's NVMe drive, the same script, cut to the lines that differ:
 
@@ -363,18 +366,80 @@ stripes 10 to 14, 4 of 4 objects:
 Five stripes touched, four objects, object 2 twice: its range runs from stripe 10's last 1 048 571 bytes into stripe 14's first 5. `layout.py 1M 4 1048575 2M+2` touches all four objects, one byte of the first and one of the last, and `layout.py 4M 4 8M 4M` exactly one."##,
     )
     .text(
-        r#"**Part two: one laptop, root, and nothing but files.** Everything from here on runs on a Linux laptop where you have root; the outputs are laptopone's. The packages are Ubuntu 26.04's: `fio`, `nvme-cli` and `e2fsprogs` were already installed on laptopone (fio 3.41, nvme-cli 2.16, e2fsprogs 1.47.2), and the lab installed `mdadm` 4.5, `sysstat` 12.7.7 (for `iostat`) and `blktrace` 1.2.0. macOS has neither `mdadm` nor `blktrace`; on a Mac, part two stops after the drive's counters.
+        r#"**Part two: one laptop, root, and nothing but files.** Everything from here on runs on a Linux laptop where you have root; the outputs are laptopone's, from 10 December 2026 (Ubuntu 26.04, kernel 7.0). fio 3.41 and nvme-cli 2.16 were already installed there. The rest is Ubuntu 26.04's `mdadm` 4.5, `sysstat` 12.7.7 (for `iostat`) and `blktrace` 1.2.0. macOS has neither `mdadm` nor `blktrace`; on a Mac, part two stops after the drive's counters.
 
-Installing `mdadm` does more than add a command. On laptopone its installation wrote `/etc/mdadm/mdadm.conf`, with only `HOMEHOST <system>` and `MAILADDR root` in it and no array lines. It also regenerated the boot configuration (`update-grub`) and the initramfs, and enabled the `mdmonitor` and `mdcheck` timers; `sysstat` enabled its collection service. None of this harms the laptop, but it is why the last task purges the packages again, which regenerates the initramfs once more. Do not add array lines to `mdadm.conf`: an array listed there is assembled at the next boot.
+You can get those three in two ways, and the choice is yours. **Installing** them is the usual way, and it does more than add commands. On laptopone the install of `mdadm` wrote `/etc/mdadm/mdadm.conf`, with only `HOMEHOST <system>` and `MAILADDR root` in it and no array line. It also regenerated the boot configuration (`update-grub`) and the initramfs, and enabled `mdmonitor` timers; `sysstat` enabled its collection service. On a laptop without arrays this changes nothing at boot, but it does rewrite boot files, so check that `/boot` has room first; and purging the packages at the end regenerates the initramfs again. Never add array lines to `mdadm.conf`: an array listed there is assembled at the next boot. **Unpacking** them without installing changes no boot file: `apt-get download` fetches the three packages into the lab folder, `dpkg-deb -x` unpacks them there, and you run the programs by their path. No maintainer script runs, so there is no initramfs, no `update-grub`, no timer and no `/etc/mdadm`, and removing the folder removes them. That is how the outputs below were made. Its one difference: without `mdadm`'s udev rules nothing creates `/dev/md/NAME`, so the unpacked `mdadm` runs with `MDADM_NO_UDEV=1`, which makes it create the device nodes itself (mdadm(8), *ENVIRONMENT*). The folder `/dev/md` it makes can be read only by root and the `disk` group, and stopping the array leaves the links behind, so the last task removes them.
 
-The rules this part keeps: never a raw disk or partition (the arrays are loop devices over 256 MB files in `~/storage-lab/disks`); fio only on files of at most 1 GiB, smaller than your free memory; every step ends by removing what it made; and at the end `losetup -a` and `/proc/mdstat` show nothing of the lab."#,
+The rules this part keeps: never a raw disk or partition, and no array on a machine that already has one. The arrays are loop devices over 256 MiB files in `~/storage-lab/disks` (on laptopone, `~/learn-infra/stlab/disks`). fio runs only on files of at most 1 GiB, smaller than your free memory. No device that a command writes to is typed by hand: each one is read from a file the lab wrote, or is the lab's own `/dev/md/lab5` or `/dev/md/lab6`, and you `echo` it and look before any command that erases. Every step ends by removing what it made."#,
     )
     .task(
-        r##"**The drive's own counters.** Install what is missing (`--no-install-recommends` keeps out the mail server and the rest that `mdadm` recommends):
+        r##"**What is there, and the drive's own counters.** First note what is already installed. At the end, purge only what this command did not list:
 
 ```bash
-sudo apt-get install -y --no-install-recommends fio mdadm sysstat blktrace nvme-cli e2fsprogs
+dpkg -l mdadm sysstat blktrace fio nvme-cli | grep ^ii
 ```
+
+```
+ii  fio            3.41-2       amd64        flexible I/O tester
+ii  nvme-cli       2.16-1       amd64        NVMe management tool
+```
+
+```bash
+cat /proc/mdstat
+```
+
+```
+Personalities :
+unused devices: <none>
+```
+
+If `/proc/mdstat` lists any array, do not install or purge `mdadm` here, and build no array: use a machine without arrays. Note which RAID modules are already loaded (btrfs uses `xor` and `raid6_pq`, so on a machine with btrfs they may already be there); at the end you unload only the others. On laptopone this printed nothing:
+
+```bash
+lsmod | grep -E '^(raid456|raid6_pq|xor|async_tx) '
+```
+
+Then get the tools one way or the other. To install, see first what the install would do, and check the room in `/boot`. If `fio` or `nvme-cli` was missing, add it to both lines:
+
+```bash
+sudo apt-get install --simulate --no-install-recommends mdadm sysstat blktrace
+```
+
+```bash
+df -h /boot
+```
+
+```bash
+sudo apt-get install -y --no-install-recommends mdadm sysstat blktrace
+```
+
+```bash
+MDADM=mdadm; BLKTRACE=blktrace; BLKPARSE=blkparse; IOSTAT=iostat
+```
+
+Or unpack them without installing, in the lab folder:
+
+```bash
+cd ~/storage-lab
+```
+
+```bash
+apt-get download mdadm blktrace sysstat
+```
+
+```bash
+for d in mdadm_*.deb blktrace_*.deb sysstat_*.deb; do dpkg-deb -x "$d" tools; done
+```
+
+```bash
+T=$HOME/storage-lab/tools
+```
+
+```bash
+MDADM="env MDADM_NO_UDEV=1 $T/usr/sbin/mdadm"; BLKTRACE=$T/usr/sbin/blktrace; BLKPARSE=$T/usr/bin/blkparse; IOSTAT=$T/usr/bin/iostat
+```
+
+These variables live in this terminal only: run the rest of part two in it. Now the drive:
 
 ```bash
 sudo nvme list
@@ -383,7 +448,7 @@ sudo nvme list
 ```
 Node                  Generic               SN                   Model                                    Namespace  Usage                      Format           FW Rev
 --------------------- --------------------- -------------------- ---------------------------------------- ---------- -------------------------- ---------------- --------
-/dev/nvme0n1          /dev/ng0n1            (removed)     INTEL SSDPEKNU512GZ                      0x1        512.11  GB / 512.11  GB    512   B +  0 B   002C
+/dev/nvme0n1          /dev/ng0n1            (removed)     INTEL SSDPEKNU512GZ                      0x1        512.11  GB / 512.11  GB    512   B +  0 B   (removed)
 ```
 
 ```bash
@@ -393,24 +458,24 @@ sudo nvme smart-log /dev/nvme0
 ```
 Smart Log for NVME device:nvme0 namespace-id:ffffffff
 critical_warning			: 0
-temperature				: 29 °C (302 K, 84 °F)
+temperature				: 30 °C (303 K, 86 °F)
 available_spare				: 100%
 available_spare_threshold		: 10%
 percentage_used				: 7%
 ...
-Data Units Read				: 115430946 (59.10 TB)
-Data Units Written			: 33471801 (17.14 TB)
-host_read_commands			: 1396728321
-host_write_commands			: 531615628
+Data Units Read				: 115441051 (59.11 TB)
+Data Units Written			: 33486662 (17.15 TB)
+host_read_commands			: 1397394482
+host_write_commands			: 531741543
 ...
-power_on_hours				: 18095
+power_on_hours				: 18096
 unsafe_shutdowns			: 349
 media_errors				: 0
 num_err_log_entries			: 0
 ...
 ```
 
-A data unit is 1 000 units of 512 bytes (*Disks and flash*): 33 471 801 × 512 000 bytes = 17.14 TB written in 18 095 hours, which `nvme-cli` already shows in brackets. The drive rates its own wear at 7 %. That counts bytes the host sent; what the flash really wrote, with its garbage collection, the log does not show. laptopthree's drive, read the same way: 18.73 TB written in 2 499 hours, 3 % used, and 2 072 error-log entries with `media_errors` 0; what those entries hold is a question for `nvme error-log`, not tried here. laptoptwo has no NVMe drive, and its SATA SSD has no such log for `nvme-cli`.
+A data unit is 1 000 units of 512 bytes (*Disks and flash*): 33 486 662 × 512 000 bytes = 17.15 TB written in 18 096 hours, which `nvme-cli` already shows in brackets. The drive rates its own wear at 7 %. That counts bytes the host sent; what the flash really wrote, with its garbage collection, the log does not show. laptopthree's drive, read the same way: 18.73 TB written in 2 499 hours, 3 % used, and 2 072 error-log entries with `media_errors` 0; what those entries hold is a question for `nvme error-log`, not tried here. laptoptwo has no NVMe drive, and its SATA SSD has no such log for `nvme-cli`.
 
 ```bash
 cat /sys/block/nvme0n1/queue/scheduler
@@ -436,7 +501,17 @@ No scheduler on the NVMe drive (`[none]`), `mq-deadline` on laptoptwo's SATA SSD
     )
     .hint("Little's law: what must happen to the latency if the IOPS rise less than 32 times?")
     .task(
-        r##"**fio in pairs.** Each pair answers one question; predict it before you run it. Work in the lab folder, on the SSD. First a 1 GiB file to read (with `--end_fsync=1` it is on the drive when fio returns):
+        r##"**fio in pairs.** Each pair answers one question; predict it before you run it. Work in the lab folder, on the SSD, and find the disk under it as `device.sh` does (on btrfs `findmnt` adds the subvolume in brackets and this fails; on LVM or LUKS it names the `dm` device, not the drive):
+
+```bash
+DISK=$(lsblk -no PKNAME "$(findmnt -no SOURCE -T .)")
+```
+
+```bash
+echo $DISK
+```
+
+First a 1 GiB file to read (with `--end_fsync=1` it is on the drive when fio returns):
 
 ```bash
 timeout 60 fio --name=make --filename=f1g --rw=write --bs=1m --size=1g --end_fsync=1
@@ -449,17 +524,18 @@ timeout 30 fio --name=qd1 --filename=f1g --rw=randread --bs=4k --size=1g --direc
 ```
 
 ```
-  read: IOPS=16.3k, BW=63.5MiB/s (66.6MB/s)(318MiB/5001msec)
+  read: IOPS=16.0k, BW=62.6MiB/s (65.6MB/s)(313MiB/5001msec)
+    slat (nsec): min=3216, max=78216, avg=5611.61, stdev=1436.07
+    clat (usec): min=20, max=5083, avg=55.39, stdev=19.07
+     lat (usec): min=51, max=5161, avg=61.00, stdev=19.40
 ...
-     lat (usec): min=51, max=5305, avg=60.12, stdev=20.82
-...
-  nvme0n1: ios=79539/0, sectors=636312/0, merge=0/0, ticks=4019/0, in_queue=4020, util=69.82%
+  nvme0n1: ios=78389/0, sectors=627112/0, merge=0/0, ticks=3928/0, in_queue=3928, util=72.92%
 ```
 
-In a second terminal, start `iostat` before the next run; it prints a line for the drive every second, eight times:
+Start `iostat` in the background, so that it prints a line for the drive every second, eight times, into a file while the second run goes:
 
 ```bash
-iostat -dx nvme0n1 1 8
+timeout 15 $IOSTAT -dx $DISK 1 8 > iostat.txt &
 ```
 
 ```bash
@@ -468,20 +544,29 @@ timeout 30 fio --name=qd32 --filename=f1g --rw=randread --bs=4k --size=1g --dire
 
 ```
   read: IOPS=111k, BW=432MiB/s (453MB/s)(2160MiB/5001msec)
-...
-     lat (usec): min=44, max=5585, avg=289.01, stdev=207.17
+    slat (nsec): min=2875, max=84759, avg=5269.71, stdev=2478.88
+    clat (usec): min=33, max=5618, avg=283.70, stdev=208.52
+     lat (usec): min=42, max=5643, avg=288.97, stdev=208.53
 ```
 
-One of `iostat`'s seconds during it (columns cut):
+```bash
+cat iostat.txt
+```
+
+One of its seconds during the run, columns cut:
 
 ```
 Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz ... aqu-sz  %util
-nvme0n1       111252.00 445012.00     0.00   0.00    0.27     4.00 ...  30.58  85.10
+nvme0n1       111498.00 445992.00     0.00   0.00    0.27     4.00 ...  30.57  84.90
 ```
 
-6.8 times the IOPS for 32 times the depth, and each read 4.8 times slower. Little's law checks both: 1 ÷ 60.12 µs is 16 633 a second, and 32 ÷ 289.01 µs is 110 723, against fio's 111k. `iostat` saw the same from the device's side: 111 252 reads a second at 0.27 ms is 30 in the queue, its `aqu-sz` of 30.58. Its `%util` of 85 is the share of time the drive had anything in flight, not how busy its flash was: lesson 8's warning about that column.
+About 7 times the IOPS for 32 times the depth, and each read 4.7 times slower. Little's law checks both, with fio's `lat`, the time from submitting a read to its completion (`clat` leaves out the submission, `slat`, about 5 µs here): 1 ÷ 61.00 µs is 16 393 a second against fio's 16.0k, and 32 ÷ 288.97 µs is 110 738 against its 111k. `iostat` saw the same from the device's side: 111 498 reads a second at 0.27 ms is 30 in the queue, its `aqu-sz` of 30.57. Its `%util` of 85 is the share of time the drive had anything in flight, not how busy its flash was: lesson 8's warning about that column.
 
-The second pair: buffered reads of a file smaller than memory. laptopone had 13 970 MiB available; read the file once to cache it, and tell fio not to drop it:
+```bash
+rm iostat.txt
+```
+
+The second pair: buffered reads of a file smaller than memory. laptopone had 14 272 980 kB available (`MemAvailable` in `/proc/meminfo`); read the file once to cache it, and tell fio not to drop it:
 
 ```bash
 cat f1g > /dev/null
@@ -492,13 +577,14 @@ timeout 30 fio --name=cached --filename=f1g --rw=randread --bs=4k --size=1g --in
 ```
 
 ```
-  read: IOPS=836k, BW=3267MiB/s (3425MB/s)(16.0GiB/5000msec)
-     lat (nsec): min=781, max=66067, avg=1000.25, stdev=487.44
+  read: IOPS=839k, BW=3277MiB/s (3436MB/s)(16.0GiB/5000msec)
+    clat (nsec): min=751, max=43180, avg=974.88, stdev=458.55
+     lat (nsec): min=781, max=43210, avg=1003.07, stdev=465.06
 ...
-  nvme0n1: ios=0/2, sectors=0/24, merge=0/1, ticks=0/6, in_queue=6, util=0.10%
+  nvme0n1: ios=0/2, sectors=0/128, merge=0/14, ticks=0/6, in_queue=6, util=0.10%
 ```
 
-836 000 reads a second at one microsecond each, and `ios=0` reads on the drive: memory, not storage (lesson 8). Without `--invalidate=0`, fio drops the file's cached pages before it starts.
+839 000 reads a second at about one microsecond each, and no read on the drive (`ios=0/2`: two writes, someone else's): memory, not storage (lesson 8). Without `--invalidate=0`, fio drops the file's cached pages before it starts.
 
 ```bash
 rm f1g
@@ -511,7 +597,9 @@ timeout 60 fio --name=nofsync --filename=w1g --rw=write --bs=1m --size=1g
 ```
 
 ```
-  write: IOPS=3038, BW=3039MiB/s (3186MB/s)(1024MiB/337msec); 0 zone resets
+nofsync: Laying out IO file (1 file / 1024MiB)
+...
+  write: IOPS=3112, BW=3112MiB/s (3264MB/s)(1024MiB/329msec); 0 zone resets
 ...
   nvme0n1: ios=0/0, sectors=0/0, merge=0/0, ticks=0/0, in_queue=0, util=0.00%
 ```
@@ -525,16 +613,16 @@ timeout 60 fio --name=endfsync --filename=w1g --rw=write --bs=1m --size=1g --end
 ```
 
 ```
-  write: IOPS=963, BW=963MiB/s (1010MB/s)(1024MiB/1063msec); 0 zone resets
+  write: IOPS=969, BW=970MiB/s (1017MB/s)(1024MiB/1056msec); 0 zone resets
 ...
-  nvme0n1: ios=0/6081, sectors=0/1556736, merge=0/0, ticks=0/40303, in_queue=40303, util=52.58%
+  nvme0n1: ios=0/6127, sectors=0/1568512, merge=0/0, ticks=0/26922, in_queue=26922, util=52.68%
 ```
 
 ```bash
 rm w1g
 ```
 
-Without the `fsync`, 3 039 MiB/s and no write on the drive at all: the run measured copying into the page cache. With it, 963 MiB/s, and 1 556 736 sectors (760 MiB) went to the drive while fio ran. By my reading the rest of the 1 GiB was written before the job started, while fio laid the file out (it printed `Laying out IO file`). Report the second number, and say how it was measured."##,
+Without the `fsync`, 3 112 MiB/s and no write on the drive at all: the run measured copying into the page cache. With it, 970 MiB/s, and 1 568 512 sectors went to the drive while fio ran: 766 MiB, not the 1 024 MiB written. fio's layout step writes nothing for a write job (in fio 3.41's `filesetup.c` it only allocates the file), and where the rest went this run does not show. Report the second number, and say how it was measured."##,
     )
     .choice(
         "raidios",
@@ -546,11 +634,11 @@ Without the `fsync`, 3 039 MiB/s and no write on the drive at all: the run measu
             "Reads of all three data members' 4 KiB, then writes to all four members",
         ],
         0,
-        "md counts the reads each way needs (*RAID and erasure coding*). Read-modify-write reads the old block and the old parity: 2. Reconstruct-write reads the stripe's other data blocks: with three data members, also 2. A tie, and for RAID 5 md gives the tie to reconstruct-write. Then 2 writes, the new data and the new parity: four requests for one, either way.\n\nThe tempting second answer is the textbook small write, read-modify-write; it is what md does on wider arrays, where the other data blocks outnumber two, but not on four members. The third is the write hole that md's parity update avoids, and the last reads a block it is about to overwrite.",
+        "md counts the reads each way needs (*RAID and erasure coding*). Read-modify-write reads the old block and the old parity: 2. Reconstruct-write reads the stripe's other data blocks: with three data members, also 2. A tie, and for RAID 5 md gives the tie to reconstruct-write. Then 2 writes, the new data and the new parity: four requests for one, either way.\n\nThe tempting second answer is the textbook small write, read-modify-write; it is what md does on wider arrays, where the other data blocks outnumber two, but not on four members. The third would leave the parity stale until later, so a lost member would come back wrong; md writes the data and the parity in the same stripe operation (the window between those two writes is the write hole, which only a journal or a partial parity log closes). The last reads a block it is about to overwrite.",
     )
     .hint("Count the reads each way would need with three data members. Who gets a tie?")
     .task(
-        r##"**RAID 5 from four files, a failure and a rebuild.** Make five files of 256 MB and attach each to a loop device:
+        r##"**RAID 5 from four files, a failure and a rebuild.** Make five files of 256 MiB:
 
 ```bash
 mkdir -p ~/storage-lab/disks
@@ -564,14 +652,42 @@ cd ~/storage-lab/disks
 for i in 0 1 2 3 4; do truncate -s 256M d$i; done
 ```
 
+Before creating anything, `cat /proc/mdstat` must list no array; if it lists one, stop. Attach each file to a loop device once, and keep the names the kernel chose in a file, `loops`:
+
 ```bash
-for i in 0 1 2 3 4; do sudo losetup --find --show d$i; done
+for i in 0 1 2 3 4; do sudo losetup --find --show d$i; done | tee loops
 ```
 
-It prints the loop devices it chose; on laptopone, `/dev/loop0` to `/dev/loop4`. Use your own names below if they differ. Create a RAID 5 of the first four. mdadm 4.5 asks whether to add a write-intent bitmap (`[y/N]?`); laptopone's answer was `N`, the default:
+```bash
+L0=$(sed -n 1p loops); L1=$(sed -n 2p loops); L2=$(sed -n 3p loops); L3=$(sed -n 4p loops); L4=$(sed -n 5p loops)
+```
+
+From here on every device is `$L0` to `$L4` or the lab's own array, never a name you type. Look at them, and check that each is backed by one of your files:
 
 ```bash
-sudo mdadm --create /dev/md0 --level=5 --raid-devices=4 /dev/loop0 /dev/loop1 /dev/loop2 /dev/loop3
+echo $L0 $L1 $L2 $L3 $L4
+```
+
+```bash
+losetup -l -O NAME,BACK-FILE | grep "$PWD/d"
+```
+
+```
+/dev/loop1 /home/bobby/learn-infra/stlab/disks/d1
+/dev/loop4 /home/bobby/learn-infra/stlab/disks/d4
+/dev/loop2 /home/bobby/learn-infra/stlab/disks/d2
+/dev/loop0 /home/bobby/learn-infra/stlab/disks/d0
+/dev/loop3 /home/bobby/learn-infra/stlab/disks/d3
+```
+
+On laptopone they were `/dev/loop0` to `/dev/loop4`; on a desktop with snaps they are higher numbers. Create a RAID 5 of the first four, named `lab5` (`--bitmap=none` answers mdadm 4.5's question about a write-intent bitmap in advance), and find its kernel name:
+
+```bash
+sudo $MDADM --create /dev/md/lab5 --name=lab5 --level=5 --raid-devices=4 --bitmap=none $L0 $L1 $L2 $L3
+```
+
+```bash
+MD=$(basename "$(sudo readlink -f /dev/md/lab5)")
 ```
 
 ```bash
@@ -581,40 +697,58 @@ cat /proc/mdstat
 Right after the create, and a second later:
 
 ```
-md0 : active raid5 loop3[4](S) loop2[2] loop1[1] loop0[0]
+md127 : active raid5 loop3[4] loop2[2] loop1[1] loop0[0]
       780288 blocks super 1.2 level 5, 512k chunk, algorithm 2 [4/3] [UUU_]
+      [>....................]  recovery =  1.5% (4108/260096) finish=1.0min speed=4108K/sec
 ```
 
 ```
-      [===============>.....]  recovery = 77.2% (201472/260096) finish=0.0min speed=201472K/sec
+      [===============>.....]  recovery = 77.2% (201600/260096) finish=0.0min speed=201600K/sec
 ```
 
-The fourth member starts as a spare, `(S)`, and the array as degraded, `[UUU_]`: mdadm(8) says a new RAID 5 is made "degraded ... with an extra spare drive" because building the spare in "is in general faster than resyncing the parity". 780 288 KiB is three members' worth of data: each member gives 260 096 KiB, its 256 MiB less 2 MiB of metadata at the front (`Data Offset : 4096 sectors`). Wait for the build, then look:
+The fourth member starts as a spare and the array as degraded, `[UUU_]`: mdadm(8) says a new RAID 5 is made "degraded ... with an extra spare drive" because building the spare in "is in general faster than resyncing the parity". The kernel named it `md127` here. 780 288 KiB is three members' worth of data: each member gives 260 096 KiB, its 256 MiB less 2 MiB at the front for md's metadata (`Data Offset : 4096 sectors`, below). Wait for the build, then look:
 
 ```bash
-sudo mdadm --detail /dev/md0
+sudo $MDADM --wait /dev/md/lab5
+```
+
+```bash
+sudo $MDADM --detail /dev/md/lab5
 ```
 
 ```
         Raid Level : raid5
         Array Size : 780288 (762.00 MiB 799.01 MB)
+     Used Dev Size : 260096 (254.00 MiB 266.34 MB)
 ...
             Layout : left-symmetric
         Chunk Size : 512K
 ...
               UUID : (removed)
+...
 ```
 
-Creating it loaded the RAID modules (none were loaded before on laptopone):
+Creating it loaded the RAID modules, none of which were loaded before on laptopone:
 
 ```bash
-lsmod
+lsmod | grep -E '^(raid456|raid6_pq|xor|async_tx|async_pq|async_xor|async_memcpy|async_raid6_recov) '
 ```
 
-`raid456`, `async_raid6_recov`, `async_memcpy`, `async_pq`, `async_xor`, `async_tx`, `xor` and `raid6_pq` were among its lines. Put a filesystem on it and a 200 MiB file:
+```
+raid456               208896  1
+async_raid6_recov      20480  1 raid456
+async_memcpy           16384  2 raid456,async_raid6_recov
+async_pq               20480  2 raid456,async_raid6_recov
+async_xor              16384  3 async_pq,raid456,async_raid6_recov
+async_tx               16384  5 async_pq,async_memcpy,async_xor,raid456,async_raid6_recov
+xor                    24576  1 async_xor
+raid6_pq              126976  3 async_pq,raid456,async_raid6_recov
+```
+
+Put a filesystem on it and a 200 MiB file:
 
 ```bash
-sudo mkfs.ext4 /dev/md0
+sudo mkfs.ext4 -q /dev/md/lab5
 ```
 
 ```bash
@@ -622,7 +756,7 @@ mkdir -p mnt
 ```
 
 ```bash
-sudo mount /dev/md0 mnt
+sudo mount /dev/md/lab5 mnt
 ```
 
 ```bash
@@ -630,7 +764,7 @@ sudo chown "$USER" mnt
 ```
 
 ```bash
-dd if=/dev/urandom of=mnt/f bs=1M count=200 status=none
+timeout 60 dd if=/dev/urandom of=mnt/f bs=1M count=200 status=none
 ```
 
 ```bash
@@ -641,20 +775,29 @@ sync
 sha256sum mnt/f
 ```
 
-`3c434c815be766f3caac59a94eea63a6db41841a1e931394eacc13f864bbce70  mnt/f`. Fail a member:
-
-```bash
-sudo mdadm /dev/md0 --fail /dev/loop1
+```
+33cc4ac0b37f99e0e4a8761df54ef2449df8555438b506a1e85ac73ddb8ee081  mnt/f
 ```
 
-`/proc/mdstat` shows `loop1[1](F)` and `[U_UU]`. Unmount and mount again, so that the file is read from the array rather than from memory, and check it:
+Fail a member:
+
+```bash
+sudo $MDADM /dev/md/lab5 --fail $L1
+```
+
+```
+md127 : active raid5 loop3[4] loop2[2] loop1[1](F) loop0[0]
+      780288 blocks super 1.2 level 5, 512k chunk, algorithm 2 [4/3] [U_UU]
+```
+
+Unmount and mount again, so that the file is read from the array rather than from memory, and check it:
 
 ```bash
 sudo umount mnt
 ```
 
 ```bash
-sudo mount /dev/md0 mnt
+sudo mount /dev/md/lab5 mnt
 ```
 
 ```bash
@@ -664,91 +807,115 @@ sha256sum mnt/f
 The same sum: every block of the failed member was computed from the other three. Remove it, add the fifth file, and watch the rebuild:
 
 ```bash
-sudo mdadm /dev/md0 --remove /dev/loop1
+sudo $MDADM /dev/md/lab5 --remove $L1
 ```
 
 ```bash
-sudo mdadm /dev/md0 --add /dev/loop4
+sudo $MDADM /dev/md/lab5 --add $L4
 ```
 
 ```bash
 cat /proc/mdstat
 ```
 
+Half a second after the add:
+
 ```
-md0 : active raid5 loop4[5] loop3[4] loop2[2] loop0[0]
+md127 : active raid5 loop4[5] loop3[4] loop2[2] loop0[0]
       780288 blocks super 1.2 level 5, 512k chunk, algorithm 2 [4/3] [U_UU]
-      [===============>.....]  recovery = 77.6% (202368/260096) finish=0.0min speed=202368K/sec
+      [==========>..........]  recovery = 50.6% (132404/260096) finish=0.0min speed=132404K/sec
 ```
 
 ```bash
-cat /sys/block/md0/md/sync_speed /sys/block/md0/md/sync_speed_max /proc/sys/dev/raid/speed_limit_max
+cat /sys/block/$MD/md/sync_speed_max /proc/sys/dev/raid/speed_limit_max
 ```
 
 ```
-202368
 200000 (system)
 200000
 ```
 
-The rebuild ran at about md's ceiling, `speed_limit_max`, 200 000 KiB/s (lesson 3), and finished in about a second and a half: 254 MiB, read from three files and written to one, all on one SSD. On real disks the same arithmetic gives hours, during which a second failure loses the array. When `/proc/mdstat` shows `[UUUU]`, unmount, mount and check the sum again (it was the same), then unmount:
+md's ceiling is `speed_limit_max`, 200 000 KiB/s (lesson 3). The first build above read 201 600K/sec a second in, at or just above it; this rebuild read 132 404K/sec half a second in, and the kernel log (`sudo dmesg`) put its start and end 1.43 s apart: 254 MiB, read from three files and written to one, all on one SSD. On real disks the same arithmetic gives hours, during which a second failure loses the array. Wait for `[UUUU]`, then unmount, mount and check the sum again (it was the same), and unmount:
+
+```bash
+sudo $MDADM --wait /dev/md/lab5
+```
 
 ```bash
 sudo umount mnt
 ```
 
-Now trace one small write. Stop the array and assemble it again from its four members, and see which member holds which role:
+Now trace one small write. Stop the array, assemble it again from its four members, and see which member holds which role:
 
 ```bash
-sudo mdadm --stop /dev/md0
+sudo $MDADM --stop /dev/md/lab5
 ```
 
 ```bash
-sudo mdadm --assemble /dev/md0 /dev/loop0 /dev/loop2 /dev/loop3 /dev/loop4
+sudo $MDADM --assemble /dev/md/lab5 $L0 $L2 $L3 $L4
 ```
 
 ```bash
-sudo mdadm --examine /dev/loop4
+for l in $L0 $L2 $L3 $L4; do echo $l; sudo $MDADM --examine $l | grep -E 'Device Role|Data Offset|Super Offset'; done
 ```
 
-Among its lines: `Device Role : Active device 1`. On laptopone, loop0 was role 0, loop4 role 1, loop2 role 2 and loop3 role 3; the data starts 4 096 sectors into each member. Make a folder for the trace, and in one terminal trace the four members for 4 seconds:
+On laptopone, loop0 was role 0, loop4 role 1, loop2 role 2 and loop3 role 3; the data starts 4 096 sectors into each member, and md's superblock is at sector 8 (`Super Offset : 8 sectors`). Trace the four members for 4 seconds in the background, and a second later write 4 KiB at the start of the array, bypassing the cache. The `dd` overwrites the first 4 KiB of the device it names, so it names only the lab's own array, `/dev/md/lab5`. A `sudo` in the background must not stop to ask for a password, so renew it first:
+
+```bash
+sudo -v
+```
 
 ```bash
 mkdir -p tr
 ```
 
 ```bash
-sudo blktrace -d /dev/loop0 -d /dev/loop2 -d /dev/loop3 -d /dev/loop4 -D tr -w 4
-```
-
-and in another, at once, write 4 KiB at the start of the array, bypassing the cache:
-
-```bash
-sudo dd if=/dev/urandom of=/dev/md0 bs=4k count=1 seek=0 oflag=direct
+sudo timeout 20 $BLKTRACE -d $L0 -d $L2 -d $L3 -d $L4 -D tr -w 4 &
 ```
 
 ```bash
-sudo blkparse -D tr -i loop0 -i loop2 -i loop3 -i loop4 > tr/all.txt
+sudo dd if=/dev/urandom of=/dev/md/lab5 bs=4k count=1 seek=0 oflag=direct
 ```
 
 ```bash
-grep -E ' (Q|D|C) ' tr/all.txt
+wait
 ```
 
-The lines from md's own thread, `md0_raid5` (Q is queued, D is sent to the device, C is completed; `7,N` is loopN):
+```bash
+sudo $BLKPARSE -D tr -i ${L0#/dev/} -i ${L2#/dev/} -i ${L3#/dev/} -i ${L4#/dev/} > trace.txt
+```
+
+```bash
+grep -E ' (Q|D) ' trace.txt
+```
+
+The lines from md's own thread, here `md127_raid5` (Q is queued, D is sent to the device; `7,N` is loopN):
 
 ```
-  7,2   10        2     0.006494403 313636  Q   R 4096 + 8 [md0_raid5]
-  7,4   10        2     0.006503972 313636  Q   R 4096 + 8 [md0_raid5]
+  7,2    4        5     0.007045487 324363  Q   R 4096 + 8 [md127_raid5]
+  7,4    4        3     0.007054636 324363  Q   R 4096 + 8 [md127_raid5]
 ...
-  7,3   10        2     0.006657345 313636  Q  WS 4096 + 8 [md0_raid5]
-  7,0   10        2     0.006668171 313636  Q  WS 4096 + 8 [md0_raid5]
+  7,3    4        8     0.007189711 324363  Q  WS 4096 + 8 [md127_raid5]
+  7,0    4        5     0.007199140 324363  Q  WS 4096 + 8 [md127_raid5]
 ```
 
-Reads of 8 sectors (4 KiB) from loop2 and loop4, the stripe's two other data members, then synchronous writes to loop0, the data, and loop3, which holds the parity of the first stripe in md's `left-symmetric` layout. A reconstruct-write, as predicted. Around them the trace shows more: before the write and again about 0.25 s after it, on every member, a flush (`FN`), a one-sector write at sector 8 (`WSM 8 + 1`) and another flush. That is md marking its superblock (`Super Offset : 8 sectors`) dirty, then clean again once the array is idle. After the write come many 64 KiB reads from `(udev-synth)` and `(udev-worker)`. By my reading, those are udev probing the array again because a program had it open for writing and closed it. One small write cost 4 member requests, and the array's bookkeeping 16 flushes and 8 superblock writes more. Remove the trace files:
+Reads of 8 sectors (4 KiB) from loop2 and loop4, the stripe's two other data members, then synchronous writes to loop0, the data, and loop3, which holds the parity of the first stripe in md's `left-symmetric` layout. A reconstruct-write, as predicted. Around them the trace shows more. Just before the write, each of the four members got a flush (`FN`), then a one-sector write at sector 8 (`WSM 8 + 1`), then another flush. 0.40 s after it, each got the same three again:
+
+```
+  7,0    4        1     0.000000000   672  D  FN [kworker/4:1H]
+...
+  7,2    2        3     0.006035776   376  D WSM 8 + 1 [kworker/2:1H]
+...
+  7,4    0        2     0.006153670   903  D  FN [kworker/0:1H]
+...
+  7,0    4        9     0.401349921   672  D  FN [kworker/4:1H]
+...
+```
+
+In all, 16 flushes and 8 one-sector writes at the superblock's place: by my reading, md marking its superblock dirty before the write and clean again once the array was idle. One small write cost 4 member requests, and the array's bookkeeping 24 more. Remove the trace:
 
 ```bash
-sudo rm -rf tr
+sudo rm -rf tr trace.txt
 ```"##,
     )
     .choice(
@@ -761,86 +928,109 @@ sudo rm -rf tr
             "All three the same: an fsync after every write makes every mode wait for the device anyway",
         ],
         0,
-        "*A filesystem on one machine* quoted `journal.rst`: in `data=journal` \"all data are committed into the journal prior to being written into the main file system\", \"slower but safest\". Each 4 KiB then costs its journal copy and, later, its home write, besides the metadata. `data=ordered` writes the data once, to its home, before the commit that names it; `data=writeback` drops even that ordering, which costs a little less again.\n\nThe tempting last answer is half right: the `fsync` makes every mode wait for the device, but what the device is asked to write per `fsync` differs, and that difference is the result.",
+        "*A filesystem on one machine* quoted `journal.rst`: in `data=journal` \"all data are committed into the journal prior to being written into the main file system\", \"slower but safest\". Each 4 KiB then costs its journal copy and, later, its home write, besides the metadata. `data=ordered` writes the data once, to its home, before the commit that names it. `data=writeback` drops even that ordering; whether that is measurably faster with an `fsync` after every write is not something one run settles.\n\nThe tempting last answer is half right: the `fsync` makes every mode wait for the device, but what the device is asked to write per `fsync` differs, and that difference is the result.",
     )
     .hint("Count the times one data block is written in each mode.")
     .task(
-        r##"**RAID 6 loses two, then ext4's data modes.** Stop the RAID 5 and wipe the md superblocks from its members:
+        r##"**RAID 6 loses two, then ext4's data modes.** Stop the RAID 5. Then look at the five names once more, and wipe the md superblocks from those loop devices:
 
 ```bash
-sudo mdadm --stop /dev/md0
+sudo $MDADM --stop /dev/md/lab5
 ```
 
 ```bash
-for l in 0 1 2 3 4; do sudo mdadm --zero-superblock /dev/loop$l; done
+echo $L0 $L1 $L2 $L3 $L4
 ```
-
-A RAID 6 of four (`--bitmap=none` answers the bitmap question in advance):
 
 ```bash
-sudo mdadm --create /dev/md1 --level=6 --raid-devices=4 --bitmap=none /dev/loop0 /dev/loop1 /dev/loop2 /dev/loop3
+for l in $L0 $L1 $L2 $L3 $L4; do sudo $MDADM --zero-superblock $l; done
+```
+
+`cat /proc/mdstat` must again list no array. A RAID 6 of four, named `lab6`:
+
+```bash
+sudo $MDADM --create /dev/md/lab6 --name=lab6 --level=6 --raid-devices=4 --bitmap=none $L0 $L1 $L2 $L3
 ```
 
 ```
-md1 : active raid6 loop3[3] loop2[2] loop1[1] loop0[0]
+md127 : active raid6 loop3[3] loop2[2] loop1[1] loop0[0]
       520192 blocks super 1.2 level 6, 512k chunk, algorithm 2 [4/4] [UUUU]
+      [>....................]  resync =  0.3% (1024/260096) finish=4.1min speed=1024K/sec
 ```
 
-Two members' worth of data now, 2 × 260 096 KiB. As before: `sudo mkfs.ext4 -q /dev/md1`, mount it on `mnt`, `chown` it, write 200 MiB of random data to `mnt/f`, `sync`, and `sha256sum mnt/f` (laptopone: `8b02e1f1...`). Then fail two members:
-
-```bash
-sudo mdadm /dev/md1 --fail /dev/loop1
-```
+A new RAID 6 is not built degraded: it resyncs. Fail no member until that is done, and `/proc/mdstat` shows no `resync` line:
 
 ```bash
-sudo mdadm /dev/md1 --fail /dev/loop2
+sudo $MDADM --wait /dev/md/lab6
+```
+
+Two members' worth of data now, 2 × 260 096 KiB. As before: `sudo mkfs.ext4 -q /dev/md/lab6`, mount it on `mnt`, `chown` it, write 200 MiB of random data to `mnt/f`, `sync`, and `sha256sum mnt/f` (laptopone: `eac813f8...`). Then fail two members:
+
+```bash
+sudo $MDADM /dev/md/lab6 --fail $L1
+```
+
+```bash
+sudo $MDADM /dev/md/lab6 --fail $L2
 ```
 
 ```
-md1 : active raid6 loop3[3] loop2[2](F) loop1[1](F) loop0[0]
+md127 : active raid6 loop3[3] loop2[2](F) loop1[1](F) loop0[0]
       520192 blocks super 1.2 level 6, 512k chunk, algorithm 2 [4/2] [U__U]
 ```
 
-After an unmount and a mount the sum was the same: with two of four members gone, every block came from P and Q (lesson 3). Unmount, stop the array and wipe its members:
+After an unmount and a mount the sum was the same. With two of four members gone, each stripe still had two of its four blocks, data, P or Q, and any two are enough to recompute the other two (lesson 3). Unmount, stop the array, look at the names, and wipe its members:
 
 ```bash
 sudo umount mnt
 ```
 
 ```bash
-sudo mdadm --stop /dev/md1
+sudo $MDADM --stop /dev/md/lab6
 ```
 
 ```bash
-for l in 0 1 2 3; do sudo mdadm --zero-superblock /dev/loop$l; done
+echo $L0 $L1 $L2 $L3
 ```
 
 ```bash
-sudo mdadm --examine /dev/loop0
+for l in $L0 $L1 $L2 $L3; do sudo $MDADM --zero-superblock $l; done
+```
+
+```bash
+sudo $MDADM --examine $L0
 ```
 
 ```
 mdadm: No md superblock detected on /dev/loop0.
 ```
 
-Without `--zero-superblock`, the metadata would stay on the files and a later scan could assemble the array again. Now the data modes, on loop4 alone. Clear it first: it was a member of the RAID 5.
+Without `--zero-superblock`, the metadata would stay on the files and a later scan could assemble the array again. Now the data modes, on `$L4` alone. It was a member of the RAID 5, so clear it first; `wipefs -a` and `mkfs` erase the device they name, so look at it:
 
 ```bash
-sudo wipefs -a /dev/loop4
+echo $L4
 ```
 
 ```bash
-sudo mkfs.ext4 -q /dev/loop4
+sudo wipefs -a $L4
 ```
 
-For each of `ordered`, `journal` and `writeback`: mount with that mode, give yourself the folder, run the same fsync-heavy job, delete its file, unmount. For `ordered`:
+```bash
+sudo mkfs.ext4 -q $L4
+```
+
+For each of `ordered`, `journal` and `writeback`: mount with that mode, give yourself the folder, look at the options, run the same fsync-heavy job, delete its file, unmount. For `ordered`:
 
 ```bash
-sudo mount -o data=ordered /dev/loop4 mnt
+sudo mount -o data=ordered $L4 mnt
 ```
 
 ```bash
 sudo chown "$USER" mnt
+```
+
+```bash
+findmnt -no OPTIONS mnt
 ```
 
 ```bash
@@ -855,64 +1045,74 @@ rm -f mnt/ordered.0.0
 sudo umount mnt
 ```
 
-and the same with `journal` and `writeback` in place of `ordered`. laptopone, the mount options `findmnt` showed, then each job's IOPS and completion latency:
+and the same with `journal` and `writeback` in place of `ordered`. laptopone, the options `findmnt` showed, then each job's IOPS and completion latency:
 
 ```
 rw,relatime,data=ordered
-  write: IOPS=544, BW=2176KiB/s (2229kB/s)(10.6MiB/5001msec); 0 zone resets
-    clat (usec): min=7, max=1429, avg=25.59, stdev=35.35
+  write: IOPS=565, BW=2260KiB/s (2315kB/s)(11.0MiB/5001msec); 0 zone resets
+    clat (usec): min=7, max=1487, avg=22.09, stdev=35.10
 rw,relatime,nodioread_nolock,nodelalloc,data=journal
-  write: IOPS=332, BW=1331KiB/s (1363kB/s)(6656KiB/5001msec); 0 zone resets
-    clat (usec): min=15, max=1625, avg=98.29, stdev=90.75
+  write: IOPS=443, BW=1772KiB/s (1815kB/s)(8864KiB/5001msec); 0 zone resets
+    clat (usec): min=12, max=906, avg=66.83, stdev=53.14
 rw,relatime,data=writeback
-  write: IOPS=619, BW=2480KiB/s (2539kB/s)(12.1MiB/5002msec); 0 zone resets
-    clat (usec): min=8, max=1747, avg=23.58, stdev=39.29
+  write: IOPS=655, BW=2623KiB/s (2686kB/s)(12.8MiB/5001msec); 0 zone resets
+    clat (usec): min=8, max=1471, avg=24.64, stdev=33.03
 ```
 
-`data=journal` 332, `ordered` 544, `writeback` 619, as predicted; `data=journal` also turned off delayed allocation (`nodelalloc`). One run each, five seconds, on a loop device: enough to see the order, not to quote the numbers. The loop device's own file sat in the laptop's page cache, by my reading, which is one more reason not to.
+`data=journal` slowest at 443, as predicted; `ordered` 565 and `writeback` 655, an order one five-second run each cannot establish. `data=journal` also turned off delayed allocation (`nodelalloc`). One run each, on a loop device: enough to see that `data=journal` costs more, not to quote the numbers.
 
-Now remove everything. Detach the loop devices, delete the files, and show that nothing is left:
-
-```bash
-for l in 0 1 2 3 4; do sudo losetup -d /dev/loop$l; done
-```
+Now remove everything. Detach the loop devices by their files, and check each file:
 
 ```bash
-cd ~/storage-lab
+for f in d0 d1 d2 d3 d4; do sudo losetup -d "$(losetup -n -O NAME -j "$f")"; done
 ```
 
 ```bash
-rm -rf disks
-```
-
-```bash
-losetup -a
+for f in d0 d1 d2 d3 d4; do losetup -j "$f"; done
 ```
 
 ```bash
 cat /proc/mdstat
 ```
 
-`losetup -a` printed nothing, and `/proc/mdstat` showed `unused devices: <none>`. Unload the RAID modules, which were not loaded before the lab:
+The `losetup -j` loop printed nothing (`losetup -a` would still list the snaps' loops on a desktop), and `/proc/mdstat` listed no array. If you unpacked `mdadm`, remove the links it made and its folder; if you installed it, udev manages them, and `ls /dev/md` shows whether any is left (not tried here):
+
+```bash
+sudo rm -f /dev/md/lab5 /dev/md/lab6
+```
+
+```bash
+sudo rmdir /dev/md
+```
+
+Unload the RAID modules that were not loaded before the lab. On laptopone that was all of them:
 
 ```bash
 sudo modprobe -r raid456 async_raid6_recov async_pq async_memcpy async_xor async_tx raid6_pq xor
 ```
 
-laptopone ran it as `sudo modprobe -r raid456` and then the rest; `lsmod` then showed none of them, and `/proc/mdstat`'s `Personalities` line was empty. Last, purge what you installed for the lab:
+`lsmod` then showed none of them, and `/proc/mdstat`'s `Personalities` line was empty. Last, the files, and the tools. If you unpacked them, they go with the folder:
 
 ```bash
-sudo apt-get purge -y mdadm sysstat blktrace
+cd ~/storage-lab
 ```
 
-It regenerated the initramfs again, and removed `/etc/mdadm` and the timers."##,
+```bash
+rm -rf disks tools mdadm_*.deb blktrace_*.deb sysstat_*.deb
+```
+
+If you installed them, purge only the packages the first `dpkg -l` did not list (on laptopone, in the lab's first run, that was all three; the purge regenerated the initramfs again and removed `/etc/mdadm` and the timers):
+
+```bash
+sudo apt-get purge mdadm sysstat blktrace
+```"##,
     )
     .text(
         r#"**Part three was not run.** The course's author did not run this part: no BeeGFS, IOR, mdtest, MPI or Ceph package was installed on any machine. Every command below is from the named documentation, read on 10 December 2026, and every output is described in words, never quoted. Your run is this part's test. Where it differs from what is written, the difference is a finding: note the version and the message.
 
 What was checked: the BeeGFS 8.4 repository for Ubuntu 26.04 (`resolute`) holds every package at version 8.4.2 (`20:8.4.2` in its `Packages` index for amd64). The signing key that the download page names was fetched and its fingerprint read with `gpg --show-keys`: `0683 AF2B 9AC5 BC7D 59B2 D623 40CE 4E24 3CD5 0804`, *BeeGFS Maintainers*, expiring 2030-03-10, the fingerprint the page prints. The 8.4 release notes list Ubuntu 22.04, 24.04 and 26.04 among the distributions with packages, and report a client build tested on Ubuntu 26.04 with `linux-headers-7.0.0-14-generic`. They also warn that the client "generally only prioritizes support for the default slow moving distribution kernels" and that "there can also be incompatibilities between the client and very recent distribution kernel releases". The laptops run 7.0.0-48, so whether the client module builds there is the first thing your run finds out.
 
-**The licence.** BeeGFS is "Available Source": the code is public, under the BeeGFS License Agreement (beegfs.io/docs/BeeGFS_License_Agreement.txt), dated September 2026; the client module alone is under GPLv2. The community edition is free "for internal use and own business purposes only". It covers up to 1 200 TB in total (200 TB of SSD). Mirroring, high availability, quotas and storage pools belong to the enterprise edition, with a 60-day trial. The agreement does not mention personal learning use; reading it as covered by internal use is mine, so read it yourself. The 8.4 licensing page: "When no license is installed, up to five clients may mount the filesystem." Three laptops need no licence file. Since 8.3, though, the `beegfs` tool logs a warning with every command until a licence is installed, and `beegfs license` makes the link for a free community one.
+**The licence.** BeeGFS is "Available Source": the code is public, under the BeeGFS License Agreement (beegfs.io/docs/BeeGFS_License_Agreement.txt), dated September 2026; the client module alone is under GPLv2. The community edition is free "for internal use and own business purposes only". It covers up to 1 200 TB in total, of which at most 1 000 TB of hard disk and 200 TB of SSD. Mirroring, high availability, quotas and storage pools belong to the enterprise edition, with a 60-day trial. The agreement does not mention personal learning use; reading it as covered by internal use is mine, so read it yourself. The 8.4 licensing page: "When no license is installed, up to five clients may mount the filesystem." Three laptops need no licence file. Since 8.3, though, the `beegfs` tool logs a warning with every command until a licence is installed, and `beegfs license` makes the link for a free community one.
 
 **The plan.** laptopthree runs the management and metadata services; laptopone and laptoptwo each run a storage service with one target, a directory on its SSD; all three mount the client. laptopone and laptoptwo share the cable, but laptopthree reaches both only over Wi-Fi. The network is uneven on purpose: it is one of the places the limit can be."#,
     )
@@ -933,7 +1133,7 @@ sudo wget https://www.beegfs.io/release/beegfs_8.4/dists/beegfs-resolute.list -O
 sudo apt update
 ```
 
-The list file, read on 10 December 2026, holds one line: `deb [signed-by=/etc/apt/trusted.gpg.d/beegfs.asc] https://www.beegfs.io/release/beegfs_8.4  resolute non-free`. On laptopthree, management (with its licence library), metadata, client and tools:
+The list file, read on 10 December 2026, holds one line: `deb [signed-by=/etc/apt/trusted.gpg.d/beegfs.asc] https://www.beegfs.io/release/beegfs_8.4  resolute non-free`. That is ThinkParQ's own instruction, but know what it does: apt trusts a key in `/etc/apt/trusted.gpg.d/` for every repository, not only for the one whose line names it. Removing the key file at the end, as the last task does, ends that. On laptopthree, management (with its licence library), metadata, client and tools:
 
 ```bash
 sudo apt install beegfs-mgmtd libbeegfs-license beegfs-meta beegfs-client beegfs-tools beegfs-utils
@@ -979,7 +1179,7 @@ A client refuses to mount while a server is unreachable; the Manual Installation
 sudo systemctl start beegfs-mgmtd beegfs-meta beegfs-client
 ```
 
-The mount is at `/mnt/beegfs`. Expected: on a client, `mount` shows a `beegfs` filesystem there. If it does not, `journalctl -u beegfs-client` and `journalctl -k` say why, and a failed module build would show there first. The `beegfs` tool takes its settings from flags or environment variables; with TLS turned off it needs `BEEGFS_TLS_DISABLE` as well. It reads the root-only secret, so it runs under `sudo`, and `sudo -E` keeps the variable (the Quick Start Guide's way for a test system, discouraged in production):
+The mount is at `/mnt/beegfs`. Expected: on a client, `mount` shows a `beegfs` filesystem there. If it does not, `journalctl -u beegfs-client` and `journalctl -k` say why, and a failed module build would show there first. The `beegfs` tool takes its settings from flags or environment variables; with TLS turned off it needs `BEEGFS_TLS_DISABLE` as well. It reads the root-only secret, so it runs under `sudo`, and `sudo -E` keeps the variable. Run these on laptopthree, the management host (any of the three has the tool):
 
 ```bash
 export BEEGFS_TLS_DISABLE=true
@@ -1019,7 +1219,7 @@ dd if=/dev/urandom of=/mnt/beegfs/lab/f bs=1M count=8
 sudo -E beegfs entry info /mnt/beegfs/lab/f
 ```
 
-Expected, by the Striping page's example: `RAID0 (2x1M)` in the stripe pattern column and both targets listed. On each storage server, the file's chunk is a file of its own under the target's `chunks` directory (the Target Management page counts them with `find ... chunks -type f`):
+Expected: `RAID0 (2x1M)` in the stripe pattern column and both targets listed. That is my inference from the Striping page's example, which shows `RAID0 (4x1M)` for four targets. On each storage server, the file's chunk is a file of its own under the target's `chunks` directory (the Target Management page counts them with `find ... chunks -type f`):
 
 ```bash
 sudo find /srv/beegfs/storage/chunks -type f -ls
@@ -1071,7 +1271,7 @@ tar xf ior-4.0.0.tar.gz
 cd ior-4.0.0 && ./configure && make
 ```
 
-`src/ior` and `src/mdtest` are the programs. A host file, `hosts`, with the three names one per line. File per process with `-F`, the task order shifted for the read with `-C`, and an `fsync` at close with `-e` (the tutorial's flags), 4 GiB per process in 1 MiB transfers:
+`src/ior` and `src/mdtest` are the programs, and they must be at the same path on every laptop. `mpirun` starts the remote ranks over ssh, so each laptop must reach the others by ssh without a password prompt (Open MPI 5.0's page on ssh launching). A host file, `hosts`, with one line per laptop, `laptopone slots=1`, `laptoptwo slots=1` and `laptopthree slots=1`: a line without `slots` counts as many slots as the machine has cores, and Open MPI fills one machine's slots before it moves to the next, so three bare names would put all three ranks on laptopone (Open MPI 5.0's page on scheduling). File per process with `-F`, the task order shifted for the read with `-C`, and an `fsync` at close with `-e` (the tutorial's flags), 4 GiB per process in 1 MiB transfers:
 
 ```bash
 mpirun --hostfile hosts -np 3 src/ior -a POSIX -w -r -F -C -e -t 1m -b 4g -o /mnt/beegfs/lab/ior.dat
@@ -1249,20 +1449,76 @@ mod tests {
             for raw in ["/dev/sd", "/dev/nvme0n1p", "/dev/vd"] {
                 assert!(!block.contains(raw), "{block}");
             }
-            if block.contains("mdadm --create") {
-                assert!(block.matches("/dev/loop").count() >= 4, "{block}");
+            // No loop or md device is named by hand: each comes from the
+            // `loops` file or is the lab's own /dev/md/lab5 or lab6.
+            for prefix in ["/dev/loop", "/dev/md"] {
+                for (i, _) in block.match_indices(prefix) {
+                    let next = block[i + prefix.len()..].chars().next();
+                    assert!(!next.is_some_and(|c| c.is_ascii_digit()), "{block}");
+                }
+            }
+            if block.contains("--create") {
+                assert!(block.contains(" $L0 $L1 $L2 $L3"), "{block}");
+                assert!(block.contains("/dev/md/lab"), "{block}");
+            }
+            for erase in [
+                "--zero-superblock",
+                "wipefs",
+                "mkfs",
+                "dd if=/dev/urandom of=/dev",
+            ] {
+                if block.contains(erase) {
+                    assert!(
+                        block.contains("$L") || block.contains("/dev/md/lab"),
+                        "{block}"
+                    );
+                }
             }
             if block.contains("fio --") {
                 assert!(block.starts_with("timeout "), "{block}");
             }
         }
-        // Every array is stopped and wiped; the loops and the packages go.
-        assert!(all.contains("sudo mdadm --stop /dev/md0"));
-        assert!(all.contains("sudo mdadm --stop /dev/md1"));
-        assert_eq!(all.matches("mdadm --zero-superblock").count(), 2);
-        assert!(all.contains("sudo losetup -d /dev/loop$l"));
-        assert!(all.contains("losetup -a\n") && all.contains("cat /proc/mdstat\n"));
-        assert!(all.contains("sudo apt-get purge -y mdadm sysstat blktrace"));
+        // What was there is noted first, and no array may exist.
+        let noted = all
+            .find("dpkg -l mdadm sysstat blktrace fio nvme-cli | grep ^ii")
+            .unwrap();
+        assert!(noted < all.find("apt-get install -y").unwrap());
+        assert!(noted < all.find("apt-get download").unwrap());
+        assert!(all.contains("must list no array; if it lists one, stop."));
+        // The loops' names are kept in a file and read back from it.
+        assert!(
+            all.contains("for i in 0 1 2 3 4; do sudo losetup --find --show d$i; done | tee loops")
+        );
+        assert!(all.contains("L0=$(sed -n 1p loops);"));
+        // Each wipe is preceded by a look at the names it will use.
+        for (wipe, look) in [
+            (
+                "for l in $L0 $L1 $L2 $L3 $L4; do sudo $MDADM --zero-superblock",
+                "echo $L0 $L1 $L2 $L3 $L4\n",
+            ),
+            (
+                "for l in $L0 $L1 $L2 $L3; do sudo $MDADM --zero-superblock",
+                "echo $L0 $L1 $L2 $L3\n",
+            ),
+            ("sudo wipefs -a $L4", "echo $L4\n"),
+        ] {
+            let at = all.find(wipe).unwrap_or_else(|| panic!("{wipe}"));
+            let seen = all[..at].rfind(look).unwrap_or_else(|| panic!("{look}"));
+            assert!(at - seen < 200, "{look} is not just before {wipe}");
+        }
+        // Every array is stopped and wiped; the loops and the tools go.
+        assert!(all.contains("sudo $MDADM --stop /dev/md/lab5"));
+        assert!(all.contains("sudo $MDADM --stop /dev/md/lab6"));
+        assert_eq!(all.matches("$MDADM --zero-superblock").count(), 2);
+        assert!(all.contains(
+            "for f in d0 d1 d2 d3 d4; do sudo losetup -d \"$(losetup -n -O NAME -j \"$f\")\"; done"
+        ));
+        assert!(all.contains("for f in d0 d1 d2 d3 d4; do losetup -j \"$f\"; done"));
+        assert!(all.contains("cat /proc/mdstat\n"));
+        assert!(all.contains("sudo rmdir /dev/md\n"));
+        assert!(all.contains("rm -rf disks tools mdadm_*.deb blktrace_*.deb sysstat_*.deb"));
+        assert!(all.contains("sudo apt-get purge mdadm sysstat blktrace\n"));
+        assert!(!all.contains("losetup -a\n"));
         // The last command removes what the lab wrote.
         let last = all.rsplit("```bash\n").next().unwrap();
         assert!(last.starts_with("rm -rf ~/storage-lab\n"));
@@ -1437,18 +1693,28 @@ mod tests {
         assert!(all.contains("direct       65    0.043    0.044  |   512   64.0   0"));
         assert!(all.contains("direct        0.014          256            32.0"));
         // A data unit is 512 000 bytes.
-        near(33_471_801.0 * 512_000.0 / 1e12, 17.14, 0.005);
+        near(33_486_662.0 * 512_000.0 / 1e12, 17.15, 0.005);
+        assert!(all.contains("Data Units Written\t\t\t: 33486662 (17.15 TB)"));
+        assert!(all.contains("33 486 662 × 512 000 bytes = 17.15 TB written in 18 096 hours"));
         near(36_589_703.0 * 512_000.0 / 1e12, 18.73, 0.005);
-        // Little's law at depth 1 and 32, and iostat's queue.
-        near(1.0 / 60.12e-6, 16_633.0, 1.0);
-        near(32.0 / 289.01e-6, 110_723.0, 1.0);
-        assert!(all.contains("32 ÷ 289.01 µs is 110 723"));
-        near(111_252.0 * 0.27e-3, 30.0, 0.1);
-        near(111.0 / 16.3, 6.8, 0.05);
-        near(289.01 / 60.12, 4.8, 0.05);
-        // The end fsync: 1 GiB in 1.063 s, and the sectors fio saw.
-        near(1024.0 / 1.063, 963.0, 0.5);
-        near(1_556_736.0 * 512.0 / 1_048_576.0, 760.0, 0.5);
+        // Little's law at depth 1 and 32 with fio's lat, and iostat's queue.
+        assert!(all.contains("lat (usec): min=51, max=5161, avg=61.00"));
+        assert!(all.contains("lat (usec): min=42, max=5643, avg=288.97"));
+        near(1.0 / 61.00e-6, 16_393.0, 1.0);
+        near(32.0 / 288.97e-6, 110_738.0, 1.0);
+        assert!(all.contains("1 ÷ 61.00 µs is 16 393 a second against fio's 16.0k"));
+        assert!(all.contains("32 ÷ 288.97 µs is 110 738 against its 111k"));
+        near(111_498.0 * 0.27e-3, 30.0, 0.2);
+        assert!(all.contains(
+            "111 498 reads a second at 0.27 ms is 30 in the queue, its `aqu-sz` of 30.57"
+        ));
+        near(111.0 / 16.0, 7.0, 0.1);
+        near(288.97 / 61.00, 4.7, 0.05);
+        // The end fsync: 1 GiB in 1.056 s, and the sectors fio saw.
+        near(1024.0 / 1.056, 970.0, 0.5);
+        near(1_568_512.0 * 512.0 / 1_048_576.0, 766.0, 0.5);
+        assert!(all.contains("sectors=0/1568512"));
+        assert!(all.contains("1 568 512 sectors went to the drive while fio ran: 766 MiB"));
         // The arrays: each member gives 256 MiB less 4 096 sectors.
         let member = 256 * 1024 - 4096 / 2;
         assert_eq!(member, 260_096);
@@ -1456,8 +1722,15 @@ mod tests {
         assert_eq!(2 * member, 520_192);
         assert!(all.contains("780288 blocks super 1.2 level 5, 512k chunk"));
         assert!(all.contains("520192 blocks super 1.2 level 6, 512k chunk"));
-        // A rebuild at the ceiling: 254 MiB at 200 000 KiB/s.
-        near(f64::from(member) / 200_000.0, 1.3, 0.05);
+        // The rebuild's start and end in the kernel log.
+        near(39_438.198_181 - 39_436.767_599, 1.43, 0.005);
+        assert_eq!(member / 1024, 254);
+        assert!(all.contains("201 600K/sec a second in, at or just above it"));
+        assert!(all.contains("recovery = 77.2% (201600/260096)"));
+        // The data modes: journal slowest, the other two not ordered.
+        assert!(all.contains("write: IOPS=443,") && all.contains("`data=journal` slowest at 443"));
+        assert!(all.contains("write: IOPS=565,") && all.contains("write: IOPS=655,"));
+        assert!(all.contains("an order one five-second run each cannot establish"));
     }
 
     #[test]
@@ -1475,16 +1748,16 @@ mod tests {
         // The trace read the two other data members and wrote data and parity.
         let all = tasks();
         assert!(
-            all.contains("7,2   10        2     0.006494403 313636  Q   R 4096 + 8 [md0_raid5]")
+            all.contains("7,2    4        5     0.007045487 324363  Q   R 4096 + 8 [md127_raid5]")
         );
         assert!(
-            all.contains("7,4   10        2     0.006503972 313636  Q   R 4096 + 8 [md0_raid5]")
+            all.contains("7,4    4        3     0.007054636 324363  Q   R 4096 + 8 [md127_raid5]")
         );
         assert!(
-            all.contains("7,3   10        2     0.006657345 313636  Q  WS 4096 + 8 [md0_raid5]")
+            all.contains("7,3    4        8     0.007189711 324363  Q  WS 4096 + 8 [md127_raid5]")
         );
         assert!(
-            all.contains("7,0   10        2     0.006668171 313636  Q  WS 4096 + 8 [md0_raid5]")
+            all.contains("7,0    4        5     0.007199140 324363  Q  WS 4096 + 8 [md127_raid5]")
         );
     }
 
@@ -1525,5 +1798,7 @@ mod tests {
         let all = everything();
         assert!(all.contains("(removed)     INTEL SSDPEKNU512GZ"));
         assert!(all.contains("UUID : (removed)"));
+        // No firmware revision either.
+        assert!(all.contains("0 B   (removed)"));
     }
 }

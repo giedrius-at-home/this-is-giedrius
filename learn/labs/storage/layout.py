@@ -32,6 +32,8 @@ def main():
     if len(sys.argv) != 5:
         sys.exit(__doc__)
     s, c, a, n = (size(x) for x in sys.argv[1:])
+    if s < 1 or c < 1 or n < 1:
+        sys.exit("STRIPE_SIZE, COUNT and LENGTH must each be at least 1")
     b = a + n
     print(f"stripes of {s} bytes over {c} objects; a read of {n} bytes from byte {a}")
     for name, o in (("first", a), ("last", b - 1)):

@@ -26,6 +26,13 @@ their output. `O_DIRECT` needs a filesystem that accepts it (ext4 did, on
 all three machines): if it is refused, `writes.py` prints `refused` for
 that way and goes on.
 
+The programs expect the folder's filesystem to sit on a disk or a
+partition. On btrfs, `device.sh` stops at `lsblk` and `writes.py` and
+`reads.py` stop saying the device is not in `/proc/diskstats`, because
+btrfs reports no block device of its own. On LVM or LUKS they find a
+device-mapper device (`dm-0`), not the drive under it, or stop. Neither
+case was tried: this is from reading the programs.
+
 Dropping the whole page cache (`echo 1 > /proc/sys/vm/drop_caches`) needs
 root; `reads.py` uses `posix_fadvise` instead, which needs none and is only
 a hint to the kernel.

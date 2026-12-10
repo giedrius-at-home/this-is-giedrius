@@ -53,6 +53,7 @@ def one(way, path, disk, buf):
     calls = 0
     c0 = counters(disk)
     start = time.monotonic()
+    fd = None
     try:
         fd = os.open(path, flags, 0o600)
         for _ in range(COUNT):
@@ -63,6 +64,10 @@ def one(way, path, disk, buf):
                 calls += 1
     except OSError as e:
         print(f"{way:<11} refused: {e}")
+        if fd is not None:
+            os.close(fd)
+        if os.path.exists(path):
+            os.unlink(path)
         return
     written = time.monotonic()
     c1 = counters(disk)
