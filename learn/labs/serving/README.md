@@ -10,7 +10,7 @@ command.
 
 ## Setting up
 
-The programs need Rust 1.85 or newer (`cargo`) and nothing else: no
+The programs need Rust 1.88 or newer (`cargo`) and nothing else: no
 crates are downloaded. Copy the folder out of the repository, so the work
 is your own, and run everything from inside it:
 
@@ -65,8 +65,9 @@ cache before the cold start (that needs `sudo`; the first start was cold
 anyway, since it downloaded the weights). The lesson says where the
 laptop did something other than what the course's lessons led us to
 expect. With `download-kernels` the virtual environment takes about
-19 GB: remove it with `rm -rf ~/vllm-lab/.venv` when you are done, and
-the model with `rm -rf ~/.cache/huggingface/hub/models--HuggingFaceTB--SmolLM2-360M-Instruct`.
+19 GB, about 10 GB of it fetched by `download-kernels`, which also left
+about 3 GB in `~/.cache/pip`: have about 25 GB free before the install.
+The section "Cleaning up" below says how to remove all of it.
 
 ## Nothing is left running
 
@@ -79,6 +80,43 @@ for a few seconds: keep the rates and durations the lab gives.
 
 ## Cleaning up
 
+Part one, in `~/serving-lab`: the sweep's file and the build folder,
+or the whole copy.
+
 ```bash
 rm -f knee.csv
+```
+
+```bash
+cargo clean
+```
+
+```bash
+rm -rf ~/serving-lab
+```
+
+Part two, on the laptop: the folder with the virtual environment, logs
+and results; the model; vLLM's caches (the `torch.compile` cache among
+them); the about 3 GB that `vllm download-kernels` left in pip's cache
+(unless something else of yours uses it); and the wheels `uv` kept in its
+own cache.
+
+```bash
+rm -rf ~/vllm-lab
+```
+
+```bash
+rm -rf ~/.cache/huggingface/hub/models--HuggingFaceTB--SmolLM2-360M-Instruct
+```
+
+```bash
+rm -rf ~/.cache/vllm
+```
+
+```bash
+rm -rf ~/.cache/pip
+```
+
+```bash
+uv cache clean
 ```

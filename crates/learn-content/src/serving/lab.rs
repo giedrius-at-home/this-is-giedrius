@@ -58,24 +58,24 @@ const SERVER_ONE: &str =
     "   1 s:   1 served in   1 batches (mean 1.0),   0 refused,   0 expired,   0 waiting";
 
 /// Closed and open against a server that stalls 1 s every 5 s.
-const CLOSED_STALL: &str = "closed loop, 2 users for 5 s: 179 sent; latency from the send
-  179 ok (200), 0 refused (429), 0 expired (503), 0 failed
-  200s, ms: p50 50.8  p90 51.7  p99 1049.8  max 1051.0
-  second 0:  41 sent,  41 ok, p50    50.8 ms, max    54.4 ms
-  second 1:  39 sent,  39 ok, p50    51.0 ms, max    52.9 ms
-  second 2:  39 sent,  39 ok, p50    50.5 ms, max    56.3 ms
-  second 3:  40 sent,  40 ok, p50    50.6 ms, max    52.1 ms
-  second 4:  20 sent,  20 ok, p50    50.3 ms, max  1051.0 ms
-  over 5.5 s to the last answer: throughput 32.3 ok a second; goodput 31.9 a second within 200 ms";
-const OPEN_STALL: &str = "open loop, 30 a second (Poisson, seed 1) for 5 s: 155 sent, at most 1.6 ms behind schedule; latency from the intended send
+const CLOSED_STALL: &str = "closed loop, 2 users for 5 s: 160 sent; latency from the send
+  160 ok (200), 0 refused (429), 0 expired (503), 0 failed
+  200s, ms: p50 50.3  p90 51.1  p99 1050.3  max 1050.5
+  second 0:  41 sent,  41 ok, p50    50.2 ms, max    52.4 ms
+  second 1:  39 sent,  39 ok, p50    50.7 ms, max  1050.5 ms
+  second 2:   1 sent,   1 ok, p50    50.3 ms, max    50.3 ms
+  second 3:  39 sent,  39 ok, p50    50.2 ms, max    52.4 ms
+  second 4:  40 sent,  40 ok, p50    50.3 ms, max    51.1 ms
+  over 5.0 s to the last answer: throughput 31.8 ok a second; goodput 31.4 a second within 200 ms";
+const OPEN_STALL: &str = "open loop, 30 a second (Poisson, seed 1) for 5 s: 155 sent, at most 2.8 ms behind schedule; latency from the intended send
   155 ok (200), 0 refused (429), 0 expired (503), 0 failed
-  200s, ms: p50 64.7  p90 959.5  p99 1062.7  max 1081.6
-  second 0:  29 sent,  29 ok, p50    38.0 ms, max    71.6 ms
-  second 1:  29 sent,  29 ok, p50    50.0 ms, max    85.0 ms
-  second 2:  38 sent,  38 ok, p50    64.2 ms, max   122.9 ms
-  second 3:  26 sent,  26 ok, p50    69.0 ms, max  1034.8 ms
-  second 4:  33 sent,  33 ok, p50   951.1 ms, max  1081.6 ms
-  over 5.8 s to the last answer: throughput 26.5 ok a second; goodput 20.5 a second within 200 ms";
+  200s, ms: p50 528.5  p90 1026.8  p99 1074.7  max 1084.7
+  second 0:  29 sent,  29 ok, p50    40.0 ms, max    69.2 ms
+  second 1:  29 sent,  29 ok, p50    50.1 ms, max  1062.0 ms
+  second 2:  38 sent,  38 ok, p50  1011.8 ms, max  1084.7 ms
+  second 3:  26 sent,  26 ok, p50   822.7 ms, max   965.6 ms
+  second 4:  33 sent,  33 ok, p50   518.8 ms, max   648.2 ms
+  over 5.4 s to the last answer: throughput 28.6 ok a second; goodput 10.5 a second within 200 ms";
 
 /// Batching off and on, at 10 and at 35 a second (the first three lines).
 const BATCH_RUNS: [(&str, &str); 4] = [
@@ -414,7 +414,7 @@ timeout 30 cargo run -q --release --bin loadgen -- open $ADDR 30 5
 {OPEN_STALL}
 ```
 
-(`timeout 30` is a second guard; `loadgen` also gives up on any answer after 10 s. On a Mac without `timeout`, leave it out.) The closed loop kept the server busy at 2 × 25 = 50 ms a request, recorded its two slow answers and nothing else: from the goodput, (32.3 − 31.9) × 5.5 ≈ 2 requests over 200 ms. Its p99 shows the stall only because 2 of 179 is just over 1%: the p99 is the 178th of the 179, the second slowest. The open loop's slow requests are all those due from the stall onwards, (26.5 − 20.5) × 5.8 ≈ 35 of them, and its p90 is 960 ms. It sent every request within 1.6 ms of its schedule, so it measured the server, not itself. Both runs met the same 1-second stall; only one of them reports what thirty residents would have felt.
+(`timeout 30` is a second guard; `loadgen` also gives up on any answer after 10 s. On a Mac without `timeout`, leave it out.) The server owes no stall for time it spent idle: after a second with nothing to do its clock starts again, with the next stall half a period away, so each of these runs meets one stall, however long you took to type the command. The closed loop kept the server busy at 2 × 25 = 50 ms a request, recorded its two slow answers and nothing else: from the goodput, (31.8 − 31.4) × 5.0 ≈ 2 requests over 200 ms. Its p99 shows the stall only because 2 of 160 is just over 1%: the p99 is the 159th of the 160, the second slowest. The open loop's slow requests are all those due from the stall onwards, (28.6 − 10.5) × 5.4 ≈ 98 of them, and its p90 is 1 027 ms: the backlog of the stalled second drains at only 10 a second, so it lasted to the end of the run. It sent every request within 2.8 ms of its schedule, so it measured the server, not itself. Both runs met one stall of the same second; only one of them reports what thirty residents would have felt.
 
 One more thing the closed loop hides: it was **past the knee**. Two users with no pause keep a one-at-a-time server busy all the time, at its 40 a second, and still saw a p50 of 50 ms, because a closed loop can never have more than its users waiting. An open loop past the knee has no such limit, as the overload task will show."#
         ))
@@ -483,7 +483,7 @@ At 10 a second, batching cost every request its 10 ms of delay (p50 36 ms agains
             "requests",
             "An admitted request finds at most B − 1 others waiting, and one in service with up to 25 ms left. It waits at most (B − 1) × 25 + 25 = 25B ms, and then takes its own 25 ms: 25 × (B + 1) ms in all. 25 × (B + 1) ≤ 200 gives B ≤ 7.
 
-The task runs B = 6, so the worst case is 25 × 7 = 175 ms; you will see a maximum of 176.6 ms, the arithmetic plus the operating system. A queue's bound is a latency bound in disguise: bound = objective ÷ service time − 1, here. The deadline of 150 ms on the same server catches what the bound cannot: a request that waited too long while the model stalled.",
+The task runs B = 6, so the worst case is 25 × 7 = 175 ms; you will see a maximum of 176.6 ms, the arithmetic plus the operating system. A queue's bound is a latency bound in disguise: bound = objective ÷ service time − 1, here. The task also gives that server a deadline of 150 ms, and with this bound it is too tight: an admitted request waits at most 6 × 25 = 150 ms and is answered by 175 ms, inside the 200 ms objective, so every request the deadline drops would have been answered in time. In the run it cost 7 answers. A deadline consistent with the objective is the objective less the request's own service time, 200 − 25 = 175 ms; then it drops only what a stall, which no bound foresees, has made late.",
         )
         .hint("In the worst case, how many requests are ahead of an admitted request, and how long can each of them take?")
         .task(&format!(
@@ -523,7 +523,7 @@ timeout 30 cargo run -q --release --bin loadgen -- open $BOUND 60 5
 {BOUNDED_RUN}
 ```
 
-Throughput is the same 40 a second, the most the model can do; goodput went from 2.9 to 39.5, because each refusal took a second's waiting off everyone behind it. 113 requests were told at once, with `Retry-After: 1`, to come back, and 7 that the bound let in had waited just past 150 ms, the edge of what a bound of 6 allows (6 × 25 ms), and were dropped by the deadline before they cost the model a pass. Check the server's lines: `waiting` never went over 6."#
+Throughput is the same 40 a second, the most the model can do; goodput went from 2.9 to 39.5, because each refusal took a second's waiting off everyone behind it. 113 requests were told at once, with `Retry-After: 1`, to come back, and 7 that the bound let in had waited just past 150 ms, the edge of what a bound of 6 allows (6 × 25 ms), and were dropped by the deadline. Those 7 would have been answered by about 175 ms, in time: the deadline of 150 ms is tighter than the objective needs, and a deadline of 175 ms would have kept them. Check the server's lines: `waiting` never went over 6."#
         ))
         .about(
             "ceiling",
@@ -542,7 +542,13 @@ That is the ceiling. The knee comes before it: the p99 climbs as the load nears 
 cargo run -q --release --bin toy-server -- --max-batch 8 --max-delay 5
 ```
 
-and a sweep of rates, 4 s each, every run adding a row to `knee.csv`:
+Put its address in `ADDR`, as before (it has a new port). `loadgen` appends its row to the file `--csv` names, so remove any `knee.csv` of an earlier try first:
+
+```bash
+rm -f knee.csv
+```
+
+Then a sweep of rates, 4 s each, every run adding a row to `knee.csv`:
 
 ```bash
 for r in 20 40 60 80 100 120 140 160; do timeout 30 cargo run -q --release --bin loadgen -- open $ADDR $r 4 --csv knee.csv > /dev/null; done
@@ -565,7 +571,7 @@ The server's lines during the last runs:
 Read it as a curve: throughput rises with the load up to 120 and then stops at 131, the ceiling you computed less the operating system's share; the batches are full (mean 8.0) and the queue grows. The p99 grows slowly to 134 ms at 100 a second, then jumps. With an objective of p99 ≤ 200 ms, this server's capacity is **100 a second**, three quarters of its ceiling; at 120 it misses by 22 ms, and the goodput, which counts each request against 200 ms, has started to fall. Past the knee the goodput collapses (32 at 140, 15 at 160) while the throughput stays at the ceiling: a server that is "doing 131 a second" and serving almost nobody in time. Plot the two columns if you like; *Load testing and capacity planning* turns this rate into a number of replicas."#
         ))
         .task(&format!(
-            r#"**Install vLLM on laptopone.** Part two runs on `laptopone`; ssh to it and keep two terminals open there. vLLM's quickstart installs it with `uv`, in a virtual environment of its own. If `uv --version` finds nothing, install `uv` first as its documentation says (`curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new shell). Then, in a folder of its own:
+            r#"**Install vLLM on laptopone.** Part two runs on `laptopone`; ssh to it and keep two terminals open there. vLLM's quickstart installs it with `uv`, in a virtual environment of its own. If `uv --version` finds nothing, install `uv` first as its documentation says (`curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new shell). Mind the disk before you start: with `vllm download-kernels` the virtual environment ended at 19 GB on laptopone (about 10 GB of it fetched by `download-kernels`), and the model, the compile cache and pip's cache come on top, so have about 25 GB free (`df -h ~`). Then, in a folder of its own:
 
 ```bash
 mkdir -p ~/vllm-lab
@@ -597,7 +603,7 @@ vllm download-kernels
 {LAPTOP}
 ```
 
-Pin the release, as above: every flag and log line in this part is vLLM 0.34.0's. Mind the size. Over a weak Wi-Fi link the install took about an hour and a half and `download-kernels` another hour (it fetched FlashInfer's precompiled kernels for every GPU generation, nearly 3 GB); the virtual environment ended at 19 GB. Leave out `download-kernels` if the disk is short: vLLM then compiles what it needs when it first needs it. Every terminal you use below starts with `cd ~/vllm-lab` and `source .venv/bin/activate`."#
+Pin the release, as above: every flag and log line in this part is vLLM 0.34.0's. Mind the size. Over a weak Wi-Fi link the install took about an hour and a half and `download-kernels` another hour (it fetched FlashInfer's precompiled kernels for every GPU generation: about 10 GB of the virtual environment, which ended at 19 GB, and about 3 GB more left in pip's cache, `~/.cache/pip`). Leave out `download-kernels` if the disk is short: vLLM then compiles what it needs when it first needs it. Every terminal you use below starts with `cd ~/vllm-lab` and `source .venv/bin/activate`."#
         ))
         .task(&format!(
             r#"**Start it, cold, and ask it one question.** In the first terminal, with the time written down first, so you can measure the cold start:
@@ -636,9 +642,9 @@ curl -s localhost:8000/metrics | grep -E '^vllm:(num_requests_(running|waiting)\
 {VLLM_METRICS}
 ```
 
-Two requests, the first a test of one token, and a mean time to first token of 17 ms with nobody else asking. The answer is fluent and useless: a model of 360 million parameters stands in for the help desk's model as a load, not as an advisor, and `finish_reason` says it stopped at the 60 tokens it was allowed.
+On laptopone the count was two requests, because a helper script that started the server there sent a readiness request of one token first; you sent none, so yours will say 1. The mean time to first token was 17 ms with nobody else asking. The answer is fluent and useless: a model of 360 million parameters stands in for the help desk's model as a load, not as an advisor, and `finish_reason` says it stopped at the 60 tokens it was allowed.
 
-Read the log by stages. The cold start took **22 minutes**: 1 274 s of it downloading 690 MB of weights over the Wi-Fi, 13.65 s compiling, 6 s capturing graphs, and the rest under a minute. On a laptop at home the network was the cold start, as *Autoscaling and cold starts* warned that it can be. The key-value cache: the engine found 2.73 GiB it could give it, but committed **460 blocks of 64 tokens, 1.12 GiB**, and reported 29,440 tokens and a concurrency of 3.59 for a request of the full 8 192. That is less than the 2.3 GiB the figure of *The key-value cache in text generation* guessed, and this release says why in its own words: its cache is "extensible", grown in blocks within the memory it was given, and it reported a desired utilisation of 1.0 of 3.68 GiB where the lesson's figure set 1 GiB apart for everything else. Your numbers may differ; read yours."#
+Read the log by stages. The cold start took **22 minutes**: 1 274 s of it downloading 690 MB of weights over the Wi-Fi, 13.65 s compiling, 6 s capturing graphs, and the rest under a minute. On a laptop at home the network was the cold start, as *Autoscaling and cold starts* warned that it can be. The key-value cache: the engine found 2.73 GiB it could give it, but committed **460 blocks of 64 tokens, 1.12 GiB**, and reported 29,440 tokens and a concurrency of 3.59 for a request of the full 8 192. That is less than the 2.3 GiB the figure of *The key-value cache in text generation* guessed, and this release says why in its own words: its cache is "extensible", grown in blocks within the memory it was given: the blocks "fit within the requested 3.68 GiB", where the lesson's figure set 1 GiB apart for everything else. Your numbers may differ; read yours."#
         ))
         .about(
             "cache",
@@ -676,7 +682,7 @@ The four, side by side:
 {sweep}
 ```
 
-Read it as the toy server's knee in part one. Up to 8 a second the throughput follows the load, the goodput equals it, and the p99 time to first token is 0.2 s. At 16 the throughput stops at 8.5, the TTFT p50 jumps to 3 s, and the goodput falls to 2.4: the requests are served, late. All at once, the ceiling is about 9.3 a second, 2 300 output tokens a second, and `vllm:num_preemptions` counted 151 preemptions over these runs: 200 requests at once want far more than the 45 the cache holds. The capacity of this laptop for the objective is between 8 and 9 requests a second, close to the ceiling, because continuous batching keeps adding answers to the running batch: ITL p50 doubled from 6.7 to 13 ms as the batch filled, which is the price, and well inside 50 ms."#
+Read it as the toy server's knee in part one. Up to 8 a second the throughput follows the load, the goodput equals it, and the p99 time to first token is 0.2 s. At 16 the throughput stops at 8.5, the TTFT p50 jumps to 3 s, and the goodput falls to 2.4: the requests are served, late. All at once, the ceiling is about 9.3 a second, 2 300 output tokens a second, and the counter `vllm:num_preemptions` stood at 151 after these runs on laptopone (read yours after the last run with `curl -s localhost:8000/metrics | grep '^vllm:num_preemptions'`; on the page it has `_total` after its name): 200 requests at once want far more than the 45 the cache holds. The capacity of this laptop for the objective is between 8 and 9 requests a second, close to the ceiling, because continuous batching keeps adding answers to the running batch: ITL p50 doubled from 6.7 to 13 ms as the batch filled, which is the price, and well inside 50 ms."#
         ))
         .choice(
             "slot",
@@ -697,12 +703,20 @@ Read it as the toy server's knee in part one. Up to 8 a second the throughput fo
 vllm serve HuggingFaceTB/SmolLM2-360M-Instruct --max-num-seqs 1
 ```
 
-In the second, 60 prompts at 1 a second, first against this server, then, after restarting it without the flag, against the default (write the files apart):
+In the second, 60 prompts at 1 a second against this server, into `slot1.txt`:
 
 ```bash
 timeout 900 vllm bench serve --model HuggingFaceTB/SmolLM2-360M-Instruct \
   --dataset-name random --random-input-len 400 --random-output-len 250 --ignore-eos --seed 1 \
-  --num-prompts 60 --request-rate 1 --percentile-metrics ttft,itl,e2el --metric-percentiles 50,99 > slots.txt
+  --num-prompts 60 --request-rate 1 --percentile-metrics ttft,itl,e2el --metric-percentiles 50,99 > slot1.txt
+```
+
+Then stop the server, start it again without the flag (`vllm serve HuggingFaceTB/SmolLM2-360M-Instruct`), and send the same load to the default, into `slots-default.txt`:
+
+```bash
+timeout 900 vllm bench serve --model HuggingFaceTB/SmolLM2-360M-Instruct \
+  --dataset-name random --random-input-len 400 --random-output-len 250 --ignore-eos --seed 1 \
+  --num-prompts 60 --request-rate 1 --percentile-metrics ttft,itl,e2el --metric-percentiles 50,99 > slots-default.txt
 ```
 
 On laptopone:
@@ -711,7 +725,7 @@ On laptopone:
 {slots}
 ```
 
-One slot took the TTFT p50 from 48 ms to 13 s and the throughput from the 1 a second that arrived to the 0.69 it could serve; the server's statistics lines counted the waiting requests up to 17. The ITL went down, from 5.9 ms to 5.6, since each step carried one sequence. A slot holds a request for the whole answer, so `--max-num-seqs` is a bound on concurrency, and with too few slots the queue in front of them is where the time goes: *Batching: static, dynamic, continuous* in one run.
+One slot took the TTFT p50 from 48 ms to 13 s and the throughput from the 1 a second that arrived to the 0.69 it could serve; the statistics line the server writes to its terminal at intervals (`Running: … reqs, Waiting: … reqs`) showed up to 17 waiting during the one-slot run on laptopone. The ITL went down, from 5.9 ms to 5.6, since each step carried one sequence. A slot holds a request for the whole answer, so `--max-num-seqs` is a bound on concurrency, and with too few slots the queue in front of them is where the time goes: *Batching: static, dynamic, continuous* in one run.
 
 One more thing the logs show. With one slot the engine reported a larger cache, 42,560 tokens against 29,440: it captured fewer CUDA graphs, for batches of at most 1, and kept the memory for the cache. The size of the cache is decided at start-up from everything else the engine keeps."#
         ))
@@ -743,13 +757,13 @@ timeout 900 vllm bench serve --model HuggingFaceTB/SmolLM2-360M-Instruct \
 curl -s localhost:8000/metrics | grep -E '^vllm:prefix_cache_(queries|hits)'
 ```
 
-The page gives a counter its Prometheus name, with `_total` after it: `vllm:prefix_cache_queries_total` and `vllm:prefix_cache_hits_total`. On laptopone, where the server had run the knee before, they went from {} and {} to {} and {}:
+The page gives a counter its Prometheus name, with `_total` after it: `vllm:prefix_cache_queries_total` and `vllm:prefix_cache_hits_total`. On laptopone the server was not restarted before this run: the counters quoted here came from the default server that had already served the knee's 800 prompts, the 60 of the default-slots run and 40 more, which is why the first reading is not near zero (800 × 400 + 60 × 400 + 40 = 344 040). After your restart yours start near zero. The method is the same either way, the difference after less before. On laptopone they went from {} and {} to {} and {}:
 
 ```
 {PREFIX_RUN}
 ```
 
-{} queried tokens, which the benchmark's 140 000 input tokens confirm, and {} hits: 199 × 576, exactly the prediction, 81.9%. The time to first token at 4 a second was 32 ms (p50) for 700-token prompts, against 56 ms for the 400-token prompts of the knee at the same rate, because only 124 of each 700 tokens were computed. The statistics line in the server's log shows a `Prefix cache hit rate` too, but over everything since the start, so it read 25.0% here, diluted by the runs before. Read the counters, and subtract."#,
+{} queried tokens, which the benchmark's 140 000 input tokens confirm, and {} hits: 199 × 576, exactly the prediction, 81.9%. The time to first token at 4 a second was 32 ms (p50) for 700-token prompts, against 56 ms for the 400-token prompts of the knee at the same rate, because only 124 of each 700 tokens were computed. The statistics line in the server's log shows a `Prefix cache hit rate` too, but it is not this run's rate: in vLLM 0.34.0's source (`CachingMetrics` in `vllm/v1/metrics/stats.py`) it is the hit rate over the most recent 1 000 requests or so, so here it took in some 800 of the earlier prompts with no shared prefix besides these 200, and read 25.0%. Read the counters, and subtract."#,
             PREFIX_BEFORE.0,
             PREFIX_BEFORE.1,
             PREFIX_AFTER.0,
@@ -800,7 +814,7 @@ No `Retry-After`, as the documentation says, and a body that tells the client wh
 {BOUND_RUN}
 ```
 
-244 of 300 refused, at once; the server's statistics lines never showed more than `Running: 8 reqs, Waiting: 8 reqs`, sixteen in flight, the bound. The 56 it let in had a TTFT p50 of 1.7 s: the bound caps the wait, it does not make it short, since 8 waiting behind 8 running answers of 250 tokens is still a wait of one answer. Bound and objective have to be set together, as in part one: there a bound of 6 for 200 ms, here a bound that would have to be smaller for a first token within 1 s, which is why the goodput is 0.7 a second while the throughput is 4.4."#
+244 of 300 refused, at once; the server's statistics line in the first terminal (`Running: … reqs, Waiting: … reqs`) never showed more than `Running: 8 reqs, Waiting: 8 reqs` on laptopone, sixteen in flight, the bound. The benchmark's `Peak concurrent requests: 24` is the benchmark's figure, not the server's queue: in vLLM 0.34.0's source (`vllm/benchmarks/serve.py`) it counts, on the client, the successful requests that touched each one-second bin, from start to end, and takes the largest count, so a request that finished and the one that took its place in the same second are both counted. It can exceed the bound without the server ever holding more than 16. The 56 it let in had a TTFT p50 of 1.7 s: the bound caps the wait, it does not make it short, since 8 waiting behind 8 running answers of 250 tokens is still a wait of one answer. Bound and objective have to be set together, as in part one: there a bound of 6 for 200 ms, here a bound that would have to be smaller for a first token within 1 s, which is why the goodput is 0.7 a second while the throughput is 4.4."#
         ))
         .task(&format!(
             r#"**The cold start, warm.** Stop the server. Start it again, timing it to its first answer, in one terminal; the first line starts the server in the background and keeps its pid:
@@ -810,8 +824,10 @@ start=$(date +%s.%N); vllm serve HuggingFaceTB/SmolLM2-360M-Instruct > warm.log 
 ```
 
 ```bash
-until curl -sf localhost:8000/v1/completions -H 'Content-Type: application/json' -d '{{"model": "HuggingFaceTB/SmolLM2-360M-Instruct", "prompt": "Hallo", "max_tokens": 1}}' > /dev/null; do sleep 0.5; done; python3 -c "import time; print(round(time.time() - $start, 1), 's to the first answer')"
+timeout 300 bash -c "until curl -sf localhost:8000/v1/completions -H 'Content-Type: application/json' -d '{{\"model\": \"HuggingFaceTB/SmolLM2-360M-Instruct\", \"prompt\": \"Hallo\", \"max_tokens\": 1}}' > /dev/null; do sleep 0.5; done" && python3 -c "import time; print(round(time.time() - $start, 1), 's to the first answer')"
 ```
+
+(`timeout 300` gives up after 5 minutes if the server never answers. It was added after the run on laptopone, which used the same loop without it; this exact line was not run there.)
 
 ```
 {WARM}
@@ -849,6 +865,8 @@ From 22 minutes to 43 s. The weights were on the disk and in the page cache, and
 - Measure the prefix cache's hits from its counters and predict them from the block size.
 - Bound vLLM's queue, read its 503, and say how a client should answer a 503 and a 429.
 - Take a cold start apart by its stages, and say which of them a warm start removes.
+
+**Cleaning up.** Part one: remove the build folder with `cargo clean` in `~/serving-lab`, or the whole copy with `rm -rf ~/serving-lab`. Part two, on laptopone: `rm -rf ~/vllm-lab` removes the virtual environment (about 19 GB with `download-kernels`) and the logs and results; `rm -rf ~/.cache/huggingface/hub/models--HuggingFaceTB--SmolLM2-360M-Instruct` the model; `rm -rf ~/.cache/vllm` vLLM's caches, the compile cache among them; and `rm -rf ~/.cache/pip` the about 3 GB that `download-kernels` left there, unless something else of yours uses pip's cache. `uv cache clean` empties the cache of the wheels `uv` downloaded for the install.
 
 Next: the build, A batching inference server.",
         )
@@ -963,17 +981,18 @@ mod tests {
         assert!(CURL_ONE.ends_with("generated in a batch of 1, 25 ms"));
         assert!(SERVER_LINE.contains("max batch 1, max delay 0 ms, queue unbounded"));
         // The stall: the closed loop records about 2 slow requests, the
-        // open loop about 35.
+        // open loop about 98.
         let slow = |run: &str| {
             let span = after(run, "over ");
             (after(run, "throughput ") - after(run, "goodput ")) * span
         };
         assert_eq!(slow(CLOSED_STALL).round(), 2.0);
-        assert_eq!(slow(OPEN_STALL).round(), 35.0);
+        assert_eq!(slow(OPEN_STALL).round(), 98.0);
         assert!(after(OPEN_STALL, "p90 ") > 900.0 && after(CLOSED_STALL, "p90 ") < 60.0);
-        // Nearest rank: the p99 of 179 values is the 178th, the second slowest.
-        assert_eq!((0.99_f64 * 179.0).ceil(), 178.0);
-        assert!(OPEN_STALL.contains("at most 1.6 ms behind schedule"));
+        // Nearest rank: the p99 of 160 values is the 159th, the second slowest.
+        assert!(CLOSED_STALL.contains(": 160 sent;"));
+        assert_eq!((0.99_f64 * 160.0).ceil(), 159.0);
+        assert!(OPEN_STALL.contains("at most 2.8 ms behind schedule"));
         // Batching: on loses at 10 a second, off at 35.
         let p = |i: usize, label: &str| after(BATCH_RUNS[i].1, label);
         assert!(p(1, "p50 ") > p(0, "p50 ") + 9.0);

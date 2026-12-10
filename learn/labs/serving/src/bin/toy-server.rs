@@ -11,7 +11,9 @@
 //! (1: no batching), `--max-delay 0` (how long the batcher may hold the
 //! first request waiting for more), `--queue 0` (the most requests that
 //! may wait; 0: no bound), `--deadline 0` (0: none), `--stall-every 0
-//! --stall 0` (every that many seconds, one batch takes this much longer),
+//! --stall 0` (every that many seconds of work, one batch takes this much
+//! longer; after a second or more with nothing to do the clock starts again,
+//! with the next stall half a period away, so a run of one period meets one),
 //! `--port 0` (0: any free port), `--for 300` (seconds, then it stops).
 
 use std::collections::VecDeque;
@@ -58,8 +60,10 @@ struct Shared {
 /// hold it up to `max_delay` while the batch fills, take the batch, sleep.
 fn model(sh: &Shared) {
     let c = &sh.config;
-    let start = Instant::now();
-    let mut stalls = 0;
+    let every = Duration::from_secs(c.stall_every);
+    // When the next stall is due, and when the last batch ended.
+    let mut due = Instant::now() + every / 2;
+    let mut idle_since = Instant::now();
     loop {
         let mut q = sh.queue.lock().unwrap();
         while q.is_empty() {
@@ -80,11 +84,20 @@ fn model(sh: &Shared) {
         }
         let b = batch.len() as u64;
         let mut ms = c.t0 + c.t1 * b;
-        if c.stall_every > 0 && start.elapsed().as_secs() / c.stall_every > stalls {
-            stalls += 1;
-            ms += c.stall; // a hiccup: a slow batch, as after a GC or a preemption
+        // One stall a period at most, and none owed for time spent idle: after
+        // an idle second the clock starts again, half a period from now.
+        if c.stall_every > 0 {
+            let now = Instant::now();
+            if now - idle_since > Duration::from_secs(1) {
+                due = now + every / 2;
+            }
+            if now >= due {
+                due = now + every;
+                ms += c.stall; // a hiccup: a slow batch, as after a GC or a preemption
+            }
         }
         thread::sleep(Duration::from_millis(ms));
+        idle_since = Instant::now();
         sh.count.batches.fetch_add(1, Relaxed);
         sh.count.served.fetch_add(b, Relaxed);
         for reply in batch {
