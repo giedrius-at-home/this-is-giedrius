@@ -495,7 +495,7 @@ So the help desk's model of {} million parameters, trained with Adam, needs {} f
         &format!(
             "Batch {largest}. The fixed part is 125 million × 16 bytes = {} for parameters, gradients and Adam's two buffers, plus the allowance of 512 MiB: {} of the 4 GiB. That leaves {} for activations: {} MiB ÷ 12 MiB = {}, so {largest} whole samples.
 
-With plain SGD the same model fits a batch of {sgd_largest}: Adam's state costs as much memory as about {} tickets' activations. On laptoptwo's 2 GB, Adam does not fit at any batch: the fixed part alone is over. Two ways out keep the arithmetic the same: fewer bytes a number (lesson 7, mixed precision) and splitting the optimiser's state across GPUs (lesson 5).",
+With plain SGD the same model fits a batch of {sgd_largest}: Adam's state costs as much memory as about {} tickets' activations. On laptoptwo's 2 GB, Adam does not fit at any batch: the fixed part alone is over. Mixed precision (lesson 7) does not help with this part: it shrinks the activations, not these states. Splitting the optimiser's state across GPUs (lesson 5) does.",
             bytes(ADAM_PARAMS * 16.0),
             bytes(ADAM_PARAMS * 16.0 + ALLOWANCE),
             bytes(4.0 * GIB - ADAM_PARAMS * 16.0 - ALLOWANCE),
