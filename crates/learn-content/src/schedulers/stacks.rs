@@ -20,7 +20,7 @@
 //! and `easybuild/toolchains/compiler/gcc.py`,
 //! `easybuild/tools/toolchain/compiler.py`. LUMI's documentation pages
 //! "Software stacks" and "GPU nodes - LUMI-G", and EESSI's documentation
-//! ("Overview", "Software layer", "CPU targets", "Setting up your
+//! ("Overview", "Filesystem layer", "Software layer", "CPU targets", "Setting up your
 //! environment"), read on 10 December 2026. SURF's pages on Snellius returned
 //! HTTP 401 that day and are not used.
 //!
@@ -128,7 +128,7 @@ setenv("CC","gcc")
 prepend_path("MODULEPATH","/home/rafael/learn-infra/schedulers.stacks/modules/Compiler/gcc/12.3")
 ```
 
-`module load` runs it forwards (each `prepend_path` puts a directory in front), `module unload` runs it backwards. The tool most sites use to do this is **Lmod**, written in Lua at TACC; the course pins Lmod 9.5.1 (tagged 30 November 2026). The laptops have Ubuntu 26.04's package, `lmod` 8.7.60, installed on `laptopthree` for this lesson: every output below is 8.7.60's. The last line of the file is the interesting one: loading a compiler changes `MODULEPATH`, the list of directories Lmod looks in.
+`module load` runs it forwards (each `prepend_path` puts a directory in front), `module unload` runs it backwards. The tool most sites use to do this is **Lmod**, written in Lua at TACC; the course pins Lmod 9.5.1 (tagged 30 November 2026). The laptops have Ubuntu 26.04's package, `lmod` 8.7.60, installed on `laptopthree` for this lesson: every Lmod output below is 8.7.60's. The last line of the file is the interesting one: loading a compiler changes `MODULEPATH`, the list of directories Lmod looks in.
 "##,
     )
     .text(
@@ -207,7 +207,7 @@ The documentation's rule: "When **MODULEPATH** changes, Lmod unloads any modules
     .with(fig("stk-modules"))
     .text(
         r##"
-**Site stacks by the year.** A site's whole tree is rebuilt now and then with a new compiler and MPI, and the old one is kept for a while. LUMI's page "Software stacks" (read 10 December 2026): "Each version of the LUMI software stack is based on the version of the Cray Programming Environment with the same version number", so `LUMI/24.03` goes with the Cray PE 24.03 (its example `module avail` lists `LUMI/22.08` to `LUMI/24.03`). Loading one picks a **partition module** for the node type: `module load LUMI/24.03 partition/L` "will load the software stack for the login nodes", while "software compiled in partition/C may offer better performance on the compute nodes of LUMI-C as software in that partition is specifically optimized for the zen3 "Milan" CPUs in those nodes." And: "Failing to specify a specific version of the LUMI module may cause problems when the default is changed on the system, and jobs already in the queue may fail for that reason." Name the year in every job script. SURF's pages on Snellius's software environments answered HTTP 401 to this lesson's reading on 10 December 2026, so this lesson names none of them: look for the same scheme, a module per year, on SURF's own pages.
+**Site stacks by the year.** A site's whole tree is rebuilt now and then with a new compiler and MPI, and the old one is kept for a while. LUMI's page "Software stacks" (read 10 December 2026): "Each version of the LUMI software stack is based on the version of the Cray Programming Environment with the same version number", so `LUMI/24.03` goes with the Cray PE 24.03 (its example `module avail` lists `LUMI/22.08` to `LUMI/24.03`, as LUMI's page listed them on 10 December 2026; `module avail LUMI` on the machine shows what is there now). Loading one picks a **partition module** for the node type: `module load LUMI/24.03 partition/L` "will load the software stack for the login nodes", while "software compiled in partition/C may offer better performance on the compute nodes of LUMI-C as software in that partition is specifically optimized for the zen3 "Milan" CPUs in those nodes." And: "Failing to specify a specific version of the LUMI module may cause problems when the default is changed on the system, and jobs already in the queue may fail for that reason." Name the year in every job script. SURF's pages on Snellius's software environments answered HTTP 401 to this lesson's reading on 10 December 2026, so this lesson names none of them: look for the same scheme, a module per year, on SURF's own pages.
 
 LUMI's stack is "managed mostly with EasyBuild". **EasyBuild** builds from an **easyconfig**, one small Python-syntax file per package, version and **toolchain**: a fixed compiler and MPI and maths libraries that a generation of easyconfigs is built with. From EasyBuild 5.4.2's own easyconfigs, the `foss` toolchain (GCC, Open MPI, FlexiBLAS, FFTW, ScaLAPACK) by generation:
 
@@ -237,7 +237,7 @@ dependencies = [
 ]
 ```
 
-`eb HDF5-1.14.6-gompi-2025a.eb --dry-run --robot` resolves every dependency to an easyconfig of the same generation and lists what it would build: {DRY_RUN} easyconfigs, from `M4/1.4.19` to `HDF5/1.14.6-gompi-2025a`, {GCCCORE} of them with modules ending `-GCCcore-14.2.0`, built with the `GCCcore/14.2.0` that the list also holds, beside `GCC/14.2.0`. Nothing was built. Its configuration printed `modules-tool (D) = Lmod`, `module-syntax (D) = Lua`, `module-naming-scheme (D) = EasyBuildMNS` (a flat tree: `HDF5/1.14.6-gompi-2025a`, the toolchain in the version; a hierarchical scheme is an option) and `rpath (D) = True`. And in 5.4.2's source the toolchain option `optarch` is on by default, which for GCC on x86-64 means `-march=native`: a stack is built for the processor of the machine that builds it. On LUMI, the `EasyBuild-user` module "will enable installing software with EasyBuild" in your own space, on top of the central stack.
+`eb HDF5-1.14.6-gompi-2025a.eb --dry-run --robot` resolves every dependency to the exact easyconfig each one names and lists what it would build: {DRY_RUN} easyconfigs, from `M4/1.4.19` to `HDF5/1.14.6-gompi-2025a`, {GCCCORE} of them with modules ending `-GCCcore-14.2.0`, built with the `GCCcore/14.2.0` that the list also holds, beside `GCC/14.2.0`. Nothing was built. Its configuration printed `modules-tool (D) = Lmod`, `module-syntax (D) = Lua`, `module-naming-scheme (D) = EasyBuildMNS` (a flat tree: `HDF5/1.14.6-gompi-2025a`, the toolchain in the version; a hierarchical scheme is an option) and `rpath (D) = True`. And in 5.4.2's source the toolchain option `optarch` is on by default, which for GCC on x86-64 means `-march=native`: a stack is built for the processor of the machine that builds it. On LUMI, the `EasyBuild-user` module "will enable installing software with EasyBuild" in your own space, on top of the central stack.
 
 So the tree of a site is a matrix: each compiler, each MPI built with it, each library built with each pair, each in its own **install prefix** (the directory a build is installed in).
 "##
@@ -281,7 +281,7 @@ Asking for `hdf5@1.14 +mpi ^openmpi` gave the same hash, `fjsrhe7`: the solver p
     )
     .text(
         r##"
-**The hash.** The seven characters on the left begin each node's DAG hash. In 1.2.2's source it is the SHA-1 of the node's description (name, version, variants, the hashes of its build, link, run and test dependencies, and a hash of the recipe itself), written in base32: 32 characters. A node's hash therefore changes when anything below it changes, and nothing above it matters. The hash ends the **install prefix**. Installing one small package, at `-j2` (two compile jobs), took 33 seconds in all (`real 0m32.866s`), with three small dependencies:
+**The hash.** The seven characters on the left begin each node's DAG hash. In 1.2.2's source it is the SHA-1 of the node's description (name, version, variants, its target, the hashes of its build, link, run and test dependencies, and a hash of the recipe itself), written in base32: 32 characters. A node's hash therefore changes when anything below it changes, and nothing above it matters. The hash ends the **install prefix**. Installing one small package, at `-j2` (two compile jobs), took 33 seconds in all (`real 0m32.866s`), with three small dependencies:
 
 ```
 $ time spack install -j2 zlib-ng
@@ -330,7 +330,7 @@ The first is an impossible request that 1.2.2 reports as an internal error (my r
         "Two of the three options do it. `^zlib-ng~opt` changes `zlib-ng`, and so the hashes of the two nodes above it, `cmake` and `hdf5`. `^hwloc+cuda` changes `hwloc`, `openmpi` above it, and `hdf5`. `+fortran` changes only `hdf5`: one build.
 \nThe count is the changed node and every node that depends on it, directly or not, because a hash covers the hashes below it. Nodes beside the change keep their hash: with `~opt`, `openmpi` and `hwloc` are reused as installed.",
     )
-    .hint("A changed node changes the hash of everything above it in the DAG, and of nothing else.")
+    .hint("In the model, a changed node changes the hash of everything above it in the DAG, and of nothing else.")
     .number(
         "rebuilt",
         "The installed DAG is the figure's starting spec, `hdf5+mpi ^openmpi`. You now ask for `hdf5+mpi ^mpich ^zlib-ng~opt`. How many packages does the model build?",
@@ -338,14 +338,14 @@ The first is an impossible request that 1.2.2 reports as an internal error (my r
         "packages",
         &format!(
             "{rebuilt}: `zlib-ng` (its variant changed), `cmake` and `hdf5` (they sit above it), and `mpich` (not installed at all). `hwloc` keeps its hash: nothing below it changed, and that MPICH now depends on it instead of Open MPI is a fact about MPICH's node, not about `hwloc`'s.
-\nThe tempting 5 counts `hwloc` as well, the slip of thinking a change spreads down the DAG; it spreads only up. The tempting 2 counts only the two packages the spec names. Check it in the figure: pick `^mpich` and switch on `^zlib-ng~opt`."
+\nThe tempting 5 counts `hwloc` as well, the slip of thinking a change spreads down the DAG; in the model it spreads only up. The tempting 2 counts only the two packages the spec names. Check it in the figure: pick `^mpich` and switch on `^zlib-ng~opt`."
         ),
     )
     .with(fig("stk-concretise"))
     .hint("List the nodes whose own settings changed, then add everything above them.")
     .text(&format!(
         r##"
-**The real DAG.** The same experiment on `laptopthree`, comparing the node hashes of `spack spec --json` against those of `hdf5 +mpi ^openmpi` ({DAG_NODES} nodes): `+fortran` changed {FORTRAN_CHANGED} hash; `^zlib-ng~opt` changed {ZOPT_CHANGED} of {DAG_NODES}, because Perl, CMake, curl, OpenSSL and the Open MPI chain all sit above zlib-ng; `^hwloc+cuda` changed {CUDA_CHANGED} and added {CUDA_ADDED} nodes (`cuda`, `coreutils`, `gzip`); `target=x86_64_v3` changed {V3_CHANGED}. And `%gcc@16.0.1` on the root alone changed {GCC16_CHANGED} of {DAG_NODES}, though only `hdf5` was compiled with GCC 16, and the DAG gained a second `gcc` node: the one `gcc-runtime` of the DAG, which the compiled nodes depend on, became 16.0.1 (my reading of the JSON).
+**The real DAG.** The same experiment on `laptopthree`, comparing the node hashes of `spack spec --json` against those of `hdf5 +mpi ^openmpi` ({DAG_NODES} nodes): `+fortran` changed {FORTRAN_CHANGED} hash; `^zlib-ng~opt` changed {ZOPT_CHANGED} of {DAG_NODES}, because Perl, CMake, curl, OpenSSL and the Open MPI chain all sit above zlib-ng; `^hwloc+cuda` changed {CUDA_CHANGED} and added {CUDA_ADDED} nodes (`cuda`, `coreutils`, `gzip`); `target=x86_64_v3` changed {V3_CHANGED}. `^hwloc+cuda` also changed `libxml2`, which `hwloc` depends on, and with it `gettext`, `flex`, `findutils`, `krb5` and `libtool`: the `cuda` recipe has `depends_on("libxml2@:2.13", when="@10.1.243:", type="build")`, and the one `libxml2` of the DAG was chosen again (the recipe's newest is 2.15.3). A hash change spreads only up, but a new constraint can change any node the solver must choose again. And `%gcc@16.0.1` on the root alone changed {GCC16_CHANGED} of the {DAG_NODES} package names (the comparison went by name), though only `hdf5` was compiled with GCC 16: the DAG now held a `gcc@16.0.1` node beside the `gcc@15.2.0` the other nodes still name, so it had one node more, and the one `gcc-runtime` of the DAG, which the compiled nodes depend on, became 16.0.1 (my reading of the JSON).
 
 That last one is Spack 1.0's change. Its release notes: "Prior to `v1.0`, compilers in Spack were attributes on nodes in the spec graph, with a name and a version (e.g., `gcc@12.0.0`). In `v1.0` compilers are packages like any other package in Spack." Packages now depend on the virtuals `c`, `cxx` and `fortran`, and of `%`: "In Spack `v0.x`, `%` specified a compiler with a name and an optional version. In Spack `v1.0`, it simply means "direct dependency"." So a compiler is a node with a hash, and changing it changes hashes like any other dependency.
 
@@ -368,14 +368,14 @@ That last one is Spack 1.0's change. Its release notes: "Prior to `v1.0`, compil
     )
     .text(
         r##"
-**Spack against EasyBuild.** Both build from source into a prefix per build and write module files for Lmod. EasyBuild's answer to which versions is written down beforehand: a toolchain generation fixes the compiler, the MPI and the maths libraries, and every easyconfig fixes its own dependencies, so a site's 2025a stack is one tested set, and two sites with the same easyconfigs build the same versions. Spack's answer is computed: a recipe states ranges, variants and conflicts, and the solver chooses from everything that fits, so you can ask for the combination nobody planned (HDF5 with MPICH, GCC 16 and AVX-512) and get a consistent DAG, at the price that the same spec can concretise differently tomorrow unless you keep the lock file. LUMI offers both, with EasyBuild as its main stack and Spack "as-is": "The LUMI User Support Team does not implement new Spack packages or debug build recipes for existing ones."
+**Spack against EasyBuild.** Both build from source into a prefix per build; EasyBuild writes a module file for each by default, and Spack does when a site enables `lmod` in its `modules.yaml` (1.2.2's default has `enable: []`). EasyBuild's answer to which versions is written down beforehand: a toolchain generation fixes the compiler, the MPI and the maths libraries, and every easyconfig fixes its own dependencies, so a site's 2025a stack is one tested set, and two sites with the same easyconfigs build the same versions. Spack's answer is computed: a recipe states ranges, variants and conflicts, and the solver chooses from everything that fits, so you can ask for the combination nobody planned (HDF5 with MPICH, GCC 16 and AVX-512) and get a consistent DAG, at the price that the same spec can concretise differently tomorrow unless you keep the lock file. LUMI offers both, with EasyBuild as its main stack and Spack "as-is": "The LUMI User Support Team does not implement new Spack packages or debug build recipes for existing ones."
 
 **EESSI**, the European Environment for Scientific Software Installations, goes one step further: one stack for every site. Its documentation (read 10 December 2026) describes three layers: a filesystem layer, CernVM-FS, a read-only network file system that "Clients can easily mount ... via a FUSE (Filesystem in Userspace) module"; a compatibility layer that "ensures that the software stack is compatible with multiple different client operating systems"; and a software layer built with EasyBuild, with Lmod modules. "The host OS still provides a couple of things, like drivers for network and GPU, support for shared filesystems like GPFS and Lustre, a resource manager like Slurm, and so on." You start it with `source /cvmfs/software.eessi.io/versions/2023.06/init/lmod/bash`. And it is built once per CPU target: "We leverage the archspec Python library to automatically select the best suited part of the software stack for a particular host".
 "##,
     )
     .text(
         r##"
-**Targets.** archspec names processors by what they can execute, and Spack uses it: `spack arch` on `laptopthree` printed `linux-ubuntu26.04-skylake`, and the target is part of every node and of the prefix (`linux-skylake/`). In archspec's data (as Spack 1.2.2 vendors it) the targets form a graph: `x86_64_v3` comes from `x86_64_v2`, `zen2` from `zen`, which comes from `x86_64_v3`, `zen4` from both `zen3` and `x86_64_v4`, `skylake` through `broadwell` and `haswell` from `x86_64_v3`. Code built for a target may use every feature it lists, and a node runs it safely if the node's target is the same or descends from it. EESSI ships the stack once per target (zen2 for "AMD Rome", zen3 for "AMD Milan, Milan-X", zen4 for "AMD Genoa, Genoa-X, Bergamo, Siena", icelake, sapphirerapids and more) and otherwise "will simply fall back to the stack of the best matching CPU type".
+**Targets.** archspec names processors by what they can execute, and Spack uses it: Spack's specs on `laptopthree` carried `platform=linux os=ubuntu26.04 target=skylake`, and `spack find` grouped them under `linux-ubuntu26.04-skylake`; the target is part of every node and of the prefix (`linux-skylake/`). In archspec's data (as Spack 1.2.2 vendors it) the targets form a graph: `x86_64_v3` comes from `x86_64_v2`, `zen2` from `zen`, which comes from `x86_64_v3`, `zen4` from both `zen3` and `x86_64_v4`, `skylake` through `broadwell` and `haswell` from `x86_64_v3`. Code built for a target may use every feature it lists, and a node runs it safely if the node's target is the same or descends from it. EESSI ships the stack once per target (zen2 for "AMD Rome", zen3 for "AMD Milan, Milan-X", zen4 for "AMD Genoa, Genoa-X, Bergamo, Siena", icelake, sapphirerapids and more) and otherwise "will simply fall back to the stack of the best matching CPU type".
 
 On the three laptops, read only: `gcc -march=native -Q --help=target` named `znver2` for `laptopone` (Ryzen 7 5700U) and `skylake` for the two Intel laptops (i5-8265U, i7-10510U), and glibc's loader agreed on the level:
 
@@ -405,14 +405,14 @@ znver3     y[100] = 200001.0
     )
     .figure(
         fig("stk-target"),
-        "Binaries built for nine archspec targets against the nodes of three clusters, as a model. The targets, their features and their graph are archspec's, from `microarchitectures.json` in Spack 1.2.2. The rule is archspec's: a node runs a binary as promised when its target is the binary's target or descends from it. Otherwise the figure lists features the binary's target has and the node's lacks: code that uses one of them stops with `Illegal instruction`, and code that happens not to (like the `znver3` loop on `laptopthree`) still runs. The first cluster is the model's own, with partitions named after their CPUs (EESSI's table maps Rome to zen2, Genoa to zen4); the last is your laptops, by what GCC named them.",
+        "Binaries built for nine archspec targets against the nodes of three clusters, as a model. The targets, their features and their graph are archspec's, from `microarchitectures.json` in Spack 1.2.2. The rule is archspec's: a node runs a binary as promised when its target is the binary's target or descends from it. Otherwise the figure lists features the binary's target has and the node's lacks: code that uses one of them stops with `Illegal instruction`, and code that happens not to (like the `znver3` loop on `laptopthree`) still runs. The features it lists are the ones archspec uses to define each target, not every instruction the processor has: archspec's zen2 leaves out adx and rdrand, which Zen 2 has (`laptopone`'s `lscpu` listed adx), so a missing feature here is a warning, not a fact about the chip. The first cluster is the model's own, with partitions named after their CPUs (EESSI's table maps Rome to zen2, Genoa to zen4); the last is your laptops, by what GCC named them.",
     )
     .goal(
         "common",
         "On the cluster with the rome, genoa and icelake partitions, choose the most specific target whose binary runs as promised on every partition.",
         fig("stk-target"),
         "cluster=0&allrun=1&most=1",
-        "`x86_64_v3`. The binary must suit every node's target, so its target must be an ancestor of zen2, of zen4 and of icelake at once. `zen2` is an ancestor of `zen4` but not of `icelake`: the Intel lacks `clzero` and `sse4a`, which AMD's targets list. `x86_64_v4` suits Genoa and Ice Lake but not Rome, which has no AVX-512. What all three share is `x86_64_v3`: AVX2, FMA, BMI2 and the rest of its 18 features.
+        "`x86_64_v3`. The binary must suit every node's target, so its target must be an ancestor of zen2, of zen4 and of icelake at once. `zen2` is an ancestor of `zen4` but not of `icelake`: the figure shows `clzero`, `fsgsbase` and 1 more (`sse4a`) that archspec lists for zen2 and not for icelake. Ice Lake has no `clzero` or `sse4a`; archspec also lists `fsgsbase` for zen2 and not for icelake, though Ice Lake has it. `x86_64_v4` suits Genoa and Ice Lake but not Rome, which has no AVX-512. What all three share is `x86_64_v3`: AVX2, FMA, BMI2 and the rest of its 18 features.
 \nOn the second cluster, Rome and Genoa only, the answer is `zen2`. On your laptops it is `x86_64_v3` again, the level glibc called \"supported\" on all three. This is why a site with several partitions either builds per partition (LUMI's `partition/C`) or builds for the oldest common level.",
     )
     .hint("A target runs everywhere only if every node descends from it. Start from the oldest node.")
@@ -429,7 +429,7 @@ znver3     y[100] = 200001.0
     .hint("A shell adds a fixed number to the signal that killed a process.")
     .text(
         r##"
-**Python on a cluster.** Put a virtual environment on top of a module: `module load` the Python of the stack's generation, then `python -m venv ~/venvs/trips` once, and in every job load the same module and activate the venv. A venv is not a copy of Python; its `pyvenv.cfg` points back at the interpreter it was made from (on `laptopthree`: `home = /usr/bin`, `executable = /usr/bin/python3.14`), so it breaks when the site retires that module. What goes wrong without one is `pip install --user`. It writes to `~/.local/lib/python3.X/site-packages`, and every Python of that minor version reads that directory, whichever module you loaded. On `laptopthree`, with a file `hello_user.py` placed there (the two commands that made the venvs left out):
+**Python on a cluster.** Put a virtual environment on top of a module: `module load` the Python of the stack's generation, then `python -m venv ~/venvs/trips` once, and in every job load the same module and activate the venv. A venv is not a copy of Python; its `pyvenv.cfg` points back at the interpreter it was made from (on `laptopthree`: `home = /usr/bin`, `executable = /usr/bin/python3.14`), so it breaks when the site retires that module. What goes wrong without one is `pip install --user`. It writes to `~/.local/lib/python3.X/site-packages`, and every Python of that minor version reads that directory outside a venv, whichever module you loaded. On `laptopthree`, with a file `hello_user.py` placed there (the two commands that made the venvs left out):
 
 ```
 $ python3 -c "import hello_user"
@@ -444,14 +444,14 @@ hello from ~/.local
 
 (`site-venv` was made with `--system-site-packages`, `plain-venv` without.) With a NumPy in `~/.local` from last year and another in this year's stack, which one is imported depends on the order of `sys.path`; `python -c "import numpy; print(numpy.__file__)"` tells you, before a crash far from its cause does.
 
-**Your Rust binaries** need little of this. Cargo links every crate into one executable; what stays dynamic for the default `-gnu` targets is the C library: `ldd` on `rustup`, a Rust program, on the machine this was written on listed `libgcc_s.so.1`, `libpthread.so.0`, `libm.so.6`, `libdl.so.2` and `libc.so.6`. So build it on a system whose C library is no newer than the cluster's. Its target is one flag, `RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release` (not run here), and by the figure's rule a build for `x86-64-v3` runs on every partition of the first cluster; keep `native` for builds made on the node that runs them.
+**Your Rust binaries** need little of this. Cargo links every Rust crate into the one executable; on the default `-gnu` targets glibc stays a dynamic library (only a `-musl` target links the C library in): `ldd` on `rustup`, a Rust program, on the machine this was written on listed `libgcc_s.so.1` (GCC's runtime library) and glibc's `libpthread.so.0`, `libm.so.6`, `libdl.so.2` and `libc.so.6`. So build it on a system whose C library is no newer than the cluster's. Its target is one flag, `RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release` (not run here), and by the figure's rule a build for `x86-64-v3` runs on every partition of the first cluster; keep `native` for builds made on the node that runs them.
 "##,
     )
     .multi(
         "pipuser",
         "A cluster's Python comes from the module `Python/3.13.1-GCCcore-14.2.0`. Tick each statement that holds.",
         &[
-            "`pip install --user torch` puts it in `~/.local/lib/python3.13/site-packages`, which every Python 3.13 you start reads, whichever module you loaded",
+            "`pip install --user torch` puts it in `~/.local/lib/python3.13/site-packages`, which every Python 3.13 you start outside a venv reads, whichever module you loaded",
             "A venv made with `python -m venv`, without `--system-site-packages`, does not read `~/.local`",
             "`PYTHONNOUSERSITE=1` hides `~/.local` from Python",
             "A venv holds its own copy of the interpreter, so it keeps working after the site removes the module it was made from",
@@ -1526,7 +1526,6 @@ const SKYLAKE: &[&str] = &[
     "rdseed",
     "sse",
     "sse2",
-    "sse3",
     "sse4_1",
     "sse4_2",
     "ssse3",
@@ -1570,7 +1569,6 @@ const ICELAKE: &[&str] = &[
     "sha_ni",
     "sse",
     "sse2",
-    "sse3",
     "sse4_1",
     "sse4_2",
     "ssse3",
@@ -2223,7 +2221,7 @@ mod tests {
         }
         // Feature counts as archspec gives them.
         let counts: Vec<usize> = ARCHS.iter().map(|a| a.features.len()).collect();
-        assert_eq!(counts, vec![0, 9, 18, 23, 28, 31, 45, 27, 44]);
+        assert_eq!(counts, vec![0, 9, 18, 23, 28, 31, 45, 26, 43]);
         // The laptop runs: x86-64-v4 cannot run on skylake, znver3 is not
         // promised there.
         assert!(!runs(3, SKYLAKE_I));
@@ -2248,8 +2246,14 @@ mod tests {
         assert_eq!(all0, vec!["x86_64", "x86_64_v2", "x86_64_v3"]);
         // The explanation's reasons.
         assert!(!runs(ZEN2_I, ICELAKE_I));
-        assert!(lacks(ZEN2_I, ICELAKE_I).contains(&"clzero"));
-        assert!(lacks(ZEN2_I, ICELAKE_I).contains(&"sse4a"));
+        assert_eq!(
+            lacks(ZEN2_I, ICELAKE_I),
+            vec!["clzero", "fsgsbase", "sse4a"]
+        );
+        // archspec's definitions, not the hardware: zen2 lists no adx or
+        // rdrand, so a skylake binary is "not promised" on a Zen 2.
+        assert_eq!(lacks(SKYLAKE_I, ZEN2_I), vec!["adx", "rdrand"]);
+        assert!(ARCHS.iter().all(|a| !a.features.contains(&"sse3")));
         assert!(runs(3, ZEN4_I) && runs(3, ICELAKE_I) && !runs(3, ZEN2_I));
     }
 
