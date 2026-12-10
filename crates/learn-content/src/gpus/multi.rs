@@ -456,7 +456,7 @@ About 140 ms for `cudaSetDevice` to create the context (125 to 145); 84 MiB of t
     )
     .task(&format!(
         r#"
-**On laptopone: two processes against two threads.** In a folder of its own, with the toolkit of *Writing and launching a kernel* (`. ~/learn-compute/cuda/env.sh`), save `multi.cu`:
+**On laptopone: two processes against two threads.** In a folder of its own, with the toolkit of *Writing and launching a kernel* (`. ~/cuda/env.sh`), save `multi.cu`:
 
 ```cpp
 {MULTI_CU}
