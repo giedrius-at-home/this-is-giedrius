@@ -46,7 +46,8 @@ pub fn figure(spec: &FigureSpec) -> Option<Box<dyn Figure>> {
 }
 
 /// The core of `omission.rs`, built with rustc 1.99.1 `-O` and run on the
-/// server; the listing leaves out `main`, the percentiles and the printing.
+/// server; the listing leaves out the `use` lines, `main`, the correction,
+/// the percentiles and the printing.
 const PROGRAM: &str = r#"const SERVICE: Duration = Duration::from_millis(20); // every request
 const STALL_AT: f64 = 3.0; // s after the start
 const STALL: Duration = Duration::from_millis(1000); // once
@@ -471,13 +472,13 @@ The same trap is in a tool you have used. `vllm bench serve` (v0.34.0) starts a 
 {PROGRAM}
 ```
 
-Built with `rustc -O` (1.99.1) and run on the course's server, two shared cores, under `timeout 30`:
+The listing leaves out the `use` lines, `main` (which starts two servers and runs both generators at once), the correction, the percentiles and the printing. Built with `rustc -O --edition 2024` (1.99.1) and run on the course's server, two shared cores, under `timeout 30`:
 
 ```
 {RUN}
 ```
 
-By construction: the 20 ms, the stall of 1 000 ms, the schedule. Measured, and about, on two shared cores: everything else. The closed loop's p99 is 42 ms. Each of its 2 workers sent one request into the stall and then waited, so it sent 2 while the open loop sent all 25 on schedule; the closed loop recorded its two slow answers, and the catching up after them, two workers back to back on one server, at 40 ms. Timed from its schedule, the same closed loop shows the open loop's 981 ms: the latency was there, the clock was started in the wrong place. The open loop sent every request within 2.2 ms of its schedule, so it was not measuring itself. The corrected histogram added 22 values to the 250 and reads 940 ms. A second run printed the same to within 1 ms in every column. Mind the count: 250 requests leave only 2 beyond the p99, so its value is the third slowest; the lesson here is the gap, 42 ms against 981, not either number to the millisecond.
+By construction: the 20 ms, the stall of 1 000 ms, the schedule, and the counts that follow from them. Measured, and about, on two shared cores: the milliseconds. The closed loop's p99 is 42 ms. Each of its 2 workers sent one request into the stall and then waited, so it sent 2 while the open loop sent all 25 on schedule; the closed loop recorded its two slow answers, and the catching up after them, two workers back to back on one server, at 40 ms. Timed from its schedule, the same closed loop shows the open loop's 981 ms: the latency was there, the clock was started in the wrong place. The open loop sent every request within 2.2 ms of its schedule, so it was not measuring itself. The corrected histogram added 22 values to the 250 and reads 940 ms. A second run printed the same to within 1 ms in every column. Mind the count: 250 requests leave only 2 beyond the p99, so its value is the third slowest; the lesson here is the gap, 42 ms against 981, not either number to the millisecond.
 "#
     ))
     .text(
@@ -486,7 +487,7 @@ By construction: the 20 ms, the stall of 1 000 ms, the schedule. Measured, and a
 
 - **wrk2** (its README at commit 44a94c1, 2019; it has no releases): "wrk modifed to produce a constant throughput load, and accurate latency details to the high 9s". `-R` or `--rate` sets the throughput in total requests a second across all connections (default 1 000); `--latency` prints the percentiles, `--u_latency` the "uncorrected latency histogram" beside them, a direct view of the omission. It calibrates for 10 s, so a run should be longer. `wrk -t2 -c100 -d30s -R2000 --latency http://127.0.0.1:80/index.html`.
 - **Vegeta** (v12.13.0), "built out of a need to drill HTTP services with a constant request rate": `-rate` (default `50/1s`), and its workers grow as needed (`-max-workers` is unbounded by default). "A `-rate` of `0` or `infinity` means vegeta will send requests as fast as possible", and with `-max-workers` that models "a fixed set of concurrent users sending requests serially": a closed loop. `echo "GET http://localhost/" | vegeta attack -duration=5s | tee results.bin | vegeta report` gives the 50th, 90th, 95th and 99th percentiles.
-- **k6** (v2.4.0) names both models. Closed: "VU iterations start only when the last iteration finishes" (the executors `constant-vus` and `ramping-vus`); open: "VUs arrive independently of iteration completion" (`constant-arrival-rate`, `ramping-arrival-rate`), and its page says the closed model's problem is "known as *coordinated omission*". An arrival-rate executor starts iterations "as long as the test has enough allocated VUs": `preAllocatedVUs` and `maxVUs` must cover rate × latency, or the open loop quietly closes.
+- **k6** (v2.4.0) names both models. Closed: "VU iterations start only when the last iteration finishes" (the executors `constant-vus` and `ramping-vus`); open: "VUs arrive independently of iteration completion" (`constant-arrival-rate`, `ramping-arrival-rate`), and its page says the closed model's problem is "known as *coordinated omission*". An arrival-rate executor starts iterations "as long as the test has enough allocated VUs": `preAllocatedVUs` and `maxVUs` must cover rate × latency; if they do not, k6 drops the iterations it has no VU for and counts them in `dropped_iterations`. They are never timed, so check that the counter is 0 before you trust the latencies.
 - **Locust** (2.48.0) runs users, each executing tasks in a loop: "If no wait_time is specified, the next task will be executed as soon as one finishes". `constant_throughput(x)` makes a task run "(at most) X times per second", and "Wait time can only constrain the throughput, not launch new Users to reach the target": closed, however it is paced.
 
 An open test in k6 for the help desk (NOT RUN: no load generator may be installed here):
@@ -538,7 +539,7 @@ export default function () {
 
 Report TTFT, inter-token latency and end-to-end percentiles, and tokens a second in and out, against the rate or the concurrency. The tools:
 
-- `vllm bench serve` (v0.34.0) is open with `--request-rate` (arrival gaps from a gamma distribution; the default `--burstiness` of 1 "follows Poisson process", and `inf` sends all at once), can ramp with `--ramp-up-strategy linear` or `exponential` between `--ramp-up-start-rps` and `--ramp-up-end-rps`, and sends `--num-warmups` requests first (default 0). Its `random` dataset draws lengths around `--random-input-len` (default 1024) and `--random-output-len` (default 128), within `--random-range-ratio` of them ("Values must be in [0, 1)"); `sharegpt`, `burstgpt` and `timed_trace` replay recorded traffic instead.
+- `vllm bench serve` (v0.34.0) is open with `--request-rate` (arrival gaps from a gamma distribution, rescaled so that the run lasts exactly the prompts ÷ the rate; the default `--burstiness` of 1 "follows Poisson process", `--burstiness inf` gives equal gaps, and `--request-rate inf`, the default, sends all at once), can ramp with `--ramp-up-strategy linear` or `exponential` between `--ramp-up-start-rps` and `--ramp-up-end-rps`, and sends `--num-warmups` requests first (default 0). Its `random` dataset draws lengths around `--random-input-len` (default 1024) and `--random-output-len` (default 128), within `--random-range-ratio` of them ("Values must be in [0, 1)"); `sharegpt`, `burstgpt` and `timed_trace` replay recorded traffic instead.
 - **AIPerf** (v0.14.0), from NVIDIA: its documentation calls it "the successor to GenAI-Perf". `aiperf profile` takes `--concurrency` or `--request-rate` (with `--request-rate-mode poisson` or `constant`), or both, where the rate sets when requests try to start and "the semaphore controls **whether** they can proceed"; the lengths come from options such as `--synthetic-input-tokens-mean` and `--output-tokens-mean`.
 
 The cost model of the next figure is lesson 2's pass, t(b) = t0 + t1 × b with t0 = 20 ms and t1 = 5 ms: a decoding step for 16 running answers takes 100 ms, so an answer token costs {} ms of GPU; a prompt costs one pass of t0 plus {} ms a token (the model's choice: prefill works on all of a prompt's tokens at once).
@@ -691,6 +692,8 @@ Then repeat the rate of 8 with `--max-concurrency 4` and `--percentile-metrics t
 replicas = ⌈peak ÷ (μ × u)⌉ + spare
 ```
 
+The curve fed one replica on its own, as a balancer that spreads questions at random feeds each replica of a fleet, so μ × N is the fleet's capacity only under that routing. *Autoscaling and cold starts* sized 6 replicas on the full 0.5 a second, and its model met its objective: there the whole fleet sat behind one queue, where 36 slots share every burst, and a question was late only after waiting 5 s. A shared queue or a least-loaded balancer raises a replica's capacity at the objective; measure the fleet behind its real balancer before you trust either number.
+
 **Testing in production** completes a test lab can only approximate. **Shadow traffic** copies real requests to a new version and throws its answers away, so it meets real lengths and real arrivals with no resident affected. A **canary** sends a small share of real users to the new version and compares its TTFT and error rate with the old one's before sending more.
 
 **Reporting honestly.** *Strong and weak scaling, measured honestly* gave the checklist: everything needed to repeat it, and the date. For a load test that is: the hardware (GPU, its memory, the host), the model and its precision, the engine, its version and its flags, the length distributions of prompts and answers, open or closed loop and the rate or the users, the warm-up and the hold of each step, the percentiles and how many requests each rests on, where the generator ran, and the date.
@@ -712,7 +715,7 @@ replicas = ⌈peak ÷ (μ × u)⌉ + spare
         "replicas",
         &format!(
             "{} ÷ ({} × {}) = {} ÷ {} = {}, rounded up to {}, plus 1: **{}**.
-\nThe tempting {} plans on the replica's full capacity of 0.5 a second ({} ÷ (0.5 × {}) = {}, rounded up, plus one): the rate at which it is always busy and the p95 TTFT runs to tens of seconds. The curve's capacity at the objective halves it, and that doubles the plan. At {} GPU-hours a day this is the expensive line of the budget, which is why it is worth measuring honestly.",
+\nThe tempting {} plans on the replica's full capacity of 0.5 a second ({} ÷ (0.5 × {}) = {}, rounded up, plus one): the rate at which it is always busy. With each replica fed on its own, the 7 left at the grown peak would carry 0.34 a second each, past the curve's knee, where the p95 TTFT is well over the objective's 3 s. The curve's capacity at the objective halves it, and that doubles the plan. At {} GPU-hours a day this is the expensive line of the budget, which is why it is worth measuring honestly.",
             tidy(design, 1),
             tidy(CAPACITY, 2),
             tidy(Q_TARGET, 2),
