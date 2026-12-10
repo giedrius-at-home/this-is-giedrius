@@ -1958,8 +1958,8 @@ $ ansible-playbook -i inventory.ini site.yml --check --diff
 TASK [Node configuration from a template] **************************************
 ok: [n1]
 ok: [n3]
---- before: /home/rafael/learn-infra/operations.config/n2/etc/node.conf
-+++ after: /home/rafael/.ansible/tmp/ansible-local-277300aoeadtd/tmpky0j7dyl/node.conf.j2
+--- before: /home/you/learn-infra/operations.config/n2/etc/node.conf
++++ after: /home/you/.ansible/tmp/ansible-local-277300aoeadtd/tmpky0j7dyl/node.conf.j2
 @@ -1,4 +1,4 @@
  # managed by Ansible: edits here are overwritten
  NodeName=n2
@@ -2016,14 +2016,14 @@ with the failed hosts cleared before each batch, so a batch is judged by its own
 ```
 TASK [Check the node's configuration is there] *********************************
 [ERROR]: Task failed: Module failed: non-zero return code
-Origin: /home/rafael/learn-infra/operations.config/roll.yml:9:7
+Origin: /home/you/learn-infra/operations.config/roll.yml:9:7
 
 7     root: "{{ playbook_dir }}/{{ inventory_hostname }}"
 8   tasks:
 9     - name: Check the node's configuration is there
         ^ column 7
 
-fatal: [n2]: FAILED! => {"changed": false, "cmd": ["test", "-f", "/home/rafael/learn-infra/operations.config/n2/etc/node.conf"], "delta": "0:00:00.011410", "end": "2026-12-10 02:15:51.870032", "msg": "non-zero return code", "rc": 1, "start": "2026-12-10 02:15:51.858622", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+fatal: [n2]: FAILED! => {"changed": false, "cmd": ["test", "-f", "/home/you/learn-infra/operations.config/n2/etc/node.conf"], "delta": "0:00:00.011410", "end": "2026-12-10 02:15:51.870032", "msg": "non-zero return code", "rc": 1, "start": "2026-12-10 02:15:51.858622", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
 ok: [n1]
 
 NO MORE HOSTS LEFT *************************************************************

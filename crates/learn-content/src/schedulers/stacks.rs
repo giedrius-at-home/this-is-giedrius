@@ -118,14 +118,14 @@ That way is **environment modules**. A module file is a short script that edits 
 ```
 $ module show gcc/12.3 2>&1 | head -20
 ----------------------------------------------------------------------------
-   /home/rafael/learn-infra/schedulers.stacks/modules/Core/gcc/12.3.lua:
+   /home/you/learn-infra/schedulers.stacks/modules/Core/gcc/12.3.lua:
 ----------------------------------------------------------------------------
 whatis("GCC 12.3 compilers")
 family("compiler")
 prepend_path("PATH","/sw/gcc/12.3/bin")
 prepend_path("LD_LIBRARY_PATH","/sw/gcc/12.3/lib64")
 setenv("CC","gcc")
-prepend_path("MODULEPATH","/home/rafael/learn-infra/schedulers.stacks/modules/Compiler/gcc/12.3")
+prepend_path("MODULEPATH","/home/you/learn-infra/schedulers.stacks/modules/Compiler/gcc/12.3")
 ```
 
 `module load` runs it forwards (each `prepend_path` puts a directory in front), `module unload` runs it backwards. The tool most sites use to do this is **Lmod**, written in Lua at TACC; the course pins Lmod 9.5.1 (tagged 30 November 2026). The laptops have Ubuntu 26.04's package, `lmod` 8.7.60, installed on `laptopthree` for this lesson: every Lmod output below is 8.7.60's. The last line of the file is the interesting one: loading a compiler changes `MODULEPATH`, the list of directories Lmod looks in.
@@ -138,7 +138,7 @@ prepend_path("MODULEPATH","/home/rafael/learn-infra/schedulers.stacks/modules/Co
 ```
 $ module avail
 
------------ /home/rafael/learn-infra/schedulers.stacks/modules/Core -----------
+----------- /home/you/learn-infra/schedulers.stacks/modules/Core -----------
    cmake/3.31    gcc/12.3    gcc/13.2 (D)
 
   Where:
@@ -288,9 +288,9 @@ $ time spack install -j2 zlib-ng
 [e] ublhg65 glibc@2.43 /usr (0s)
 [e] cl66sen gcc@15.2.0 /usr (0s)
 [...]
-[+] 64bocl5 gmake@4.4.1 /home/rafael/learn-infra/schedulers.stacks/spack-1.2.2/opt/spack/linux-skylake/gmake-4.4.1-64bocl5bxudgxjwmsmxopd4u646oufim (12s)
+[+] 64bocl5 gmake@4.4.1 /home/you/learn-infra/schedulers.stacks/spack-1.2.2/opt/spack/linux-skylake/gmake-4.4.1-64bocl5bxudgxjwmsmxopd4u646oufim (12s)
 [...]
-[+] lacpooj zlib-ng@2.3.3 /home/rafael/learn-infra/schedulers.stacks/spack-1.2.2/opt/spack/linux-skylake/zlib-ng-2.3.3-lacpoojkfvftk4uvko5n7fvdf5bkl3yv (18s)
+[+] lacpooj zlib-ng@2.3.3 /home/you/learn-infra/schedulers.stacks/spack-1.2.2/opt/spack/linux-skylake/zlib-ng-2.3.3-lacpoojkfvftk4uvko5n7fvdf5bkl3yv (18s)
 ```
 
 `[e]` marks an external, found on the system and not built; the default layout is `{architecture.platform}-{architecture.target}/{name}-{version}-{hash}` under `$spack/opt/spack`. Two builds that differ in anything get two prefixes, side by side.

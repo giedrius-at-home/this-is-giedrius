@@ -1537,7 +1537,7 @@ $ sacctmgr show assoc format=Cluster,Account,User,Partition,Share,GrpTRES,GrpTRE
    homelab       root       root                    1                                                               normal
    homelab        lab                               1                                                               normal
    homelab        lab      learn                    1                                                               normal
-   homelab        lab     rafael                    1                                                               normal
+   homelab        lab      other                    1                                                               normal
 ```
 
 No limits. The ones a site sets most, from the 25.11 pages (the commands **not run**: they change the cluster):

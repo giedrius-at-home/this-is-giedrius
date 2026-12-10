@@ -245,18 +245,18 @@ and ended with `INFO:    Cleaning up image...`. The 1.6 guide expects the Squash
         .hint("Each task has its own unpacked tree. Multiply, then turn KiB into MiB.")
         .text(
             r##"
-**Who you are inside.** The guide's model: "Containers should be run as an unprivileged user", "All permission restrictions on the user outside of a container should apply inside the container, as well", and "Favor integration over isolation: a user is allowed to easily use host resources such as GPUs, network filesystems, and high speed interconnects. The process ID space, network, etc., are not isolated in separate namespaces by default." On `laptopone`, as user `bobby`:
+**Who you are inside.** The guide's model: "Containers should be run as an unprivileged user", "All permission restrictions on the user outside of a container should apply inside the container, as well", and "Favor integration over isolation: a user is allowed to easily use host resources such as GPUs, network filesystems, and high speed interconnects. The process ID space, network, etc., are not isolated in separate namespaces by default." On `laptopone`, as user `you`:
 
 ```
 $ id
-uid=1000(bobby) gid=1000(bobby) groups=1000(bobby),27(sudo)
+uid=1000(you) gid=1000(you) groups=1000(you),27(sudo)
 $ apptainer exec trips.sif id
 uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu),65534(nogroup)
 $ apptainer exec trips.sif cat /proc/self/uid_map
       1000       1000          1
 ```
 
-The same uid, 1000, mapped to itself and to nothing else. The name differs because the image's own `/etc/passwd` already has a user 1000, `ubuntu`; inside, that line's home field reads `/home/bobby`. Names are looked up in the image, numbers are what count. The `sudo` group became `nogroup`, as the guide warns: in the unprivileged mode "Supplementary groups are not visible inside of the container", although processes "retain the access rights of the supplementary groups assigned outside".
+The same uid, 1000, mapped to itself and to nothing else. The name differs because the image's own `/etc/passwd` already has a user 1000, `ubuntu`; inside, that line's home field reads `/home/you`. Names are looked up in the image, numbers are what count. The `sudo` group became `nogroup`, as the guide warns: in the unprivileged mode "Supplementary groups are not visible inside of the container", although processes "retain the access rights of the supplementary groups assigned outside".
 
 Namespaces, from `readlink /proc/self/ns/*` inside and outside: only `mnt` and `user` were new; `pid`, `net`, `ipc`, `uts`, `cgroup` and `time` were the host's. `ls /proc` listed 301 processes inside and 299 outside: the host's own, plus the container's. The default bind mounts are the guide's list: "The user's home directory (`$HOME`)", "The current working directory", "`/dev`", "`/etc/hosts`", "`/etc/localtime`", "`/proc`", "`/sys`", "`/tmp`", "`/var/tmp`", with `/etc/passwd`, `/etc/group` and `/etc/resolv.conf` generated. The laptop's `/proc/self/mountinfo` inside showed those, and `/` itself as an `overlay`.
 
@@ -288,8 +288,8 @@ tmp-ok
 home-ok
 MYVAR=from-host
 $ ls -l /tmp/sif-probe home-probe
--rw-r--r-- 1 bobby bobby 0 Dec  9 23:27 /tmp/sif-probe
--rw-r--r-- 1 bobby bobby 0 Dec  9 23:27 home-probe
+-rw-r--r-- 1 you you 0 Dec  9 23:27 /tmp/sif-probe
+-rw-r--r-- 1 you you 0 Dec  9 23:27 home-probe
 ```
 
 The image is read-only; your home and `/tmp` are the host's, written as you. `--bind src:dst:ro` adds a directory read-only (`touch: cannot touch '/data/x': Read-only file system`), and with `--containall` your home and `/tmp` are in memory and vanish at the end. Writing into the image takes an overlay, and each kind has a catch: `--writable-tmpfs` keeps changes in memory, sized by `sessiondir max size` ("defaults to 64MiB"; `df` inside showed 65536 KiB), lost at exit; a directory given to `--overlay` keeps them (on the laptop the new file landed in `ovdir/upper/opt/note`); an ext3 image from `apptainer overlay create` was refused without root, `could not open /dev/loop0: permission denied`, since its unprivileged mount needs `fuse2fs`, which the laptops lack; and an overlay inside the SIF "cannot be used in parallel". Of the guide's own methods (a bind, `--writable-tmpfs`, a writable sandbox, an overlay partition in the SIF) "only `--writable-tmpfs` is always safe to run in parallel"; and, my own point, 365 array tasks sharing one overlay directory would be 365 writers on one tree.
@@ -307,7 +307,7 @@ The image is read-only; your home and `/tmp` are the host's, written as you. `--
                 "A change to the host's `/etc/shadow`, as root with `--fakeroot`",
             ],
             &[0, 1, 4],
-            "Three. Home and `/tmp` are the host's own directories bound in, written with your uid: the laptop's probe files appeared on the host owned by `bobby`. A directory overlay keeps the changes on the host, under `upper/`.
+            "Three. Home and `/tmp` are the host's own directories bound in, written with your uid: the laptop's probe files appeared on the host owned by `you`. A directory overlay keeps the changes on the host, under `upper/`.
 \n`/opt` is part of the read-only image. `--writable-tmpfs` lets the write succeed, but into memory that is gone at exit. And `--fakeroot` only looks like root: the guide says a fake root user \"can never access or modify files and directories for which they don't already have access or rights on the host filesystem\", naming `/etc/shadow`.",
         )
         .text(
@@ -332,7 +332,7 @@ On the laptops, also Ubuntu 26.04, the same `unshare` printed `uid=0(root) gid=0
         )
         .text(
             r##"
-**Fakeroot.** Building runs package managers that expect root, and the guide makes `--fakeroot` "implied when an unprivileged user invokes build on a definition file". It tries four methods in turn: "rootless mode", which maps root to you and a range of other ids from `/etc/subuid` and `/etc/subgid` (65 536 in the guide's example), and needs `newuidmap` and `newgidmap` (privileged helpers) unless Apptainer is setuid; a "root-mapped user namespace", which maps only root to you; the `fakeroot` command on top of that, which "fakes root privileges on file manipulation"; and, without user namespaces but with a setuid installation, the `fakeroot` command alone. On `laptopone`, where `bobby` has a line in `/etc/subuid` but `newuidmap` is not installed, the first method was chosen and failed, for `build`, `build --fakeroot` and `exec --fakeroot` alike:
+**Fakeroot.** Building runs package managers that expect root, and the guide makes `--fakeroot` "implied when an unprivileged user invokes build on a definition file". It tries four methods in turn: "rootless mode", which maps root to you and a range of other ids from `/etc/subuid` and `/etc/subgid` (65 536 in the guide's example), and needs `newuidmap` and `newgidmap` (privileged helpers) unless Apptainer is setuid; a "root-mapped user namespace", which maps only root to you; the `fakeroot` command on top of that, which "fakes root privileges on file manipulation"; and, without user namespaces but with a setuid installation, the `fakeroot` command alone. On `laptopone`, where the user (shown here as `you`) has a line in `/etc/subuid` but `newuidmap` is not installed, the first method was chosen and failed, for `build`, `build --fakeroot` and `exec --fakeroot` alike:
 
 ```
 FATAL:   newuidmap was not found in PATH (/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin), required with fakeroot and unprivileged installation when user is in /etc/subuid
