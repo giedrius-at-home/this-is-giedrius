@@ -122,6 +122,8 @@ spec:
   clusterQueue: vision
 ```
 
+The flavor's label value is the GPU's name as the driver reports it through NVML, with spaces turned into dashes (`sanitise()` in the device plugin's `internal/lm/resource.go`), so it depends on the driver: check yours with `kubectl get nodes -L nvidia.com/gpu.product` (**not run**).
+
 The rules, from the types and their webhook: `cohortName` joins ClusterQueues that lend to each other (the *ClusterQueue* page still writes `.spec.cohort`, a name v1beta2 does not have); `borrowingLimit` and `lendingLimit` are refused on a ClusterQueue without a cohort; `lendingLimit` may not be larger than `nominalQuota`; and every resource a flavor gives quota for must be in `coveredResources`.
 
 A user submits an ordinary Job with one label, `kueue.x-k8s.io/queue-name`. *Run a Job*: "you do not need to create the Job in a suspended state": Kueue's webhook suspends it.
@@ -167,7 +169,7 @@ spec:
         .hint("Follow the label: which LocalQueue, which ClusterQueue, which namespaces does it allow?")
         .text(
             r##"
-**Admission, step by step.** From *Run a Job* and *Admission Check*. After `kubectl create -f finetune.yaml` (**not run**), the documentation's example Job shows these events in order: `Suspended` "Job suspended"; `CreatedWorkload` "Created Workload: default/sample-job-sl4bm"; `Started` "Admitted by clusterQueue cluster-queue"; `Resumed` "Job resumed"; then the pods. In between, Kueue does two things:
+**Admission, step by step.** From *Run a Job* and *Admission Check*. After `kubectl create -f finetune.yaml` (**not run**), the documentation's example Job shows these events, among its pod creations (`SuccessfulCreate`), in the page's order: `Suspended` "Job suspended"; `CreatedWorkload` "Created Workload: default/sample-job-sl4bm"; `Started` "Admitted by clusterQueue cluster-queue"; `Resumed` "Job resumed". In between, Kueue does two things:
 
 1. **Quota reservation.** The scheduler finds a flavor for every pod set in which the whole Workload fits: all of it or nothing. The Workload gets the condition `QuotaReserved`.
 2. **Admission checks.** A ClusterQueue may list checks (`admissionChecksStrategy.admissionChecks`, each with an optional `onFlavors`); an **AdmissionCheck** object names the controller that answers it (`controllerName`, for example `kueue.x-k8s.io/provisioning-request`, which asks the cluster autoscaler for nodes). Each check is `Pending`, `Ready`, `Retry` or `Rejected`. "Once a Workload has `QuotaReservation` condition set to `True`, and all of its AdmissionChecks are in `Ready` state the Workload will become `Admitted`." On `Retry` the quota is released and the Workload requeued, after `requeueAfterSeconds` if the controller set it; on `Rejected` the Workload is deactivated (`spec.active: false`) and its quota released.
@@ -213,16 +215,22 @@ spec:
     matchLabels:
       kubernetes.io/metadata.name: mobility
   resourceGroups:
-  - coveredResources: ["nvidia.com/gpu"]
+  - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
     flavors:
     - name: a100
       resources:
+      - name: cpu
+        nominalQuota: 128
+      - name: memory
+        nominalQuota: 1Ti
       - name: nvidia.com/gpu
         nominalQuota: 8
         lendingLimit: 6
   preemption:
     reclaimWithinCohort: Any
 ```
+
+It covers CPU and memory as well, because a pod is admitted only if every resource it asks for is covered: a ClusterQueue with GPUs alone leaves a pod that also asks for `cpu` waiting with "resource cpu unavailable in ClusterQueue" (`flavorassigner.go`). The arithmetic runs for each resource apart; the question below is about GPUs.
 "##,
         )
         .number(
@@ -285,9 +293,9 @@ The victims, in order: workloads already being evicted; those of other ClusterQu
         .hint("Victims are taken newest first, and only until the preemptor fits.")
         .text(
             r##"
-**Shares and priorities.** With **fair sharing** turned on in Kueue's `Configuration` (`config.kueue.x-k8s.io/v1beta2`, under `fairSharing`), a ClusterQueue's share is its dominant resource usage above its nominal quota, divided by `.spec.fairSharing.weight` (default 1; 0 means always last). Admission then prefers workloads that do not borrow, then the lower share, the higher priority, the earlier creation; preemption takes from the higher share by the `preemptionStrategies` `LessThanOrEqualToFinalShare` and `LessThanInitialShare`, in the supported combinations. `borrowWithinCohort` applies only to the classic preemption above.
+**Shares and priorities.** With **fair sharing** turned on in Kueue's `Configuration` (`config.kueue.x-k8s.io/v1beta2`, under `fairSharing`), a ClusterQueue's share is its dominant resource usage above its nominal quota, relative to what the cohort can lend, divided by `.spec.fairSharing.weight` (default 1; 0 means always last). Admission then prefers workloads that do not borrow, then the lower share, the higher priority, the earlier creation; preemption takes from the higher share by the `preemptionStrategies` `LessThanOrEqualToFinalShare` and `LessThanInitialShare`, in the supported combinations. `borrowWithinCohort` applies only to the classic preemption above.
 
-**Priority** is a WorkloadPriorityClass, given by the label `kueue.x-k8s.io/priority-class` (it may be changed while the Job is suspended); without the label Kueue takes the pod's PriorityClass, the cluster's default one, or the default value:
+**Priority** is a WorkloadPriorityClass, given by the label `kueue.x-k8s.io/priority-class` (it may be changed at any time: `constants.go` keeps it "always mutable because it might be useful for the preemption"); without the label Kueue takes the pod's PriorityClass, the cluster's default one, or the default value:
 
 ```yaml
 apiVersion: kueue.x-k8s.io/v1beta2
@@ -298,14 +306,14 @@ value: 10000
 description: "Runs for a paper deadline"
 ```
 
-**Quota is not placement.** *All-or-nothing Scheduling*: quota is reserved for all of a Workload's pod sets at once, but "reserving aggregate quota alone does not guarantee that Pods can actually schedule". **Topology Aware Scheduling** (`TopologyAwareScheduling`, Beta, on since v0.14) counts each node's free capacity and admits only if every pod fits; it needs a `Topology` object and a ResourceFlavor that names it in `topologyName`, and in a ClusterQueue whose flavors all have one, a Job without annotations gets it "with unconstrained placement". `waitForPodsReady` is the other tool: a timeout after which a Workload whose pods are not all ready is evicted, its quota released and itself requeued with a back-off; with `blockAdmission` workloads are admitted one at a time.
+**Quota is not placement.** *All-or-nothing Scheduling*: quota is reserved for all of a Workload's pod sets at once, but "reserving aggregate quota alone does not guarantee that Pods can actually schedule". **Topology Aware Scheduling** (`TopologyAwareScheduling`, Beta, on since v0.14) counts each node's free capacity and admits only if every pod fits (per node even when the Topology has no hostname level, because `TASNodeFeasibilityForAllLevels` is Beta and on since v0.20); it needs a `Topology` object and a ResourceFlavor that names it in `topologyName`, and in a ClusterQueue whose flavors all have one, a Job without annotations gets it "with unconstrained placement". `waitForPodsReady` is the other tool: a timeout after which a Workload whose pods are not all ready is evicted, its quota released and itself requeued with a back-off; with `blockAdmission` workloads are admitted one at a time.
 
 **Kueue and 1.37's gangs.** *Workload-Aware Scheduling* says "Kueue does not read `spec.scheduling`", and lists what to avoid with Kubernetes 1.37 and Kueue 0.21: a gang policy together with partial admission (`kueue.x-k8s.io/job-min-parallelism`); topology constraints from both unless they use the same key; partial scale-up of elastic Jobs where `WorkloadWithJob` is on; and `spec.template.spec.schedulingGroup`. Other gates at v0.21.0: `PartialAdmission`, `FlavorFungibility` and `MultiKueue` Beta and on; `ConcurrentAdmission` Alpha and off.
 "##,
         )
         .text(
             r##"
-**Volcano.** Installing, from its *Installation* page for v1.16 (**not run**):
+**Volcano.** Installing, from its *Installation* page in the website's v1.16.0 docs, the newest it has for the v1.16.1 pin (**not run**):
 
 ```
 helm repo add volcano-sh https://volcano-sh.github.io/helm-charts
@@ -367,7 +375,7 @@ spec:
               nvidia.com/gpu: 1
 ```
 
-`Queue.md`: "deserved field is only used by capacity plugin", and `weight` only by `proportion`. Leaving `reclaimable` out means true (`queue_info.go`); the *Actions* page says it "must be set to true" for `reclaim`, and the source wins.
+`Queue.md`: "deserved field is only used by capacity plugin", and `weight` only by `proportion`. Leaving `reclaimable` out means true: `Queue.md` says "The default value is `true`", and so does the source (`queue_info.go`); only the *Actions* page says it "must be set to true" for `reclaim`.
 "##,
         )
         .multi(
@@ -396,7 +404,7 @@ spec:
             fig("kq-fit"),
             "size=2&idle=0",
             "Kueue with TAS, or Volcano. 8 GPUs are free, so quota alone admits; but the nodes have 4, 3 and 1 free, and pods of 2 fit 2 + 1 + 0 = 3 of the 4. Kueue without TAS admits on the sum, the Job resumes, kube-scheduler binds 3 pods and the 4th stays Pending: 6 GPUs held, and nothing trains. `waitForPodsReady` only bounds this: at its timeout Kueue evicts the Workload, releases the quota and requeues it, and the next admission holds the same 6 again.
-\nTAS counts each node's free GPUs before it reserves: no placement, no admission, and the GPUs stay free for others. Volcano places the tasks in a statement and commits it only when `minAvailable` is met: 3 of 4 is discarded. Both wait until a node frees 2 more GPUs. With 1-GPU pods all three run the job; with one 8-GPU pod, no node can hold it, and quota-only Kueue keeps 8 GPUs of quota for a pod that never binds.",
+\nTAS counts each node's free GPUs before it reserves: no placement, no admission, and the GPUs stay free for others. Volcano places the tasks in a statement and commits it only when `minAvailable` is met: 3 of 4 is discarded. Both wait until one more GPU frees on `gpu-2` or `gpu-3`, enough for a fourth pod of 2. With 1-GPU pods all three run the job; with one 8-GPU pod, no node can hold it, and quota-only Kueue keeps 8 GPUs of quota for a pod that never binds.",
         )
         .text(
             r##"
@@ -436,7 +444,7 @@ spec:
 2. **Order.** Slurm: multifactor priority, with fair share where the site weights it; under Fair Tree a user's factor is its rank among all user associations. Kueue: priority, then creation time, in a ClusterQueue; across a cohort, not borrowing first; with fair sharing, the lower weighted share of what is borrowed. Volcano: its tiers of plugins, here priority, gang, the dominant share of `drf`, then creation.
 3. **Limits per team.** Slurm: associations and QOS. Kueue: `nominalQuota`, `borrowingLimit`, `lendingLimit` in a cohort. Volcano: a queue's `capability`, its deserved share from `weight`, its `guarantee`.
 4. **Gangs.** Slurm: a job's allocation is whole by construction. Kueue: quota for the whole Workload; per node only with TAS; `waitForPodsReady` as a timeout. Volcano: `minAvailable`, a statement committed whole.
-5. **Reservations and backfill.** Slurm's backfill reserves nodes for the expected start of every job it tests and cannot start now (conservative by default; `bf_job_part_count_reserve=1` makes it EASY), planned from time limits. Neither Kueue nor Volcano plans a start in the future: each admits or places now, or the job waits. Volcano's `backfill` places pods without requests; Kueue's `kueue.x-k8s.io/max-exec-time-seconds` label only deactivates a Workload that runs too long.
+5. **Reservations and backfill.** Slurm's backfill reserves nodes for the expected start of every job it tests and cannot start now (conservative by default; `bf_job_part_count_reserve=1` makes it EASY), planned from time limits. Neither Kueue nor Volcano computes a start time from time limits, so neither gives a waiting job a reservation at a time in the future (my reading of their source at the pins). What they have is holding now: in Kueue, a `StrictFIFO` head that blocks its queue and, within a cycle, quota kept for a workload that needs preemption but finds no victims, "so that lower-priority workloads in another Cohort cannot admit before us" (`scheduler.go`); in Volcano, the optional `sla` plugin, which after a job's `sla-waiting-time` lets it be enqueued at once and pipelined onto resources being released ("cluster should reserve resources for it"). Volcano's `backfill` places pods without requests; Kueue's `kueue.x-k8s.io/max-exec-time-seconds` label only deactivates a Workload that runs too long.
 6. **Taking back.** Kueue: `reclaimWithinCohort`, `borrowWithinCohort`, `withinClusterQueue`, all `Never` by default. Volcano: the `preempt` and `reclaim` actions, not in the built-in configuration.
 7. **What it costs to run.** Kueue: one controller manager; kube-scheduler stays as it is. Volcano: three deployments, and every pod it should place must name it; my inference: a cluster then has two schedulers binding to the same nodes, each learning the other's choices only once they are bound. Slurm itself can run on Kubernetes too: SchedMD's slurm-operator (v1.3.0) "enables the best of both workload managers, unified on Kubernetes", and Nebius' Soperator (5.0.0) "turns a `SlurmCluster` custom resource into a working Slurm cluster".
 "##,
@@ -454,7 +462,7 @@ spec:
             ],
             &[1, 2, 4],
             "The second, third and fifth. Volcano's `backfill` is for pods without requests; Kueue only unsuspends, and kube-scheduler binds; Fair Tree ranks and `drf` divides.
-\nThe first is the tempting one: neither Kueue nor Volcano plans ahead from time limits, so neither has reservations, and neither can promise a big job a start time. The fourth: `preempt` is not among the built-in actions. The sixth: under `Never` lent GPUs come back only as the borrowers' jobs end, which is what the day in the figure showed.",
+\nThe first is the tempting one: neither Kueue nor Volcano plans ahead from time limits, so neither can promise a big job a start time; what either holds for a waiting job, it holds now. The fourth: `preempt` is not among the built-in actions. The sixth: under `Never` lent GPUs come back only as the borrowers' jobs end, which is what the day in the figure showed.",
         )
         .hint("Which of the three plans a start in the future?")
         .text(
@@ -1965,6 +1973,12 @@ mod tests {
         found.sort_unstable();
         found.dedup();
         assert_eq!(found, vec![1, 2]);
+        // gpu-1 is all free already; one more free GPU on gpu-2 or gpu-3
+        // gives a fourth pod of 2.
+        let fits_with = |free: [u32; 3]| free.iter().map(|n| n / 2).sum::<u32>() >= 4;
+        assert_eq!(NODE_FREE[0], NODE_GPUS);
+        assert!(!fits_with(NODE_FREE));
+        assert!(fits_with([4, 4, 1]) && fits_with([4, 3, 2]));
         let two = Fit {
             gate: 0,
             size: 1,
