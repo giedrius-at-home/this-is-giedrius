@@ -51,7 +51,8 @@ not a build: neither crate was compiled for this course (the course's
 machines could not fetch them). Read the documentation of the version
 you pin on docs.rs before you write against it, and expect to check what
 a safe wrapper promises about the lifetime of registered memory. The C
-program, as it is now, was compiled and run on the laptops (below).
+program, as it is now, was compiled and run on the laptops (Run 31 of
+the course's run log; the table below).
 
 ```bash
 gcc -O2 -Wall -o rdma_write rdma_write.c -libverbs
@@ -96,21 +97,25 @@ the target, `rudp send` on the writer) and with RDMA. On each, record
 the target's CPU time (user and system: `getrusage`, which the C program
 prints, or `time` in the shell), the wall time and the goodput.
 
-Registered memory is locked memory, and `ulimit -l` caps it: 8192 KiB on
-the course's laptops, where a 64 MiB file failed at registration with
-`Cannot allocate memory` and a 6 MiB file went through. Keep the file
-under the limit, or raise the limit in `/etc/security/limits.conf` if
-the machine is yours.
+Registered memory is locked memory, and `ulimit -l` caps it; a buffer
+above it fails at `ibv_reg_mr` (the program says so). On the course's
+laptops `ulimit -l` is 8192 KiB, and in Run 26, with the program before
+its last corrections, a 64 MiB file failed at registration with `Cannot
+allocate memory` while a 6 MiB file went through. The corrected
+program's 64 MiB attempt (Run 31) did not reach registration: the
+writer's connection was refused. Keep the file under the limit, or
+raise the limit in `/etc/security/limits.conf` if the machine is yours.
 
-What the course measured, once each, between two laptops over a 1 Gb/s
-cable with soft RoCE (rxe, RoCE v2, MTU 1024), a 6 MiB file:
+What the course measured between two laptops over a 1 Gb/s cable with
+soft RoCE (rxe, RoCE v2, MTU 1024), a 6 MiB file, with the run each row
+is from:
 
 | | goodput | target's process CPU |
 |---|---|---|
-| `rdma_write`, 64 KiB WRITEs | 115 MB/s (920 Mb/s), 0.055 s | user 0.054 s, sys 0.009 s |
-| `rudp`, Reno, no injected loss | 185.6 Mb/s, 0.27 s | user 0.033 s, sys 0.036 s |
+| `rdma_write` as it is now, 64 KiB WRITEs (Run 31) | 114.6 MB/s (917 Mb/s), 0.055 s | user 0.057 s, sys 0.006 s |
+| `rudp`, Reno, no injected loss (Run 26, the reference before its last two corrections) | 185.6 Mb/s, 0.27 s | user 0.033 s, sys 0.036 s |
 
-The RDMA target's user time equals its wall time because the C program
+The RDMA target's user time is about its wall time because the C program
 polls its completion queue without sleeping: that is the price of
 polling, not of moving bytes. The bytes were moved by rxe in the
 target's kernel, in softirq context, which the process's `getrusage`

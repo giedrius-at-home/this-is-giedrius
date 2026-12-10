@@ -233,9 +233,15 @@ fn a_partial_ack_resends_the_next_hole_and_recovery_goes_on() {
     // The first partial ACK restarted the timer; a second one does not
     // (step 3: "For the first partial ACK ... also reset the retransmit
     // timer"), so a recovery that gains one segment a round trip cannot
-    // hold the timer off for ever.
+    // hold the timer off for ever. The RTO is 200 ms: two samples of
+    // 40 ms give 40 + 4 × 15 = 100 ms, under the floor, and this ACK
+    // gives no sample (the newest segment it covers was resent).
     let timer = s.poll_timeout();
-    assert!(timer.is_some_and(|t| t > at_ms(80)));
+    assert_eq!(
+        timer,
+        Some(at_ms(280)),
+        "the first partial ACK restarts the timer (RFC 6582 section 3.2 step 3)"
+    );
     s.on_datagram(&ack(&config, 4_000, 60_000, &[]), at_ms(100));
     assert!(s.in_recovery());
     assert_eq!(
@@ -246,6 +252,40 @@ fn a_partial_ack_resends_the_next_hole_and_recovery_goes_on() {
     s.on_datagram(&ack(&config, 6_000, 60_000, &[]), at_ms(120));
     assert!(!s.in_recovery(), "the full ACK ends it");
     assert_eq!(s.cwnd(), 2_500);
+}
+
+#[test]
+fn with_sack_every_partial_ack_restarts_the_timer() {
+    // With SACK on, the holes are known and resent as the window allows,
+    // and the timer follows RFC 6298's rule 5.3 on every ACK of new data,
+    // partial ACKs included (RFC 6675 keeps that timer): the build's
+    // choice, against RFC 6582's first-partial-ACK-only rule, which is
+    // for a sender without SACK.
+    let config = Config {
+        sack: true,
+        ..reno(1_000)
+    };
+    let mut s = Sender::new(&config);
+    s.write(&data(20_000, 62));
+    assert_eq!(drain(|| s.poll_transmit(at_ms(0))).len(), 4);
+    s.on_datagram(&ack(&config, 1_000, 60_000, &[]), at_ms(40));
+    assert_eq!(drain(|| s.poll_transmit(at_ms(40))).len(), 2);
+    let dup = ack(&config, 1_000, 60_000, &[]);
+    for t in 41..=43 {
+        s.on_datagram(&dup, at_ms(t));
+    }
+    assert!(s.in_recovery());
+    drain(|| s.poll_transmit(at_ms(43)));
+    s.on_datagram(&ack(&config, 3_000, 60_000, &[]), at_ms(80));
+    assert!(s.in_recovery(), "a partial ACK");
+    assert_eq!(s.poll_timeout(), Some(at_ms(80) + s.rto()));
+    s.on_datagram(&ack(&config, 4_000, 60_000, &[]), at_ms(100));
+    assert!(s.in_recovery(), "a second partial ACK");
+    assert_eq!(
+        s.poll_timeout(),
+        Some(at_ms(100) + s.rto()),
+        "with SACK, every partial ACK restarts the timer"
+    );
 }
 
 #[test]

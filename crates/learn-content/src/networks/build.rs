@@ -95,7 +95,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 **Where it is simpler than TCP**
 
 - **Its own header.** Version, flags (ACK and FIN only), a connection id, 32-bit sequence and acknowledgement numbers, a 32-bit window in bytes with no scaling, the payload's length and the checksum, then up to three SACK blocks. No ports, since UDP has them; no options; and the checksum covers the header and payload only, not a pseudo-header.
-- **No handshake.** Both ends are given the same configuration: the connection id, the first sequence number, the MSS, whether SACK is on and the receive buffer. A real connection agrees these in its SYNs. The FIN still takes one sequence number, and there is no FIN-WAIT or TIME-WAIT: once every byte is acknowledged, the sender stops waiting for the ACK of its FIN after four expiries of its timer.
+- **No handshake.** Both ends are given the same configuration: the connection id, the first sequence number, the MSS, whether SACK is on and the receive buffer. A real connection agrees these in its SYNs. The FIN still takes one sequence number, and there is no FIN-WAIT or TIME-WAIT: the sender sends its FIN alone once every byte is acknowledged, and stops waiting for the FIN's ACK after four expiries of its timer.
 - **An ACK for every segment.** No delayed ACKs, so Mathis's constant is √(3/2), not √(3/4); and no limited transmit, RACK, tail loss probe, HyStart++ or timestamps.
 - **SACK recovery inside Reno's window.** With SACK on, the holes are resent as Reno's inflated window allows, not by RFC 6675's count of the bytes in the pipe.
 - **A simpler receive window.** Every ACK advertises the buffer less what is unread. RFC 9293 section 3.8.6.2.2 keeps the right edge fixed until it can move by the smaller of half the buffer and one MSS; the build uses that amount only to decide when to send a window update of its own. The sender takes the window of any ACK not older than the last, which is RFC 9293's SND.WL1 and SND.WL2 rule with the sequence number left out, since the receiver sends no data.
@@ -178,7 +178,7 @@ Afterwards you know what a zero window in a capture means, and why a slow consum
         milestone(
             "m6_reno",
             "Reno",
-            "Write `cc::Reno` by RFC 5681, behind the trait `CongestionControl`: the initial window of equation 1, slow start by equation 2, congestion avoidance by equation 3, fast retransmit on the third duplicate ACK with ssthresh by equation 4 and the window inflated by three segments, and one segment after a timeout. Recovery is NewReno's, RFC 6582 section 3.2 step 3: a partial ACK, one that does not reach `recover`, deflates the window by what it acknowledged, resends the next hole at once and keeps the sender in fast recovery; the full ACK ends it with cwnd = ssthresh.
+            "Write `cc::Reno` by RFC 5681, behind the trait `CongestionControl`: the initial window of equation 1, slow start by equation 2, congestion avoidance by equation 3, fast retransmit on the third duplicate ACK with ssthresh by equation 4 and the window inflated by three segments, and one segment after a timeout. Recovery is NewReno's, RFC 6582 section 3.2 step 3: a partial ACK, one that does not reach `recover`, deflates the window by what it acknowledged and adds one segment back if that was at least one, resends the next hole at once and keeps the sender in fast recovery; the full ACK ends it with cwnd = ssthresh.
 
 The tests check the equations with the lesson's numbers: a flight of 40 segments gives ssthresh 20 and a window of 23. Slow start doubles the window each round trip; the second duplicate ACK starts nothing and the third does; an ACK that changes the window is not a duplicate. With two segments lost from one window, the partial ACK resends the second at once, with no timeout. Over a bottleneck Reno repairs its losses with fast retransmits, not the timer, and two flows converge to a fair share.
 
@@ -198,9 +198,9 @@ Afterwards you can say why Linux made CUBIC its default and when it makes no dif
             "Over a real socket",
             "Write `net::send_file`, `net::recv_file` and the `Injector`. The same sender and receiver now run on a `UdpSocket` with a real clock: each loop waits on the socket until the timer the state machine asked for, feeds it what arrived and sends what it gives. The injector drops datagrams by a seeded generator and holds the rest for a delay, in your own code, so a lossy path needs no root.
 
-The end needs care with no FIN-WAIT or TIME-WAIT: the receiver stays until nothing has come for a second, and the sender, once every byte is acknowledged, stops waiting for the ACK of its FIN after four expiries.
+The end needs care with no FIN-WAIT or TIME-WAIT. The sender closes only once every byte is acknowledged, so its FIN goes alone and it knows the receiver has the whole file; then it stops waiting for the FIN's ACK after four expiries of its timer. The receiver stays until nothing has come for its linger, the longer of a second and two and a half times the least RTO, so that it can answer the FIN's first two resends.
 
-The tests check the injector's drops and timing, then move a file across 127.0.0.1, first clean and then with 2% of the datagrams dropped and 5 ms added each way, and the digests must match. Without a socket to bind, in a sandbox, the test says so in one line and passes.
+The tests check the injector's drops and timing, then move a file across 127.0.0.1, first clean and then with 2% of the datagrams dropped and 5 ms added each way, and the digests must match. Three more drop the ACK of the FIN, once, twice and every time, with the injector's `dropping`: the resent FIN must be answered, from a linger counted from the last datagram, and a sender that never hears must stop after its four expiries, not wait out the ten seconds of silence. Without a socket to bind, in a sandbox, the test says so in one line and passes.
 
 Afterwards you have a program that moves a file between two machines, and its numbers to set beside the kernel's. This is *Where the kernel costs time: copies and interrupts*: every datagram a system call and a copy, which the measures make visible.",
         ),
@@ -434,7 +434,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(todos, 90, "the bodies left to write");
+        assert_eq!(todos, 92, "the bodies left to write");
         // The finished modules are finished in both.
         for file in GIVEN {
             assert!(
@@ -707,7 +707,9 @@ mod tests {
         assert!((mathis - 2.94).abs() < 0.01);
         assert!(read("README.md").contains("1 200 × 8 / 0.040 × 1.2247 / 0.1 = 2.9 Mb/s"));
         // Non-blank lines that are not comments, the reference's learner
-        // modules less the starter's: 1 019 when this was written.
+        // modules less the starter's: 1 029 when this was written. (Counting
+        // every line a diff adds, comments and blank lines in the bodies
+        // too, gives about 100 more.)
         assert!(build.brief.contains("about 1 000 lines of Rust"));
         // Built with the only toolchain tried; the given code's let chains
         // need 1.88, and no older minimum is declared.
@@ -721,6 +723,21 @@ mod tests {
         let m6 = read("tests/m6_reno.rs");
         assert!(m6.contains("fn a_partial_ack_resends_the_next_hole_and_recovery_goes_on()"));
         assert!(m6.contains("only the first partial ACK of a recovery restarts the timer"));
+        assert!(
+            m6.contains("the first partial ACK restarts the timer (RFC 6582 section 3.2 step 3)")
+        );
+        assert!(m6.contains("with SACK, every partial ACK restarts the timer"));
+        // m8: the FIN alone, and the tests of the end.
+        let m8 = read("tests/m8_udp.rs");
+        for test in [
+            "fn a_lost_ack_of_the_fin_is_answered_when_the_fin_comes_again()",
+            "fn the_receiver_lingers_from_the_last_datagram_not_from_the_end()",
+            "fn a_sender_whose_fin_is_never_acknowledged_stops_after_fin_tries()",
+        ] {
+            assert!(m8.contains(test), "{test}");
+        }
+        assert!(body(7).contains("The sender closes only once every byte is acknowledged"));
+        assert!(read("README.md").contains("a trace of the sender shows why"));
         // m7: slow start at cwnd = ssthresh, RFC 9438 section 4.10's MUST.
         assert!(body(6).contains("as section 4.10 says it MUST"));
         assert!(read("tests/m7_cubic.rs").contains("close(c.cwnd_segments(), 71.5, 1e-9"));

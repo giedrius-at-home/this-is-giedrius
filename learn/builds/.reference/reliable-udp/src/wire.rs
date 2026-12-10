@@ -244,11 +244,11 @@ impl Packet {
 /// the sum fits in 16 bits.
 pub fn ones_complement_sum(bytes: &[u8]) -> u16 {
     let mut sum: u64 = 0;
-    let mut words = bytes.chunks_exact(2);
-    for word in &mut words {
-        sum += u64::from(u16::from_be_bytes([word[0], word[1]]));
+    let (words, rest) = bytes.as_chunks::<2>();
+    for word in words {
+        sum += u64::from(u16::from_be_bytes(*word));
     }
-    if let [last] = words.remainder() {
+    if let [last] = rest {
         sum += u64::from(u16::from_be_bytes([*last, 0]));
     }
     while sum > 0xffff {

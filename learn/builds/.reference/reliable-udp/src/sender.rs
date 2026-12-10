@@ -65,9 +65,12 @@
 //! # Loss (milestones 3, 4 and 6)
 //!
 //! The third duplicate ACK in a row starts a **fast retransmit**, unless
-//! SND.UNA has not yet passed `recover`, the highest sequence number sent
-//! when the last fast retransmit or timeout happened (RFC 6582's guard
-//! against cutting the window twice for one window of losses). The
+//! SND.UNA has not yet reached `recover`, one past the highest sequence
+//! number sent when the last fast retransmit or timeout happened (RFC
+//! 6582's guard against cutting the window twice for one window of
+//! losses). The test is RFC 6675's, SND.UNA ≥ `recover`, one byte looser
+//! than RFC 6582's "ack_number - 1 > recover"; the tests do not tell the
+//! two apart. The
 //! sender tells the congestion control (with the bytes outstanding, sent
 //! and not cumulatively acknowledged), sets `recover`, enters fast
 //! recovery and resends the segment at SND.UNA at once, whatever the
@@ -81,9 +84,10 @@
 //! congestion control (which deflates the window by the bytes acknowledged
 //! and adds one SMSS back if they were at least one SMSS), and resends the
 //! segment now at SND.UNA at once, whatever the window, unless it has
-//! already been resent in this loss episode. With SACK on, that segment is
-//! usually a hole already resent, and the partial ACK then resends
-//! nothing more than SACK recovery does.
+//! already been resent in this loss episode: the build's choice (RFC 6582
+//! resends it whatever), which the tests do not check. With SACK on, that
+//! segment is usually a hole already resent, and the partial ACK then
+//! resends nothing more than SACK recovery does.
 //!
 //! Without SACK, the timer restarts on the first partial ACK of a fast
 //! recovery, as step 3 asks, and not on the later ones: an exception to

@@ -195,6 +195,57 @@ fn at_a_short_round_trip_the_reno_friendly_estimate_rules() {
     );
 }
 
+/// W_est's growth over `n` rounds of 10 ms, in segments.
+fn w_est_growth(c: &mut Cubic, from: Time, n: usize) -> f64 {
+    let before = c.w_est();
+    rounds(c, from, ms(10), n);
+    c.w_est() - before
+}
+
+#[test]
+fn each_congestion_event_starts_alpha_below_one_again() {
+    // Section 4.3: α_cubic is 3 × (1 − β) / (1 + β) ≈ 0.53 from each
+    // congestion event until W_est reaches cwnd_prior, and 1 after. After
+    // the stage of the test above, where α became 1, a second loss: W_est
+    // grows by about 0.53 a round again, not 1.
+    let mut c = after_loss(100, false, Time::ZERO);
+    let one = w_est_growth(&mut c, Time::ZERO, 100) / 100.0;
+    assert!(one < 1.0, "α starts below one: {one:.3} a round");
+    let late = w_est_growth(&mut c, Time::from_secs(1), 10) / 10.0;
+    close(late, 1.0, 0.05, "α = 1 once W_est passed cwnd_prior");
+    let w = c.cwnd();
+    c.on_fast_retransmit(w, Time::from_millis(1_100));
+    c.on_recovery_end(Time::from_millis(1_100));
+    let again = w_est_growth(&mut c, Time::from_millis(1_100), 10) / 10.0;
+    close(
+        again,
+        cubic::alpha(BETA),
+        0.06,
+        "W_est per round after a second loss",
+    );
+}
+
+#[test]
+fn a_timeout_saves_cwnd_prior_for_alpha() {
+    // Section 4.8: a timeout sets cwnd_prior = cwnd, like a congestion
+    // event, so α becomes 1 once W_est passes the window at the timeout,
+    // not the window at the loss before. Here 70 segments (cwnd after a
+    // loss from 100), and the timeout at once: past W_est = 75, α is 1.
+    let mut c = after_loss(100, false, Time::ZERO);
+    c.on_timeout(70 * SMSS, false, Time::ZERO);
+    assert_eq!(c.cwnd(), SMSS);
+    let mut t = Time::ZERO;
+    let mut n = 0;
+    while c.epoch().is_none() || c.w_est() < 75.0 {
+        rounds(&mut c, t, ms(10), 1);
+        t += ms(10);
+        n += 1;
+        assert!(n < 1_000, "W_est never reached 75: {}", c.w_est());
+    }
+    let per_round = w_est_growth(&mut c, t, 10) / 10.0;
+    close(per_round, 1.0, 0.05, "α after W_est passed cwnd_prior = 70");
+}
+
 #[test]
 fn the_target_is_held_to_one_and_a_half_times_the_window() {
     // Section 4.2: the target is at most 1.5 × cwnd, so one ACK adds at

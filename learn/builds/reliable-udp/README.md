@@ -8,7 +8,8 @@ RDMA.
   checksum of RFC 1071, and a decoder that answers every malformed
   datagram with a reason and never panics.
 - **A sliding window** with cumulative acknowledgements: go-back-N.
-- **Selective acknowledgements**, up to three blocks as RFC 2018 says,
+- **Selective acknowledgements**, up to three blocks, as RFC 2018
+  allows beside timestamps,
   so that a loss costs one segment, not a window.
 - **The retransmission timer** of RFC 6298, with Karn's rule and the
   backoff that keeps a delay spike from turning into a storm.
@@ -115,10 +116,12 @@ paragraphs for the write-up.
   connection id, the initial sequence number, the MSS, whether SACK is
   on and the receive buffer. A real connection agrees these in its SYNs.
   The FIN still takes one sequence number, as in TCP, and there is no
-  FIN-WAIT or TIME-WAIT: the receiver stays until nothing has come for a
-  second, and the sender, once every byte is acknowledged, stops waiting
-  for the ACK of its FIN after four expiries of its timer
-  (`net::FIN_TRIES`).
+  FIN-WAIT or TIME-WAIT. Instead the sender sends its FIN alone, once
+  every byte is acknowledged, so that it knows the receiver has the whole
+  file, and stops waiting for the FIN's ACK after four expiries of its
+  timer (`net::FIN_TRIES`). The receiver stays until nothing has come for
+  `net::linger`, the longer of a second and two and a half times the
+  least RTO, long enough to answer the FIN's first two resends.
 - **An ACK for every segment**, no delayed ACKs; so the Mathis constant
   is √(3/2), not √(3/4).
 - **SACK recovery inside Reno's window.** With SACK on, the holes are
@@ -216,8 +219,11 @@ section 4.10 says it MUST.
 
 `net::send_file`, `net::recv_file` and the `Injector`: a file crosses
 127.0.0.1 with 2% of the datagrams dropped and 5 ms added each way, and
-the digests match. Without a socket to bind (a sandbox), the test says
-so in one line and passes.
+the digests match. Then the end: with the ACK of the FIN dropped once,
+twice and every time (`Injector::dropping`), the resent FIN is answered,
+by a receiver whose linger counts from the last datagram, and a sender
+that never hears stops after `FIN_TRIES` expiries. Without a socket to
+bind (a sandbox), each test says so in one line and passes.
 
 Run everything at any time with `cargo test`. Before you commit:
 
@@ -304,9 +310,10 @@ with Reno made 3.2. Where the model and the measure part, say why: at
 the lowest losses a 4 MiB file is mostly slow start, which the model
 leaves out, and the first slow start overflows the queue (hence 7.6%
 resent at 0.05% loss); at 5% the timer, which the model also leaves
-out, takes over. `--mib 32` gives a steadier table (about 6 s here):
-SACK with Reno then made 17.1, 11.1, 6.6, 4.0 and 2.7 Mb/s from 0.05% to
-1%, against Mathis's 13.1, 9.3, 6.6, 4.2 and 2.9.
+out, takes over. `--mib 32` gives a steadier table (10.3 s of wall
+time here, 5.6 s of CPU, on a loaded machine): SACK with Reno then
+made 17.1, 11.1, 6.6, 4.0 and 2.7 Mb/s from 0.05% to 1%, against
+Mathis's 13.1, 9.3, 6.6, 4.2 and 2.9.
 
 **2. The bytes sent again.** The `rtx` columns of the same table: the
 bytes resent as a share of the file. With SACK they track the loss rate
@@ -334,7 +341,9 @@ loopback: 4 MiB, loss 0.05, delay 5 ms each way, Reno: 1.1 Mb/s in 29.697 s
   resent 244800 bytes (5.84% of the file), fast retransmits 87, timeouts 73, data datagrams dropped 196; digests match
 ```
 
-These four are from the Arm server. Something was resent with no loss
+These four are from the Arm server, with the reference before its FIN
+went alone (now it waits for the ACK of the last byte, one round trip
+more at the end of each run, 10 ms here). Something was resent with no loss
 injected: the socket's receive buffer overflowed, a loss the injector
 did not cause. `RcvbufErrors` in the `Udp:` lines of `/proc/net/snmp`
 (for the whole machine) rose by 102 over the four runs; in an earlier
@@ -377,10 +386,18 @@ The window is 192, not 100, when the cut comes: the loss is seen one
 round trip after the drop, and slow start doubled the window in that
 round trip. Reno halves it and climbs one segment a round trip: 96
 round trips, 9.6 s. CUBIC keeps 70% and returns to W_max at
-K = ∛((192 − 134) / 0.4) ≈ 5.2 s, whatever the RTT. At a longer RTT
-(`--rtt-ms 200`) the burst of slow start overflowed into a timeout
-here, and the window fell to one segment: read the trace before you
-trust a number.
+K = ∛((192 − 134.4) / 0.4) = ∛144 ≈ 5.24 s, whatever the RTT.
+
+At a longer RTT (`--rtt-ms 200`) both windows fell to one segment, and
+a trace of the sender shows why. With no rate limit every RTT sample
+was exactly 200 ms, so the variance term had shrunk to almost nothing
+and the RTO was 200.001 ms: one round trip. The lost datagram went out
+at 1.2 s with the window it belonged to, which restarted the timer; the
+third duplicate ACK started the fast retransmit at 1.4 s, and the timer
+expired a microsecond later, a round trip before the resent datagram
+could be acknowledged. At 100 ms the 200 ms floor gives the RTO two
+round trips, and recovery ends first. Read the trace before you trust a
+number.
 
 **5. RDMA, part two (optional).** The checklist and the measure are in
 `rdma/README.md`: the same file over RDMA WRITE, and the target's CPU

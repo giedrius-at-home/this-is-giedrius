@@ -216,6 +216,30 @@ fn the_sender_waits_rather_than_send_a_silly_small_segment() {
 }
 
 #[test]
+fn the_silly_window_rule_is_on_the_largest_window_offered() {
+    // RFC 9293 section 3.8.6.2.1 sends a short segment when it is at
+    // least "Fs * Max(SND.WND)", half the largest window the receiver has
+    // offered, not half the window now. 32 768 bytes offered: 27 full
+    // segments (32 400 bytes) go. Then an ACK of them all offers 1 000
+    // bytes, with 7 600 more waiting: 1 000 is less than an MSS, less
+    // than what is waiting, and less than 16 384, so nothing goes.
+    let config = small_buffer(32_768);
+    let mut s = Sender::new(&config);
+    s.write(&data(40_000, 56));
+    let out = drain(|| s.poll_transmit(Time::ZERO));
+    assert_eq!(out.len(), 27);
+    s.on_datagram(&ack(&config, 32_400, 1_000, &[]), at_ms(40));
+    let lens: Vec<usize> = drain(|| s.poll_transmit(at_ms(40)))
+        .iter()
+        .map(|p| p.payload.len())
+        .collect();
+    assert!(
+        lens.is_empty(),
+        "sent {lens:?} into a window of 1 000 bytes, under half the largest offered"
+    );
+}
+
+#[test]
 fn a_zero_window_is_probed_after_an_rto_and_then_ever_more_slowly() {
     // RFC 9293 section 3.8.6.1: the first probe "when a zero window has
     // existed for the retransmission timeout period", and the interval

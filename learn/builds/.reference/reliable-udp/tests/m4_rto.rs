@@ -161,6 +161,29 @@ fn the_timer_starts_with_a_send_restarts_on_new_data_and_stops_when_all_is_acked
 }
 
 #[test]
+fn an_ack_of_new_data_restarts_the_timer_for_what_is_still_out() {
+    // Rule 5.3: "When an ACK is received that acknowledges new data,
+    // restart the retransmission timer so that it will expire after RTO
+    // seconds". With a window of two, three segments: after the ACK of
+    // the first, the second is still out, and the timer runs from the
+    // ACK before anything new is sent.
+    let config = Config {
+        algorithm: Algorithm::Fixed(2 * MSS),
+        ..Config::default()
+    };
+    let mut s = Sender::new(&config);
+    s.write(&data(3 * MSS, 42));
+    assert_eq!(drain(|| s.poll_transmit(at_ms(0))).len(), 2);
+    assert_eq!(s.poll_timeout(), Some(at_ms(1_000)));
+    s.on_datagram(&ack(&config, 1_200, 1 << 20, &[]), at_ms(100));
+    assert_eq!(
+        s.poll_timeout(),
+        Some(at_ms(100) + s.rto()),
+        "restarted by the ACK, with one segment still out"
+    );
+}
+
+#[test]
 fn on_expiry_the_earliest_segment_is_resent_and_the_rto_doubles() {
     let (_config, mut s) = one_segment();
     drain(|| s.poll_transmit(at_ms(0)));

@@ -20,7 +20,8 @@
 //!   and cwnd = ssthresh + 3 × SMSS; each further duplicate ACK adds
 //!   SMSS; a partial ACK (RFC 6582 section 3.2 step 3, below) deflates
 //!   the window; the full ACK that ends recovery sets cwnd = ssthresh
-//!   (RFC 6582's option (2));
+//!   (RFC 6582's option (2)), with no burst limit (RFC 6582 section 6
+//!   suggests one);
 //! - a timeout: ssthresh by equation 4, unless the segment had already
 //!   been resent by the timer, when ssthresh is held; and cwnd = 1 × SMSS,
 //!   the loss window.

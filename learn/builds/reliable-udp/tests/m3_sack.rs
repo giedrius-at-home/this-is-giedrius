@@ -321,6 +321,48 @@ fn the_sender_marks_what_a_sack_covers_and_resends_the_hole_first() {
 }
 
 #[test]
+fn a_segment_only_partly_inside_a_block_is_not_sacked() {
+    // RFC 2018 section 5: the sender marks the segments that are "wholly
+    // contained" in a block. Eight segments out with room for ten; three
+    // duplicate ACKs of 0 report (1 200, 1 800), half of segment 1: it is
+    // not SACKed, so it lies below the highest SACKed byte as a hole and
+    // goes out right after the fast retransmit of segment 0.
+    let config = with_sack(10);
+    let mut s = Sender::new(&config);
+    s.write(&data(8 * MSS, 30));
+    assert_eq!(drain(|| s.poll_transmit(Time::ZERO)).len(), 8);
+    let w = 1 << 20;
+    // The first ACK of 0 brings the window; the next three are duplicates.
+    for t in 40..44 {
+        s.on_datagram(&ack(&config, 0, w, &[(1_200, 1_800)]), at_ms(t));
+    }
+    assert!(s.in_recovery());
+    let seqs: Vec<u32> = drain(|| s.poll_transmit(at_ms(43)))
+        .iter()
+        .map(|p| p.seq)
+        .collect();
+    assert_eq!(
+        seqs,
+        [0, 1_200],
+        "a segment that only overlaps a block is still a hole"
+    );
+    // With room for nine, the resent segment 0 fills the window, and the
+    // hole waits for room: a hole is resent only as the window allows.
+    let config = with_sack(9);
+    let mut s = Sender::new(&config);
+    s.write(&data(8 * MSS, 30));
+    assert_eq!(drain(|| s.poll_transmit(Time::ZERO)).len(), 8);
+    for t in 40..44 {
+        s.on_datagram(&ack(&config, 0, w, &[(1_200, 1_800)]), at_ms(t));
+    }
+    let seqs: Vec<u32> = drain(|| s.poll_transmit(at_ms(43)))
+        .iter()
+        .map(|p| p.seq)
+        .collect();
+    assert_eq!(seqs, [0], "no room in the window for the hole yet");
+}
+
+#[test]
 fn a_timeout_forgets_what_the_sacks_said() {
     // RFC 2018 section 5: "after a retransmit timeout the data sender
     // SHOULD turn off all of the SACKed bits", because the receiver may

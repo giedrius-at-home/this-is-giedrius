@@ -58,7 +58,7 @@ pub use cc::{CongestionControl, Fixed, Reno, controller, initial_window};
 pub use config::{Algorithm, Config};
 pub use cubic::Cubic;
 pub use link::{Link, LinkConfig, LinkStats, Spike};
-pub use net::{Injector, TransferReport, recv_file, send_file};
+pub use net::{Injector, TransferReport, linger, recv_file, send_file};
 pub use receiver::{Receiver, ReceiverStats};
 pub use rng::Rng;
 pub use rto::RtoEstimator;

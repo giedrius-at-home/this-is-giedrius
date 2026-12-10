@@ -9,33 +9,43 @@
 //! dropping and delaying packets in the kernel (`tc qdisc ... netem`)
 //! needs root. Every datagram an end sends is offered to its injector,
 //! which drops it with a probability or holds it for a fixed delay; the
-//! loop sends what the injector releases.
+//! loop sends what the injector releases. A test can also have it drop
+//! the first few datagrams of one kind ([`Injector::dropping`]), exactly.
 //!
 //! # The loops
 //!
-//! [`send_file`] writes the whole file into a sender and closes it, then
-//! until the sender is done: sends what the sender and the injector give,
+//! [`send_file`] writes the whole file into a sender, then until the
+//! sender is done: sends what the sender and the injector give,
 //! waits on the socket for at most the time until the sender's timer or
 //! the injector's next release (and never more than 50 ms), hands any
 //! datagram from the peer to the sender, and fires the timer when its time
 //! has come. If no datagram has come from the peer for [`IDLE`], it gives
 //! up with `ErrorKind::TimedOut`.
 //!
-//! The end is the one exception. Once every byte of the file is
-//! acknowledged, only the FIN can be outstanding, and the receiver holds
-//! the whole file; if the ACK of the FIN never comes, because the receiver
-//! has finished and gone, `send_file` returns `Ok` all the same: when the
-//! timer has expired [`FIN_TRIES`] times since the last byte was
-//! acknowledged (the FIN sent once and resent that many times), or when
-//! [`IDLE`] passes with no answer. (TCP's FIN-WAIT states and TIME-WAIT
+//! The end is the one exception. `send_file` closes the sender only once
+//! every byte of the file is acknowledged, so that the FIN goes alone,
+//! after the data. A FIN carried by the last data segment would be
+//! acknowledged together with the last byte, and the sender could never
+//! know that the receiver holds the whole file while the FIN's ACK is
+//! missing. Sent alone, it is the only thing outstanding, and the receiver
+//! is known to hold every byte; if the ACK of the FIN never comes,
+//! because the receiver has finished and gone, `send_file` returns `Ok`
+//! all the same: when the timer has expired [`FIN_TRIES`] times since the
+//! FIN was first sent (the FIN sent once and resent that many times), or
+//! when [`IDLE`] passes with no answer. The cost is one round trip more
+//! at the end of every transfer. (TCP's FIN-WAIT states and TIME-WAIT
 //! handle this end properly; this transport has neither.)
 //!
 //! [`recv_file`] waits for the first datagram, takes its source as the
 //! peer, and then hands every datagram from that peer to a receiver, reads
 //! what the receiver delivers, and sends its ACKs through the injector.
 //! When the stream has ended it stays until nothing has come from the
-//! peer for [`LINGER`], answering any datagram that comes (the sender may
+//! peer for [`linger`], answering any datagram that comes (the sender may
 //! not have had its last ACK, and resends its FIN), and returns the bytes.
+//! The linger is long enough for the sender's first two resends of the
+//! FIN: they come one RTO, and then two RTOs more, after the datagram
+//! before them, and counted from the last datagram heard it waits two and
+//! a half times the least RTO.
 //! After the first datagram, if nothing comes for [`IDLE`] before the
 //! stream has ended, it gives up with `ErrorKind::TimedOut`.
 
@@ -52,14 +62,23 @@ use crate::time::Time;
 
 /// How long an end waits for its peer before it gives up.
 pub const IDLE: Duration = Duration::from_secs(10);
-/// How long a receiver stays after the end of the stream, counted from
-/// the last datagram from the peer.
+/// The least time a receiver stays after the end of the stream ([`linger`]).
 pub const LINGER: Duration = Duration::from_secs(1);
-/// How many expiries of the timer, once every byte is acknowledged, before
-/// a sender stops waiting for the ACK of its FIN.
+/// How many expiries of the timer, once every byte is acknowledged and the
+/// FIN sent, before a sender stops waiting for the ACK of its FIN.
 pub const FIN_TRIES: u64 = 4;
+
+/// How long a receiver stays after the end of the stream, counted from the
+/// last datagram from the peer: [`LINGER`], or two and a half times the
+/// `Config`'s least RTO if that is longer.
+pub fn linger(config: &Config) -> Duration {
+    LINGER.max(config.rto_min * 5 / 2)
+}
 /// The longest wait on the socket.
 const MAX_WAIT: Duration = Duration::from_millis(50);
+
+/// Whether a datagram is of the kind [`Injector::dropping`] drops.
+pub type Pick = fn(&[u8]) -> bool;
 
 /// Drops and delays datagrams in user space, in place of `netem`.
 pub struct Injector {
@@ -69,6 +88,8 @@ pub struct Injector {
     held: VecDeque<(Time, Vec<u8>)>,
     dropped: u64,
     passed: u64,
+    /// Datagrams of one kind to drop, and how many more of them.
+    pick: Option<(Pick, u64)>,
 }
 
 impl Injector {
@@ -82,7 +103,15 @@ impl Injector {
             held: VecDeque::new(),
             dropped: 0,
             passed: 0,
+            pick: None,
         }
+    }
+
+    /// The same injector, which also drops the first `times` datagrams
+    /// for which `pick` is true, without a draw of the generator.
+    pub fn dropping(mut self, pick: Pick, times: u64) -> Injector {
+        self.pick = Some((pick, times));
+        self
     }
 
     /// An injector that passes everything at once.
@@ -90,10 +119,17 @@ impl Injector {
         Injector::new(0.0, Duration::ZERO, 0)
     }
 
-    /// Offers a datagram at `now`: one draw of the generator decides
-    /// whether it is dropped, and if not it is due at `now + delay`.
+    /// Offers a datagram at `now`. One that [`Injector::dropping`] picks
+    /// is dropped; otherwise one draw of the generator decides whether it
+    /// is dropped, and if not it is due at `now + delay`.
     pub fn offer(&mut self, now: Time, datagram: Vec<u8>) {
-        if self.rng.chance(self.loss) {
+        if let Some((pick, left)) = &mut self.pick
+            && *left > 0
+            && pick(&datagram)
+        {
+            *left -= 1;
+            self.dropped += 1;
+        } else if self.rng.chance(self.loss) {
             self.dropped += 1;
         } else {
             self.passed += 1;
@@ -194,16 +230,20 @@ pub fn send_file(
     let start = Instant::now();
     let mut sender = Sender::new(config);
     sender.write(data);
-    sender.close();
     let mut buf = vec![0u8; 65_536];
     let mut report = TransferReport::default();
     let mut heard = Time::ZERO;
     // The last byte's sequence number plus one, and the timeouts counted
-    // when it was first acknowledged.
+    // when it was acknowledged and the sender closed.
     let data_end = config.isn.wrapping_add(data.len() as u32);
     let mut all_acked: Option<u64> = None;
     loop {
         let now = clock(start);
+        if all_acked.is_none() && sender.snd_una() == data_end {
+            // Every byte is acknowledged: the FIN, alone.
+            sender.close();
+            all_acked = Some(sender.stats().timeouts);
+        }
         while let Some(d) = sender.poll_transmit(now) {
             injector.offer(now, d);
         }
@@ -213,9 +253,6 @@ pub fn send_file(
         }
         if sender.is_done() {
             break;
-        }
-        if all_acked.is_none() && sender.snd_una() == data_end {
-            all_acked = Some(sender.stats().timeouts);
         }
         if let Some(from) = all_acked
             && (sender.stats().timeouts >= from + FIN_TRIES || now.since(heard) > IDLE)
@@ -260,6 +297,7 @@ pub fn recv_file(
     injector: &mut Injector,
 ) -> io::Result<(Vec<u8>, TransferReport)> {
     let mut receiver = Receiver::new(config);
+    let linger = linger(config);
     let mut buf = vec![0u8; 65_536];
     let mut out = Vec::new();
     let mut report = TransferReport::default();
@@ -297,7 +335,7 @@ pub fn recv_file(
             report.elapsed = start.elapsed();
         }
         if let Some(t) = ended
-            && now.since(t.max(heard)) >= LINGER
+            && now.since(t.max(heard)) >= linger
             && injector.is_empty()
         {
             break;
