@@ -102,6 +102,9 @@ static LEARN: std::sync::LazyLock<Result<learn_core::Service, String>> =
     });
 
 fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
+    if learn_commands::ASKS_A_MODEL.contains(&cmd) {
+        return Err("The tutor is asked on the server only.".to_owned());
+    }
     if cmd.starts_with("learn_") {
         return learn_commands::run(LEARN.as_ref().map_err(Clone::clone)?, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));

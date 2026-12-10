@@ -88,6 +88,16 @@ mod tests {
     }
 
     #[test]
+    fn the_tutors_model_is_a_shared_setting() {
+        use this_is_giedrius_types::ai::TutorModel;
+        // Saved before Learn's tutor: Mistral.
+        let old: AiSettings = serde_json::from_str(r#"{"classifier":"mistral"}"#).unwrap();
+        assert_eq!(old.tutor, TutorModel::Mistral);
+        let chosen: AiSettings = serde_json::from_str(r#"{"tutor":"gemini"}"#).unwrap();
+        assert_eq!(validate(chosen).unwrap().tutor, TutorModel::Gemini);
+    }
+
+    #[test]
     fn defaults_are_off_and_validate() {
         let settings = AiSettings::default();
         assert_eq!(settings.classifier, Classifier::Off);
