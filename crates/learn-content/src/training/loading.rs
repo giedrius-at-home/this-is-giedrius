@@ -139,7 +139,7 @@ from torch.utils.data import DataLoader, Dataset
 class Tickets(Dataset):
     """Stands for reading and tokenising a ticket: plain Python work."""
 
-    def __init__(self, n=20_000, cost=2000):
+    def __init__(self, n=5_000, cost=20_000):
         self.n, self.cost = n, cost
 
     def __len__(self):
@@ -175,7 +175,7 @@ if __name__ == "__main__":
     t = time.perf_counter()
     for i in range(1000):
         one[i]
-    print(f"one ticket: {time.perf_counter() - t:.3f} ms of CPU")  # 1000 tickets: s = ms each
+    print(f"one ticket: {time.perf_counter() - t:.3f} ms")  # 1000 tickets: s = ms each
     for workers in (0, 1, 2, 4, 6, 8, 12):
         rate(workers, 2, dev)
     rate(6, 1, dev)
@@ -219,7 +219,7 @@ fn loading() -> Lesson {
 
 Loading is slow for two reasons, and neither is the GPU's. It is **CPU work**: bytes must be decoded (Parquet pages decompressed, text split into words and mapped to token ids, JPEGs turned into pixels), augmented and collated, and in a PyTorch job much of that runs as Python. And it is **I/O**: every sample must come from somewhere, a local disk, a network file system or object storage, and each of those charges for a request as well as for its bytes.
 
-The running example: the help desk's classifier trains on {} tickets in batches of {BATCH}, and the last lesson's step of 80 ms gives the model a ceiling of {} tickets a second. Say that reading and tokenising one ticket takes {} ms of one core (the example's choice: a few thousand Python operations). One core then supplies {} tickets a second, a sixth of what the model eats. The rest of the lesson is how to close that gap, and what it costs in cores, memory and storage requests.
+The running example: the help desk's classifier trains on {} tickets in batches of {BATCH}, and the last lesson's step of 80 ms gives the model a ceiling of {} tickets a second. Say that reading and tokenising one ticket takes {} ms of one core (the example's choice: some tens of thousands of Python operations). One core then supplies {} tickets a second, a sixth of what the model eats. The rest of the lesson is how to close that gap, and what it costs in cores, memory and storage requests.
 "#,
         grouped(u128::from(TICKETS)),
         grouped(MODEL_RATE as u128),
@@ -250,7 +250,7 @@ With `num_workers=0`, the default, "data fetching is done in the same process a 
         "Your `Dataset.__getitem__` tokenises a ticket in plain Python. Why does PyTorch 2.15.0 run `num_workers` loaders as processes and not as threads of your training process?",
         &[
             "Threads cannot share the dataset object, processes can",
-            "In one Python process the GIL lets only one thread run Python at a time, so threads would not tokenise in parallel",
+            "In one Python process of the standard build the GIL lets only one thread run Python at a time, so threads would not tokenise in parallel",
             "Each worker needs its own CUDA context to copy batches to the GPU",
             "Starting a process is cheaper than starting a thread",
         ],
@@ -260,7 +260,7 @@ With `num_workers=0`, the default, "data fetching is done in the same process a 
     )
     .text(&format!(
         r#"
-**How an index travels to a worker, and a batch comes back.** In `dataloader.py` at v2.15.0, when you start iterating, the main process makes one `multiprocessing_context.Queue()` of indices per worker and one `_worker_result_queue` for all of them, and starts each worker as `multiprocessing_context.Process(target=_utils.worker._worker_loop, ...)` with `w.daemon = True`. Then it primes the pipe: `for _ in range(self._prefetch_factor * self._num_workers):` it sends a batch's indices to the next worker in turn, `worker_queue_idx = next(self._worker_queue_idx_cycle)` and `self._index_queues[worker_queue_idx].put((self._send_idx, index))`. A worker takes a list of indices, calls `__getitem__` for each, collates, and puts the batch on the result queue; tensors travel through shared memory, the rest is pickled. With `pin_memory=True` a thread in the main process (`_utils.pin_memory._pin_memory_loop`) moves each batch into page-locked memory on its way to you. Each batch you take lets the main process send one more list of indices (in `_try_put_index`, nothing is sent while `self._tasks_outstanding >= max_tasks`, with `max_tasks = self._prefetch_factor * self._num_workers`).
+**How an index travels to a worker, and a batch comes back.** In `dataloader.py` at v2.15.0, when you start iterating, the main process makes one `multiprocessing_context.Queue()` of indices per worker and one `_worker_result_queue` for all of them, and starts each worker as `multiprocessing_context.Process(target=_utils.worker._worker_loop, ...)` with `w.daemon = True`. Then it primes the pipe: `for _ in range(self._prefetch_factor * self._num_workers):` it sends a batch's indices to the next worker in turn, `worker_queue_idx = next(self._worker_queue_idx_cycle)` and `self._index_queues[worker_queue_idx].put((self._send_idx, index))`. A worker takes a list of indices, calls `__getitem__` for each, collates, and puts the batch on the result queue; tensors travel through shared memory, the rest is pickled. With `pin_memory=True` a thread in the main process (`_utils.pin_memory._pin_memory_loop`) moves each batch into page-locked memory on its way to you. Each batch you take lets the main process send one more list of indices: `_process_data` calls `_try_put_index()` once for each batch returned, so the count stays at `max_tasks = self._prefetch_factor * self._num_workers` (exceeding it would be a bug: the method asserts it).
 
 So the numbers to know:
 
@@ -358,7 +358,7 @@ Zero workers ran in turns, below both ceilings, as the last lesson's loop did. O
         fig("dl-workers"),
         "cost=3&rate=3200&prefetch=2&wall=1",
         &format!(
-            "{wall_w} workers, at {} tickets a second. The sum asks for {} × 0.003 = {} workers, but only {FREE_CORES} cores are free, so the cores cap the loader at {FREE_CORES} ÷ (0.003 s × {BATCH}) = {} batches a second, {} tickets, and the GPU waits about {} whatever you do. {FREE_CORES} workers give {}, not the full {}: a worker that has finished a batch sometimes waits for its next indices, and its core idles. One or two more workers fill those moments; beyond that the bars stay level, give or take the model's noise.
+            "{wall_w} workers, at {} tickets a second. The sum asks for {} × 0.003 = {} workers, but only {FREE_CORES} cores are free, so the cores cap the loader at {FREE_CORES} ÷ (0.003 s × {BATCH}) = {} batches a second, {} tickets, and the GPU waits about {} whatever you do (the batches in the measured stretch vary in cost, so a bar can pass this cap by a few percent). {FREE_CORES} workers give {}, not the full {}: a worker that has finished a batch sometimes waits for its next indices, and its core idles. One or two more workers fill those moments; beyond that the bars stay level, give or take the model's noise.
 \nPast that, workers only share the cores, and each one holds another two batches in memory. The ways out cut the CPU seconds a sample: tokenise once and store the token ids, decode on the GPU, or move the work to the job that writes the data.",
             grouped(slow(f64::from(wall_w)).round() as u128),
             grouped(MODEL_RATE as u128),
@@ -373,13 +373,13 @@ Zero workers ran in turns, below both ceilings, as the last lesson's loop did. O
     .hint("7 ÷ 0.768 s is about 9.1 batches, 2 333 tickets a second. Find the first bar within 3% of that.")
     .text(&format!(
         r#"
-**What the queue holds, and where.** Every batch in flight is memory in the host's RAM: at most workers × prefetch factor batches being built or waiting, plus the one in the pin-memory thread. For the tickets that is little: {BATCH} tickets of 512 token ids in 64-bit integers is {} a batch. For images it is not: {BATCH} images of 3 × 224 × 224 in 32-bit floats are {} a batch.
+**What the queue holds, and where.** Every batch in flight is memory in the host's RAM: at most workers × prefetch factor batches being built or waiting (the count includes those on their way through the pin-memory thread), plus the one your loop holds; while a batch is pinned it briefly exists twice. For the tickets that is little: {BATCH} tickets of 512 token ids in 64-bit integers is {} a batch. For images it is not: {BATCH} images of 3 × 224 × 224 in 32-bit floats are {} a batch.
 
 **Pinned memory.** PyTorch 2.15.0's note "CUDA semantics": "Host to GPU copies are much faster when they originate from pinned (page-locked) memory", "once you pin a tensor or storage, you can use asynchronous GPU copies. Just pass an additional non_blocking=True argument to a to() or a cuda() call. This can be used to overlap data transfers with computation", and "You can make the DataLoader return batches placed in pinned memory by passing pin_memory=True to its constructor". It also warns: "If you overuse pinned memory, it can cause serious problems when running low on RAM". The GPU course shows the hardware behind it.
 
-**What fork copies.** On Linux the default start method is, from the page, "forkserver() for Python >= 3.14; fork() for Python < 3.14"; "On Windows and MacOS, spawn() is the default". With `fork`, a worker starts as a copy of the main process, and *Virtual memory and the page cache* showed that the copy shares every page until one side writes it (copy-on-write). The page's warning: "After several iterations, the loader worker processes will consume the same amount of CPU memory as the parent process" for Python objects they read. Reading a Python object writes its reference count, and that write copies the page; a dataset kept as a list of a million Python strings is copied into every worker, page by page. The page's cure is to keep the data in "non-refcounted representations such as Pandas, Numpy or PyArrow objects": one buffer, no counts to write. With `spawn` (the Mac), the dataset is pickled to each worker instead, the script's code must sit under `if __name__ == "__main__":`, and the dataset class must be importable.
+**What fork copies.** On Linux the default start method is, from the page, "forkserver() for Python >= 3.14; fork() for Python < 3.14"; "On Windows and MacOS, spawn() is the default". With `fork`, a worker starts as a copy of the main process, and *Virtual memory and the page cache* showed that the copy shares every page until one side writes it (copy-on-write). The page's warning: "After several iterations, the loader worker processes will consume the same amount of CPU memory as the parent process" for Python objects they read. Reading a Python object writes its reference count, and that write copies the page; a dataset kept as a list of a million Python strings is copied into every worker, page by page. The page's cure is to keep the data in "non-refcounted representations such as Pandas, Numpy or PyArrow objects": one buffer, no counts to write. That story needs `fork`, which you now have to ask for (`multiprocessing_context="fork"`). With `forkserver` (Linux from Python 3.14, which Ubuntu 26.04 ships, so the laptops) and with `spawn` (the Mac) there is no copy-on-write: the dataset object is pickled into each worker when it starts, so a list of a million strings, and a NumPy or Arrow buffer too, is copied whole into every worker. There the cure is to give the dataset only a path and open (or memory-map) the file in each worker, so that the page cache shares the pages. With both, the script's code must sit under `if __name__ == "__main__":`, and the dataset class must be importable.
 
-**Doing less work a sample.** When the cores run out, cut the cost a sample. Tokenise once, store the token ids (an integer column in Parquet, two bytes a token for a vocabulary under 65 536) and read those: a cache of decoded data trades storage for CPU, and for images it can trade a lot (decoded pixels are many times their JPEG). Or decode on the GPU: NVIDIA's DALI "is a GPU-accelerated library for data loading and pre-processing" and "can be used as a portable drop-in replacement for built in data loaders and data iterators".
+**Doing less work a sample.** When the cores run out, cut the cost a sample. Tokenise once, store the token ids (a 16-bit unsigned column, two bytes a token in memory for a vocabulary of at most 65 536; Parquet stores it as INT32 marked as 16-bit, and its encodings and compression make it small on disk) and read those: a cache of decoded data trades storage for CPU, and for images it can trade a lot (decoded pixels are many times their JPEG). Or decode on the GPU: NVIDIA's DALI "is a GPU-accelerated library for data loading and pre-processing" and "can be used as a portable drop-in replacement for built in data loaders and data iterators".
 "#,
         bytes(BATCH as f64 * 512.0 * 8.0),
         bytes(batch_img),
@@ -395,7 +395,7 @@ Zero workers ran in turns, below both ceilings, as the last lesson's loop did. O
         "GiB",
         &format!(
             "A batch: {BATCH} × 3 × 224 × 224 × 4 bytes = {} bytes, {}. In flight: {} workers × 2 = {} batches, {} bytes, {}.
-\nWith `pin_memory=True` add the batch in the pin-memory thread's copy. The tempting answers are {} (one batch per worker: the prefetch factor forgotten) and twice the right one (a prefetch factor of 2 counted as 2 beyond the batch being built). Raising the prefetch factor to 4 here doubles it; if the GPU already waits less than a few percent, it buys nothing but memory.",
+\nAdd the batch your loop holds, and with `pin_memory=True` the second copy of the one being pinned. The tempting answers are {} (one batch per worker: the prefetch factor forgotten) and twice the right one (a prefetch factor of 2 counted as 2 beyond the batch being built). Raising the prefetch factor to 4 here doubles it; if the GPU already waits less than a few percent, it buys nothing but memory.",
             grouped(batch_img as u128),
             bytes(batch_img),
             IMG_WORKERS,
@@ -487,7 +487,7 @@ Inside `__iter__`, `info = get_worker_info()` gives `info.id` and `info.num_work
 {SHUFFLE_RUN}
 ```
 
-"Mixed" counts batches of 64 in which no class has more than 16, a quarter. Up to a buffer of 1 024, a quarter of the stream, no batch is mixed: each batch is drawn from about one or two classes' tickets. Only a buffer of the whole stream, which is a full shuffle in memory, mixes them. The way out is to break the order before the buffer: shards in a random order, several read at once.
+"Mixed" counts batches of 64 in which no class has more than 16, a quarter. Up to a buffer of 1 024, a quarter of the stream, no batch is mixed: each batch has more than 16 of one class, though at 1 024 it touches about six. A buffer of half the stream mixes 47 of the 64 batches, and only the whole stream, a full shuffle in memory, mixes 63. The way out is to break the order before the buffer: shards in a random order, several read at once.
 "#
     ))
     .figure(
@@ -503,7 +503,7 @@ Inside `__iter__`, `info = get_worker_info()` gives `info.id` and `info.num_work
         "buffer=1&fewest=1",
         &format!(
             "{open_goal} shards. With {} open, {} of 64 batches are mixed: each batch takes {} tickets from each of {} shards, and when three of those shards hold the same class, that class has 24 of the 64. With {open_goal} open, each batch takes 4 tickets from each of {open_goal} shards, and {} of 64 are mixed, with no buffer at all; the sorted file needed a buffer of the whole stream for {}.
-\nNow add a buffer of 64 at {open_goal} shards: {} of 64. The buffer draws at random, while taking turns among the shards is exactly even, so here a small buffer makes the mix a little worse. Sharded loaders work this way: a new random order of shards every epoch, many shards read at once (across the workers, and several in each), and a buffer of a few thousand to break up what is left. Best of all is shards written in a random order, which costs one shuffle in the job that writes them.",
+\nNow add a buffer of 64 at {open_goal} shards: {} of 64. The buffer draws at random, while taking turns among the shards is exactly even, so here a small buffer makes the mix noticeably worse (48 mixed batches of 64 instead of all 64). Sharded loaders work this way: a new random order of shards every epoch, many shards read at once (across the workers, and several in each), and a buffer of a few thousand to break up what is left. Best of all is shards written in a random order, which costs one shuffle in the job that writes them.",
             open_goal / 2,
             at_half.mixed,
             SBATCH / (open_goal / 2),
@@ -557,7 +557,7 @@ n=10 ranks=4 epoch 0: [[6, 8, 0], [3, 1, 5], [2, 4, 6], [9, 7, 3]]
 n=10 ranks=4 epoch 1: [[4, 9, 7], [2, 3, 5], [8, 0, 4], [1, 6, 2]]
 ```
 
-12 slots for 10 samples: indices 6 and 3, the first two of the permutation, are padding, and each is seen by two ranks. On one node, R ranks with W workers each are R × (W + 1) processes sharing its cores: 4 GPUs with 7 workers each need 32 processes. And for reproducible runs, the note "Reproducibility" gives each worker its seeds (a worker's PyTorch seed is already `base_seed + worker_id`; other libraries' are not):
+12 slots for 10 samples: indices 6 and 3, the first two of the permutation, are padding, and each is seen by two ranks. On one node, R ranks with W workers each are R × (W + 1) processes sharing its cores: 4 GPUs with 7 workers each need 32 processes. And for reproducible runs, the note "Reproducibility" gives each worker its seeds (at v2.15.0 a worker already seeds PyTorch and Python's `random` with `base_seed + worker_id`, and NumPy's global generator from the same two numbers; other libraries' generators are not seeded, and the note's `seed_worker` makes the seeding explicit):
 
 ```python
 def seed_worker(worker_id):
@@ -596,7 +596,7 @@ Size a DataLoader on laptopone (Linux, 8 cores and 16 threads, RTX 3050 Ti) with
 
 Run `python3 loader.py`. Write down: one ticket's CPU time (the first line); the samples a second for each number of workers, and where the curve stops rising against the 8 cores; epoch 0 against epoch 1 for each (the difference is the workers' start-up, which `persistent_workers=True` pays once); and the prefetch factor's effect at 6 workers. Then compute, from the first line, the workers that a model of 3 200 tickets a second would need, and compare with the curve.
 
-On laptopthree (4 cores, 8 threads, no Nvidia GPU) install the CPU wheel, `pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cpu`, and run the same script: it runs on the CPU, `pin_memory` is off, and the curve should stop near its 4 cores. On the Mac, `pip3 install torch torchvision`; there the workers are started with spawn, which is why the script's work sits under `if __name__ == "__main__":`, and epoch 0's start-up is longer.
+On laptopthree (4 cores, 8 threads, no Nvidia GPU) install the CPU wheel, `pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cpu`, and run the same script: it runs on the CPU, `pin_memory` is off, and the curve should stop near its 4 cores. On the Mac, `pip3 install torch torchvision`; there the workers are started with spawn, and on Linux with Python 3.14 by the fork server; both are why the script's work sits under `if __name__ == "__main__":`, and why epoch 0's start-up is longer.
 "#
     ))
     .text(
@@ -606,7 +606,7 @@ On laptopthree (4 cores, 8 threads, no Nvidia GPU) install the CPU wheel, `pip3 
 - Say why loading is CPU work and I/O, and why PyTorch's workers are processes.
 - Follow an index from the sampler to a worker and a batch back, and say what `prefetch_factor`, `in_order`, `persistent_workers` and `pin_memory` change.
 - Size the workers from the model's rate and the CPU seconds a sample, against the cores that are free, and count the batches and bytes in flight.
-- Say what fork copies and keep a dataset in Arrow or NumPy buffers so that workers do not copy it.
+- Say what each start method copies, and know when Arrow or NumPy buffers save the copy (fork) and when only a path opened in each worker does (forkserver, spawn).
 - Count the requests of an epoch as files or as shards, choose a shard size that makes the epoch bound by bandwidth, and time a loader without being fooled by the page cache.
 - Say what a shuffle buffer of k mixes and what it does not, and mix sharded data with random shard order and several open shards.
 - Predict DistributedSampler's partition and padding, and never forget `set_epoch`.
