@@ -24,7 +24,8 @@
 //! The Achilles' Heel of Cloud-Scale Systems" (HotOS 2017, Microsoft's
 //! copy); ORNL's research highlight of Ostrouchov and others' SC20 paper
 //! (the paper itself could not be opened); Backblaze's "Drive Stats for Q2
-//! 2026". Not readable here: Schroeder, Lagisetty and Merchant (FAST 2016),
+//! 2026"; CINECA's Hardware Utilization page, read with curl at
+//! hpc-dev.cineca.it (www.hpc.cineca.it answered 403). Not readable here: Schroeder, Lagisetty and Merchant (FAST 2016),
 //! whose PDF's text could not be extracted; the Blue Waters study (DSN
 //! 2014). The Llama 3 and Delta numbers are those of lesson 4. Every rate,
 //! time and size inside a figure is the model's.
@@ -1315,7 +1316,7 @@ A published number is a rate of the thing its authors counted, and of no other.
 
 P(no failure in t) = e^(−t/M_node) × … × e^(−t/M_node) = e^(−Nt/M_node)
 
-That is exponential again, with rate Nλ and mean M = M_node/N: the rule *Checkpoints and burst buffers* (*Storage systems*) used to size its checkpoint interval, which this lesson does not derive again. That lesson gave a node an MTBF of 5 years, 43 800 h (a model's number, not a measurement): 1 000 such nodes together have M = 43.8 h, and a 64-node job of 24 h meets a failure with probability 1 − e^(−64 × 24 ÷ 43 800) = 3.4%.
+That is exponential again, with rate Nλ and mean M = M_node/N: the rule *Checkpoints and burst buffers* (*Storage systems*) used to size its checkpoint interval, which this lesson does not derive again. That lesson gave a node an MTBF of 5 years, 43 800 h (a model's number, not a measurement): 1 000 such nodes together have M = 43.8 h, and a 64-node job of 24 h meets a failure with probability 1 − e^(−64 × 24 ÷ 43 800) = 3.4% (the figure below moves in fives: 65 nodes give 3.50%).
 
 Read backwards it turns a fleet's interval into a part's. Llama 3's 419 unexpected interruptions in 54 days are one every 54 × 24 ÷ 419 = 3.09 h. Charged to 16 384 GPUs that is 16 384 × 3.09 ≈ 50 700 h, 5.8 years, per GPU (my computation). Take it as a scale, not a GPU's MTBF: the paper says "up to 16K" GPUs, and only 268 of the 419 are in the rows it files under the GPU.
 "##,
@@ -1329,7 +1330,7 @@ Read backwards it turns a fleet's interval into a part's. Llama 3's 419 unexpect
         "Keep the node MTBF at 5 years and the job at 24 hours. Find the **smallest** node count, on the slider's steps of 5, at which the job meets a failure more often than not.",
         fig("fail-mtbf"),
         "half=1",
-        "1 265 nodes: 1 − e^(−1 265 × 24 ÷ 43 800) = 50.0002%; at 1 260 it is 49.86%. Solve e^(−Nt/M_node) = ½: N = ln 2 × 43 800 ÷ 24 = 1 264.99. A 512-node day-long job, a modest training run, meets a failure 24.5% of the time.
+        "1 265 nodes: 1 − e^(−1 265 × 24 ÷ 43 800) = 50.0002%; at 1 260 it is 49.86%. Solve e^(−Nt/M_node) = ½: N = ln 2 × 43 800 ÷ 24 = 1 264.99. A 512-node day-long job, a modest training run, meets a failure 24.5% of the time (in the figure's fives, 510 nodes give 24.38%).
 \nThe tempting 1 825 sets the expected number of failures, Nt/M_node, to one. But one failure expected is a 1 − 1/e = 63% chance of at least one, not 50%: some runs meet two or three, and they pull the mean up while the chance of none stays at 37%.",
     )
     .hint("Watch the percentage under the curve while you slide the nodes up past a thousand.")
@@ -1346,7 +1347,7 @@ Read backwards it turns a fleet's interval into a part's. Llama 3's 419 unexpect
         r##"
 **Repair and availability.** In Schroeder and Gibson's study of Los Alamos (below), "The mean repair time across all failures (independent of root cause) is close to 6 hours" (§6, Table 2); from one system to another the mean "varies from less than an hour to more than a day", and repair times "are well modeled by a lognormal distribution" (the abstract). Most repairs are short and a few very long: the median was "about 10 times lower than the mean" for software failures and "4 times lower" for hardware ones.
 
-A node with an MTBF of 43 800 h and an MTTR of 6 h is up 43 800 ÷ 43 806 = 99.986% of the time. That says how much of the fleet is up, not whether your job survives: the 64-node job above still meets a failure 3.4% of the time, and the failure stops the job however fast the node returns. What MTTR does set is how many nodes are out at once, and so how many spares a site keeps: on average N × MTTR ÷ (MTBF + MTTR).
+A node with an MTBF of 43 800 h and an MTTR of 6 h is up 43 800 ÷ 43 806 = 99.986% of the time. That says how much of the fleet is up, not whether your job survives: the 64-node job above still meets a failure 3.4% of the time (3.50% for the figure's 65), and the failure stops the job however fast the node returns. What MTTR does set is how many nodes are out at once, and so how many spares a site keeps: on average N × MTTR ÷ (MTBF + MTTR).
 "##,
     )
     .about(
@@ -1365,8 +1366,8 @@ A node with an MTBF of 43 800 h and an MTTR of 6 h is up 43 800 ÷ 43 806 = 99.9
 
 - **Los Alamos, every failure.** Schroeder and Gibson, "A large-scale study of failures in high-performance computing systems" (DSN 2006): 22 systems "in production use at LANL between 1996 and November 2005", 4 750 nodes and 24 101 processors, "23000 failures". The database holds "a record for every failure that occurred in LANL's HPC systems since June 1996 and that required intervention of a system administrator", hardware or not. Per system "from only 17 failures per year for system 2, to an average of 1159 failures per year for system 7" (§5.1, Figure 2); per processor much closer, "indicating that failure rates are not growing significantly faster than linearly with system size". Hardware was "the single largest component, with the actual percentage ranging from 30% to more than 60%", software "from 5% to 24%", and in most systems the cause "remained undetermined for 20–30% of the failures" (§4).
 - **Disks, replacements.** Schroeder and Gibson, "Disk failures in the real world" (FAST 2007): seven data sets from HPC sites and internet services, "more than 100,000 drives", "primarily of hardware replacement logs". So it reports an **annual replacement rate**, ARR, "to reflect the fact that, strictly speaking, disk replacements that are reported in the customer logs do not necessarily equal disk failures" (§2.2); "a disk vendor has reported that for 43% of all disks returned by customers they find no problem". Datasheet MTTFs of "1,000,000 hours to 1,500,000 hours, corresponding to AFRs of 0.58% to 0.88%" met "observed ARRs" ranging "from 0.5% to as high as 13.5%", 3.01% on average weighted by drives (§4.1, Figure 1).
-- **Disks at Google.** Pinheiro, Weber and Barroso, "Failure Trends in a Large Disk Drive Population" (FAST 2007): "a drive is considered to have failed if it was replaced as part of a repairs procedure". Its AFRs ran "from 1.7%, for drives that were in their first year of operation, to over 8.6%, observed in the 3-year old population" (§3.1, Figure 2), which the authors tie more to "the particular models in that vintage than" to "disk drive aging effects".
-- **Backblaze** (*RAID and erasure coding*): 1.73% for the second quarter of 2026 and 1.41% over all its records, as failures per drive-year.
+- **Disks at Google.** Pinheiro, Weber and Barroso, "Failure Trends in a Large Disk Drive Population" (FAST 2007): "a drive is considered to have failed if it was replaced as part of a repairs procedure". Its AFRs ran "from 1.7%, for drives that were in their first year of operation, to over 8.6%, observed in the 3-year old population" (§3.1, Figure 2). Of the older groups the authors write: "The higher baseline AFR for 3 and 4 year old drives is more strongly influenced by the underlying reliability of the particular models in that vintage than by disk drive aging effects".
+- **Backblaze** (*RAID and erasure coding*): 1.73% for the second quarter of 2026 and 1.41% in its lifetime table (drive models with more than 500 drives and more than 100 000 lifetime drive days), as failures per drive-year.
 "##,
     )
     .text(
@@ -1374,11 +1375,11 @@ A node with an MTBF of 43 800 h and an MTTR of 6 h is up 43 800 ÷ 43 806 = 99.9
 **Memory, flash and GPUs**, where the unit is often an error:
 
 - **DRAM at Google.** Schroeder, Pinheiro and Weber, "DRAM Errors in the Wild" (SIGMETRICS 2009), "a large fleet of commodity servers over a period of 2.5 years": per year, 32.2% of machines and 8.2% of DIMMs saw a correctable error, 1.29% of machines and 0.22% of DIMMs an uncorrectable one (Table 1). Errors were "dominated by hard errors, rather than soft errors", and "20% of the machines with errors make up more than 90% of all observed errors for that platform" (§3.1). A correctable error is not a failure; an uncorrectable one stops the machine, and there "a single uncorrectable error is considered serious enough to replace the dual in-line memory module (DIMM) that caused it".
-- **DRAM at Facebook.** Meza, Wu, Kumar and Mutlu (DSN 2015), the whole fleet over fourteen months: "memory errors follow a power-law, specifically, a Pareto distribution with decreasing hazard rate, with average error rate exceeding median error rate by around 55×" (the abstract).
-- **Flash at Facebook.** Meza and others (SIGMETRICS 2015) call an SSD failed when it reports an error it could not correct itself (the host corrected it): "between 4.2% and 34.1% of the SSDs in the platforms we examine" did (§3.2). Google's flash study (Schroeder, Lagisetty and Merchant, FAST 2016) could not be read here, so it gives no number.
-- **GPUs on Titan** (Oak Ridge, 18 688 GPUs). Tiwari and others (HPCA 2015) counted GPU errors that crash an application, February 2013 to August 2014: "typically occurring once in two days on an average", where the card's vendor MTBF predicted "more than two failures per day"; in production the mean time to application interruption from all failure events was "more than 40 hours", against "the estimated MTBF of the whole system (11.7 hours) using the vendor specified MTBF for the GPU card". They credit "rigorous stress tests and high-standard acceptance tests". Later, in ORNL's summary of Ostrouchov and others (SC20; the paper could not be opened here): "Starting in 2016, GPGPUs started failing due to silver sulfide corrosion of a resistor on the GPGPU boards", with "strong correlations between GPGPU failures and heat dissipation, explainable by cooling air transport".
+- **DRAM at Facebook.** Meza, Wu, Kumar and Mutlu (DSN 2015), the whole fleet over fourteen months: "memory errors follow a power-law, specifically, a Pareto distribution with decreasing hazard rate, with average error rate exceeding median error rate by around 55×" (the abstract): a distribution of errors across servers, not over time.
+- **Flash at Facebook.** Meza and others (SIGMETRICS 2015) call an SSD failed when it reports an error it could not correct itself (the host corrected it): "between 4.2% and 34.1% of the SSDs in the platforms we examine" did (§3.2), counting SSDs that had reported at least one such error in their service so far: a share, not a yearly rate. Google's flash study (Schroeder, Lagisetty and Merchant, FAST 2016) could not be read here, so it gives no number.
+- **GPUs on Titan** (Oak Ridge, 18 688 GPUs). Tiwari and others (HPCA 2015) counted GPU errors that crash an application, February 2013 to August 2014: "typically occurring once in two days on an average", where the card's vendor MTBF predicted "more than two failures per day"; in production the mean time to application interruption from all failure events was "more than 40 hours", against "the estimated MTBF of the whole system (11.7 hours) using the vendor specified MTBF for the GPU card". They point to "rigorous stress tests and high-standard acceptance tests". Later, in ORNL's summary of Ostrouchov and others (SC20; the paper could not be opened here): "Starting in 2016, GPGPUs started failing due to silver sulfide corrosion of a resistor on the GPGPU boards", with "strong correlations between GPGPU failures and heat dissipation, explainable by cooling air transport".
 
-No European operator's page read for this lesson gives a failure or availability rate: CSCS's 2022 annual report has none, and the service level agreement LUMI's site links to could not be fetched.
+European operators publish little. CINECA's Hardware Utilization page (read on 10 December 2026 at hpc-dev.cineca.it; the same page at www.hpc.cineca.it refused the request): "Here we show the availability of compute nodes of each system. A system may not be available because of issues but also during its periodic maintenance needed to keep it up to date and in good shape. The overall availability in 2025 on average has been of 95%." That is an availability, not a failure rate, and scheduled maintenance is inside it: the page does not split the downtime into failures and maintenance, so no MTBF or MTTR can be read back from it with the formula above. CSCS's 2022 annual report gives neither, and the service level agreement LUMI's site links to could not be fetched.
 "##,
     )
     .about(
@@ -1408,13 +1409,14 @@ No European operator's page read for this lesson gives a failure or availability
         r##"
 **Hazard.** The **hazard rate** h(t) is the rate of failure at time t among those that have lasted until t: h = f ÷ (1 − F), with f the density and F the distribution (FAST 2007 writes it so, §2.4). The exponential's is constant: a part's past tells you nothing about its next hour. The **Weibull** distribution has survival e^(−(t/η)^k): its hazard (k/η)(t/η)^(k−1) falls with time for a shape k below 1, is constant at k = 1 (the exponential), and rises above 1; its mean is ηΓ(1 + 1/k).
 
-The studies fit Weibulls to the *time between failures*:
+Keep two things apart. The **lifetime** of one part runs from its start to its failure; the **time between failures** of something repaired (a node, a whole system) runs from one failure to the next, and its parts may be new or old. The studies fit Weibulls to the time between failures:
 
-- Los Alamos, node 22 of system 20 in 2000 to 2005: "a Weibull distribution with shape parameter 0.7, indicating that the hazard rate function is decreasing"; the whole of system 20: "Weibull shape parameter of 0.78" (DSN 2006, §5.3, Figure 6).
-- Disk replacements in the cluster HPC1: shapes 0.71 to 0.76 (FAST 2007, §5.3). Right after a replacement "the expected time until the next disk replacement becomes necessary was around 4 days"; after ten days without one, it "had grown from initially 4 to 10 days".
-- Titan's GPUs: "the shape parameter (k) for the Weibull distribution is less than 1 for each type of failure" (Tiwari and others, Figure 8).
+- Los Alamos, one node, node 22 of system 20, in 2000 to 2005: "a Weibull distribution with shape parameter 0.7, indicating that the hazard rate function is decreasing" (DSN 2006, §5.3, Figure 6). This is the only per-node fit here.
+- The whole of system 20, a failure on any of its nodes: "Weibull shape parameter of 0.78" (the same section).
+- Disk replacements anywhere in the cluster HPC1: shapes 0.71 to 0.76 (FAST 2007, §5.3). Right after a replacement "the expected time until the next disk replacement becomes necessary was around 4 days"; after ten days without one, it "had grown from initially 4 to 10 days".
+- GPU failures anywhere on Titan: "the shape parameter (k) for the Weibull distribution is less than 1 for each type of failure" (Tiwari and others, Figure 8).
 
-A falling hazard means failures come in bunches: the next is likeliest soon after the last. FAST 2007 adds that these are times between replacements in a cluster, "not disk lifetime distributions".
+A shape below 1 means failures come in bunches. For one node, its next failure is likeliest soon after its last; for a whole system, only that the next failure *somewhere* comes soon. FAST 2007 warns against reading the second as a part's life: "here we look at the distribution of the time between disk replacements in a cluster, not disk lifetime distributions (i.e. how long did a drive live until it was replaced)".
 "##,
     )
     .figure(
@@ -1426,8 +1428,8 @@ A falling hazard means failures come in bunches: the next is likeliest soon afte
         "Pick the one-hour window. Find the **largest** shape at which a failure within an hour of the last is at least twice as likely as the exponential of the same mean says.",
         fig("fail-weibull"),
         "twice=1",
-        "0.90: within an hour the Weibull gives 0.28% against the exponential's 0.139%, 2.02 times as likely; at 0.95 only 1.42 times. At Los Alamos's 0.7 it is 1.17% against 0.139%, 8.4 times. So a node that has just failed is drained and tested, not handed straight back to the queue: with shapes like the studies', the hour after a failure is its riskiest. Another finding points the same way: in the DRAM study 20% of the machines with errors made more than 90% of them, and on Titan \"six GPU cards are responsible for 25% of all DBE errors\" (Tiwari and others): a fleet mixes a few bad parts with many good ones, and a part that just failed is likelier one of the bad. (That the two lead to the same practice is my reading; the studies do not separate them.)
-\nThe tempting 0.7 is the shape the studies found, not where the factor of 2 lies. At 1.0 the factor is exactly 1: that is the exponential itself. The sampled shares in the figure scatter around the formula's by the luck of 4 000 draws; press New draw to see how much.",
+        "0.90: within an hour the Weibull gives 0.28% against the exponential's 0.139%, 2.02 times as likely; at 0.95 only 1.42 times. At Los Alamos's 0.7 it is 1.17% against 0.139%, 8.4 times. So a node that has just failed is drained and tested, not handed straight back to the queue: with a per-node shape like LANL's 0.7 for node 22, the hour after a node's failure is its riskiest; the cluster-wide shapes (HPC1, Titan) say only that the next failure somewhere comes soon. Another finding points the same way: in the DRAM study 20% of the machines with errors made more than 90% of them, and on Titan \"six GPU cards are responsible for 25% of all DBE errors\" (Tiwari and others): a fleet mixes a few bad parts with many good ones, and a part that just failed is likelier one of the bad. (That the two lead to the same practice is my reading; the studies do not separate them.)
+\nThe tempting 0.7 is the shape Los Alamos found for node 22, not where the factor of 2 lies. At 1.0 the factor is exactly 1: that is the exponential itself. The sampled shares in the figure scatter around the formula's by the luck of 4 000 draws; press New draw to see how much.",
     )
     .hint("Choose 1 hour, then lower the shape from 1 in steps and watch the factor in the readout.")
     .text(
@@ -1436,8 +1438,8 @@ A falling hazard means failures come in bunches: the next is likeliest soon afte
 
 - Disks: "Contrary to common and proposed models, hard drive replacement rates do not enter steady state after the first year of operation. Instead replacement rates seem to steadily increase over time", and "Early onset of wear-out seems to have a much stronger impact on lifecycle replacement rates than infant mortality" (FAST 2007, Observations 5 and 6). Google's drives did show a raised rate in their first three months (Pinheiro and others, §3.1).
 - Flash at Facebook: the failure rate against data written "does not follow the conventional bathtub curve"; it rises, falls, then rises again (§4.1).
-- Whole systems at Los Alamos: failures per month were mostly "high initially, and then drop significantly during the first months", but the first systems of a new kind rose for "nearly 20 months" before they fell (DSN 2006, §5.2, Figure 4).
-- Titan's GPUs: acceptance tests before production, and a failure rate far under the vendor's estimate; then, from 2016, corrosion, a wear-out nobody had in the model.
+- Whole systems at Los Alamos, a repaired system's failures per month by its age (not a part's lifetime): mostly "high initially, and then drop significantly during the first months", but some systems (types D and G, G the first NUMA clusters at LANL) rose for "nearly 20 months" before they fell (DSN 2006, §5.2, Figure 4).
+- Titan's GPUs: acceptance tests before production, and a failure rate far under the vendor's estimate; then, from 2016, failures from silver sulfide corrosion of a resistor (ORNL's summary): a failure mode that arrived years into service, which no vendor estimate had in it.
 "##,
     )
     .figure(
@@ -1450,14 +1452,14 @@ A falling hazard means failures come in bunches: the next is likeliest soon afte
         fig("fail-bathtub"),
         "burnin=1",
         "24 days removes 90.93%; 23 days 89.97%. Solve 1 − e^(−b/10) = 0.9: b = 10 × ln 10 = 23.03 days, so 24 whole days. It depends on no other slider: in the model, the share of the weak nodes' defects that show within b days is set by their own mean alone. The other sliders set the price and the gain. At the starting settings the 24 days also take 0.131% of the sound nodes, and the share of nodes that fail in their first year in production falls from 6.95% to 2.54%.
-\nNotice that the fleet's hazard falls through the first weeks although every weak node's own hazard is constant: a falling hazard can come from a mix of weak and strong parts. Field data with decreasing hazards may have that cause; the model shows it is possible, not that it is so. The tempting 10 days, the weak nodes' mean, removes only 63%.",
+\nNotice that the fleet's hazard falls through the first weeks although every weak node's own hazard is constant: a falling hazard by age can come from a mix of weak and strong parts; so can a falling hazard of the times between failures, when a few bad parts fail again and again (the DRAM and Titan findings above). The model shows the first is possible, not that it is so. The tempting 10 days, the weak nodes' mean, removes only 63%.",
     )
     .hint("The infant failures removed are shown under the plot; raise the burn-in a day at a time.")
     .text(
         r##"
 **How sure is a rate?** Failures at a constant rate λ over an exposure T (node-years, drive-days) make the count k a Poisson variable with mean λT, and the estimate is k ÷ T. With few events it is loose. The exact 95% interval inverts the Poisson distribution: its upper end is the λT at which k or fewer events would happen only 2.5% of the time, its lower end the λT at which k or more would. For k = 3 the lesson's code finds 0.619 and 8.77 events: a fleet of 20 nodes with 3 failures in a year has a rate of 0.15 per node-year, and anything from 0.031 to 0.44 fits. The normal approximation k ± 1.96√k gives −0.39 to 6.39 there, below zero; it needs tens of events. Llama 3's 419 interruptions are enough, ±9.6%; its 6 silent data corruptions in 54 days (lesson 4's table) give an exact 2.20 to 13.06, a factor of six.
 
-With **no** events, the 95% upper bound is the λT at which zero events happen 5% of the time: e^(−λT) = 0.05, so λT = ln 20 ≈ 3.00. This is the **rule of three**: after an exposure T with no failure, λ < 3/T at 95% confidence, one-sided. All of this is standard statistics, derived here; the numbers come from the lesson's own code.
+With **no** events, the 95% upper bound is the λT at which zero events happen 5% of the time: e^(−λT) = 0.05, so λT = ln 20 ≈ 3.00. This is the **rule of three**: after an exposure T with no failure, λ < 3/T at 95% confidence, one-sided. The k = 3 interval above is two-sided: its upper end alone is a 97.5% bound, and the two-sided analogue at k = 0 would be ln 40 = 3.69. All of this is standard statistics, derived here; the numbers come from the lesson's own code.
 "##,
     )
     .about(
@@ -1466,15 +1468,15 @@ With **no** events, the 95% upper bound is the λT at which zero events happen 5
         40.0 / 20_f64.ln(),
         0.05,
         "years",
-        "About 13.3 years. Zero events in 40 node-years bound the rate at λ < ln 20 ÷ 40 = 0.0749 per node-year, so the MTBF is above 40 ÷ 3.00 = 13.35 years (13.33 by the rule of three).
+        "About 13.3 years. Zero events in 40 node-years bound the rate at λ < ln 20 ÷ 40 = 0.0749 per node-year, so the MTBF is above 40 ÷ 2.996 = 13.35 years (40 ÷ 3 = 13.33 by the rule of three).
 \nThe tempting 40 years is right only at 63% confidence: if the MTBF were exactly 40 years, 40 node-years would pass without a failure e^(−1) = 37% of the time. And \"no failures, so it never fails\" forgets that a short exposure cannot show a rare event.",
     )
     .hint("Set e^(−T/MTBF) = 0.05 and solve for the MTBF.")
     .text(
         r##"
-**Censoring and survivors.** Fleet data rarely shows every life from start to end. A drive still running when the study ends is **censored**: you know only that it lived at least that long. Averaging the lives of the parts that failed throws away the time of all the others. For a constant rate, divide the failures by the total time every unit was watched, failed or not: failures per drive-year. Backblaze's tables give drive days and failures; 1 498 failures ÷ (31 553 350 drive days ÷ 365) = 1.73%, its quarterly rate (my computation: the page gives the columns, not the formula). FAST 2007 counted drives added during a study from their dates; Google left out drives "replaced due to an upgrade" and dated a failure at the replacement, which "can sometimes be a few days after the observed failure event".
+**Censoring and survivors.** Fleet data rarely shows every life from start to end. A drive still running when the study ends is **censored**: you know only that it lived at least that long. Averaging the lives of the parts that failed throws away the time of all the others. For a constant rate, divide the failures by the total time every unit was watched, failed or not: failures per drive-year. Backblaze's tables give drive days and failures; 1 498 failures ÷ (31 553 350 drive days ÷ 365) = 1.73%, its quarterly rate (my computation: the page gives the columns, not the formula). FAST 2007 says only that "For some systems the number of drives changed during the data collection period, and we account for that in our analysis"; Google left out drives "replaced due to an upgrade" and dated a failure at the replacement, which "can sometimes be a few days after the observed failure event".
 
-**Survivorship** is the other trap: an old population is what is left of a bigger one. Google's drives older than a year failed at most moderately more under high load than under low, and in the three-year group the other way round. "One possible explanation for this behavior is the survival of the fittest theory": "the drives that survive the infant mortality phase are the least susceptible to that failure mode" (Pinheiro and others, Figure 3). A rate measured on survivors describes survivors.
+**Survivorship** is the other trap: an old population is what is left of a bigger one. Google's drives older than a year failed at most moderately more under high load than under low, and in the three-year group the other way round. "One possible explanation for this behavior is the survival of the fittest theory": it is possible, they write, that the failure modes tied to high utilisation strike early, and "If that is the case, the drives that survive the infant mortality phase are the least susceptible to that failure mode" (Pinheiro and others, Figure 3). A rate measured on survivors describes survivors.
 "##,
     )
     .choice(
@@ -1487,26 +1489,26 @@ With **no** events, the 95% upper bound is the λT at which zero events happen 5
             "About 33 years: 400 node-years ÷ 12, since 200 nodes were watched for two years",
         ],
         0,
-        "385 ÷ 12 = 32.1 years. Every node-year watched counts, the 376 of the survivors and the 9 of the nodes that failed, and only the 12 failures go on top. 9 months is the mean of the failed nodes' lives: by construction it can never exceed the two years watched, whatever the true MTBF. With only 12 failures the exact 95% interval for the count, 6.20 to 20.96, puts the MTBF between 18.4 and 62 years.
+        "385 ÷ 12 = 32.1 years. Every node-year watched counts, the 376 of the survivors and the 9 of the nodes that failed, and only the 12 failures go on top. 9 months is the mean of the failed nodes' lives: by construction it can never exceed the two years watched, whatever the true MTBF. With only 12 failures the exact 95% interval for the count, 6.20 to 20.96, puts the MTBF between 18.4 and 62 years. (Nodes retired rather than repaired make this strictly an MTTF; under a constant rate the number is the same.)
 \nThe 400 node-years of the last option count the retired nodes' time after they were gone, 15 node-years that nobody watched; with nodes repaired and returned it would be right. Scaling 9 months by 200 ÷ 12 has no meaning at all.",
     )
     .text(
         r##"
-**When independence fails.** M = M_node ÷ N assumed the nodes fail independently. They do not when a cause is shared. In system 20 at Los Alamos in its early years "an exceptionally large number (> 30%) of inter-arrival times are zero, indicating a simultaneous failure of two or more nodes" (DSN 2006, §5.3); in HPC1 "The correlation coefficient between consecutive weeks is 0.72" for disk replacements, and a week after a bad week saw up to 9 times as many (FAST 2007, §5.2). The shared causes are the ones a site builds: a rack's power (in the next course's *Power: from the grid to the rail*, losing feed A overloads feed B and the rack goes dark), a switch, a cooling loop, a firmware batch, a configuration rolled out too fast (*Images and configuration as code* rolled changes in batches with `serial` and `max_fail_percentage` for exactly this). My reading of what follows: a job's failures arrive in bunches rather than as a Poisson stream, so a restarted job is likelier to be hit again soon; and redundancy that shares a cause is weaker than *RAID and erasure coding*'s arithmetic, which multiplied independent chances, makes it look.
+**When independence fails.** M = M_node ÷ N assumed the nodes fail independently. They do not when a cause is shared. In system 20 at Los Alamos in its early years "an exceptionally large number (> 30%) of inter-arrival times are zero, indicating a simultaneous failure of two or more nodes" (DSN 2006, §5.3); in HPC1 "The correlation coefficient between consecutive weeks is 0.72" for disk replacements, and a week after a bad week saw on average 9 times as many as a week after a quiet one (FAST 2007, §5.2). The shared causes are the ones a site builds: a rack's power (in the next course's *Power: from the grid to the rail*, losing feed A overloads feed B and the rack goes dark), a switch, a cooling loop, a firmware batch, a configuration rolled out too fast (*Images and configuration as code* rolled changes in batches with `serial` and `max_fail_percentage` for exactly this). My reading of what follows: a job's failures arrive in bunches rather than as a Poisson stream, so a restarted job is likelier to be hit again soon; and redundancy that shares a cause is weaker than *RAID and erasure coding*'s arithmetic, which multiplied independent chances, makes it look.
 
-**How to tell.** A failure nobody sees is not handled. A **heartbeat** says a process is alive (slurmd answering within `SlurmdTimeout`, in *Slurm from the inside*); a **probe** does what a user does and times it; a **comparison with peers** asks whether a node is slower than nodes doing the same work, as *GPU health* compared a GPU's clock with its peers'. Huang and others, "Gray Failure: The Achilles' Heel of Cloud-Scale Systems" (HotOS 2017, from Azure), name **gray failure**: "component failures whose manifestations are fairly subtle and thus defy quick and definitive detection", such as "severe performance degradation, random packet loss, flaky I/O". Its mark is **differential observability**: "if a system's request-handling module is stuck but its heartbeat module is not, then an error-handling module relying on heartbeats will perceive the system as healthy while a client seeking service will perceive it as failed." Their remedy is to "measure metrics that approximate the observations of its apps", for example probes "to measure server-to-server latency and reachability".
+**How to tell.** A failure nobody sees is not handled. A **heartbeat** says a process is alive (slurmd answering within `SlurmdTimeout`, in *Slurm from the inside*); a **probe** does what a user does and times it; a **comparison with peers** asks whether a node is slower than nodes doing the same work, as *GPU health* compared a GPU's clock with its peers'. Huang and others, "Gray Failure: The Achilles' Heel of Cloud-Scale Systems" (HotOS 2017, from Azure), name **gray failure**: "component failures whose manifestations are fairly subtle and thus defy quick and definitive detection", such as "severe performance degradation, random packet loss, flaky I/O". Its mark is **differential observability**: "if a system's request-handling module is stuck but its heartbeat module is not, then an error-handling module relying on heartbeats will perceive the system as healthy while a client seeking service will perceive it as failed." One approach they propose: "One feasible approach is for a system to measure metrics that approximate the observations of its apps", for example probes "to measure server-to-server latency and reachability".
 "##,
     )
     .figure(
         fig("fail-gray"),
-        "Eight nodes answering a probe once a minute for three hours, as a model with every number the model's, drawn from a seeded generator: about 10 ms when healthy, with 4% of probes 2.5 times slower; from minute 100 to 130 the whole cluster is busy and every latency is 5 times as long. Node 7 starts to slow at minute 30, by 0.4 ms more each minute (5 times that while busy); node 8 dies at minute 75 and its heartbeat stops. The heartbeat, always on, flags a node the minute its heartbeat stops. The probe flags a latency above the threshold you pick; the peer comparison flags one above the factor you pick times the median of the nodes that answer; either must hold for the minutes you set before it alarms. Each row is a node's latency; the red mark and the number at the right are its first alarm, in minutes.",
+        "Eight nodes answering a probe once a minute for three hours, as a model with every number the model's, drawn from a seeded generator: about 10 ms when healthy, with 4% of probes 2.5 times slower; from minute 100 to 130 the whole cluster is busy and every latency is 5 times as long. Node 7 starts to slow at minute 30, by 0.4 ms more each minute (5 times that while busy); node 8 dies at minute 75 and its heartbeat stops. The heartbeat, always on, flags a node the minute its heartbeat stops. The probe flags a latency above the threshold you pick; the peer comparison flags one above the factor you pick times the median of the nodes that answer. An alarm needs a run of bad minutes, by either detector, as long as the hold you set. Each row is a node's latency; the red mark and the number at the right are its first alarm, in minutes.",
     )
     .goal(
         "gray",
         "Choose detectors that flag node 7 within an hour of when it starts to slow and never flag any of the six healthy nodes.",
         fig("fail-gray").set("probe", 2).set("hold", 5),
         "gray=1",
-        "For example the peer comparison at 1.5× with a hold of 3 minutes, the probe off: node 7 is flagged 19 minutes after it starts to slow, the fastest of any setting but one (below). Of the 160 settings, 65 meet the goal, and every one uses the peer comparison. The probe alone never does: at 20 ms it flags all six healthy nodes in the busy half hour at every hold; at 50 ms and 100 ms it either flags healthy nodes there (with holds up to 5 and 2 minutes) or first sees node 7 when the busy period multiplies its latency, 72 minutes or more after it began to slow. A 20 ms probe spoils every set it is in. At 1.5× and 2× the comparison needs a hold of 3 minutes: shorter, one slow probe of a healthy node, or two in a row, trips it. At 3× a hold of 1 minute passes too, by catching one slow probe of node 7 ten minutes in: luck, not design.
+        "For example the peer comparison at 1.5× with a hold of 3 minutes, the probe off: node 7 is flagged 19 minutes after it starts to slow. The same comparison with a 100 ms probe ties it, and only one setting is faster (below). Of the 160 settings, 65 meet the goal, and every one uses the peer comparison. The probe alone never does: at 20 ms it flags all six healthy nodes at every hold (at a hold of 1, most of them on a single slow probe long before the busy half hour); at 50 ms and 100 ms it either flags healthy nodes there (with holds up to 5 and 2 minutes) or first sees node 7 when the busy period multiplies its latency, 72 minutes or more after it began to slow. A 20 ms probe spoils every set it is in. With the probe off, 1.5× and 2× need a hold of at least 3 minutes (at least 6 beside a 50 ms probe): shorter, one slow probe of a healthy node, or two in a row, trips it. At 3× a hold of 1 minute passes too, by catching one slow probe of node 7 ten minutes in: luck, not design.
 \nThe heartbeat flags node 8 the minute it dies and never flags node 7, whose heartbeat goes on: the differential observability of Huang and others. The busy half hour is why the comparison is with peers: when everything slows, no node is slow next to the others.",
     )
     .hint("Turn the probe off, switch on the peer comparison, and find the shortest hold that flags no healthy node.")
@@ -1990,7 +1992,32 @@ mod tests {
                 }
             }
         }
+        // A 20 ms probe: at a hold of 1, healthy nodes 1, 3, 4 and 6 are
+        // first flagged on single slow probes long before the busy period;
+        // at longer holds every healthy node only in the busy period.
+        for peer in PEERS {
+            let first = first_alarms(&lat, PROBES[1], peer, 1);
+            assert_eq!(
+                first[..SLOW],
+                [Some(22), Some(97), Some(9), Some(24), Some(100), Some(2)]
+            );
+            for hold in 2..=10 {
+                let first = first_alarms(&lat, PROBES[1], peer, hold);
+                assert!(
+                    first[..SLOW].iter().all(|t| t.is_some_and(|t| t >= BUSY.0)),
+                    "{peer:?} {hold}"
+                );
+            }
+        }
+        // With a 50 ms probe the comparison at 1.5× and 2× needs a hold of 6.
+        for peer in [1, 2] {
+            let holds: Vec<u32> = (1..=10)
+                .filter(|h| caught(&found(&lat, 2, peer, *h)))
+                .collect();
+            assert_eq!(holds, [6, 7, 8, 9, 10]);
+        }
         assert_eq!(good.len(), 65);
+        assert!(good.contains(&(3, 1, 3, 19)), "a 100 ms probe ties at 19");
         assert!(
             good.iter().all(|g| g.1 > 0),
             "every one compares with peers"
@@ -2058,10 +2085,21 @@ mod tests {
             "65 meet the goal",
             "19 minutes",
             "72 minutes or more",
+            "65 nodes give 3.50%",
+            "510 nodes give 24.38%",
+            "40 ÷ 2.996 = 13.35 years",
+            "ln 40 = 3.69",
+            "average has been of 95%",
         ] {
             assert!(all.contains(want), "{want}");
         }
         assert!(near(weibull_within(1.0, 0.7) / exp_within(1.0), 8.4, 0.05));
+        let at = |n: f64| p_fail(system_mtbf(43_800.0, n), 24.0) * 100.0;
+        assert!(near(at(65.0), 3.50, 0.005));
+        assert!(near(at(510.0), 24.38, 0.005));
+        assert!(near(20_f64.ln(), 2.996, 0.0005));
+        assert!(near(40_f64.ln(), 3.69, 0.005));
+        assert!(near(exact(0).1, 40_f64.ln(), 1e-9));
     }
 
     #[test]
