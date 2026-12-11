@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-next-meal"
+description = "Enables the move_next_meal command without any pre-configured scope."
+commands.allow = ["move_next_meal"]
+
+[[permission]]
+identifier = "deny-move-next-meal"
+description = "Denies the move_next_meal command without any pre-configured scope."
+commands.deny = ["move_next_meal"]

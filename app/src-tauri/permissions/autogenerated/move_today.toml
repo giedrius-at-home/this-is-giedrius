@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-today"
+description = "Enables the move_today command without any pre-configured scope."
+commands.allow = ["move_today"]
+
+[[permission]]
+identifier = "deny-move-today"
+description = "Denies the move_today command without any pre-configured scope."
+commands.deny = ["move_today"]

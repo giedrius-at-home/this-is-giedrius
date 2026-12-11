@@ -101,29 +101,54 @@ fn learn() -> Vec<&'static str> {
         .collect()
 }
 
-/// The capability that lets the main window call Learn's commands,
-/// written from the names: `capabilities/learn.json`. Rewritten only when
+// Move's command names (`PLAIN`, `ASKS_A_MODEL`, `SERVER_ONLY`), in a
+// module of their own: Learn's lists have some of the same names.
+mod moves {
+    include!("../../crates/move-commands/src/names.rs");
+}
+
+/// Move's commands, all of them: the server-only ones too, so that server
+/// mode can forward them.
+fn moves() -> Vec<&'static str> {
+    moves::PLAIN
+        .iter()
+        .chain(moves::ASKS_A_MODEL.iter())
+        .chain(moves::SERVER_ONLY.iter())
+        .copied()
+        .collect()
+}
+
+/// The capability that lets the main window call one part's commands,
+/// written from its names: `capabilities/<part>.json`. Rewritten only when
 /// it changes, so it does not make the next build run again.
-fn learn_capability(names: &[&str]) {
+fn capability(part: &str, title: &str, source: &str, names: &[&str]) {
     let allows: Vec<String> = names
         .iter()
         .map(|n| format!("    \"allow-{}\"", n.replace('_', "-")))
         .collect();
     let json = format!(
-        "{{\n  \"$schema\": \"../gen/schemas/desktop-schema.json\",\n  \"identifier\": \"learn\",\n  \"description\": \"The main window may call Learn's commands. Written by build.rs from crates/learn-commands/src/names.rs: do not edit.\",\n  \"windows\": [\n    \"main\"\n  ],\n  \"permissions\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"$schema\": \"../gen/schemas/desktop-schema.json\",\n  \"identifier\": \"{part}\",\n  \"description\": \"The main window may call {title}'s commands. Written by build.rs from {source}: do not edit.\",\n  \"windows\": [\n    \"main\"\n  ],\n  \"permissions\": [\n{}\n  ]\n}}\n",
         allows.join(",\n")
     );
-    let path = std::path::Path::new("capabilities/learn.json");
-    if std::fs::read_to_string(path).ok().as_deref() != Some(json.as_str()) {
-        std::fs::write(path, json).expect("capabilities/learn.json");
+    let path = format!("capabilities/{part}.json");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(json.as_str()) {
+        std::fs::write(&path, json).expect("capability file");
     }
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=../../crates/learn-commands/src/names.rs");
+    println!("cargo:rerun-if-changed=../../crates/move-commands/src/names.rs");
     let learn = learn();
-    learn_capability(&learn);
-    let commands: Vec<&'static str> = COMMANDS.iter().copied().chain(learn).collect();
+    capability(
+        "learn",
+        "Learn",
+        "crates/learn-commands/src/names.rs",
+        &learn,
+    );
+    let moves = moves();
+    capability("move", "Move", "crates/move-commands/src/names.rs", &moves);
+    let commands: Vec<&'static str> = COMMANDS.iter().copied().chain(learn).chain(moves).collect();
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(Vec::leak(commands))),

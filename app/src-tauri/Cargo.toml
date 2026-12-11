@@ -16,6 +16,8 @@ tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
 learn-commands = { workspace = true, features = ["laptop"] }
+move-commands.workspace = true
+move-core.workspace = true
 this-is-giedrius-ai.workspace = true
 this-is-giedrius-bank.workspace = true
 this-is-giedrius-core.workspace = true

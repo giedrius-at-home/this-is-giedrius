@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-delete-measurement"
+description = "Enables the move_delete_measurement command without any pre-configured scope."
+commands.allow = ["move_delete_measurement"]
+
+[[permission]]
+identifier = "deny-move-delete-measurement"
+description = "Denies the move_delete_measurement command without any pre-configured scope."
+commands.deny = ["move_delete_measurement"]

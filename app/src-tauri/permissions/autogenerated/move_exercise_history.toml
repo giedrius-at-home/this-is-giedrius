@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-exercise-history"
+description = "Enables the move_exercise_history command without any pre-configured scope."
+commands.allow = ["move_exercise_history"]
+
+[[permission]]
+identifier = "deny-move-exercise-history"
+description = "Denies the move_exercise_history command without any pre-configured scope."
+commands.deny = ["move_exercise_history"]
