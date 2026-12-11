@@ -208,7 +208,9 @@ pub fn Map() -> impl IntoView {
                             <BarChart
                                 categories
                                 series=vec![Series::new(0, "steps", "Steps", steps)]
-                                format=fmt(|v| format!("{v:.0}"))
+                                // Steps are whole: a grid line between two of
+                                // them (0.25 when the most is 1) gets no label.
+                                format=fmt(|v| if v.fract() == 0.0 { format!("{v:.0}") } else { String::new() })
                                 height=160
                                 y_axis_width=32
                                 label="Steps a day over the last two weeks"
