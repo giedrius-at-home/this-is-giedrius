@@ -711,11 +711,13 @@ fn time_axis(svg: &mut Svg, y: f64, span: f64, every: f64) {
     while t <= span + 1e-9 {
         let x = tx(t, span);
         svg.line((x, y), (x, y + 4.0), "lf-rule");
-        svg.text(
-            (x, y + 15.0),
-            "lf-mid lf-small lf-muted",
-            &format!("{} s", tidy(t, 0)),
-        );
+        // A label at the right end ends at its tick, inside the figure.
+        let (lx, class) = if x > X1 - 1.0 {
+            (x + 2.0, "lf-end lf-small lf-muted")
+        } else {
+            (x, "lf-mid lf-small lf-muted")
+        };
+        svg.text((lx, y + 15.0), class, &format!("{} s", tidy(t, 0)));
         t += every;
     }
 }
@@ -1432,11 +1434,13 @@ impl Figure for Tokens {
             (16_000.0, "16 000"),
             (24_000.0, "24 000"),
         ] {
-            svg.text(
-                (scale(t), 288.0),
-                "lf-mid lf-small lf-muted",
-                &label.replace(' ', "\u{202f}"),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if t == 24_000.0 {
+                (scale(t) + 2.0, "lf-end lf-small lf-muted")
+            } else {
+                (scale(t), "lf-mid lf-small lf-muted")
+            };
+            svg.text((x, 288.0), class, &label.replace(' ', "\u{202f}"));
         }
         svg.done()
     }

@@ -1299,13 +1299,24 @@ impl Figure for Replicas {
             svg.text((x0 - 4.0, ly(v) + 4.0), "lf-end lf-small lf-muted", label);
         }
         for s in [0, 10, 20] {
+            // The last label ends at the axis's end, inside the figure.
+            let (x, class) = if s == 20 {
+                (x1 + 2.0, "lf-end lf-small lf-muted")
+            } else {
+                (tx(s * 2), "lf-mid lf-small lf-muted")
+            };
             svg.text(
-                (tx(s * 2), py1 + 14.0),
-                "lf-mid lf-small lf-muted",
+                (x, py1 + 14.0),
+                class,
                 &format!("{} s", tidy(f64::from(s) / 10.0, 1)),
             );
         }
-        svg.text((x1, py1 + 14.0), "lf-end lf-small lf-muted", "time");
+        // Between the first two labels, clear of the last.
+        svg.text(
+            ((x0 + tx(20)) / 2.0, py1 + 14.0),
+            "lf-mid lf-small lf-muted",
+            "time",
+        );
         svg.line(
             (x0, ly(quad_loss([1.0, 1.0]))),
             (x1, ly(quad_loss([1.0, 1.0]))),

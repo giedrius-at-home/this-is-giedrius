@@ -1529,11 +1529,13 @@ impl Figure for Check {
         svg.circle((x_of(tau), y_of(now.mean)), 4.5, "lf-dot");
         // Axes.
         for t in [5_u32, 30, 60, 90, 120] {
-            svg.text(
-                (x_of(f64::from(t)), base + 14.0),
-                "lf-mid lf-small",
-                &t.to_string(),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if t == 120 {
+                (x_of(f64::from(t)) + 2.0, "lf-end lf-small")
+            } else {
+                (x_of(f64::from(t)), "lf-mid lf-small")
+            };
+            svg.text((x, base + 14.0), class, &t.to_string());
         }
         svg.text(
             ((l + r) / 2.0, base + 28.0),

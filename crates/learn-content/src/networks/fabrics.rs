@@ -660,7 +660,13 @@ impl Figure for Packets {
         let two = x_of(0.02);
         svg.line((two, y - 4.0), (two, y + 20.0), "lf-accent-line lf-dash");
         for (v, label) in [(0.0, "0%"), (0.02, "2%"), (0.05, "5%"), (0.1, "10%+")] {
-            svg.text((x_of(v), y + 32.0), "lf-mid lf-tiny lf-muted", label);
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if v == 0.1 {
+                (x_of(v) + 2.0, "lf-end lf-tiny lf-muted")
+            } else {
+                (x_of(v), "lf-mid lf-tiny lf-muted")
+            };
+            svg.text((x, y + 32.0), class, label);
         }
         let o = overhead(size, mtu);
         svg.text(

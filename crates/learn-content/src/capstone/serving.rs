@@ -889,7 +889,13 @@ impl Figure for Queue {
         svg.line((l, base), (r, base), "lf-rule");
         svg.line((l, top), (l, base), "lf-rule");
         for tick in [0.0, 50.0, 100.0, 150.0, 200.0] {
-            svg.text((x_of(tick), base + 14.0), "lf-mid lf-small", &tidy(tick, 0));
+            // The last label ends at the chart's edge, inside the figure.
+            let (x, class) = if tick == 200.0 {
+                (r + 2.0, "lf-end lf-small")
+            } else {
+                (x_of(tick), "lf-mid lf-small")
+            };
+            svg.text((x, base + 14.0), class, &tidy(tick, 0));
         }
         svg.text(
             (r, base + 30.0),
@@ -1519,11 +1525,13 @@ impl Figure for Overload {
         }
         svg.line((l, base), (r, base), "lf-rule");
         for tick in [0.0, 60.0, 120.0, 180.0, 240.0] {
-            svg.text(
-                (x_of(tick), base + 14.0),
-                "lf-mid lf-small",
-                &format!("{} s", tidy(tick, 0)),
-            );
+            // The last label ends at the chart's edge, inside the figure.
+            let (x, class) = if tick == 240.0 {
+                (r + 2.0, "lf-end lf-small")
+            } else {
+                (x_of(tick), "lf-mid lf-small")
+            };
+            svg.text((x, base + 14.0), class, &format!("{} s", tidy(tick, 0)));
         }
         svg.text((l - 4.0, base), "lf-end lf-small", "0");
         svg.text(
@@ -1801,7 +1809,7 @@ impl Canary {
 
 impl Figure for Canary {
     fn size(&self) -> (u32, u32) {
-        (400, 296)
+        (400, 312)
     }
 
     fn draw(&self) -> String {
@@ -1837,7 +1845,13 @@ impl Figure for Canary {
         );
         svg.text((l + 6.0, top + 10.0), "lf-small lf-muted", "z of the run");
         for tick in [0.0, 15.0, 30.0, 45.0, 60.0] {
-            svg.text((x_of(tick), base + 14.0), "lf-mid lf-small", &tidy(tick, 0));
+            // The last label ends at the chart's edge, inside the figure.
+            let (x, class) = if tick == 60.0 {
+                (r + 2.0, "lf-end lf-small")
+            } else {
+                (x_of(tick), "lf-mid lf-small")
+            };
+            svg.text((x, base + 14.0), class, &tidy(tick, 0));
         }
         svg.text((r, base + 30.0), "lf-end lf-small lf-muted", "minutes");
         let mut d = String::new();
@@ -1861,9 +1875,13 @@ impl Figure for Canary {
                 "planned",
             );
         }
-        svg.text((8.0, 270.0), "lf-small", &self.run_text());
+        // The run on two lines, its counts and then its z.
+        let run = self.run_text();
+        let (counts, z) = run.split_once("; ").unwrap_or((&run, ""));
+        svg.text((8.0, 270.0), "lf-small", &format!("{counts};"));
+        svg.text((8.0, 286.0), "lf-small", z);
         svg.text(
-            (8.0, 288.0),
+            (8.0, 304.0),
             "lf-small lf-muted",
             "one-sided at 5%, power 80%, 50 requests a second",
         );

@@ -871,7 +871,8 @@ impl Figure for Curve {
             svg.text((PX1 + 4.0, y + 4.0), "lf-small", &tidy(v, 0));
         }
         svg.text((PX0 - 4.0, PY0 - 6.0), "lf-end lf-small lf-muted", "ms");
-        svg.text((PX1 + 4.0, PY0 - 6.0), "lf-small lf-muted", "a second");
+        // Ends at the figure's edge rather than starting at the axis.
+        svg.text((396.0, PY0 - 6.0), "lf-end lf-small lf-muted", "a second");
         for b in [1.0, 8.0, 16.0, 24.0, 32.0] {
             svg.text((Self::x(b), PY1 + 16.0), "lf-mid lf-small", &tidy(b, 0));
         }
@@ -1257,7 +1258,7 @@ impl Figure for Pad {
             (8.0, 16.0),
             "lf-small lf-bold",
             &format!(
-                "{}, batches of {}: {} of {} tokens are padding, {}",
+                "{}, batches of {}: {} of {} tokens padding, {}",
                 ORDERS[usize::from(self.sorted)].to_lowercase(),
                 SIZES[self.size],
                 grouped(u128::from(pad)),

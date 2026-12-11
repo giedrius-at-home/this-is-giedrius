@@ -1192,11 +1192,14 @@ impl Figure for Dimm {
             svg.text((4.0, base + 14.0), class, &words);
         }
         for d in [1, 15, 30, 45, 60] {
-            svg.text(
-                (4.0 + (d as f64 - 0.5) * dx, 300.0),
-                "lf-tiny lf-mid lf-muted",
-                &format!("day {d}"),
-            );
+            // The first and last labels start and end at the row's ends,
+            // inside the figure.
+            let (x, class) = match d {
+                1 => (4.0, "lf-tiny lf-muted"),
+                60 => (396.0, "lf-tiny lf-end lf-muted"),
+                _ => (4.0 + (d as f64 - 0.5) * dx, "lf-tiny lf-mid lf-muted"),
+            };
+            svg.text((x, 300.0), class, &format!("day {d}"));
         }
         svg.text(
             (4.0, 314.0),

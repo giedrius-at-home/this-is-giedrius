@@ -805,7 +805,9 @@ impl Figure for Timeline {
             svg.text((392.0, y), "lf-end lf-small", &ms(l.own[k]));
         }
         let (x0, x1) = (44.0, 392.0);
-        let x = |t: f64| (x0 + (x1 - x0) * t / l.step * 10.0).round() / 10.0;
+        // To a tenth of a pixel: the whole position is rounded, not the
+        // offset alone, or the bars would start 40 px left of the box.
+        let x = |t: f64| ((x0 + (x1 - x0) * t / l.step) * 10.0).round() / 10.0;
         for (y, name) in [(170.0, "CPU"), (204.0, "GPU")] {
             svg.text((8.0, y + 15.0), "lf-small lf-bold", name);
             svg.rect((x0, y, x1 - x0, 22.0), 0.0, "lf-box");

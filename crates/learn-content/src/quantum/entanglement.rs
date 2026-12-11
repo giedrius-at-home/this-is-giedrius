@@ -1719,9 +1719,18 @@ impl Figure for Chsh {
                 "lf-line lf-dash"
             };
             svg.arrow((cx, cy), (px, py), class);
-            let (lx, ly) = (cx + (r + 14.0) * t.sin(), cy - (r + 14.0) * t.cos() + 4.0);
-            let shift = if k % 2 == 1 { 9.0 } else { 0.0 };
-            svg.text((lx + shift, ly), "lf-mid lf-small", labels[k]);
+            // Labels of equal directions are spread along the circle,
+            // 14 apart, so that none sits on another.
+            let same: Vec<usize> = (0..4)
+                .filter(|&j| (self.angles[j] - deg).abs() < 1e-9)
+                .collect();
+            let place = same.iter().position(|&j| j == k).unwrap_or(0) as f64;
+            let along = 14.0 * (place - (same.len() as f64 - 1.0) / 2.0);
+            let (lx, ly) = (
+                cx + (r + 14.0) * t.sin() + along * t.cos(),
+                cy - (r + 14.0) * t.cos() + along * t.sin() + 4.0,
+            );
+            svg.text((lx, ly), "lf-mid lf-small", labels[k]);
         }
         svg.text((8.0, 180.0), "lf-small lf-muted", "Alice solid, Bob dashed");
 
@@ -1765,9 +1774,10 @@ impl Figure for Chsh {
             svg.text((at(v), y + 18.0), "lf-mid lf-small", label);
         }
         svg.rect((at(2.0), y - 8.0, at(3.0) - at(2.0), 16.0), 0.0, "lf-soft");
+        // Ends under the end of the band, inside the figure.
         svg.text(
-            (at(2.0) + 4.0, y + 32.0),
-            "lf-small lf-muted",
+            (at(3.0) + 8.0, y + 32.0),
+            "lf-small lf-muted lf-end",
             "beyond any pre-agreed answers",
         );
         svg.circle((at(self.s()), y), 6.0, "lf-on");

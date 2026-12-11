@@ -1881,11 +1881,13 @@ impl Figure for Scale {
         for k in 0..=4 {
             let t = f64::from(k) * 300.0;
             svg.line((x(t), y0), (x(t), y0 + 4.0), "lf-line");
-            svg.text(
-                (x(t), y0 + 16.0),
-                "lf-mid lf-tiny",
-                &format!("{} min", k * 5),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (lx, class) = if k == 4 {
+                (x(t) + 2.0, "lf-end lf-tiny")
+            } else {
+                (x(t), "lf-mid lf-tiny")
+            };
+            svg.text((lx, y0 + 16.0), class, &format!("{} min", k * 5));
         }
         for n in [0.0, 500.0, 1000.0] {
             svg.text((x0 - 4.0, y(n) + 4.0), "lf-end lf-tiny", &format!("{n:.0}"));

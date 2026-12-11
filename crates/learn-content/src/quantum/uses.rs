@@ -1203,14 +1203,17 @@ impl Figure for Crossover {
         for log_n in [0, 7, 14] {
             let x = plot_x(f64::from(log_n));
             svg.line((x, y1), (x, y1 + 4.0), "lf-line");
-            svg.text(
-                (x, y1 + 16.0),
-                "lf-mid lf-small lf-muted",
-                &format!("10{}", sup(log_n)),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (lx, class) = if log_n == 14 {
+                (x + 2.0, "lf-end lf-small lf-muted")
+            } else {
+                (x, "lf-mid lf-small lf-muted")
+            };
+            svg.text((lx, y1 + 16.0), class, &format!("10{}", sup(log_n)));
         }
+        // Between the first two labels, clear of the middle one.
         svg.text(
-            ((x0 + x1) / 2.0, y1 + 16.0),
+            ((x0 + plot_x(7.0)) / 2.0, y1 + 16.0),
             "lf-mid lf-small lf-muted",
             "calls N (log)",
         );
@@ -1438,11 +1441,13 @@ impl Figure for Code {
             svg.circle((x(d), y(log.min(0.0))), r, class);
         }
         for d in [3, 21, 41] {
-            svg.text(
-                (x(d), y1 + 16.0),
-                "lf-mid lf-small lf-muted",
-                &format!("d = {d}"),
-            );
+            // The last label ends at its point, inside the figure.
+            let (lx, class) = if d == MOST_D {
+                (x(d) + 2.0, "lf-end lf-small lf-muted")
+            } else {
+                (x(d), "lf-mid lf-small lf-muted")
+            };
+            svg.text((lx, y1 + 16.0), class, &format!("d = {d}"));
         }
         let lambda = self.lambda();
         let gain = if lambda > 1.0 + 1e-9 {

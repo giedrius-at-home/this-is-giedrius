@@ -725,11 +725,13 @@ impl Figure for Tail {
             );
         }
         for ms in [0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0] {
-            svg.text(
-                (x_of(ms), bottom + 14.0),
-                "lf-mid lf-tiny lf-muted",
-                &tidy(ms, 0),
-            );
+            // The last label ends at the chart's edge, inside the figure.
+            let (x, class) = if ms == T_TOP {
+                (r + 2.0, "lf-end lf-tiny lf-muted")
+            } else {
+                (x_of(ms), "lf-mid lf-tiny lf-muted")
+            };
+            svg.text((x, bottom + 14.0), class, &tidy(ms, 0));
         }
         svg.text(
             (r, bottom + 28.0),

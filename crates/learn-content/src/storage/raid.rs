@@ -1801,7 +1801,8 @@ impl Field {
             return if ops.is_empty() {
                 (
                     "Nothing to invert: the decode matrix is the identity".to_owned(),
-                    "The four data chunks are all there: decoding is reading them".to_owned(),
+                    // Drawn in a monospace font: short enough for the figure.
+                    "All four data chunks are there: decoding is reading them".to_owned(),
                 )
             } else {
                 (
@@ -1809,8 +1810,7 @@ impl Field {
                         "{} to invert it; press Next step",
                         counted(ops.len(), "step", "steps")
                     ),
-                    "Each product goes through the tables: a·b = exp[(log a + log b) mod 255]"
-                        .to_owned(),
+                    "a·b = exp[(log a + log b) mod 255], through the tables".to_owned(),
                 )
             };
         }

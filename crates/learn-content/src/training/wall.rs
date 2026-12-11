@@ -878,7 +878,8 @@ impl Figure for Curve {
             svg.line((x, 176.0), (x, 180.0), "lf-line");
             svg.text((x, 192.0), "lf-small lf-mid", &r.to_string());
         }
-        svg.text((390.0, 192.0), "lf-small lf-end lf-muted", "GPUs");
+        // Before the first label: the last one, 16, is at the right end.
+        svg.text((40.0, 192.0), "lf-small lf-end lf-muted", "GPUs");
         let x1 = self.throughput(1);
         svg.line(
             (Self::x_at(1), Self::y_at(x1)),
@@ -1511,7 +1512,8 @@ impl Figure for Fit {
         for r in [1.0, 2.0, 4.0, 8.0, 16.0] {
             svg.text((Self::x_at(r), 196.0), "lf-small lf-mid", &tidy(r, 0));
         }
-        svg.text((390.0, 196.0), "lf-small lf-end lf-muted", "GPUs");
+        // Before the first label: the last one, 16, is at the right end.
+        svg.text((46.0, 196.0), "lf-small lf-end lf-muted", "GPUs");
         if let Some((a, b)) = self.fit() {
             let line: Vec<(f64, f64)> = (0..=40)
                 .map(|i| {
