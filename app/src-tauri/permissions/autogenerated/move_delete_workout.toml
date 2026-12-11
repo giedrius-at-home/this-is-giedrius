@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-delete-workout"
+description = "Enables the move_delete_workout command without any pre-configured scope."
+commands.allow = ["move_delete_workout"]
+
+[[permission]]
+identifier = "deny-move-delete-workout"
+description = "Denies the move_delete_workout command without any pre-configured scope."
+commands.deny = ["move_delete_workout"]

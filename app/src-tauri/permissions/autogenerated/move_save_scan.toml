@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-save-scan"
+description = "Enables the move_save_scan command without any pre-configured scope."
+commands.allow = ["move_save_scan"]
+
+[[permission]]
+identifier = "deny-move-save-scan"
+description = "Denies the move_save_scan command without any pre-configured scope."
+commands.deny = ["move_save_scan"]

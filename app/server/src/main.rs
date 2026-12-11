@@ -66,14 +66,8 @@ const FIRST: Duration = Duration::from_secs(60);
 const WRONG_LOGIN: Duration = Duration::from_secs(1);
 /// The gym reminder's hour is checked this often.
 const REMINDER_EVERY: Duration = Duration::from_secs(10 * 60);
-/// Reading a scan sheet's picture.
-const SCAN_TIMEOUT: Duration = Duration::from_secs(90);
-/// Reading what the owner typed (food to sort, a gym session): a short
-/// answer, and the owner waits.
-const TEXT_TIMEOUT: Duration = Duration::from_secs(30);
-/// Mistral searching the web for what a food gives: several pages read,
-/// in the background.
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(90);
+/// A question to the tutor: a short answer, and the owner waits.
+const TEXT_TIMEOUT: Duration = move_commands::TEXT_TIMEOUT;
 /// The persona's opening and closing of the week's overview: lively, not
 /// the same every week.
 const NEWSLETTER_TEMPERATURE: f64 = 0.7;
@@ -439,268 +433,13 @@ fn moves(app: &App) -> Result<&move_core::Service, String> {
         .ok_or_else(|| "Move's data could not be opened on the server.".to_owned())
 }
 
-/// The figures on a scan sheet's picture, read by Mistral's vision model,
-/// for the owner to check. Nothing is saved here.
-fn read_scan(app: &App, picture: &move_types::Picture) -> Result<move_types::Scan, String> {
-    let service = moves(app)?;
-    let (bytes, extension) = move_core::Service::decode(picture)?;
-    let mime = match extension {
-        "png" => "image/png",
-        "webp" => "image/webp",
-        _ => "image/jpeg",
-    };
-    let client = app
-        .assistant
-        .mistral(SCAN_TIMEOUT)
-        .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
-    let answer = client
-        .chat_json_image(
-            &service.settings()?.scan_model,
-            Some(move_core::scan::SYSTEM),
-            &move_core::scan::prompt(),
-            mime,
-            &bytes,
-        )
-        .map_err(|e| {
-            format!(
-                "The scan could not be read: {}",
-                this_is_giedrius_mistral::message(&e)
-            )
-        })?;
-    move_core::scan::parse(&answer)
-}
-
-/// One question to Mistral about text the owner typed in Move; `what` names
-/// the thing that failed ("The food could not be sorted").
-fn ask_mistral(
-    app: &App,
-    system: &str,
-    what: &str,
-    model: &str,
-    prompt: &str,
-    temperature: f64,
-) -> Result<String, String> {
-    let client = app
-        .assistant
-        .mistral(TEXT_TIMEOUT)
-        .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
-    client
-        .attempts(2)
-        .chat_json(model, Some(system), prompt, temperature)
-        .map_err(|e| format!("{what}: {}", this_is_giedrius_mistral::message(&e)))
-}
-
-/// Sort the food entries that wait into kinds with Mistral; how many
-/// names were sorted.
-fn sort_foods(app: &App) -> Result<u32, String> {
-    moves(app)?.sort_waiting_foods(|model, prompt| {
-        ask_mistral(
-            app,
-            move_core::food::SYSTEM,
-            "The food could not be sorted",
-            model,
-            prompt,
-            0.0,
-        )
-    })
-}
-
-/// The nutritionist's sentence and ideas for what to have next in Move:
-/// Mistral is told the day's figures and names foods; what they give is
-/// worked out from the food table, not by the model.
-fn meal_advice(app: &App, date: &str, hour: u8) -> Result<move_types::MealAdvice, String> {
-    moves(app)?.meal_advice(date, hour, |system, model, prompt, temperature| {
-        ask_mistral(
-            app,
-            system,
-            "The nutritionist could not be asked",
-            model,
-            prompt,
-            temperature,
-        )
-    })
-}
-
-/// Give the foods logged before names were English their English names
-/// with Mistral, a batch of names a call; how many were looked at.
-fn english_foods(app: &App) -> Result<u32, String> {
-    moves(app)?.english_waiting_foods(|model, prompt| {
-        ask_mistral(
-            app,
-            move_core::food::ENGLISH_SYSTEM,
-            "The foods could not be named in English",
-            model,
-            prompt,
-            0.0,
-        )
-    })
-}
-
-/// The foods without a product are looked up this often, a few each time
-/// ([`move_core::products::MATCH`]), so a long backlog is worked off
-/// without leaning on the search.
-const MATCH_EVERY: Duration = Duration::from_secs(120);
-/// Open Food Facts answering a search.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
-/// Its answer is a few products; anything longer is not one.
-const LOOKUP_REPLY: usize = 1 << 20;
-/// Who asks: the app by a plain name, with nothing of the owner in it.
-const LOOKUP_AGENT: &str = concat!(
-    "MoveFoodLog/",
-    env!("CARGO_PKG_VERSION"),
-    " (personal food log)"
-);
-
-/// The products sold in the Netherlands that Open Food Facts finds for
-/// `query` (already in its search's form). Only the query is sent.
-fn open_food_facts(query: &str) -> Result<Vec<move_types::Product>, String> {
-    use std::io::Read;
-    const UNREACHABLE: &str = "Open Food Facts could not be reached.";
-    let url = reqwest::Url::parse_with_params(
-        move_core::products::OFF_SEARCH,
-        &[
-            ("q", query),
-            ("langs", "nl,en"),
-            ("page_size", &move_core::products::FOUND.to_string()),
-            ("fields", move_core::products::OFF_FIELDS),
-        ],
-    )
-    .map_err(|_| "The search could not be built.".to_owned())?;
-    let response = reqwest::blocking::Client::builder()
-        .timeout(LOOKUP_TIMEOUT)
-        .user_agent(LOOKUP_AGENT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| UNREACHABLE.to_owned())?
-        .get(url)
-        .send()
-        .map_err(|_| UNREACHABLE.to_owned())?;
-    if !response.status().is_success() {
-        return Err(format!("Open Food Facts answered {}.", response.status()));
-    }
-    let mut bytes = Vec::new();
-    response
-        .take(LOOKUP_REPLY as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| UNREACHABLE.to_owned())?;
-    if bytes.len() > LOOKUP_REPLY {
-        return Err("Open Food Facts' answer was too long.".into());
-    }
-    move_core::products::parse_off(&String::from_utf8_lossy(&bytes))
-}
-
-/// The payments of this many days say where the owner shops for food.
-const SHOP_DAYS: i64 = 180;
-/// The shops named to the model, at most.
-const SHOPS_NAMED: usize = 4;
-
-/// The food shops the owner goes to, by Money's payments of the last
-/// half year, the most visited first. None when the ledger cannot be
-/// read: the products are then picked without knowing.
-fn food_shops(app: &App) -> Vec<&'static str> {
-    let paid = app.service.payees(SHOP_DAYS).unwrap_or_else(|why| {
-        eprintln!("move: the shops could not be read from Money: {why}");
-        Vec::new()
-    });
-    move_core::products::shops_visited(&paid)
-        .into_iter()
-        .take(SHOPS_NAMED)
-        .map(|shop| shop.name)
-        .collect()
-}
-
-/// Look for the product of the foods that have none yet: a search of Open
-/// Food Facts each, and Mistral picking among what was found. How many
-/// foods got a product.
-fn match_products(app: &App) -> Result<u32, String> {
-    let visited = food_shops(app);
-    moves(app)?.match_waiting_products(&visited, open_food_facts, |model, prompt| {
-        ask_mistral(
-            app,
-            move_core::products::PICK_SYSTEM,
-            "The products could not be picked",
-            model,
-            prompt,
-            0.0,
-        )
-    })
-}
-
-/// Look up on the web what the foods no database had give: Mistral with
-/// its web search, or its own estimate when the search cannot be used
-/// (a model or a plan without it). How many foods got figures.
-fn estimate_foods(app: &App) -> Result<u32, String> {
-    use move_core::products::ESTIMATE_SYSTEM;
-    moves(app)?.estimate_waiting_foods(|model, prompt| {
-        let searched = app
-            .assistant
-            .mistral(SEARCH_TIMEOUT)
-            .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())
-            .and_then(|client| {
-                client
-                    .attempts(1)
-                    .search(model, Some(ESTIMATE_SYSTEM), prompt, 0.0)
-                    .map_err(|e| this_is_giedrius_mistral::message(&e))
-            });
-        searched.or_else(|why| {
-            eprintln!("move: no web search, estimating without ({why})");
-            ask_mistral(
-                app,
-                ESTIMATE_SYSTEM,
-                "The foods could not be estimated",
-                model,
-                prompt,
-                0.0,
-            )
-        })
-    })
-}
-
-/// A product for the foods that have none: the databases first, then the
-/// web for what they did not have. How many foods got one.
-fn find_figures(app: &App) -> Result<u32, String> {
-    let matched = match_products(app)?;
-    Ok(matched + estimate_foods(app)?)
-}
-
-/// Products for the owner to pick from: those picked before first, then
-/// what Open Food Facts finds. When it cannot be reached, the ones picked
-/// before still answer.
-fn find_products(app: &App, text: &str) -> Result<Vec<move_types::Product>, String> {
-    let query = move_core::products::off_query(text)
-        .ok_or("Write the food to look up first, two letters at least.")?;
-    let mut found = moves(app)?.known_products(text)?;
-    match open_food_facts(&query) {
-        Ok(more) => {
-            for product in more {
-                if !found
-                    .iter()
-                    .any(|f| f.source == product.source && f.code == product.code)
-                {
-                    found.push(product);
-                }
-            }
-        }
-        Err(why) if found.is_empty() => return Err(why),
-        Err(why) => eprintln!("move: {why}"),
-    }
-    Ok(found)
-}
-
-/// Log a gym session from the owner's answers, read by Mistral.
-fn log_session(
-    app: &App,
-    answers: &move_types::SessionAnswers,
-) -> Result<move_types::Workout, String> {
-    moves(app)?.log_session(answers, |model, prompt| {
-        ask_mistral(
-            app,
-            move_core::session::SYSTEM,
-            "The session could not be read",
-            model,
-            prompt,
-            0.0,
-        )
+/// Move's model and web commands with the server's Mistral key and Money's
+/// ledger (`move-commands`).
+fn move_parts(app: &App) -> Result<move_commands::Parts<'_>, String> {
+    Ok(move_commands::Parts {
+        moves: moves(app)?,
+        finance: &app.service,
+        assistant: &app.assistant,
     })
 }
 
@@ -716,17 +455,17 @@ fn send_newsletter(app: &App, issue: &move_core::newsletter::Issue) -> Result<()
         .map_err(|why| format!("{why} Add it in Settings → Money → Daily voice brief."))?;
     let bot = Bot { api, token: &token };
     let chat = telegram_chat(app, &bot)?;
-    let words = ask_mistral(
-        app,
-        &newsletter::system(persona.name(), &brief.owner_name),
-        "The week's overview could not be written",
-        &moves(app)?.settings()?.text_model,
-        &newsletter::prompt(issue),
-        NEWSLETTER_TEMPERATURE,
-    )
-    .inspect_err(|why| eprintln!("move: {why}"))
-    .ok()
-    .and_then(|answer| newsletter::parse(&answer));
+    let words = move_parts(app)?
+        .ask(
+            &newsletter::system(persona.name(), &brief.owner_name),
+            "The week's overview could not be written",
+            &moves(app)?.settings()?.text_model,
+            &newsletter::prompt(issue),
+            NEWSLETTER_TEMPERATURE,
+        )
+        .inspect_err(|why| eprintln!("move: {why}"))
+        .ok()
+        .and_then(|answer| newsletter::parse(&answer));
     let text = newsletter::html(issue, words.as_ref(), persona.name());
     // The sections alone always fit; the persona's words are what is cut.
     let text = if text.chars().count() > telegram::MAX_TEXT {
@@ -765,47 +504,6 @@ fn newsletter_tick(app: &App) -> Result<(), String> {
 /// The commands that need the server's own parts; the rest are shared.
 fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
     let (service, syncer) = (&app.service, &app.syncer);
-    if cmd == "move_read_scan" {
-        return arg(args, "picture").and_then(|p| ok(read_scan(app, &p)));
-    }
-    if cmd == "move_sort_foods" {
-        // "Sort now": everything that waits, a batch at a time (also the
-        // entries from before lines were split), not just the newest.
-        let mut done = 0;
-        for _ in 0..40 {
-            match sort_foods(app)? {
-                0 => break,
-                n => done += n,
-            }
-        }
-        // And what was named before names were English.
-        for _ in 0..40 {
-            match english_foods(app) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(why) => {
-                    eprintln!("move: {why}");
-                    break;
-                }
-            }
-        }
-        // The newest of what was cut get their products now; the rest in
-        // the background, a few at a time.
-        if let Err(why) = find_figures(app) {
-            eprintln!("move: {why}");
-        }
-        return Ok(Value::from(done));
-    }
-    if cmd == "move_meal_advice" {
-        return arg::<String>(args.clone(), "date")
-            .and_then(|date| ok(meal_advice(app, &date, arg(args, "hour")?)));
-    }
-    if cmd == "move_find_products" {
-        return arg::<String>(args, "query").and_then(|q| ok(find_products(app, &q)));
-    }
-    if cmd == "move_log_session" {
-        return arg(args, "answers").and_then(|a| ok(log_session(app, &a)));
-    }
     if cmd == "move_hook_access" {
         return ok(hook_access(false));
     }
@@ -849,20 +547,9 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if cmd.starts_with("move_") {
-        let done = move_commands::run(moves(app)?, cmd, args)
+        return move_parts(app)?
+            .run(cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
-        // A new food is sorted right away and its product looked for
-        // (the web, for what no database has, in the background: a
-        // search is too slow to wait for);
-        // when that fails it waits for the next one (or "Sort now"), and
-        // the entry is saved all the same.
-        if cmd == "move_save_food"
-            && done.is_ok()
-            && let Err(why) = sort_foods(app).and_then(|_| match_products(app))
-        {
-            eprintln!("move: {why}");
-        }
-        return done;
     }
     match cmd {
         "bank_sync_status" => ok(syncer.report(service)),
@@ -1653,33 +1340,13 @@ fn schedule(app: &'static App) {
     std::thread::spawn(move || {
         std::thread::sleep(FIRST);
         loop {
-            // New or changed food tables are read first, so the pick below
-            // already has them.
-            if let Some(moves) = &app.moves {
-                move_commands::load_food_tables(moves);
+            // New or changed food tables are read first, so the pick
+            // after already has them; without a Mistral key nothing could
+            // pick, so nothing is searched.
+            if let Ok(parts) = move_parts(app) {
+                parts.tick();
             }
-            // Without a Mistral key nothing could pick, so nothing is searched.
-            if app.assistant.mistral(TEXT_TIMEOUT).is_ok() {
-                // What was logged before names were English is renamed
-                // until none waits; a call that fails waits for the next
-                // round.
-                for _ in 0..40 {
-                    match english_foods(app) {
-                        Ok(0) => break,
-                        Ok(named) => eprintln!("move: {named} foods named in English"),
-                        Err(why) => {
-                            eprintln!("move: {why}");
-                            break;
-                        }
-                    }
-                }
-                match find_figures(app) {
-                    Ok(0) => {}
-                    Ok(matched) => eprintln!("move: {matched} foods got their product"),
-                    Err(why) => eprintln!("move: {why}"),
-                }
-            }
-            std::thread::sleep(MATCH_EVERY);
+            std::thread::sleep(move_commands::MATCH_EVERY);
         }
     });
     std::thread::spawn(move || {

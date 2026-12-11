@@ -59,3 +59,25 @@ fn every_learn_command_is_allowed() {
         );
     }
 }
+
+const MOVE_NAMES: &str = include_str!("../../../crates/move-commands/src/names.rs");
+const MOVE_CAPABILITY: &str = include_str!("../capabilities/move.json");
+
+/// Move's commands are answered by name (`moves.rs`), not registered:
+/// each of the one list must be allowed by the capability build.rs writes.
+#[test]
+fn every_move_command_is_allowed() {
+    let names: Vec<&str> = MOVE_NAMES
+        .split('"')
+        .filter(|piece| piece.starts_with("move_"))
+        .collect();
+    assert!(names.len() > 30, "parsed {names:?}");
+    assert!(BUILD.contains("include!(\"../../crates/move-commands/src/names.rs\")"));
+    for name in names {
+        let allow = format!("\"allow-{}\"", name.replace('_', "-"));
+        assert!(
+            MOVE_CAPABILITY.contains(&allow),
+            "{allow} missing from capabilities/move.json"
+        );
+    }
+}
