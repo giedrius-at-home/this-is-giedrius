@@ -92,7 +92,7 @@ Every test fails, each at the `todo!` of a function you have yet to write. `src/
 - **No locks and no client cache.** Clients writing the same bytes at once race, and the benchmark gives each client its own range of a shared file.
 - **The size is learnt at close.** Until a close the metadata server knows the old size, and a glimpse asks the storage servers, as Lustre's does. In Lustre every stat glimpses the objects (the lesson's count); here only `Glimpse` does, and `Open` gives the metadata server's size.
 - **Versions decide which copy is newest.** Every write carries a version stored beside each block, and a storage server refuses anything not newer than what it holds. A returning target serves no object until its rebuild has compared the versions of every reachable copy, copied what it is behind on and confirmed the object, so a target down while nothing was written comes straight back. A write that not every copy took is reported to the metadata server, so a rebuild never takes an older copy as newest; the object then stays unreadable until the newer copy returns. Neither BeeGFS's resync (its primary resyncs the files changed since it last reached its secondary) nor Lustre's is modelled. Unlinked objects are left on the disks.
-- **What is not promised.** A read gives the bytes of the newest acknowledged write, or fails; it never gives older bytes. It can fail for good: a write held by one copy whose disk is then replaced is gone, and an erasure-coded write that fails after it was sent can leave rows on too few shards of either version (the write hole). Those read as unavailable, never as older bytes, until a write covers them whole; an object every copy of which lost its disk before a rebuild confirmed one stays unavailable for good, since no copy can say how far it was written.
+- **What is promised, and what is not.** A read gives the bytes of the newest acknowledged write, or fails; it never gives older bytes. A degraded read of an erasure-coded file does not ask the metadata server for its witness: with m below k it does not need to; if it finds a row's versions split by a write under way, it reads again while they move. A read can fail for good: a write held by one copy whose disk is then replaced is gone, and an erasure-coded write that fails after it was sent can leave rows on too few shards of either version (the write hole). Those read as unavailable, never as older bytes, until a write covers them whole; an object every copy of which lost its disk before a rebuild confirmed the object on one stays unavailable for good, since no copy can say how far it was written. A disk keeps vouching for an object a rebuild confirmed on it, whatever happens to the other files on it.
 - **Erasure-coded files take whole rows only**: a write must start on a row and is padded with zeros to whole rows, so it also overwrites the rest of its last row. Ceph's erasure-coded pools without `allow_ec_overwrites` are stricter still: whole-object writes and appends only (Ceph's documentation, Tentacle). The parity is not rotated among the targets.
 
 **What to measure**
@@ -160,7 +160,7 @@ Afterwards you know why `stat` on a parallel filesystem can cost a request to ev
             "Mirrors",
             "Mirrored layouts keep each object on two targets. Every write carries a version, your client's counter and its id, and goes to every copy that is not offline; a storage server keeps the version beside each block and refuses a write or a rebuild's `Put` that is not newer. A write that not every copy took is reported to the metadata server. A read takes the first copy that is not offline and fails over to the next. A target that comes back serves no object until its rebuild has asked every reachable copy for its versions, copied the blocks it is behind on from the copy holding the newest, and confirmed the object; a block whose newest acknowledged version is out of reach stays unconfirmed while a copy has not answered, and is tried again when another target returns; once every copy has answered it is marked lost, reads as unavailable, never as older bytes, and is readable again once a write covers it whole. A copy back from a fault refuses a write of part of a block its rebuild has not brought up yet, and keeps only that write's version, so a failed write never comes back over a later acknowledged one. The driver drops targets, restores them and replaces their disks, and runs each resync as a rebuild on one of your clients. The decisions are yours: when a write applies, which copies it goes to, which copy is the source, and when an object is served.
 
-The tests drop a target while a read is on its way, ask that nothing more is sent to a target known to be down, and read during a resync. A target down while nothing was written comes back copying nothing. Both copies are dropped in turn, in every order and with either disk replaced: the stale one must never be read, and must be resynced from the newer one when it returns. One scripted write is run again and again with a target dropped after each of its events in turn, each of the four copies: every time the write must succeed, the resync must complete, and the resynced copy alone must hold every byte. An object both of whose disks were replaced, the second before the first was rebuilt, must never be confirmed, and a write sent again after its report was stale must be reported again. A write that only a copy not yet confirmed took must not be done, and after a write that one copy made durable and the client saw fail, the two copies must end the same, version and bytes. Five races are swept event by event, a write during a resync among them, and after each every read must give the newest bytes or fail.
+The tests drop a target while a read is on its way, ask that nothing more is sent to a target known to be down, and read during a resync. A target down while nothing was written comes back copying nothing. Both copies are dropped in turn, in every order and with either disk replaced: the stale one must never be read, and must be resynced from the newer one when it returns. One scripted write is run again and again with a target dropped after each of its events in turn, each of the four copies: every time the write must succeed, the resync must complete, and the resynced copy alone must hold every byte. An object both of whose disks were replaced, the second before the first was rebuilt, must never be confirmed, and a write sent again after its report was stale must be reported again. A client writing small parts back to back while a copy is rebuilt must not leave that copy behind, and a copy confirmed on a replaced disk must be kept when another file on that disk is lost. A write that only a copy not yet confirmed took must not be done, and after a write that one copy made durable and the client saw fail, the two copies must end the same, version and bytes. Five races are swept event by event, a write during a resync among them, and after each every read must give the newest bytes or fail.
 
 Afterwards you can say what a mirror survives and what its resync costs. This is mirroring in *RAID and erasure coding*.",
         ),
@@ -526,7 +526,7 @@ mod tests {
             "**No locks and no client cache.**",
             "**The size is learnt at close.**",
             "**Versions decide which copy is newest.**",
-            "**What is not promised.**",
+            "**What is promised, and what is not.**",
             "**Erasure-coded files take whole rows only**",
             "*Disks and flash: what the device does*",
             "*A filesystem on one machine*",
@@ -656,6 +656,15 @@ mod tests {
         assert!(readme.contains("a write that covers it whole makes it readable again"));
         assert!(readme.contains("**An object only blank disks answer for stays unreadable.**"));
         assert!(m5.contains("fn copies_that_all_lost_their_disks_confirm_nothing"));
+        assert!(m5.contains("fn a_busy_writer_does_not_leave_a_copy_behind"));
+        assert!(m6.contains("fn a_degraded_read_racing_a_write_reads_again"));
+        assert!(m5.contains("fn a_confirmed_copy_is_kept_when_another_file_on_its_disk_is_lost"));
+        assert!(readme.contains("read them first"));
+        assert!(
+            build
+                .brief
+                .contains("does not ask the metadata server for its witness")
+        );
         assert!(build.brief.contains("stays unavailable for good"));
 
         // m7 and the creates measure: one create costs a round trip of

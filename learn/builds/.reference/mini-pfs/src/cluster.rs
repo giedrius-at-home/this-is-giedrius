@@ -53,7 +53,9 @@
 //! given a rebuild again whenever another target comes back, and whenever
 //! another's rebuild ends having confirmed more than before: the newest
 //! copy it waited for may be in reach. One whose last rebuild lost
-//! nothing has its disk marked whole again ([`Disk::label`]). A rebuild
+//! nothing has its disk marked whole again ([`Disk::label`]), which only
+//! saves remembering each object: a disk that lost files still vouches
+//! for every object a rebuild confirmed on it ([`Disk::vouch`]). A rebuild
 //! asked for while one of the same target runs (it went down and came
 //! back) runs after it.
 //!
