@@ -9,7 +9,7 @@ use serde_json::json;
 use super::question::QuestionView;
 use super::{Place, Unavailable, send, state};
 use crate::api::load;
-use crate::ds::patterns::{ACTIONS, ERROR_LINE, HINT};
+use crate::ds::patterns::{ACTIONS, ERROR_LINE};
 use crate::ds::{Button, Card, EmptyState, Icon, Lucide, Skeleton, Variant};
 
 #[component]
@@ -111,7 +111,6 @@ fn Sitting(due: Vec<Review>) -> impl IntoView {
                         </Button>
                     </div>
                 </Show>
-                <p class=HINT>"Only the first try counts towards when it comes back."</p>
             </Card>
         }
         .into_any()
