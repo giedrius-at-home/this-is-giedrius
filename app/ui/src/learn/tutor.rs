@@ -203,7 +203,6 @@ pub fn RouteCard() -> impl IntoView {
                 <CardHeader>
                     <div>
                         <CardTitle level=Heading::H2>"Your route today"</CardTitle>
-                        <CardDescription>"Worked out by fixed rules from your saved progress. Each line says which rule put it there."</CardDescription>
                     </div>
                 </CardHeader>
                 <ol class=ROW_LIST>
@@ -249,7 +248,6 @@ pub fn RouteCard() -> impl IntoView {
                         <div class=INSET>
                             <Unchecked model=reply.model.clone() />
                             <Rich text=reply.text.clone() class="!text-sm" />
-                            <p class=HINT>"The tutor only explains the route. It cannot change it."</p>
                         </div>
                     }.into_any(),
                     Err(why) => view! { <p role="alert" class=ERROR_LINE>{why}</p> }.into_any(),
@@ -276,7 +274,7 @@ fn gap_view(gap: Gap, error: RwSignal<Option<String>>) -> impl IntoView {
     let (proposal, accept) = match &gap.proposal {
         // Only the tutor's judgement shows it, and the course has no reading.
         Proposal::Reading { reading } if reading.is_empty() => (
-            view! { <span class=HINT>"Proposed: go through the lesson again. The tutor's judgement alone proposes nothing more."</span> }
+            view! { <span class=HINT>"Proposed: go through the lesson again."</span> }
                 .into_any(),
             "I will",
         ),
@@ -302,7 +300,7 @@ fn gap_view(gap: Gap, error: RwSignal<Option<String>>) -> impl IntoView {
                 <p class="text-sm">
                     <span class=HINT>"Proposed: a new lesson worth writing, on "</span>
                     <strong class="font-semibold">{about.clone()}</strong>
-                    <span class=HINT>". Saying yes puts it on your list. Nothing is written into the course."</span>
+                    <span class=HINT>". Saying yes puts it on your list."</span>
                 </p>
             }
             .into_any(),
@@ -388,7 +386,6 @@ pub fn GapsCard() -> impl IntoView {
                 <CardHeader>
                     <div>
                         <CardTitle level=Heading::H2>"Gaps"</CardTitle>
-                        <CardDescription>"Found by rules: a question missed twice or more, or a mistake made with the tutor. Each names what shows it, and you decide what to do about it."</CardDescription>
                     </div>
                 </CardHeader>
                 <ul class=ROW_LIST>
@@ -455,9 +452,6 @@ fn exchange_view(exchange: Exchange, mode: RwSignal<Option<Mode>>, last: bool) -
                         <ul class="grid gap-1">
                             {reply.tools.iter().map(|run| view! { <li class=HINT>{tool_line(run)}</li> }).collect_view()}
                         </ul>
-                    })}
-                    {(reply.ran_nothing && !reply.model.is_empty()).then(|| view! {
-                        <p class=HINT>"Nothing was run for this answer."</p>
                     })}
                     {(requeued > 0).then(|| view! {
                         <p class=HINT>
@@ -618,7 +612,7 @@ fn OptionsForm(
                         save.run(String::new());
                     })
                 />
-                "Practice questions for your gaps, written by the model. They are not fact-checked and change no progress or review: a mistake brings back the lessons' own questions."
+                "Practice questions for your gaps, written by the model."
             </label>
             {builds_folder.map(|folder| view! { <BuildsFolder folder on_saved /> })}
             {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
@@ -801,8 +795,7 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                     {(panel.predict && panel.builds_folder.as_deref().is_none_or(str::is_empty)).then(|| view! {
                         <div class=INSET>
                             <p class=HINT>
-                                <span class="inline-flex items-center gap-1.5"><Lucide icon=Icon::Terminal size=12 />"Your code and a terminal will sit here in the desktop app, where the tutor can run your tests."</span>
-                                " For now, run the check in your own terminal and tell the tutor what happened."
+                                <span class="inline-flex items-center gap-1.5"><Lucide icon=Icon::Terminal size=12 />"Run the check in your own terminal and tell the tutor what happened."</span>
                             </p>
                         </div>
                     })}
@@ -994,7 +987,7 @@ pub fn PracticeCard(lesson: String, #[prop(into)] shown: Signal<usize>) -> impl 
                                 <CardTitle level=Heading::H3>
                                     <span class="inline-flex items-center gap-2"><Lucide icon=Icon::Sparkles size=16 />"Practice"</span>
                                 </CardTitle>
-                                <CardDescription>"This lesson is one of your gaps. The tutor can write a few questions on it, aimed at what you missed. They are practice only: they change no progress, no review and no gap. The lesson's own questions do that."</CardDescription>
+                                <CardDescription>"A few questions aimed at what you missed. They don't count towards progress."</CardDescription>
                             </div>
                             <Button
                                 variant=Variant::Secondary
@@ -1049,7 +1042,7 @@ pub fn TutorPanel(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                     <CardTitle level=Heading::H3>
                         <span class="inline-flex items-center gap-2"><Lucide icon=Icon::GraduationCap size=16 />"Tutor"</span>
                     </CardTitle>
-                    <CardDescription>"Explains another way, gives one hint at a time, or checks your own words. It points back to the lessons and never gives the code."</CardDescription>
+                    <CardDescription>"Explains another way, gives one hint at a time, or checks your own words."</CardDescription>
                 </div>
                 <Button
                     variant=Variant::Secondary
