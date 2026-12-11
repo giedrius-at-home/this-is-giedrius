@@ -1,6 +1,10 @@
 /// Commands the UI may call; each needs an `allow-*` entry in a capability.
 const COMMANDS: &[&str] = &[
     "dashboard",
+    "day_summary",
+    "avoidable_groups",
+    "set_avoidable_group",
+    "purchase_timing",
     "review",
     "search_transactions",
     "refresh",

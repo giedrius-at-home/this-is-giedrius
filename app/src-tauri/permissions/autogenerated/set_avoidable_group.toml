@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-avoidable-group"
+description = "Enables the set_avoidable_group command without any pre-configured scope."
+commands.allow = ["set_avoidable_group"]
+
+[[permission]]
+identifier = "deny-set-avoidable-group"
+description = "Denies the set_avoidable_group command without any pre-configured scope."
+commands.deny = ["set_avoidable_group"]
