@@ -142,7 +142,14 @@ impl Local {
         if cmd == "learn_builds_folder" {
             return arg::<String>(args, "folder").and_then(|f| ok(save_folder(learn, &f)));
         }
-        let tools = Laptop::new(&self.runner, learn.builds_folder()?);
+        // Only the tutor's commands use the tools; a folder that cannot
+        // be read is no folder.
+        let folder = if cmd == "learn_tutor_panel" || ASKS_A_MODEL.contains(&cmd) {
+            learn.builds_folder().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let tools = Laptop::new(&self.runner, folder);
         if let Some(done) = run_tutor_with(
             learn,
             cmd,
@@ -160,16 +167,27 @@ impl Local {
 
 /// The owner's home folder, from the environment.
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|h| h.is_absolute() && h.parent().is_some())
+    home_from(std::env::var_os("HOME"))
+}
+
+/// The home folder `raw` names, without a trailing `/`; none for a
+/// relative path or `/` itself.
+fn home_from(raw: Option<OsString>) -> Option<PathBuf> {
+    let raw = raw?;
+    let text = raw.to_str()?.trim_end_matches('/');
+    let home = PathBuf::from(text);
+    (home.is_absolute() && home.parent().is_some()).then_some(home)
 }
 
 /// `path` as the owner reads it: the home folder as `~`.
 fn shown(path: &Path) -> String {
+    shown_from(path, home().as_deref())
+}
+
+fn shown_from(path: &Path, home: Option<&Path>) -> String {
     let text = path.display().to_string();
-    match home() {
-        Some(home) => match path.strip_prefix(&home) {
+    match home {
+        Some(home) => match path.strip_prefix(home) {
             Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => text,
@@ -178,14 +196,36 @@ fn shown(path: &Path) -> String {
     }
 }
 
-/// Whether a part of `path` names the reference solutions.
+/// `text` with the home folder written `~`: only where the path is the
+/// home folder itself, not a longer name that starts like it.
+fn masked(text: &str, home: Option<&Path>) -> String {
+    let Some(home) = home.and_then(Path::to_str) else {
+        return text.to_owned();
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(home) {
+        let after = &rest[at + home.len()..];
+        out.push_str(&rest[..at]);
+        if after.is_empty() || after.starts_with(['/', ' ', '\n', ')', ':', '\'', '"']) {
+            out.push('~');
+        } else {
+            out.push_str(home);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The folder that holds the reference solutions, by its exact name.
+const REFERENCE: &str = ".reference";
+
+/// Whether a part of `path` is the reference solutions' folder (in any
+/// case of letters); `~/.reflex` is not.
 fn names_reference(path: &Path) -> bool {
-    path.components().any(|c| {
-        c.as_os_str()
-            .to_string_lossy()
-            .to_lowercase()
-            .contains(".ref")
-    })
+    path.components()
+        .any(|c| c.as_os_str().to_string_lossy().to_lowercase() == REFERENCE)
 }
 
 /// The builds folder as the owner typed it: a full path (`~/` is the home
@@ -419,10 +459,29 @@ enum Ended {
     Lost,
 }
 
+/// One run, as it came back.
+#[derive(Debug)]
+struct Done {
+    ended: Ended,
+    /// The end of what it wrote, and whether anything before was cut.
+    output: String,
+    cut: bool,
+    /// Something it started still held its output after it ended: left
+    /// running, not waited for.
+    left_running: bool,
+    /// Stopping its whole process group failed: only cargo was killed.
+    not_all_stopped: bool,
+}
+
+/// How long the output is waited for once cargo has ended.
+const GRACE: Duration = Duration::from_secs(2);
+
 /// Runs cargo for the tools, one run at a time.
 #[derive(Debug)]
 pub struct Runner {
     program: PathBuf,
+    /// What stops a process group (`/bin/kill`).
+    kill: PathBuf,
     limit: Duration,
     kept: usize,
     busy: Mutex<()>,
@@ -440,6 +499,7 @@ impl Runner {
             program: cargo_home
                 .map(|c| c.join("bin").join("cargo"))
                 .unwrap_or_default(),
+            kill: PathBuf::from("/bin/kill"),
             limit: RUN_LIMIT,
             kept: OUTPUT_KEPT,
             busy: Mutex::new(()),
@@ -471,26 +531,28 @@ impl Runner {
         env
     }
 
-    /// Kill the run's whole process group, then the run itself. Called
-    /// only while the run has not been waited for, so its group is still
-    /// its own.
-    fn stop(child: &mut Child) {
+    /// Kill the run's whole process group, then the run itself; whether
+    /// the group was stopped. Called only while the run has not been
+    /// waited for: its id is still taken, so the group is still its own.
+    fn stop(&self, child: &mut Child) -> bool {
         #[cfg(unix)]
-        {
-            let _ = Command::new("/bin/kill")
-                .args(["-s", "KILL", "--", &format!("-{}", child.id())])
-                .env_clear()
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
+        let group = Command::new(&self.kill)
+            .args(["-s", "KILL", "--", &format!("-{}", child.id())])
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        #[cfg(not(unix))]
+        let group = false;
         let _ = child.kill();
+        group
     }
 
-    /// Run cargo with `args` in `dir`: how it ended, and the end of what
-    /// it wrote. Refused while another run is under way.
-    fn run(&self, dir: &Path, args: &[String]) -> Result<(Ended, String, bool), String> {
+    /// Run cargo with `args` in `dir`. Refused while another run is under
+    /// way.
+    fn run(&self, dir: &Path, args: &[String]) -> Result<Done, String> {
         let _one = match self.busy.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => return Err(BUSY.to_owned()),
@@ -518,6 +580,8 @@ impl Runner {
             bytes: VecDeque::new(),
             cut: false,
         }));
+        // The readers are never joined: each says when it is done, and
+        // one still reading after the grace is left to end by itself.
         let (done, finished) = mpsc::channel::<()>();
         let mut readers = 0;
         let streams: [Option<Box<dyn Read + Send>>; 2] = [
@@ -546,36 +610,62 @@ impl Runner {
                 let _ = done.send(());
             });
         }
+        drop(done);
         let start = Instant::now();
+        let mut not_all_stopped = false;
         let ended = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break Ended::Status(status),
                 Ok(None) => {}
                 Err(_) => {
-                    Self::stop(&mut child);
+                    not_all_stopped = !self.stop(&mut child);
                     let _ = child.wait();
                     break Ended::Lost;
                 }
             }
             if start.elapsed() >= self.limit {
-                Self::stop(&mut child);
+                not_all_stopped = !self.stop(&mut child);
                 let _ = child.wait();
                 break Ended::TimedOut;
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        // What it wrote last; a process it left behind holding the
-        // output is not waited for long.
-        let until = Instant::now() + Duration::from_secs(2);
-        for _ in 0..readers {
+        // What it wrote last. Something it started may still hold the
+        // output after it ended: it is waited for a little, then left.
+        // It is not killed then: cargo has been waited for, so its id,
+        // and with it the group's, may already belong to another process
+        // group of the owner's; signalling it could hit that one.
+        let until = Instant::now() + GRACE;
+        let mut ended_reading = 0;
+        while ended_reading < readers {
             let left = until.saturating_duration_since(Instant::now());
             if finished.recv_timeout(left).is_err() {
                 break;
             }
+            ended_reading += 1;
         }
-        let (text, cut) = tail.lock().unwrap_or_else(PoisonError::into_inner).text();
-        Ok((ended, text, cut))
+        let (output, cut) = tail.lock().unwrap_or_else(PoisonError::into_inner).text();
+        Ok(Done {
+            ended,
+            output,
+            cut,
+            left_running: ended_reading < readers,
+            not_all_stopped,
+        })
     }
+}
+
+/// Tests cargo's summaries say were ignored, all told ("…; 2 ignored;").
+fn ignored(output: &str) -> u64 {
+    output
+        .lines()
+        .filter(|l| l.trim_start().starts_with("test result:"))
+        .filter_map(|l| {
+            l.split(';')
+                .find_map(|part| part.trim().strip_suffix(" ignored"))
+                .and_then(|n| n.trim().parse::<u64>().ok())
+        })
+        .sum()
 }
 
 /// The last `max` characters of `text`.
@@ -651,11 +741,11 @@ impl Tools for Laptop<'_> {
             Err(why) => return not_run(why),
         };
         let command = format!("cargo {}", args.join(" "));
-        let (ended, output, cut) = match self.runner.run(&dir, &args) {
+        let done = match self.runner.run(&dir, &args) {
             Ok(done) => done,
             Err(why) => return not_run(why),
         };
-        let (passed, how) = match ended {
+        let (passed, how) = match done.ended {
             Ended::Status(status) if status.success() => (true, "exit status 0".to_owned()),
             Ended::Status(status) => (
                 false,
@@ -673,11 +763,23 @@ impl Tools for Laptop<'_> {
             ),
             Ended::Lost => (false, "lost while it ran".to_owned()),
         };
-        let header = format!("Ran in {}: {how}.", shown(&dir));
-        let mut output = ending(&output, cut);
-        if let Some(home) = home() {
-            output = output.replace(&*home.to_string_lossy(), "~");
+        let mut header = format!("Ran in {}: {how}.", shown(&dir));
+        let skipped = ignored(&done.output);
+        if skipped > 0 {
+            header.push_str(&format!(
+                " {skipped} ignored test{} in the check did not run.",
+                if skipped == 1 { "" } else { "s" }
+            ));
         }
+        if done.not_all_stopped {
+            header.push_str(" It could not stop everything the run started.");
+        }
+        if done.left_running {
+            header.push_str(
+                " Something the tests started is still running: it was left, not waited for.",
+            );
+        }
+        let output = masked(&ending(&done.output, done.cut), home().as_deref());
         ToolRun {
             tool,
             asked: command,
@@ -689,6 +791,10 @@ impl Tools for Laptop<'_> {
 
     fn folder(&self) -> Option<String> {
         Some(self.folder.clone())
+    }
+
+    fn limit(&self) -> Duration {
+        self.runner.limit
     }
 }
 

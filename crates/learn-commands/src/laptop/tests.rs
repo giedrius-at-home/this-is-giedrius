@@ -4,7 +4,6 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
-use std::sync::OnceLock;
 
 use serde_json::json;
 
@@ -18,29 +17,52 @@ echo "in: $(pwd)"
 echo "env: $(env | sed 's/=.*//' | sort | tr '\n' ' ')"
 case "$(cat stub-mode 2>/dev/null)" in
   fail) echo "test m1 failed" >&2; exit 3 ;;
-  sleep) sleep 30 & echo $! > left.pid; sleep 30 ;;
+  sleep) echo $$ > group.pid; sleep 30 & echo $! > left.pid; sleep 30 ;;
   loud) i=0; while [ $i -lt 20000 ]; do i=$((i+1)); echo "line $i"; done ;;
+  leave) sleep 5 & echo $! > left.pid; exit 0 ;;
+  ignored) echo "test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.01s" ;;
 esac
 exit 0
 "#;
 
-/// The stand-in, written once before anything here runs it.
-fn stub() -> &'static Path {
-    static STUB_PATH: OnceLock<PathBuf> = OnceLock::new();
-    STUB_PATH.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("learn-laptop-stub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        let path = dir.join("cargo");
-        std::fs::write(&path, STUB).expect("stub");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        path
-    })
+/// Where the stand-in is.
+fn stub() -> PathBuf {
+    std::env::temp_dir()
+        .join(format!("learn-laptop-stub-{}", std::process::id()))
+        .join("cargo")
+}
+
+/// The stand-in, written for one test and removed after it. The tests
+/// that start processes take turns: a stand-in being written while
+/// another test starts a process could not be started itself.
+struct Fixture {
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Some(dir) = stub().parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn fixture() -> Fixture {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = stub();
+    let dir = path.parent().expect("dir");
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).expect("dir");
+    std::fs::write(&path, STUB).expect("stub");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    Fixture { _turn: turn }
 }
 
 fn runner(limit: Duration, kept: usize) -> Runner {
     Runner {
-        program: stub().to_path_buf(),
+        program: stub(),
+        kill: PathBuf::from("/bin/kill"),
         limit,
         kept,
         busy: Mutex::new(()),
@@ -79,6 +101,7 @@ fn folder(path: &Path) -> String {
 
 #[test]
 fn only_the_milestones_check_runs_whatever_the_model_asks() {
+    let _fx = fixture();
     let dir = builds("argv");
     let runner = runner(Duration::from_secs(20), OUTPUT_KEPT);
     let laptop = Laptop::new(&runner, folder(&dir));
@@ -135,6 +158,7 @@ fn only_the_milestones_check_runs_whatever_the_model_asks() {
 
 #[test]
 fn the_exit_status_is_reported() {
+    let _fx = fixture();
     let dir = builds("status");
     mode(&dir, "fail");
     let runner = runner(Duration::from_secs(20), OUTPUT_KEPT);
@@ -163,6 +187,7 @@ fn gone(pid: &str) -> bool {
 
 #[test]
 fn a_run_past_the_limit_is_stopped_with_all_it_started() {
+    let _fx = fixture();
     let dir = builds("timeout");
     mode(&dir, "sleep");
     let runner = runner(Duration::from_secs(1), OUTPUT_KEPT);
@@ -194,6 +219,7 @@ fn a_run_past_the_limit_is_stopped_with_all_it_started() {
 
 #[test]
 fn only_the_end_of_the_output_is_kept() {
+    let _fx = fixture();
     let dir = builds("loud");
     mode(&dir, "loud");
     let runner = runner(Duration::from_secs(20), 1024);
@@ -223,6 +249,7 @@ fn runner_shown() -> String {
 
 #[test]
 fn nothing_runs_without_the_folder() {
+    let _fx = fixture();
     let runner = runner(Duration::from_secs(5), OUTPUT_KEPT);
     let unset = Laptop::new(&runner, String::new());
     for tool in [Tool::RunTests, Tool::Compile] {
@@ -262,6 +289,7 @@ fn nothing_runs_without_the_folder() {
 
 #[test]
 fn nothing_runs_in_the_wrong_folder() {
+    let _fx = fixture();
     let runner = runner(Duration::from_secs(5), OUTPUT_KEPT);
     let refused = |folder: &str| {
         let run = Laptop::new(&runner, folder.to_owned()).run(Tool::RunTests, &spot(), "");
@@ -338,6 +366,7 @@ fn nothing_runs_in_the_wrong_folder() {
 
 #[test]
 fn one_run_at_a_time() {
+    let _fx = fixture();
     let dir = builds("busy");
     let runner = runner(Duration::from_secs(5), OUTPUT_KEPT);
     let laptop = Laptop::new(&runner, folder(&dir));
@@ -399,6 +428,7 @@ fn the_check_is_taken_only_in_its_one_shape() {
 
 #[test]
 fn the_folder_is_set_once_and_checked() {
+    let _fx = fixture();
     let dir = std::env::temp_dir().join(format!("learn-laptop-local-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let builds = builds("local");
@@ -436,6 +466,7 @@ fn the_folder_is_set_once_and_checked() {
 
 #[test]
 fn the_tutor_runs_the_check_and_still_filters_what_it_says() {
+    let _fx = fixture();
     let dir = std::env::temp_dir().join(format!("learn-laptop-tutor-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let builds = builds("tutor");
@@ -505,6 +536,236 @@ fn the_tutor_runs_the_check_and_still_filters_what_it_says() {
             .is_some_and(|t| t.starts_with("Which field") && !t.contains("0x7f"))
     );
     // The limiter is the tutor's: it counted this question.
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(builds);
+}
+
+/// Stop what the stand-in left behind: processes this test started.
+fn stop_left(builds: &Path) {
+    if let Ok(pid) = std::fs::read_to_string(builds.join("riscv-emu/left.pid")) {
+        let _ = Command::new("/bin/kill")
+            .args(["-s", "KILL", pid.trim()])
+            .status();
+    }
+    // The rest of its group, which is still there while any of it is.
+    if let Ok(group) = std::fs::read_to_string(builds.join("riscv-emu/group.pid")) {
+        let _ = Command::new("/bin/kill")
+            .args(["-s", "KILL", "--", &format!("-{}", group.trim())])
+            .status();
+    }
+}
+
+#[test]
+fn something_left_holding_the_output_is_said_and_not_waited_for() {
+    let _fx = fixture();
+    let dir = builds("leave");
+    mode(&dir, "leave");
+    let runner = runner(Duration::from_secs(20), OUTPUT_KEPT);
+    let laptop = Laptop::new(&runner, folder(&dir));
+    let start = Instant::now();
+    let run = laptop.run(Tool::RunTests, &spot(), "");
+    // The grace, not the five seconds of what was left.
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(run.ran && run.passed, "{run:?}");
+    let header = run.output.lines().next().expect("header");
+    assert!(header.contains("exit status 0."), "{header}");
+    assert!(header.contains("Something the tests started is still running"));
+    assert!(run.output.contains("args: test --test m1_decode"));
+    // The lock is not held: the next run starts at once.
+    mode(&dir, "");
+    let next = laptop.run(Tool::RunTests, &spot(), "");
+    assert!(
+        next.ran && !next.output.contains("still running"),
+        "{next:?}"
+    );
+    stop_left(&dir);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_group_that_could_not_be_stopped_is_said() {
+    let _fx = fixture();
+    let dir = builds("nokill");
+    mode(&dir, "sleep");
+    let runner = Runner {
+        kill: PathBuf::from("/nowhere/kill"),
+        ..runner(Duration::from_secs(1), OUTPUT_KEPT)
+    };
+    let start = Instant::now();
+    let run = Laptop::new(&runner, folder(&dir)).run(Tool::RunTests, &spot(), "");
+    // The limit and the grace, no more.
+    assert!(
+        start.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        start.elapsed()
+    );
+    let header = run.output.lines().next().expect("header");
+    assert!(header.contains("stopped after 1 s"), "{header}");
+    assert!(header.contains("could not stop everything the run started"));
+    // The sleep it started holds the output: left, and said.
+    assert!(header.contains("still running"), "{header}");
+    assert!(runner.busy.try_lock().is_ok());
+    stop_left(&dir);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ignored_tests_are_said() {
+    let _fx = fixture();
+    let dir = builds("ignored");
+    mode(&dir, "ignored");
+    let runner = runner(Duration::from_secs(20), OUTPUT_KEPT);
+    let run = Laptop::new(&runner, folder(&dir)).run(Tool::RunTests, &spot(), "");
+    assert!(run.passed);
+    let header = run.output.lines().next().expect("header");
+    assert!(
+        header.ends_with("2 ignored tests in the check did not run."),
+        "{header}"
+    );
+    assert_eq!(run.asked, "cargo test --test m1_decode");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(
+        ignored("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+        0
+    );
+    assert_eq!(
+        ignored(
+            "test result: ok. 1 passed; 1 ignored\nx\ntest result: FAILED. 0 passed; 3 ignored;"
+        ),
+        4
+    );
+}
+
+#[test]
+fn only_the_reference_folder_itself_is_refused() {
+    assert!(names_reference(Path::new(
+        "/Users/me/code/.reference/riscv-emu"
+    )));
+    assert!(names_reference(Path::new("/Users/me/code/.REFERENCE")));
+    assert!(!names_reference(Path::new("/Users/me/.reflex/builds")));
+    assert!(!names_reference(Path::new("/Users/me/.references-old")));
+}
+
+#[test]
+fn the_home_folder_is_written_as_a_tilde() {
+    let home = home_from(Some("/Users/me/".into())).expect("home");
+    assert_eq!(home, PathBuf::from("/Users/me"));
+    assert_eq!(home_from(Some("/".into())), None);
+    assert_eq!(home_from(Some("relative".into())), None);
+    assert_eq!(
+        shown_from(Path::new("/Users/me/code/riscv-emu"), Some(&home)),
+        "~/code/riscv-emu"
+    );
+    assert_eq!(
+        masked(
+            "Compiling riscv-emu (/Users/me/code/riscv-emu) /Users/meg/x /Users/me",
+            Some(&home)
+        ),
+        "Compiling riscv-emu (~/code/riscv-emu) /Users/meg/x ~"
+    );
+    assert_eq!(masked("no home here", None), "no home here");
+}
+
+/// A tutor on the stand-in Mistral at `url`.
+fn mistral_at(url: String) -> impl FnOnce() -> Result<MistralTutor, String> {
+    move || {
+        let client = this_is_giedrius_mistral::Mistral::local(
+            this_is_giedrius_secrets::Secret::new("k".into()),
+            &url,
+            Duration::from_secs(5),
+        )
+        .map_err(|e| this_is_giedrius_mistral::message(&e))?;
+        Ok(MistralTutor {
+            client: client.attempts(1),
+            model: "m".into(),
+        })
+    }
+}
+
+#[test]
+fn a_run_is_started_only_with_time_for_it_and_kept_when_no_answer_comes() {
+    let _fx = fixture();
+    let dir = std::env::temp_dir().join(format!("learn-laptop-deadline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let builds = builds("deadline");
+    let today = "2026-12-09";
+    let chat = |a: serde_json::Value| (200, this_is_giedrius_mistral::fake::chat(&a.to_string()));
+    let ask = json!({"ask": {"spot": spot(), "mode": "hint", "text": ""}, "today": today});
+    // A limit longer than the question's deadline: never started.
+    let slow = Local::with(
+        Service::open(&dir.join("slow.sqlite3")),
+        runner(Duration::from_secs(61), OUTPUT_KEPT),
+    );
+    slow.answer(
+        "learn_builds_folder",
+        json!({"folder": folder(&builds)}),
+        Provider::Mistral,
+        || panic!("no model"),
+    )
+    .expect("set");
+    let (url, server) = this_is_giedrius_mistral::fake::serve(vec![
+        chat(json!({"tool": "run_tests", "what": "m1_decode"})),
+        chat(json!({"say": "Which test do you expect to fail?"})),
+    ]);
+    let reply = slow
+        .answer(
+            "learn_tutor_ask",
+            ask.clone(),
+            Provider::Mistral,
+            mistral_at(url),
+        )
+        .expect("reply");
+    server.join().expect("stand-in");
+    assert_eq!(reply["tools"][0]["ran"], false);
+    assert_eq!(
+        reply["tools"][0]["output"],
+        learn_core::tutor::tools::NO_TIME
+    );
+
+    // It ran, then the model failed: the run is kept and shown.
+    let local = Local::with(
+        Service::open(&dir.join("learn.sqlite3")),
+        runner(Duration::from_secs(20), OUTPUT_KEPT),
+    );
+    local
+        .answer(
+            "learn_builds_folder",
+            json!({"folder": folder(&builds)}),
+            Provider::Mistral,
+            || panic!("no model"),
+        )
+        .expect("set");
+    mode(&builds, "fail");
+    let (url, server) = this_is_giedrius_mistral::fake::serve(vec![
+        chat(json!({"tool": "run_tests", "what": "m1_decode"})),
+        (500, "{}".into()),
+    ]);
+    let why = local
+        .answer("learn_tutor_ask", ask, Provider::Mistral, mistral_at(url))
+        .expect_err("no answer");
+    server.join().expect("stand-in");
+    assert!(why.contains(learn_core::tutor::RUN_KEPT), "{why}");
+    let panel = local
+        .answer(
+            "learn_tutor_panel",
+            json!({"spot": spot()}),
+            Provider::Mistral,
+            || panic!("no model"),
+        )
+        .expect("panel");
+    let run = &panel["log"][0]["reply"]["tools"][0];
+    assert_eq!(run["ran"], true);
+    assert_eq!(run["asked"], "cargo test --test m1_decode");
+    assert!(
+        run["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("exit status 3"))
+    );
+    assert_eq!(panel["rung"], serde_json::Value::Null);
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(builds);
 }

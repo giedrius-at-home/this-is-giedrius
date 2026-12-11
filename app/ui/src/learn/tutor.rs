@@ -32,6 +32,15 @@ use crate::ds::{
 /// Said on every answer of the tutor.
 const NOT_CHECKED: &str = "Not fact-checked";
 
+/// What "Clear" in the tutor's panel clears, and what it leaves.
+const CLEAR_TITLE: &str = "Clear the tutor's answers here and start the hints again. Your progress, reviews, gaps and practice stay as they are.";
+
+/// Whether the panel at a spot has anything to clear: exchanges, or a rung
+/// of the hint ladder.
+fn clearable(exchanges: usize, rung: Option<Rung>) -> bool {
+    exchanges > 0 || rung.is_some()
+}
+
 /// What the button that asks says in `mode`.
 fn ask_label(mode: Mode) -> &'static str {
     match mode {
@@ -663,6 +672,8 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                 }
                 Err(why) => {
                     error.try_set(Some(why));
+                    // A check that ran is kept even when no answer came.
+                    reload();
                 }
             }
             busy.try_set(false);
@@ -720,17 +731,24 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                             label="What the tutor should do"
                             small=true
                         />
-                        <Show when=move || mode.get() == Mode::Hint>
-                            <span class="flex flex-wrap items-center gap-2">
+                        <span class="flex flex-wrap items-center gap-2">
+                            <Show when=move || mode.get() == Mode::Hint>
                                 <span class=HINT>{rung_line(rung, top)}</span>
-                                {rung.is_some().then(|| view! {
-                                    <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(reset)>
-                                        <Lucide icon=Icon::RotateCcw size=14 />
-                                        "Start again"
-                                    </Button>
-                                })}
-                            </span>
-                        </Show>
+                            </Show>
+                            // One control in every mode: it also starts the hints again.
+                            {clearable(count, rung).then(|| view! {
+                                <Button
+                                    variant=Variant::Ghost
+                                    size=Size::Sm
+                                    title=CLEAR_TITLE
+                                    label=CLEAR_TITLE
+                                    on_click=Callback::new(reset)
+                                >
+                                    <Lucide icon=Icon::RotateCcw size=14 />
+                                    "Clear"
+                                </Button>
+                            })}
+                        </span>
                     </div>
                     {(shown > 0).then(|| view! {
                         <ul class="grid gap-4">
@@ -780,7 +798,7 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                     {tools}
                     // The place of the code and terminal panel that comes
                     // with the desktop app.
-                    {(panel.predict && panel.builds_folder.is_none()).then(|| view! {
+                    {(panel.predict && panel.builds_folder.as_deref().is_none_or(str::is_empty)).then(|| view! {
                         <div class=INSET>
                             <p class=HINT>
                                 <span class="inline-flex items-center gap-1.5"><Lucide icon=Icon::Terminal size=12 />"Your code and a terminal will sit here in the desktop app, where the tutor can run your tests."</span>
@@ -1085,13 +1103,15 @@ mod tests {
         assert_eq!(tool_line(&run), "Run the tests (m1_decode): failed");
         run.passed = true;
         assert_eq!(tool_line(&run), "Run the tests (m1_decode): passed");
+        assert!(!clearable(0, None));
+        assert!(clearable(1, None) && clearable(0, Some(Rung::Question)));
+        assert!(CLEAR_TITLE.contains("progress") && CLEAR_TITLE.contains("practice"));
         run.asked = "cargo test --test m1_decode".into();
         run.output = "Ran in ~/code/riscv-emu: exit status 0.\nrunning 4 tests".into();
         assert_eq!(
             tool_line(&run),
             "Run the tests (cargo test --test m1_decode): passed. Ran in ~/code/riscv-emu: exit status 0."
         );
-        run.asked = "m1_decode".into();
         run.tool = Tool::LookupLesson;
         run.asked = "bits.cache".into();
         assert_eq!(tool_line(&run), "Looked up the lesson bits.cache");

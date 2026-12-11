@@ -1616,3 +1616,174 @@ fn an_answer_past_the_deadline_keeps_nothing() {
     assert_eq!(reply.rung, Some(Rung::Question));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The laptop's tools with a time limit, counting the runs.
+struct Timed {
+    limit: Duration,
+    /// How long each run takes.
+    pause: Duration,
+    runs: std::cell::Cell<usize>,
+}
+
+impl Tools for Timed {
+    fn state(&self, tool: Tool) -> ToolState {
+        ToolState {
+            tool,
+            available: true,
+            why: String::new(),
+        }
+    }
+
+    fn run(&self, tool: Tool, _spot: &Spot, _asked: &str) -> ToolRun {
+        self.runs.set(self.runs.get() + 1);
+        std::thread::sleep(self.pause);
+        ToolRun {
+            tool,
+            asked: "cargo test --test m7_cache".to_owned(),
+            ran: true,
+            passed: false,
+            output: "Ran in ~/code/riscv-emu: exit status 101.".to_owned(),
+        }
+    }
+
+    fn limit(&self) -> Duration {
+        self.limit
+    }
+}
+
+#[test]
+fn no_run_starts_that_the_deadline_could_not_wait_for() {
+    let (s, dir) = service();
+    let spot = build_spot();
+    let tools = Timed {
+        limit: Duration::from_secs(30),
+        pause: Duration::ZERO,
+        runs: std::cell::Cell::new(0),
+    };
+    let model = Scripted::new(&[
+        json!({"tool": "run_tests", "what": "m7_cache"}),
+        json!({"say": "What do you expect the miss count to be?"}),
+    ]);
+    // Twenty seconds left: not enough for a run of thirty.
+    let reply = s
+        .ask_tutor_by(
+            &ask(&spot, Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &tools,
+            Instant::now() + Duration::from_secs(20),
+        )
+        .expect("reply");
+    assert_eq!(tools.runs.get(), 0);
+    assert!(!reply.tools[0].ran);
+    assert_eq!(reply.tools[0].output, tools::NO_TIME);
+    assert!(reply.ran_nothing);
+    assert!(model.prompt(1).contains("no time left"));
+    // With the time for it, it runs.
+    let model = Scripted::new(&[
+        json!({"tool": "run_tests", "what": "m7_cache"}),
+        json!({"say": "Which access misses first?"}),
+    ]);
+    s.tutor_reset(&spot).expect("reset");
+    let reply = s
+        .ask_tutor_by(
+            &ask(&spot, Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &tools,
+            Instant::now() + Duration::from_secs(55),
+        )
+        .expect("reply");
+    assert_eq!(tools.runs.get(), 1);
+    assert!(reply.tools[0].ran);
+    // Where nothing runs (no limit), the tools say so as before, deadline or not.
+    let model = Scripted::new(&[
+        json!({"tool": "run_tests", "what": "m7_cache"}),
+        json!({"say": "What do you expect?"}),
+    ]);
+    s.tutor_reset(&spot).expect("reset");
+    let reply = s
+        .ask_tutor_by(
+            &ask(&spot, Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &NotHere,
+            Instant::now() + Duration::from_secs(1),
+        )
+        .expect("reply");
+    assert!(reply.tools[0].output.contains("not available here"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_check_that_ran_is_kept_when_no_answer_comes() {
+    let (s, dir) = service();
+    let spot = build_spot();
+    let tools = Timed {
+        limit: Duration::from_secs(1),
+        pause: Duration::ZERO,
+        runs: std::cell::Cell::new(0),
+    };
+    // A run, then an answer that cannot be read.
+    let model = Scripted::new(&[json!({"tool": "run_tests", "what": "m7_cache"})]);
+    model
+        .answers
+        .borrow_mut()
+        .push_back("not json at all".to_owned());
+    let failed = s.ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &tools);
+    let why = failed.expect_err("no answer");
+    assert!(why.contains(RUN_KEPT), "{why}");
+    let panel = s.tutor_panel(&spot, &tools).expect("panel");
+    assert_eq!(panel.log.len(), 1);
+    let kept = &panel.log[0].reply;
+    assert!(kept.tools[0].ran && !kept.ran_nothing);
+    assert_eq!(kept.tools[0].asked, "cargo test --test m7_cache");
+    assert_eq!(kept.text, why);
+    // No rung was taken: the next hint is asked at the first.
+    assert_eq!(panel.rung, None);
+    // Asking for runs until the turns are spent: kept too.
+    let model = Scripted::new(&vec![
+        json!({"tool": "run_tests", "what": "m7_cache"});
+        MAX_TURNS
+    ]);
+    let why = s
+        .ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &tools)
+        .expect_err("no answer");
+    assert!(why.starts_with("The tutor kept asking for tools") && why.contains(RUN_KEPT));
+    assert_eq!(s.tutor_panel(&spot, &tools).expect("panel").log.len(), 2);
+    // Past the deadline after a run: kept, and said without "nothing was kept".
+    let model = Scripted::new(&[
+        json!({"tool": "run_tests", "what": "m7_cache"}),
+        json!({"say": "Never read: the deadline has passed."}),
+    ]);
+    let late = s
+        .ask_tutor_by(
+            &ask(&spot, Mode::Hint, "", ""),
+            TODAY,
+            &model,
+            &Timed {
+                limit: Duration::from_millis(1),
+                pause: Duration::from_millis(400),
+                runs: std::cell::Cell::new(0),
+            },
+            Instant::now() + Duration::from_millis(300),
+        )
+        .expect_err("too late");
+    assert!(
+        late.starts_with("The tutor took too long to answer.") && late.contains(RUN_KEPT),
+        "{late}"
+    );
+    assert!(!late.contains("nothing was kept"));
+    // With nothing run, an error keeps nothing, as before.
+    let model = Scripted::new(&[]);
+    let before = s.tutor_panel(&spot, &tools).expect("panel").log.len();
+    assert!(
+        s.ask_tutor(&ask(&spot, Mode::Hint, "", ""), TODAY, &model, &NotHere)
+            .is_err_and(|e| !e.contains(RUN_KEPT))
+    );
+    assert_eq!(
+        s.tutor_panel(&spot, &tools).expect("panel").log.len(),
+        before
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
