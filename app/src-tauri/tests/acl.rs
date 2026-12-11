@@ -37,3 +37,25 @@ fn every_registered_command_is_listed_and_allowed() {
         );
     }
 }
+
+const LEARN_NAMES: &str = include_str!("../../../crates/learn-commands/src/names.rs");
+const LEARN_CAPABILITY: &str = include_str!("../capabilities/learn.json");
+
+/// Learn's commands are answered by name (`learn.rs`), not registered:
+/// each of the one list must be allowed by the capability build.rs writes.
+#[test]
+fn every_learn_command_is_allowed() {
+    let names: Vec<&str> = LEARN_NAMES
+        .split('"')
+        .filter(|piece| piece.starts_with("learn_"))
+        .collect();
+    assert!(names.len() > 20, "parsed {names:?}");
+    assert!(BUILD.contains("include!(\"../../crates/learn-commands/src/names.rs\")"));
+    for name in names {
+        let allow = format!("\"allow-{}\"", name.replace('_', "-"));
+        assert!(
+            LEARN_CAPABILITY.contains(&allow),
+            "{allow} missing from capabilities/learn.json"
+        );
+    }
+}

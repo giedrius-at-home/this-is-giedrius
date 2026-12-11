@@ -96,6 +96,8 @@ const NOTES_KEPT: i64 = 30;
 pub const ASK_DEADLINE: Duration = Duration::from_secs(60);
 /// Said when the deadline passes: nothing is kept and no rung is taken.
 pub const TOO_LONG: &str = "The tutor took too long to answer, so nothing was kept. Ask again.";
+/// Added to why no answer came when a check ran for it all the same.
+pub const RUN_KEPT: &str = "The check that ran is kept with the tutor's answers here. Ask again.";
 /// Said when the model's answer is not the JSON asked for.
 pub const UNREADABLE: &str = "The tutor's answer could not be read. Ask again.";
 /// Said when a hint is asked for after the last rung the owner allows.
@@ -604,7 +606,34 @@ impl Service {
             predict: place.is_run(),
             rung: Self::rung_in(&conn, spot)?,
             log: Self::log_in(&conn, spot)?,
+            builds_folder: tools.folder(),
         })
+    }
+
+    /// The folder that holds the owner's builds, as the owner set it for
+    /// the tools that run code on the laptop; empty until then. Kept with
+    /// the tutor's options, apart from them: only the desktop app uses it.
+    pub fn builds_folder(&self) -> Res<String> {
+        let saved: Option<String> = db(self
+            .conn()
+            .query_row(
+                "SELECT value FROM tutor_options WHERE name = 'builds_folder'",
+                [],
+                |r| r.get(0),
+            )
+            .optional())?;
+        Ok(saved.unwrap_or_default())
+    }
+
+    /// Keep `folder` as the builds folder (empty: unset). Whether it is a
+    /// folder that may be used is the caller's to check.
+    pub fn save_builds_folder(&self, folder: &str) -> Res<String> {
+        db(self.conn().execute(
+            "INSERT INTO tutor_options (name, value) VALUES ('builds_folder', ?1)
+             ON CONFLICT (name) DO UPDATE SET value = ?1",
+            [folder],
+        ))?;
+        Ok(folder.to_owned())
     }
 
     /// Lines of code the hints at `spot` have held, all told.
@@ -874,18 +903,47 @@ impl Service {
         let mut words = None;
         // An answer sent back, kept in case no other comes.
         let mut held = None;
+        // Why no answer came, once something was asked of the model.
+        let mut failed_turn = None;
         for _ in 0..MAX_TURNS {
             if Instant::now() >= deadline {
-                return Err(TOO_LONG.to_owned());
+                failed_turn = Some(TOO_LONG.to_owned());
+                break;
             }
-            let answered = model.ask(&system, &prompt)?;
-            if Instant::now() >= deadline {
-                return Err(TOO_LONG.to_owned());
-            }
-            match parse(&answered)? {
+            let asked_at = Instant::now();
+            let said = model.ask(&system, &prompt).and_then(|a| {
+                if Instant::now() >= deadline {
+                    Err(TOO_LONG.to_owned())
+                } else {
+                    parse(&a)
+                }
+            });
+            // The last turn's length: what the turn after a run may take.
+            let turn = asked_at.elapsed();
+            let said = match said {
+                Ok(said) => said,
+                Err(why) => {
+                    failed_turn = Some(why);
+                    break;
+                }
+            };
+            match said {
                 Said::Tool { tool, lesson, what } => {
+                    let left = deadline.saturating_duration_since(Instant::now());
                     let run = if tool == Tool::LookupLesson {
                         tools::lookup_lesson(&lesson, &what, answers)
+                    } else if tool.runs_code()
+                        && tools.limit() > Duration::ZERO
+                        && left < tools.limit() + turn
+                    {
+                        // A run the answer could not wait for is not started.
+                        ToolRun {
+                            tool,
+                            asked: String::new(),
+                            ran: false,
+                            passed: false,
+                            output: tools::NO_TIME.to_owned(),
+                        }
                     } else if let Err(why) = tools::allowed(&what) {
                         // The reference solutions, and anything outside the
                         // owner's own build, are nobody's to run or read here.
@@ -934,10 +992,38 @@ impl Service {
             }
         }
         // Sent back on the last turn: what it said then is judged, and withheld.
-        let Some((say, named, verdict)) = words.or(held) else {
-            return Err(
-                "The tutor kept asking for tools and gave no answer. Ask again.".to_owned(),
-            );
+        let answer = match failed_turn {
+            Some(why) => Err(why),
+            None => words.or(held).ok_or_else(|| {
+                "The tutor kept asking for tools and gave no answer. Ask again.".to_owned()
+            }),
+        };
+        let (say, named, verdict) = match answer {
+            Ok(answer) => answer,
+            // A check that ran is shown all the same: kept with the
+            // exchange, with no rung taken and no words of the model's.
+            Err(why) if ran_code(&runs) => {
+                let why = format!(
+                    "{} {RUN_KEPT}",
+                    why.trim_end_matches(" Ask again.")
+                        .replace(", so nothing was kept.", ".")
+                );
+                for run in &mut runs {
+                    run.output = context::shortened(&run.output, MAX_TOOL_OUTPUT);
+                }
+                let reply = Reply {
+                    mode: ask.mode,
+                    text: why.clone(),
+                    more_hints: rung.is_some(),
+                    tools: runs,
+                    ran_nothing: false,
+                    model: model.name(),
+                    ..Reply::default()
+                };
+                Self::keep(&self.conn(), &ask.spot, &asked, &reply, None, 0, today)?;
+                return Err(why);
+            }
+            Err(why) => return Err(why),
         };
 
         let ran_nothing = !ran_code(&runs);

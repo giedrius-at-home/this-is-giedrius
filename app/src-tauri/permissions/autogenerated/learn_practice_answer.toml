@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-practice-answer"
+description = "Enables the learn_practice_answer command without any pre-configured scope."
+commands.allow = ["learn_practice_answer"]
+
+[[permission]]
+identifier = "deny-learn-practice-answer"
+description = "Denies the learn_practice_answer command without any pre-configured scope."
+commands.deny = ["learn_practice_answer"]

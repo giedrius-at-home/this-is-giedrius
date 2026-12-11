@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-publish"
+description = "Enables the learn_publish command without any pre-configured scope."
+commands.allow = ["learn_publish"]
+
+[[permission]]
+identifier = "deny-learn-publish"
+description = "Denies the learn_publish command without any pre-configured scope."
+commands.deny = ["learn_publish"]

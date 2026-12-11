@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-gaps"
+description = "Enables the learn_gaps command without any pre-configured scope."
+commands.allow = ["learn_gaps"]
+
+[[permission]]
+identifier = "deny-learn-gaps"
+description = "Denies the learn_gaps command without any pre-configured scope."
+commands.deny = ["learn_gaps"]

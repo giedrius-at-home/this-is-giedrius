@@ -4,9 +4,12 @@
 //! tools that run the owner's code (tests, a compile, Miri, sanitizers)
 //! run only on the owner's laptop, through the desktop app: from the web
 //! there is [`NotHere`], which runs nothing and says so. The laptop's
-//! own implementation of [`Tools`] comes with the desktop work.
+//! own implementation of [`Tools`] is the desktop app's (the `laptop`
+//! part of `learn-commands`): it runs a milestone's fixed check, and
+//! nothing the model names.
 
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use learn_types::Step;
 use learn_types::tutor::{Spot, Tool, ToolRun, ToolState};
@@ -36,7 +39,24 @@ pub trait Tools {
     /// model asked for (a test's name, a file). It must not claim a run
     /// that did not happen: `ran` is false unless the tool really ran.
     fn run(&self, tool: Tool, spot: &Spot, asked: &str) -> ToolRun;
+
+    /// The folder that holds the owner's builds, where these tools run
+    /// them (empty until the owner sets it); `None` where nothing runs.
+    fn folder(&self) -> Option<String> {
+        None
+    }
+
+    /// How long one run may take, at most; zero where nothing runs. The
+    /// tutor starts no run that the rest of its deadline could not wait
+    /// for, with one more turn of the model after it.
+    fn limit(&self) -> Duration {
+        Duration::ZERO
+    }
 }
+
+/// Said instead of a run there was no time left for.
+pub const NO_TIME: &str =
+    "Not run: no time left in this question for a run and an answer about it. Ask again to run it.";
 
 /// Said when the model names the reference solutions.
 pub const NOT_THE_REFERENCE: &str = "The reference solutions are not the tutor's to use.";

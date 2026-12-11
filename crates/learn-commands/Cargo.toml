@@ -1,0 +1,32 @@
+[package]
+name = "learn-commands"
+description = "Learn's commands by name, for the server, the devserver and the desktop app; with the `laptop` feature, the desktop app's Learn in local mode and the tutor's tools that run a milestone's check."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+learn-core.workspace = true
+learn-types.workspace = true
+learn-content = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+this-is-giedrius-ai = { workspace = true, optional = true }
+this-is-giedrius-core.workspace = true
+this-is-giedrius-mistral.workspace = true
+this-is-giedrius-storage.workspace = true
+this-is-giedrius-types.workspace = true
+
+[dev-dependencies]
+this-is-giedrius-mistral = { workspace = true, features = ["fake"] }
+this-is-giedrius-secrets.workspace = true
+
+[features]
+# The desktop app's own part: Learn in local mode, and the tools that run
+# the owner's code. The server never turns it on.
+laptop = ["dep:learn-content", "dep:this-is-giedrius-ai"]
+
+[lints]
+workspace = true

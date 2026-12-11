@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-build"
+description = "Enables the learn_build command without any pre-configured scope."
+commands.allow = ["learn_build"]
+
+[[permission]]
+identifier = "deny-learn-build"
+description = "Denies the learn_build command without any pre-configured scope."
+commands.deny = ["learn_build"]

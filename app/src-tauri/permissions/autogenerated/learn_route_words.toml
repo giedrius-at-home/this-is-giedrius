@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-route-words"
+description = "Enables the learn_route_words command without any pre-configured scope."
+commands.allow = ["learn_route_words"]
+
+[[permission]]
+identifier = "deny-learn-route-words"
+description = "Denies the learn_route_words command without any pre-configured scope."
+commands.deny = ["learn_route_words"]

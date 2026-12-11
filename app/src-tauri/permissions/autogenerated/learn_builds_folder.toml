@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-builds-folder"
+description = "Enables the learn_builds_folder command without any pre-configured scope."
+commands.allow = ["learn_builds_folder"]
+
+[[permission]]
+identifier = "deny-learn-builds-folder"
+description = "Denies the learn_builds_folder command without any pre-configured scope."
+commands.deny = ["learn_builds_folder"]
