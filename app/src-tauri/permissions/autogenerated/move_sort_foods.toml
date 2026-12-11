@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-sort-foods"
+description = "Enables the move_sort_foods command without any pre-configured scope."
+commands.allow = ["move_sort_foods"]
+
+[[permission]]
+identifier = "deny-move-sort-foods"
+description = "Denies the move_sort_foods command without any pre-configured scope."
+commands.deny = ["move_sort_foods"]

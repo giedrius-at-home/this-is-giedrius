@@ -9,6 +9,7 @@ mod ai;
 mod bank;
 mod learn;
 mod model;
+mod moves;
 mod notify;
 mod remote;
 mod update;
@@ -591,6 +592,10 @@ fn main() {
     let learn: Option<&'static learn_commands::laptop::Local> = remote
         .is_none()
         .then(|| &*Box::leak(Box::new(learn_commands::laptop::Local::open())));
+    // Local mode: Move's file beside the ledger (`moves.rs`).
+    let moves: Option<&'static moves::Local> = remote
+        .is_none()
+        .then(|| &*Box::leak(Box::new(moves::Local::open())));
     let local: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
             dashboard,
@@ -693,15 +698,19 @@ fn main() {
         .manage(this_is_giedrius_bank::Syncer::default())
         .manage(model::Model::default())
         .manage(this_is_giedrius_ai::Assistant::default())
-        .invoke_handler(move |invoke| match (remote, learn) {
-            (Some(remote), _) if remote.takes(invoke.message.command()) => {
+        .invoke_handler(move |invoke| match (remote, learn, moves) {
+            (Some(remote), _, _) if remote.takes(invoke.message.command()) => {
                 remote.forward(invoke);
                 true
             }
-            // Learn's commands are answered by name, from the one list
-            // the server answers too.
-            (None, Some(learn)) if learn::takes(invoke.message.command()) => {
+            // Learn's and Move's commands are answered by name, from the
+            // one list each that the server answers too.
+            (None, Some(learn), _) if learn::takes(invoke.message.command()) => {
                 learn::answer(learn, invoke);
+                true
+            }
+            (None, _, Some(moves)) if moves::takes(invoke.message.command()) => {
+                moves::answer(moves, invoke);
                 true
             }
             _ => local(invoke),
@@ -714,6 +723,9 @@ fn main() {
                 notify::schedule(app.handle().clone());
                 model::install(app.handle());
                 ai::schedule(app.handle().clone());
+            }
+            if let Some(moves) = moves {
+                moves::schedule(moves, app.handle().clone());
             }
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {

@@ -1,0 +1,22 @@
+[package]
+name = "move-commands"
+description = "Move's commands by name, for the server, the devserver and the desktop app in local mode: the plain ones, and those that ask Mistral or look a food up on the web."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+move-core.workspace = true
+move-types.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+this-is-giedrius-ai.workspace = true
+this-is-giedrius-core.workspace = true
+this-is-giedrius-mistral.workspace = true
+this-is-giedrius-storage.workspace = true
+
+[lints]
+workspace = true

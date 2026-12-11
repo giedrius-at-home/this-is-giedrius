@@ -109,20 +109,8 @@ fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
         return learn_commands::run(LEARN.as_ref().map_err(Clone::clone)?, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
-    if cmd == "move_read_scan" {
-        return Err("Scan sheets are read on the server only.".to_owned());
-    }
-    if cmd == "move_log_session" {
-        return Err("A described session is read on the server only.".to_owned());
-    }
-    if cmd == "move_newsletter_now" {
-        return Err("The week's overview is sent from the server only.".to_owned());
-    }
-    if cmd == "move_sort_foods" {
-        return Err("Food is sorted on the server only.".to_owned());
-    }
-    if cmd == "move_meal_advice" {
-        return Err("The nutritionist is asked on the server only.".to_owned());
+    if move_commands::ASKS_A_MODEL.contains(&cmd) || move_commands::SERVER_ONLY.contains(&cmd) {
+        return Err("Mistral, the web and Telegram are asked on the server only.".to_owned());
     }
     if cmd.starts_with("move_") {
         return move_commands::run(MOVES.as_ref().map_err(Clone::clone)?, cmd, args)

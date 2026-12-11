@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-meal-advice"
+description = "Enables the move_meal_advice command without any pre-configured scope."
+commands.allow = ["move_meal_advice"]
+
+[[permission]]
+identifier = "deny-move-meal-advice"
+description = "Denies the move_meal_advice command without any pre-configured scope."
+commands.deny = ["move_meal_advice"]

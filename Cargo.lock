@@ -2959,6 +2959,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "move-commands"
+version = "0.3.0"
+dependencies = [
+ "move-core",
+ "move-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "this-is-giedrius-ai",
+ "this-is-giedrius-core",
+ "this-is-giedrius-mistral",
+ "this-is-giedrius-storage",
+]
+
+[[package]]
 name = "move-core"
 version = "0.3.0"
 dependencies = [
@@ -5432,6 +5447,8 @@ version = "0.3.0"
 dependencies = [
  "jiff",
  "learn-commands",
+ "move-commands",
+ "move-core",
  "reqwest",
  "rust_decimal",
  "serde",
@@ -5562,6 +5579,7 @@ dependencies = [
  "learn-commands",
  "learn-core",
  "learn-types",
+ "move-commands",
  "move-core",
  "move-types",
  "reqwest",

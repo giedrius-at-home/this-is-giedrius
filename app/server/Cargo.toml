@@ -17,6 +17,7 @@ this-is-giedrius-secrets.workspace = true
 this-is-giedrius-storage.workspace = true
 this-is-giedrius-timesfm.workspace = true
 this-is-giedrius-types.workspace = true
+move-commands.workspace = true
 move-core.workspace = true
 move-types.workspace = true
 learn-commands.workspace = true

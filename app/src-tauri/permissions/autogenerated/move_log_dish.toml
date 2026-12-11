@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-move-log-dish"
+description = "Enables the move_log_dish command without any pre-configured scope."
+commands.allow = ["move_log_dish"]
+
+[[permission]]
+identifier = "deny-move-log-dish"
+description = "Denies the move_log_dish command without any pre-configured scope."
+commands.deny = ["move_log_dish"]
