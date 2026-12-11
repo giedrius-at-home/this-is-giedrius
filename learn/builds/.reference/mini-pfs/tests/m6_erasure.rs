@@ -663,6 +663,55 @@ fn one_lost_file_does_not_lock_the_others_on_its_targets() {
 }
 
 #[test]
+fn a_degraded_read_racing_a_write_reads_again() {
+    // Shards 0 and 1 corrupt: a read of shard 0's unit is degraded; it
+    // asks shards 1 to 4, and, shard 1 failing, shard 5 after them. A
+    // write of the row started at each event of the read can land between
+    // the two: the read then sees the row's versions split, reads again,
+    // and gives one write's bytes.
+    let (mut c, inode, v1, _) = ec_file(1, 2);
+    common::open(&mut c, 1, "/ec");
+    for s in 0..2 {
+        let key = BlockKey {
+            inode,
+            object: s,
+            block: 0,
+        };
+        assert!(c.disk_mut(s).damage(key, 1000));
+    }
+    let v2 = data(4 * S, 21);
+    for k in 0..60 {
+        let mut d = c.clone();
+        let read = Op::Read {
+            inode,
+            offset: 0,
+            len: S,
+        };
+        let r = d.submit(1, read);
+        for _ in 0..k {
+            d.step();
+        }
+        let w = d.submit(
+            0,
+            Op::Write {
+                inode,
+                offset: 0,
+                data: v2.clone(),
+            },
+        );
+        d.run();
+        assert_eq!(d.finished(w).unwrap().result, Ok(Answer::Done), "{k}");
+        match &d.finished(r).unwrap().result {
+            Ok(Answer::Data(got)) => assert!(
+                got[..] == v1[..S as usize] || got[..] == v2[..S as usize],
+                "{k}: neither write"
+            ),
+            other => panic!("the write {k} events into the read: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_newer_row_on_too_few_shards_is_unavailable_until_they_return() {
     // Shards 0 and 1 miss v2; then shard 2, which has it, drops: v2 is on
     // 3 shards only, v1 on 2.
@@ -838,16 +887,20 @@ struct Regime {
     max_down: usize,
     replace: bool,
     writers: u16,
+    /// A writer now and then sends 20 small writes back to back.
+    burst: bool,
 }
 
 const REGIMES: [Regime; 4] = [
-    // A: one target down at most, no disk replaced. Nothing may fail.
+    // A: one target down at most, no disk replaced, and bursts of small
+    // writes racing the rebuilds. Nothing may fail.
     Regime {
         name: "A",
         rate: 0.03,
         max_down: 1,
         replace: false,
         writers: 2,
+        burst: true,
     },
     Regime {
         name: "B",
@@ -855,6 +908,7 @@ const REGIMES: [Regime; 4] = [
         max_down: 3,
         replace: false,
         writers: 3,
+        burst: false,
     },
     Regime {
         name: "C",
@@ -862,6 +916,7 @@ const REGIMES: [Regime; 4] = [
         max_down: 3,
         replace: true,
         writers: 2,
+        burst: false,
     },
     // D: one writer, faults often, disks replaced.
     Regime {
@@ -870,6 +925,7 @@ const REGIMES: [Regime; 4] = [
         max_down: 2,
         replace: true,
         writers: 1,
+        burst: false,
     },
 ];
 
@@ -913,12 +969,31 @@ fn held(c: &Cluster, t: u16, key: BlockKey) -> Option<(u64, Vec<u8>)> {
     Some((v, b))
 }
 
-/// Which units of each file are truly lost, from the disks: a unit of the
-/// mirror is lost if neither copy holds right bytes for it; a row of the
-/// 4 + 2 file if no version held by 4 shards decodes to right bytes.
-/// "Right" is [`judge_read`]'s, for a read now. An object no copy serves
-/// at the end is lost whole: only blank disks answered its rebuild, and
-/// none can say how far it was written.
+/// A unit's bytes as a disk holds them, filled out to S, read past the
+/// server: `None` for a block that holds no data (a rebuild marked it
+/// lost; it holds a marker, not bytes, so it cannot count as a copy).
+fn bytes_on(c: &Cluster, t: u16, key: BlockKey) -> Option<Vec<u8>> {
+    let mut b = match c.disk(t).peek(key) {
+        Some(b) if b == b"lost" => return None,
+        Some(b) => b[..b.len() - 4].to_vec(),
+        None => Vec::new(),
+    };
+    b.resize(S as usize, 0);
+    Some(b)
+}
+
+/// Which units of each file are truly lost, from the disks and the test's
+/// own record of the writes, never from the server's state: a unit of the
+/// mirror is lost if no disk, up or down, holds bytes a read may give for
+/// it now (those of its newest acknowledged write, or of a later write
+/// that failed and that no acknowledged write superseded: [`judge_read`]);
+/// a row of the 4 + 2 file if no 4 of its shards that hold one version
+/// (the version on the disk beside each block: one write's) decode to such
+/// bytes (a block a rebuild marked lost holds a marker, not bytes, and is
+/// counted as holding none; the marker itself decides nothing here). A
+/// write-hole row (its acknowledged version left on fewer than 4 shards,
+/// because a later write that failed overwrote some, and that write's on
+/// fewer than 4 too) is truly lost.
 fn lost_units(c: &Cluster, ws: &[WRec], layouts: &[Layout; 2], inodes: [u64; 2]) -> [Vec<bool>; 2] {
     let now = c.now();
     let right = |file: usize, off: u64, got: Vec<u8>| {
@@ -940,38 +1015,39 @@ fn lost_units(c: &Cluster, ws: &[WRec], layouts: &[Layout; 2], inodes: [u64; 2])
                 object: j,
                 block,
             };
-            let copies = layouts[0].copies(j);
-            !copies.iter().any(|&t| c.storage(t).current(inodes[0], j))
-                || !copies
-                    .into_iter()
-                    .any(|t| held(c, t, key).is_some_and(|(_, b)| right(0, u * S, b)))
+            !layouts[0]
+                .copies(j)
+                .into_iter()
+                .any(|t| bytes_on(c, t, key).is_some_and(|b| right(0, u * S, b)))
         })
         .collect();
     let code = Code::new(4, 2);
     let mut ec = Vec::new();
     for r in 0..CAPS[1] / (4 * S) {
-        let shards: Vec<Option<(u64, Vec<u8>)>> = (0..6u16)
+        let shards: Vec<(u64, Option<Vec<u8>>)> = (0..6u16)
             .map(|s| {
                 let key = BlockKey {
                     inode: inodes[1],
                     object: s,
                     block: r,
                 };
-                held(c, layouts[1].targets[usize::from(s)], key)
+                let t = layouts[1].targets[usize::from(s)];
+                (c.disk(t).version(key), bytes_on(c, t, key))
             })
             .collect();
-        let served = (0..6u16)
-            .filter(|&s| {
-                c.storage(layouts[1].targets[usize::from(s)])
-                    .current(inodes[1], s)
-            })
-            .count()
-            >= 4;
-        let ok = served
-            && shards.iter().flatten().any(|(v, _)| {
-                let units: Vec<Option<&[u8]>> = shards
-                    .iter()
-                    .map(|h| h.as_ref().filter(|h| h.0 == *v).map(|h| h.1.as_slice()))
+        // Every choice of 4 shards of 6 that hold bytes of one version.
+        let one = |m: u32| {
+            let v: Vec<u64> = (0..6)
+                .filter(|s| m >> s & 1 == 1)
+                .map(|s| shards[s].0)
+                .collect();
+            v.iter().all(|&x| x == v[0]) && (0..6).all(|s| m >> s & 1 == 0 || shards[s].1.is_some())
+        };
+        let ok = (0u32..64)
+            .filter(|&m| m.count_ones() == 4 && one(m))
+            .any(|m| {
+                let units: Vec<Option<&[u8]>> = (0..6)
+                    .map(|s| shards[s].1.as_deref().filter(|_| m >> s & 1 == 1))
                     .collect();
                 code.decode(&units)
                     .is_ok_and(|d| right(1, r * 4 * S, d.concat()))
@@ -999,9 +1075,8 @@ fn diverged(
             block: u / 2,
         };
         let cp = layouts[0].copies(key.object);
-        let cur = |t: u16| c.storage(t).current(key.inode, key.object);
-        if !cur(cp[0]) && !cur(cp[1]) {
-            continue; // only blank disks: never confirmed, lost
+        if lost[0][u as usize] {
+            continue;
         }
         let (x, y) = (held(c, cp[0], key), held(c, cp[1], key));
         let (vx, vy) = (c.disk(cp[0]).version(key), c.disk(cp[1]).version(key));
@@ -1011,8 +1086,8 @@ fn diverged(
                 x.is_none(),
                 y.is_none(),
                 x == y,
-                cur(cp[0]),
-                cur(cp[1])
+                c.storage(cp[0]).current(key.inode, key.object),
+                c.storage(cp[1]).current(key.inode, key.object)
             ));
         }
     }
@@ -1164,6 +1239,30 @@ fn random_run(seed: u64, steps: u64, regime: Regime) -> Out {
                 0 => 0,
                 _ => u64::from(rng.chance(0.6)),
             };
+            // Twenty small writes to the mirror, back to back.
+            if regime.burst && cli == 1 && rng.chance(0.03) {
+                for _ in 0..20 {
+                    let off = rng.below(CAPS[0] - 50);
+                    let bytes = rng.bytes(50);
+                    let id = c.submit(
+                        cli,
+                        Op::Write {
+                            inode: inodes[0],
+                            offset: off,
+                            data: bytes.clone(),
+                        },
+                    );
+                    pending[i].push((
+                        id,
+                        Pend::Write {
+                            file: 0,
+                            off,
+                            bytes,
+                        },
+                    ));
+                }
+                continue;
+            }
             for _ in 0..burst {
                 let file = rng.below(2) as usize;
                 let (id, p) = if cli > 0 && rng.chance(0.55) {
@@ -1359,6 +1458,13 @@ fn random_run(seed: u64, steps: u64, regime: Regime) -> Out {
             );
             c.run();
             let fin = c.finished(id).unwrap().clone();
+            if fin.result.is_err() != lost[f].contains(&true) {
+                out.wrong.push(format!(
+                    "the end: file {f} by client {cli}, truly lost {}, read {:?}",
+                    lost[f].contains(&true),
+                    fin.result.as_ref().map(|_| "data")
+                ));
+            }
             match fin.result {
                 Ok(Answer::Data(got)) => rs.push(RRec {
                     file: f,

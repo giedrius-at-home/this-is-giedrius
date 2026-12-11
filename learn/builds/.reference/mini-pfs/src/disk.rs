@@ -26,9 +26,11 @@
 //! disk by an empty one ([`Disk::wipe`]). A replaced disk is **blank**
 //! until the driver marks it whole again ([`Disk::label`]): a server that
 //! starts on a blank disk knows that the absence of a block there proves
-//! nothing.
+//! nothing, except for an object a rebuild confirmed on it since
+//! ([`Disk::vouch`]): that object the disk holds whole, whatever happened
+//! to the others.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::time::{Time, transfer_time};
@@ -95,6 +97,8 @@ pub struct Disk {
     pending: Vec<Pending>,
     stats: DiskStats,
     blank: bool,
+    /// Objects a rebuild confirmed since the disk was replaced.
+    vouched: BTreeSet<(u64, u16)>,
 }
 
 impl Disk {
@@ -106,6 +110,7 @@ impl Disk {
             pending: Vec::new(),
             stats: DiskStats::default(),
             blank: false,
+            vouched: BTreeSet::new(),
         }
     }
 
@@ -229,6 +234,7 @@ impl Disk {
         self.blocks.clear();
         self.pending.clear();
         self.blank = true;
+        self.vouched.clear();
     }
 
     /// Whether the disk was replaced and not yet marked whole again.
@@ -240,6 +246,21 @@ impl Disk {
     /// rebuild has put back everything the target should hold.
     pub fn label(&mut self) {
         self.blank = false;
+    }
+
+    /// Records that a rebuild confirmed an object on this disk: it holds
+    /// the object whole, across a drop and a restore, even while the disk
+    /// is still blank for other objects.
+    pub fn vouch(&mut self, inode: u64, object: u16) {
+        if self.blank {
+            self.vouched.insert((inode, object));
+        }
+    }
+
+    /// Whether the disk can say what it holds of an object: it is not
+    /// blank, or a rebuild confirmed the object on it since it was.
+    pub fn vouches(&self, inode: u64, object: u16) -> bool {
+        !self.blank || self.vouched.contains(&(inode, object))
     }
 
     /// A block's version as it stands: 0 for a block never written.
@@ -399,7 +420,12 @@ mod tests {
         disk.wipe();
         assert_eq!(disk.used(), 0);
         assert!(disk.blank());
+        assert!(!disk.vouches(7, 1));
+        disk.vouch(7, 1);
+        assert!(disk.vouches(7, 1) && !disk.vouches(7, 3));
         disk.label();
-        assert!(!disk.blank());
+        assert!(!disk.blank() && disk.vouches(7, 3));
+        disk.wipe();
+        assert!(!disk.vouches(7, 1));
     }
 }

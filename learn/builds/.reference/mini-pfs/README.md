@@ -186,7 +186,12 @@ one client queue at its card: incast, as on a real network.
   later acknowledged write (a copy counts the version of a write it
   refused as its own, so a later write always carries a higher one), and
   once all is quiet every copy of a block holds the same version and the
-  same bytes. Data is lost for good when no copy, or for an erasure code
+  same bytes, unless the block is truly lost. A rebuild whose `Confirm`
+  is `Stale` because writes went on goes round again until they pause, so
+  a busy writer does not leave a copy behind
+  (`a_busy_writer_does_not_leave_a_copy_behind` in m5); a writer that
+  never pauses on an object keeps that object's rebuild going, and the
+  copy unconfirmed, until it does. Data is lost for good when no copy, or for an erasure code
   no k shards, still hold its newest acknowledged version: a write
   acknowledged by one copy whose disk is then replaced, or an
   erasure-coded write that failed after it was sent and left the new
@@ -194,15 +199,23 @@ one client queue at its card: incast, as on a real network.
   hole). A rebuild that hears from every copy marks such a block lost:
   it reads as unavailable, never as older bytes, a write of part of it
   fails, and a write that covers it whole makes it readable again.
-- **An object only blank disks answer for stays unreadable.** If every
-  copy that answers a rebuild is a disk replaced since and not yet
-  confirmed (both copies of a mirror replaced, the second before the
-  first's rebuild ended), none can say how far the object was written, so
-  none of it is confirmed, not even the blocks they hold: it reads as
+- **An object only blank disks answer for stays unreadable.** A disk
+  vouches for an object once a rebuild has confirmed the object on it,
+  and keeps doing so across a drop and a restore whatever happened to
+  the other files on it (`Disk::vouches`;
+  `a_confirmed_copy_is_kept_when_another_file_on_its_disk_is_lost` in
+  m5). What is still lost: an object every copy of which had its disk
+  replaced before a rebuild confirmed the object on any of them (both
+  copies of a mirror replaced, the second before the first's rebuild
+  ended). None can say how far the object was written, so none of it is
+  confirmed, not even the blocks a rebuild had copied: it reads as
   unavailable, and blank disks refuse writes to it, for good
   (`copies_that_all_lost_their_disks_confirm_nothing` in m5). A real
   system would ask the metadata server for the object's extent; its
   size here is known only at close.
+- **A client's versions run out at 2⁴⁸.** A version is the client's
+  counter shifted 16 bits; a counter that would pass 2⁴⁸ makes that
+  client's every later write, to any file, `Invalid`.
 - **A copy back from a fault refuses what it cannot base.** Until its
   rebuild has brought a block to the newest version, a copy back from a
   fault refuses a write of part of that block (and, on a blank disk,
@@ -225,7 +238,9 @@ one client queue at its card: incast, as on a real network.
   k shards took it, so the m it missed could then decode a row alone,
   older, while those k are down (`a_code_with_m_at_least_k_is_refused`
   in m6). A degraded read does not ask the metadata server for its
-  witness; with m below k it does not need to.
+  witness; with m below k it does not need to. One that finds a row's
+  versions split among the shards (a write under way) reads again, as
+  long as the versions move; one that sees the same split twice fails.
 
 ## The milestones
 
@@ -291,7 +306,8 @@ made durable and the client saw fail; a write that only a copy not yet
 confirmed took, never done; a `Confirm` sent before its server came back
 again, refused; an object both of whose disks were replaced, never
 confirmed; a write sent again after its report was stale, reported
-again; one scripted
+again; a busy writer that does not leave a copy behind; a copy confirmed
+on a disk kept when another file on that disk is lost; one scripted
 write with a target dropped at every event of it; and five races swept
 event by event (a write during a resync, during a resync started again,
 taken by the syncing copy alone, a target dropped during its own resync,
@@ -302,7 +318,10 @@ Your decisions here, each stated in `client.rs` and `storage.rs`: when a
 write or a `Put` applies (only if newer), which copies a write goes to
 (every one not offline), which copy a rebuild copies from (the one
 holding the newest version, whatever its state), and when an object is
-served (once its rebuild confirms it, object by object).
+served (once its rebuild confirms it, object by object). The rules a
+rebuild follows (`rebuild_plan`, `put`'s rule for blocks no client wrote
+since the fault, and `confirm`) are in the module documentation of
+`client.rs` and `storage.rs`; read them first.
 
 **6. Erasure coding.** `cargo test --test m6_erasure`. GF(2⁸) on 0x11D
 checked against multiplication done the slow way for all 65 536 pairs;
@@ -315,23 +334,30 @@ written; a corrupt survivor costing exactly one read more, and never
 used, and a read that is `Corrupt` when too few others are left; a
 syncing shard never read; a write racing a shard's rebuild; a decode
 that never mixes two versions of a row (`row_version`: the newest that k
-shards hold); three shards down with nothing written all back; one lost
+shards hold); a degraded read that finds a row's versions split by a
+write under way reading again, while they move; three shards down with
+nothing written all back; one lost
 file not keeping the others on its targets from being read; a rebuild
 that no other shard answers confirming nothing; blank disks never
 decoding as zeros; codes with m at least k refused; and a random model.
+The rebuild of a shard follows the same rules as a mirror's, in the
+module documentation of `client.rs` and `storage.rs`; read them first.
 The model runs a mirror of 24 units and a 4 + 2 file of 6 rows, clients
 writing (up to 4 units, or 2 rows) and reading (up to 8 units) while
 targets drop, come back and are replaced, in four regimes: A, two
-writers, one target down at most and no disk replaced; B, three writers
+writers, one of them now and then sending 20 small writes back to back,
+one target down at most and no disk replaced; B, three writers
 and three down; C, two writers, three down and disks replaced; D, one
 writer, faults twice as often, two down and disks replaced. Every read is
 checked against what was acknowledged; whenever all is quiet, every copy
-of every block must hold the same version and bytes (unless no copy
-serves the object: only blank disks, never confirmed); at the end, with
-every target back, the test computes from the disks which units are
-truly lost (no copy, or no k shards, hold their newest acknowledged
-bytes, or no copy, or fewer than k shards, are served): those must read
-as an error and every other unit right. Regime A
+of every block must hold the same version and bytes (unless the unit is
+truly lost); at the end, with every target back, the test computes from
+the disks and its own record of the writes, never from the servers,
+which units are truly lost (no copy, or no k shards of one version,
+hold bytes a read may give for them: those of the newest acknowledged
+write, or of a later failed write no acknowledged one superseded; a
+write-hole row is truly lost): every unit not lost must read right, and
+a read of a whole file must fail exactly when a unit of it is lost. Regime A
 must see no operation fail at all. The test runs 2 seeds of 300 steps in
 each regime to stay quick; `PFS_STEPS=4000 PFS_SEEDS=16 cargo test
 --release --test m6_erasure random` runs the longer check (64 runs,
@@ -574,8 +600,9 @@ wants to find:
   has no version byte, so a change of any message breaks every peer);
 - the four measures, with your predictions beside them and the
   explanation of each gap;
-- what it does not do (one metadata server, no locks, resync by full
-  rebuild) and what you would do next;
+- what it does not do (one metadata server, no locks, a resync that
+  compares the versions of every object rather than keeping a log of
+  what changed) and what you would do next;
 - if you did part two, BeeGFS's numbers beside your simulator's, with
   the machines.
 

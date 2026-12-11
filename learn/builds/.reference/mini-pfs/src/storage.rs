@@ -67,8 +67,9 @@
 //!   version than any this copy has seen.
 //! - A write is taken at once, as above, if each block it covers is
 //!   **based** (a `Put` brought it to the newest version), or covered whole
-//!   on a disk that is not blank; and no block it covers in part refused a
-//!   write newer than the block. A whole block needs no old bytes; a part
+//!   on a disk that vouches for the object (not blank, or a rebuild
+//!   confirmed the object on it since: [`Disk::vouches`]); and no block
+//!   it covers in part refused a write newer than the block. A whole block needs no old bytes; a part
 //!   of a block put over old bytes that may be stale, or that lack a write
 //!   another copy may have taken, would make a block that never existed
 //!   anywhere.
@@ -79,7 +80,9 @@
 //!   then look again before it confirms the object.
 //!
 //! The resync's requests (the rebuild sends them; they are served whatever
-//! the server's state):
+//! the server's state). "Not confirmed", for a blank disk, means neither
+//! confirmed by this rebuild nor vouched for by the disk
+//! ([`Disk::vouches`]):
 //!
 //! | request | what it does | reply |
 //! |---------|--------------|-------|
@@ -342,7 +345,8 @@ impl Storage {
         let partial = |b: u64| b * BLOCK < offset || (b + 1) * BLOCK > end;
         // A part of a block cannot go on bytes that lack a write refused.
         let waits = |rs: &Resync, b| {
-            (!rs.based.contains(&key(b)) && (rs.blank || partial(b)))
+            (!rs.based.contains(&key(b))
+                && ((rs.blank && !disk.vouches(inode, object)) || partial(b)))
                 || (partial(b) && refused(rs, b) > disk.version(key(b)))
         };
         if let Some(rs) = self.resync.as_mut()
@@ -429,7 +433,7 @@ impl Storage {
     /// one after the last, or none if it holds no block of it.
     fn held(&self, inode: u64, object: u16, disk: &Disk) -> Option<Vec<u64>> {
         let mut versions = disk.versions(inode, object);
-        if self.unknown(inode, object) {
+        if self.unknown(inode, object, disk) {
             for v in versions.iter_mut().filter(|v| **v == 0) {
                 *v = u64::MAX;
             }
@@ -464,7 +468,8 @@ impl Storage {
             object,
             block,
         };
-        if self.unknown(inode, object) && (first..first + count).any(|b| disk.version(key(b)) == 0)
+        if self.unknown(inode, object, disk)
+            && (first..first + count).any(|b| disk.version(key(b)) == 0)
         {
             return Err((FsError::Unavailable, now));
         }
@@ -482,11 +487,12 @@ impl Storage {
 
     // GIVEN
     /// Whether the server can say nothing of an object: its disk was
-    /// replaced and no rebuild has confirmed it.
-    fn unknown(&self, inode: u64, object: u16) -> bool {
-        self.resync
-            .as_ref()
-            .is_some_and(|rs| rs.blank && !rs.confirmed.contains(&(inode, object)))
+    /// replaced and no rebuild has confirmed the object on it, in this
+    /// server's life or before ([`Disk::vouches`]).
+    fn unknown(&self, inode: u64, object: u16, disk: &Disk) -> bool {
+        self.resync.as_ref().is_some_and(|rs| {
+            rs.blank && !rs.confirmed.contains(&(inode, object)) && !disk.vouches(inode, object)
+        })
     }
 
     fn put(
@@ -580,6 +586,7 @@ impl Storage {
         rs.based.retain(other);
         rs.written.retain(other);
         rs.confirmed.insert((inode, object));
+        disk.vouch(inode, object);
         Ok((Msg::Ok, now))
     }
 }
