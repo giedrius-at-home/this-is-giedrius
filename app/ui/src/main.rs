@@ -8,6 +8,7 @@
 mod api;
 mod browser;
 mod dates;
+mod drafts;
 // The whole design system is ported so screens can follow the site; not
 // every screen uses every part.
 #[allow(dead_code)]
@@ -260,7 +261,15 @@ fn App() -> impl IntoView {
     let host = browser::host_name();
     let which = RwSignal::new(Which::from_address(&browser::hash(), &host));
     provide_context(Apps(which));
-    provide_context(RwSignal::new(settings::Section::General));
+    let settings_section = RwSignal::new(settings::Section::General);
+    browser::keep_choice(
+        "settings.section",
+        settings_section,
+        &settings::Section::ALL,
+    );
+    provide_context(settings_section);
+    // What is typed in a field outlives a reload, until the app is closed.
+    drafts::keep();
     // Back and forward, and a notification's link while the app is open.
     let on_hash = window_event_listener(ev::hashchange, {
         let host = host.clone();
@@ -364,6 +373,29 @@ fn Money() -> impl IntoView {
     provide_context(layout);
     // The default layout while it loads: the seven built-in tabs.
     let tabs = Memo::new(move |_| layout.tabs());
+    // A reload keeps the section on screen (until the app is closed).
+    browser::keep_choice("money.tab", app.tab, &Tab::ALL);
+    browser::keep_choice("money.spending", app.spending, &SpendingSection::ALL);
+    browser::keep_choice("money.manage", app.manage, &ManageSection::ALL);
+    // An own tab comes back once the saved layout, which holds it, is read.
+    let own_kept =
+        StoredValue::new(Some(browser::session_get("money.own-tab")).filter(|id| !id.is_empty()));
+    Effect::new(move |_| {
+        if let Some(id) = own_kept.get_value()
+            && tabs.with(|t| t.iter().any(|v| v.id == id && !v.hidden))
+        {
+            own_kept.set_value(None);
+            app.go_own(&id);
+        }
+    });
+    // Every later change is kept; one made first drops the wait.
+    Effect::new(move |first: Option<()>| {
+        let own = app.own_tab.get().unwrap_or_default();
+        if first.is_some() {
+            own_kept.set_value(None);
+            browser::session_set("money.own-tab", &own);
+        }
+    });
     let visible = Memo::new(move |_| tabs.with(|t| visible_tabs(t, &app.shown_id())));
     // What is on screen was deleted, or hidden by an edit while it was shown.
     Effect::new(move |prev: Option<(String, bool)>| {

@@ -101,6 +101,8 @@ pub fn Move(on_home: Callback<()>) -> impl IntoView {
         today: StoredValue::new(js::local_today()),
     };
     provide_context(app);
+    // A reload keeps the section on screen (until the app is closed).
+    js::keep_choice("move.tab", app.tab, &Tab::ALL);
     let names = Tab::ALL.iter().map(|t| t.label().to_owned()).collect();
     let chosen = Signal::derive(move || {
         Tab::ALL
