@@ -35,12 +35,6 @@ const NOT_CHECKED: &str = "Not fact-checked";
 /// What "Clear" in the tutor's panel clears, and what it leaves.
 const CLEAR_TITLE: &str = "Clear the tutor's answers here and start the hints again. Your progress, reviews, gaps and practice stay as they are.";
 
-/// Whether the panel at a spot has anything to clear: exchanges, or a rung
-/// of the hint ladder.
-fn clearable(exchanges: usize, rung: Option<Rung>) -> bool {
-    exchanges > 0 || rung.is_some()
-}
-
 /// What the button that asks says in `mode`.
 fn ask_label(mode: Mode) -> &'static str {
     match mode {
@@ -242,6 +236,16 @@ pub fn RouteCard() -> impl IntoView {
                         <Lucide icon=Icon::Sparkles size=14 />
                         {move || if busy.get() { "Asking…" } else { "In the tutor's words" }}
                     </Button>
+                    {move || words.with(Option::is_some).then(|| view! {
+                        <Button
+                            variant=Variant::Ghost
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| words.set(None))
+                        >
+                            <Lucide icon=Icon::X size=14 />
+                            "Close"
+                        </Button>
+                    })}
                 </div>
                 {move || words.get().map(|said| match said {
                     Ok(reply) => view! {
@@ -729,9 +733,9 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                             <Show when=move || mode.get() == Mode::Hint>
                                 <span class=HINT>{rung_line(rung, top)}</span>
                             </Show>
-                            // One control in every mode: it also starts the hints again.
-                            {clearable(count, rung).then(|| view! {
-                                <Button
+                            // One control in every mode, always there: it also
+                            // starts the hints again.
+                            <Button
                                     variant=Variant::Ghost
                                     size=Size::Sm
                                     title=CLEAR_TITLE
@@ -741,7 +745,6 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
                                     <Lucide icon=Icon::RotateCcw size=14 />
                                     "Clear"
                                 </Button>
-                            })}
                         </span>
                     </div>
                     {(shown > 0).then(|| view! {
@@ -1096,8 +1099,6 @@ mod tests {
         assert_eq!(tool_line(&run), "Run the tests (m1_decode): failed");
         run.passed = true;
         assert_eq!(tool_line(&run), "Run the tests (m1_decode): passed");
-        assert!(!clearable(0, None));
-        assert!(clearable(1, None) && clearable(0, Some(Rung::Question)));
         assert!(CLEAR_TITLE.contains("progress") && CLEAR_TITLE.contains("practice"));
         run.asked = "cargo test --test m1_decode".into();
         run.output = "Ran in ~/code/riscv-emu: exit status 0.\nrunning 4 tests".into();
