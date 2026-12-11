@@ -1,6 +1,6 @@
 //! Learn's commands by name (all start with `learn_`), with their
 //! arguments as the UI sends them, for the server and the devserver.
-//! The tutor's two commands that ask a model ([`ASKS_A_MODEL`]) are the
+//! The tutor's commands that ask a model ([`ASKS_A_MODEL`]) are the
 //! server's own: it holds the Mistral key.
 
 use std::collections::VecDeque;
@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use learn_core::Service;
+use learn_core::tutor::practice::NOT_OFFERED;
 use learn_core::tutor::tools::NotHere;
 use learn_core::tutor::{self, Model};
 use learn_types::tutor::{Ask, Decision, Options, Provider, Spot};
@@ -68,12 +69,20 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
         "learn_tutor_reset" => {
             arg::<Spot>(args.clone(), "spot").and_then(|spot| ok(service.tutor_reset(&spot)))
         }
+        "learn_practice" => {
+            text("lesson").and_then(|lesson| ok(service.practice(&lesson, &text("today")?)))
+        }
+        "learn_practice_answer" => text("lesson").and_then(|lesson| {
+            let index: usize = arg(args.clone(), "index")?;
+            let correct: bool = arg(args.clone(), "correct")?;
+            ok(service.answer_practice(&lesson, index, correct, &text("today")?))
+        }),
         _ => return None,
     })
 }
 
 /// The tutor's commands that ask a model.
-pub const ASKS_A_MODEL: [&str; 2] = ["learn_tutor_ask", "learn_route_words"];
+pub const ASKS_A_MODEL: [&str; 3] = ["learn_tutor_ask", "learn_route_words", "learn_practice_new"];
 
 /// Questions to a model the tutor's commands may put in one minute, all
 /// told.
@@ -177,6 +186,17 @@ pub fn run_tutor(
     }
     let answer = || {
         let today: String = arg(args.clone(), "today")?;
+        // Practice where it is not offered is refused before it counts
+        // against the limit or a model is made.
+        let lesson = if cmd == "learn_practice_new" {
+            let lesson: String = arg(args.clone(), "lesson")?;
+            if !service.practice(&lesson, &today)?.offered {
+                return Err(NOT_OFFERED.to_owned());
+            }
+            lesson
+        } else {
+            String::new()
+        };
         if !limit.allow(Instant::now()) {
             return Err(TOO_OFTEN.to_owned());
         }
@@ -186,6 +206,9 @@ pub fn run_tutor(
         };
         if cmd == "learn_route_words" {
             return ok(service.route_in_words(&today, model.as_ref()));
+        }
+        if cmd == "learn_practice_new" {
+            return ok(service.new_practice(&lesson, &today, model.as_ref()));
         }
         let ask: Ask = arg(args.clone(), "ask")?;
         ok(service.ask_tutor(&ask, &today, model.as_ref(), &NotHere))
@@ -282,7 +305,7 @@ mod tests {
         let spot = json!({"build": {"build": "riscv", "milestone": "m1_decode"}});
         let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
         assert_eq!(panel["modes"], json!(["hint", "check"]));
-        assert_eq!(panel["options"]["generate_reviews"], false);
+        assert_eq!(panel["options"]["generate_reviews"], true);
         // From the web only the lookup works, and the panel says so.
         let tools = panel["tools"].as_array().expect("tools");
         assert_eq!(tools.len(), 5);
@@ -390,11 +413,11 @@ mod tests {
         )
         .expect("a tutor command");
         assert!(no_key.is_err_and(|e| e.contains("Settings")));
-        // The model is not a Learn option: one sent along is not kept, and
-        // generation stays off whatever is sent.
+        // The model is not a Learn option: one sent along is not kept.
+        // Practice is the owner's to turn off, and it stays off.
         let options = json!({
             "default_mode": "hint", "top_rung": "narrower", "provider": "gemini",
-            "generate_reviews": true,
+            "generate_reviews": false,
         });
         let saved = run("learn_tutor_options", json!({"options": options})).expect("saved");
         assert_eq!(
@@ -422,6 +445,126 @@ mod tests {
         let panel = run("learn_tutor_panel", json!({"spot": spot})).expect("panel");
         assert_eq!(panel["log"], json!([]));
         assert_eq!(panel["options"]["top_rung"], "narrower");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn practice_is_written_through_mistral_and_answered() {
+        let dir = std::env::temp_dir().join(format!("learn-practice-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = Service::open(&dir.join("learn.sqlite3")).expect("opens");
+        let run = |cmd: &str, args: Value| run(&service, cmd, args).expect("a learn command");
+        let today = "2026-12-09";
+        let limit = Limiter::new(1);
+        let new = |provider, mistral: Box<dyn FnOnce() -> Result<MistralTutor, String>>| {
+            super::run_tutor(
+                &service,
+                "learn_practice_new",
+                json!({"lesson": "bits.bytes", "today": today}),
+                provider,
+                &limit,
+                mistral,
+            )
+            .expect("a tutor command")
+        };
+        // No gap: refused before the limit is counted or a model is made.
+        let practice = run(
+            "learn_practice",
+            json!({"lesson": "bits.bytes", "today": today}),
+        )
+        .expect("practice");
+        assert_eq!(practice["offered"], false);
+        assert_eq!(
+            new(Provider::Mistral, Box::new(|| panic!("not made"))),
+            Err(NOT_OFFERED.to_owned())
+        );
+        run(
+            "learn_reach",
+            json!({"lesson": "bits.bytes", "steps": 99, "today": today}),
+        )
+        .expect("reach");
+        for _ in 0..2 {
+            run(
+                "learn_answer",
+                json!({"question": "bits.bytes.ff", "correct": false, "today": today}),
+            )
+            .expect("answer");
+        }
+        let gaps = run("learn_gaps", json!({"today": today})).expect("gaps");
+        assert_eq!(gaps[0]["practice"], true);
+        let (make, server) = stand_in(&[json!({"questions": [{
+            "question": "How many bits does one hex digit hold?",
+            "choices": ["4", "8", "16", "2"],
+            "answer": 0,
+            "explain": "Sixteen values need four bits.",
+            "step": 1,
+        }]})]);
+        let practice = new(Provider::Mistral, Box::new(make)).expect("practice");
+        server.join().expect("the stand-in");
+        assert_eq!(practice["questions"][0]["step"], 0);
+        assert_eq!(practice["model"], "mistral-small-latest");
+        // The limit counts practice with the tutor's other questions.
+        assert_eq!(
+            new(Provider::Mistral, Box::new(|| panic!("not made"))),
+            Err(TOO_OFTEN.to_owned())
+        );
+        let answered = run(
+            "learn_practice_answer",
+            json!({"lesson": "bits.bytes", "index": 0, "correct": false, "today": today}),
+        )
+        .expect("answered");
+        assert_eq!(answered["questions"][0]["right"], false);
+        let again = run(
+            "learn_practice",
+            json!({"lesson": "bits.bytes", "today": today}),
+        )
+        .expect("practice");
+        assert_eq!(again, answered);
+        // Gemini is a place kept: it says so, and nothing is kept.
+        let gemini = super::run_tutor(
+            &service,
+            "learn_practice_new",
+            json!({"lesson": "bits.bytes", "today": today}),
+            Provider::Gemini,
+            &Limiter::default(),
+            || panic!("Mistral is not asked for"),
+        )
+        .expect("a tutor command");
+        assert!(gemini.is_err_and(|e| e.contains("Gemini has no key yet")));
+        assert_eq!(
+            run(
+                "learn_practice",
+                json!({"lesson": "bits.bytes", "today": today})
+            )
+            .expect("practice"),
+            answered
+        );
+        // Turned off: not offered, and the command refuses.
+        let off = json!({"default_mode": "explain", "top_rung": "name", "generate_reviews": false});
+        run("learn_tutor_options", json!({"options": off})).expect("saved");
+        let practice = run(
+            "learn_practice",
+            json!({"lesson": "bits.bytes", "today": today}),
+        )
+        .expect("practice");
+        assert_eq!(practice["offered"], false);
+        let refused = super::run_tutor(
+            &service,
+            "learn_practice_new",
+            json!({"lesson": "bits.bytes", "today": today}),
+            Provider::Mistral,
+            &Limiter::default(),
+            || panic!("not made"),
+        )
+        .expect("a tutor command");
+        assert_eq!(refused, Err(NOT_OFFERED.to_owned()));
+        assert!(
+            run(
+                "learn_practice_answer",
+                json!({"lesson": "bits.bytes", "index": 0, "correct": true, "today": today}),
+            )
+            .is_err()
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

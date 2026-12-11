@@ -113,6 +113,7 @@ impl Service {
         }
         // The tutor's tables: made when missing, whatever the version.
         db(conn.execute_batch(tutor::SCHEMA))?;
+        tutor::practice_decided(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

@@ -7,7 +7,10 @@
 //! what the model is told ([`context`], rebuilt from Learn's data on each
 //! call); which tools exist here ([`tools`]); that a check starts with a
 //! prediction; that a judgement of code no tool ran says so; and which
-//! fact-checked questions a mistake brings back for review.
+//! fact-checked questions a mistake brings back for review. Practice
+//! questions the model writes for a gap ([`practice`]) are offered by the
+//! rules, checked in code before they are shown, and change nothing the
+//! rules look at.
 //!
 //! The model is behind [`Model`]: the server gives a Mistral one, and
 //! [`Gemini`] keeps the second place until there is a key for it.
@@ -15,6 +18,7 @@
 pub mod context;
 pub mod filter;
 pub mod ladder;
+pub mod practice;
 pub mod rules;
 pub mod tools;
 
@@ -69,6 +73,13 @@ CREATE TABLE IF NOT EXISTS tutor_given (
     spot TEXT PRIMARY KEY,
     lines INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tutor_practice (
+    lesson TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dropped INTEGER NOT NULL,
+    questions TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS tutor_log_spot ON tutor_log (spot, id);
 CREATE INDEX IF NOT EXISTS tutor_notes_spot ON tutor_notes (spot, kind);
 ";
@@ -85,6 +96,8 @@ const NOTES_KEPT: i64 = 30;
 pub const ASK_DEADLINE: Duration = Duration::from_secs(60);
 /// Said when the deadline passes: nothing is kept and no rung is taken.
 pub const TOO_LONG: &str = "The tutor took too long to answer, so nothing was kept. Ask again.";
+/// Said when the model's answer is not the JSON asked for.
+pub const UNREADABLE: &str = "The tutor's answer could not be read. Ask again.";
 /// Said when a hint is asked for after the last rung the owner allows.
 pub const LADDER_DONE: &str = "That was the last hint here. Say the idea back in your own words with Check, or start the hints again.";
 /// Said about a lesson step the owner has not reached.
@@ -158,7 +171,7 @@ fn text_of(value: &Value, name: &str) -> String {
 /// Read the model's JSON. Anything else is refused: the answer is never
 /// guessed at.
 fn parse(answer: &str) -> Res<Said> {
-    let unreadable = || "The tutor's answer could not be read. Ask again.".to_owned();
+    let unreadable = || UNREADABLE.to_owned();
     let value: Value = serde_json::from_str(answer.trim()).map_err(|_| unreadable())?;
     if let Some(name) = value.get("tool").and_then(Value::as_str) {
         let tool = Tool::from_name(name.trim()).ok_or_else(unreadable)?;
@@ -339,6 +352,44 @@ fn questions_for(place: &Place, seen: &Seen) -> Vec<String> {
     }
 }
 
+/// Practice was held off until the owner decided, so options saved
+/// before then say it is off whatever the owner wanted. Once, when the
+/// file is opened, they are turned on; a choice saved since stands.
+pub(crate) fn practice_decided(conn: &Connection) -> Res<()> {
+    let done: bool = db(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tutor_options WHERE name = 'practice')",
+        [],
+        |r| r.get(0),
+    ))?;
+    if done {
+        return Ok(());
+    }
+    let conn = db(conn.unchecked_transaction())?;
+    let saved: Option<String> = db(conn
+        .query_row(
+            "SELECT value FROM tutor_options WHERE name = 'options'",
+            [],
+            |r| r.get(0),
+        )
+        .optional())?;
+    if let Some(options) = saved.and_then(|json| serde_json::from_str::<Options>(&json).ok()) {
+        let options = Options {
+            generate_reviews: true,
+            ..options
+        };
+        let json = serde_json::to_string(&options).map_err(|e| e.to_string())?;
+        db(conn.execute(
+            "UPDATE tutor_options SET value = ?1 WHERE name = 'options'",
+            [json],
+        ))?;
+    }
+    db(conn.execute(
+        "INSERT INTO tutor_options (name, value) VALUES ('practice', 'decided')",
+        [],
+    ))?;
+    db(conn.commit())
+}
+
 impl Service {
     /// Everything the rules look at, as saved on `today`.
     fn seen(conn: &Connection, today: &str) -> Res<Seen> {
@@ -438,8 +489,16 @@ impl Service {
     }
 
     /// What the owner has not got hold of yet, each with what shows it.
+    /// Practice is offered for a gap as the rules say, while the owner's
+    /// option is on.
     pub fn gaps(&self, today: &str) -> Res<Vec<Gap>> {
-        Ok(rules::gaps(&Self::seen(&self.conn(), today)?))
+        let conn = self.conn();
+        let on = Self::options_in(&conn)?.generate_reviews;
+        let mut gaps = rules::gaps(&Self::seen(&conn, today)?);
+        for gap in &mut gaps {
+            gap.practice &= on;
+        }
+        Ok(gaps)
     }
 
     /// The owner's decision about the gap of `lesson`. Nothing is written
@@ -468,20 +527,10 @@ impl Service {
                 |r| r.get(0),
             )
             .optional())?;
-        // Options saved by an older version read as the defaults.
-        let options: Options = saved
+        // Options that cannot be read read as the defaults.
+        Ok(saved
             .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
-        Ok(Self::decided(options))
-    }
-
-    /// `options` with what the owner has not decided yet held off: the
-    /// model does not write review questions, whatever a request says.
-    fn decided(options: Options) -> Options {
-        Options {
-            generate_reviews: false,
-            ..options
-        }
+            .unwrap_or_default())
     }
 
     /// The tutor's options.
@@ -490,7 +539,6 @@ impl Service {
     }
 
     pub fn save_tutor_options(&self, options: Options) -> Res<Options> {
-        let options = Self::decided(options);
         let json = serde_json::to_string(&options).map_err(|e| e.to_string())?;
         db(self.conn().execute(
             "INSERT INTO tutor_options (name, value) VALUES ('options', ?1)
@@ -1026,7 +1074,7 @@ impl Service {
         }
         let system = "You are the tutor inside a learning app for one learner. Put the route below into plain, encouraging words for the learner: why this order makes sense, in at most 120 words. You may NOT add, remove, reorder or change any item, and you may not state any fact that is not in the route. Answer with ONE JSON object: {\"say\": \"<your words>\"}";
         let Said::Words { say, .. } = parse(&model.ask(system, &prompt)?)? else {
-            return Err("The tutor's answer could not be read. Ask again.".to_owned());
+            return Err(UNREADABLE.to_owned());
         };
         Ok(Reply {
             mode: Mode::Explain,

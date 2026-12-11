@@ -3,19 +3,25 @@
 //! that explains, hints or checks.
 //!
 //! What the tutor says is live and not fact-checked, and every answer is
-//! marked so. The lessons it points back to are the fixed ones.
+//! marked so; so is every practice question it writes for a gap. The
+//! lessons it points back to are the fixed ones.
+
+use std::time::Duration;
 
 use learn_types::tutor::{
-    Decision, Evidence, Exchange, Gap, Mode, Move, Options, Panel, Proposal, Reply, Route,
-    RouteItem, Rung, Spot, ToolRun, ToolState, Verdict, Wants,
+    Decision, Evidence, Exchange, Gap, Mode, Move, Options, Panel, Practice, PracticeQuestion,
+    Proposal, Reply, Route, RouteItem, Rung, Spot, ToolRun, ToolState, Verdict, Wants,
 };
+use learn_types::{Answer, Question};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
+use super::question::QuestionView;
 use super::rich::Rich;
 use super::{Place, send, state};
 use crate::api::{invoke, load};
+use crate::browser;
 use crate::dates::day_label;
 use crate::ds::patterns::{ACTIONS, CHIPS, ERROR_LINE, HINT, INSET, MUTED, ROW_LIST, SUB_ROW};
 use crate::ds::{
@@ -296,14 +302,29 @@ fn gap_view(gap: Gap, error: RwSignal<Option<String>>) -> impl IntoView {
                         Decision::Dismissed => view! { <Badge tone=Tone::Outline>"Set aside"</Badge> }.into_any(),
                     }}
                 </span>
-                <Button
-                    variant=Variant::Ghost
-                    size=Size::Sm
-                    on_click=Callback::new(move |_| app.go(Place::Lesson(lesson.get_value())))
-                >
-                    "Open the lesson"
-                    <Lucide icon=Icon::ArrowRight size=14 />
-                </Button>
+                <span class=ACTIONS>
+                    {gap.practice.then(|| view! {
+                        <Button
+                            variant=Variant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                app.to_practice.set_value(true);
+                                app.go(Place::Lesson(lesson.get_value()));
+                            })
+                        >
+                            <Lucide icon=Icon::Sparkles size=14 />
+                            "Practice"
+                        </Button>
+                    })}
+                    <Button
+                        variant=Variant::Ghost
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| app.go(Place::Lesson(lesson.get_value())))
+                    >
+                        "Open the lesson"
+                        <Lucide icon=Icon::ArrowRight size=14 />
+                    </Button>
+                </span>
             </div>
             {(!gap.concepts.is_empty()).then(|| view! { <p class=MUTED>{gap.concepts.join(" · ")}</p> })}
             <ul class="grid gap-1">
@@ -472,6 +493,7 @@ fn tools_view(tools: &[ToolState]) -> impl IntoView {
 fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
     let default_mode = RwSignal::new(options.default_mode.name().to_owned());
     let top = RwSignal::new(options.top_rung.number().to_string());
+    let practice = RwSignal::new(options.generate_reviews);
     let error = RwSignal::new(None::<String>);
     let save = Callback::new(move |_: String| {
         let options = Options {
@@ -482,8 +504,7 @@ fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
                 .ok()
                 .and_then(Rung::from_number)
                 .unwrap_or(Rung::Name),
-            // Left to the owner's decision; there is no switch for it yet.
-            generate_reviews: false,
+            generate_reviews: practice.get_untracked(),
         };
         spawn_local(async move {
             match invoke::<Options>("learn_tutor_options", &json!({ "options": options })).await {
@@ -524,12 +545,14 @@ fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
             <p class="mt-3 text-fg-muted">"Which model answers, its key and its name are in Settings → General → AI."</p>
             <label class="mt-3 flex items-center gap-2.5 text-fg-muted">
                 <Switch
-                    checked=Signal::stored(false)
-                    disabled=Signal::stored(true)
-                    label="Let the model write review questions"
-                    on_change=Callback::new(|_: bool| {})
+                    checked=Signal::from(practice)
+                    label="Practice questions for your gaps"
+                    on_change=Callback::new(move |on: bool| {
+                        practice.set(on);
+                        save.run(String::new());
+                    })
                 />
-                "Review questions written by the model: off. A mistake brings back the lessons' own, fact-checked questions."
+                "Practice questions for your gaps, written by the model. They are not fact-checked and change no progress or review: a mistake brings back the lessons' own questions."
             </label>
             {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
         </details>
@@ -716,6 +739,201 @@ fn Opened(#[prop(into)] spot: Signal<Spot>) -> impl IntoView {
     }
 }
 
+/// A practice question as the question component asks it: one of four.
+fn as_question(lesson: &str, at: usize, question: &PracticeQuestion) -> Question {
+    Question {
+        id: format!("{lesson}.practice-{at}"),
+        prompt: question.prompt.clone(),
+        answer: Answer::Choice {
+            options: question.choices.clone(),
+            correct: question.correct,
+        },
+        explain: question.explain.clone(),
+        hint: String::new(),
+        figure: None,
+    }
+}
+
+/// One practice question: asked with the lessons' own question component,
+/// or, once answered, how it went, why, and the lesson step it is from.
+fn practice_view(
+    lesson: StoredValue<String>,
+    at: usize,
+    question: PracticeQuestion,
+    model: String,
+    error: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let app = state();
+    let right = RwSignal::new(question.right);
+    let asked = StoredValue::new(as_question(&lesson.get_value(), at, &question));
+    let step = question.step;
+    let answer = question
+        .choices
+        .get(question.correct)
+        .cloned()
+        .unwrap_or_default();
+    let answered = move |correct: bool| {
+        right.set(Some(correct));
+        let args = json!({
+            "lesson": lesson.get_value(),
+            "index": at,
+            "correct": correct,
+            "today": app.today(),
+        });
+        spawn_local(async move {
+            if let Err(why) = invoke::<Practice>("learn_practice_answer", &args).await {
+                error.try_set(Some(why));
+            }
+        });
+    };
+    view! {
+        <li class=SUB_ROW>
+            <div class="flex flex-wrap items-center gap-2">
+                <Badge tone=Tone::Outline>{format!("Question {}", at + 1)}</Badge>
+                <Unchecked model />
+            </div>
+            {move || match right.get() {
+                None => view! {
+                    <QuestionView question=asked.get_value() on_first=Callback::new(answered) />
+                }
+                .into_any(),
+                Some(correct) => view! {
+                    <div class="grid gap-2">
+                        <Rich text=asked.with_value(|q| q.prompt.clone()) class="font-medium" />
+                        <div role="status" class="grid gap-2 rounded-lg border border-border bg-card-muted px-4 py-3">
+                            <div class="flex flex-wrap items-center gap-2">
+                                {if correct {
+                                    view! { <Badge tone=Tone::Positive><Lucide icon=Icon::Check size=12 />"Right"</Badge> }.into_any()
+                                } else {
+                                    view! { <Badge tone=Tone::Negative>"Not right"</Badge> }.into_any()
+                                }}
+                                <span class="text-sm">"The answer: "</span>
+                                <Rich text=answer.clone() class="!text-sm font-semibold" />
+                            </div>
+                            <Rich text=asked.with_value(|q| q.explain.clone()) class="!text-sm" />
+                        </div>
+                        <div class=ACTIONS>
+                            <Button
+                                variant=Variant::Secondary
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| browser::scroll_into_view(&format!("step-{step}")))
+                            >
+                                <Lucide icon=Icon::BookOpen size=14 />
+                                {format!("In the lesson: step {}", step + 1)}
+                            </Button>
+                        </div>
+                    </div>
+                }
+                .into_any(),
+            }}
+        </li>
+    }
+}
+
+/// Practice for a lesson that is a gap: a few questions the model writes
+/// on request, checked on the server before they come here. Shown only
+/// where the rules offer it; nothing is written until the owner asks.
+#[component]
+pub fn PracticeCard(lesson: String) -> impl IntoView {
+    let app = state();
+    let lesson = StoredValue::new(lesson);
+    let tick = RwSignal::new(0_u32);
+    let practice = load::<Practice, _>("learn_practice", move || {
+        tick.track();
+        app.revision.track();
+        json!({ "lesson": lesson.get_value(), "today": app.today() })
+    });
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let write = move |_| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        let args = json!({ "lesson": lesson.get_value(), "today": app.today() });
+        spawn_local(async move {
+            match invoke::<Practice>("learn_practice_new", &args).await {
+                Ok(_) => {
+                    error.try_set(None);
+                    tick.try_update(|n| *n += 1);
+                }
+                Err(why) => {
+                    error.try_set(Some(why));
+                }
+            }
+            busy.try_set(false);
+        });
+    };
+    // Asked for from the gaps: once it is there, scroll to it.
+    Effect::new(move |_| {
+        if practice
+            .data
+            .with(|p| matches!(p, Some(Ok(p)) if p.offered))
+            && app.to_practice.get_value()
+        {
+            app.to_practice.set_value(false);
+            set_timeout(
+                || browser::scroll_into_view("practice"),
+                Duration::from_millis(0),
+            );
+        }
+    });
+    move || match practice.data.get() {
+        Some(Ok(set)) if set.offered => {
+            let written = !set.questions.is_empty();
+            let dropped = set.dropped;
+            let model = set.model.clone();
+            view! {
+                <section id="practice" class="scroll-mt-24">
+                    <Card>
+                        <CardHeader>
+                            <div>
+                                <CardTitle level=Heading::H3>
+                                    <span class="inline-flex items-center gap-2"><Lucide icon=Icon::Sparkles size=16 />"Practice"</span>
+                                </CardTitle>
+                                <CardDescription>"This lesson is one of your gaps. The tutor can write a few questions on it, aimed at what you missed. They are practice only: they change no progress, no review and no gap. The lesson's own questions do that."</CardDescription>
+                            </div>
+                            <Button
+                                variant=Variant::Secondary
+                                size=Size::Sm
+                                disabled=Signal::from(busy)
+                                on_click=Callback::new(write)
+                            >
+                                {move || if busy.get() {
+                                    "Writing…"
+                                } else if written {
+                                    "New questions"
+                                } else {
+                                    "Write practice questions"
+                                }}
+                            </Button>
+                        </CardHeader>
+                        {written.then(|| view! {
+                            <ul class=ROW_LIST>
+                                {set.questions.into_iter().enumerate().map(|(at, question)| {
+                                    practice_view(lesson, at, question, model.clone(), error)
+                                }).collect_view()}
+                            </ul>
+                        })}
+                        {(dropped > 0).then(|| view! {
+                            <p class=HINT>
+                                {if dropped == 1 {
+                                    "1 more question the tutor wrote did not pass the app's checks and is not shown.".to_owned()
+                                } else {
+                                    format!("{dropped} more questions the tutor wrote did not pass the app's checks and are not shown.")
+                                }}
+                            </p>
+                        })}
+                        {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
+                    </Card>
+                </section>
+            }
+            .into_any()
+        }
+        _ => ().into_any(),
+    }
+}
+
 /// The tutor's panel for a lesson step or a build's milestone. It stays
 /// closed, and asks the server nothing, until the owner opens it.
 #[component]
@@ -806,6 +1024,25 @@ mod tests {
             Place::Build("riscv".into())
         );
         assert_eq!(move_label(Move::Back), "Go back");
+    }
+
+    #[test]
+    fn a_practice_question_is_asked_as_one_of_four() {
+        let question = PracticeQuestion {
+            prompt: "How many bits in a hex digit?".into(),
+            choices: vec!["4".into(), "8".into(), "16".into(), "2".into()],
+            correct: 0,
+            explain: "Sixteen values.".into(),
+            step: 2,
+            right: None,
+        };
+        let asked = as_question("bits.bytes", 1, &question);
+        assert_eq!(asked.id, "bits.bytes.practice-1");
+        assert_eq!(asked.prompt, question.prompt);
+        assert!(
+            matches!(&asked.answer, Answer::Choice { options, correct: 0 } if options.len() == 4)
+        );
+        assert!(asked.hint.is_empty() && asked.figure.is_none());
     }
 
     #[test]

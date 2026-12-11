@@ -80,6 +80,9 @@ pub struct LearnState {
     pub revision: RwSignal<u32>,
     /// Today on this device.
     pub today: StoredValue<String>,
+    /// Set when the owner asks for a lesson's practice from the gaps: the
+    /// lesson's page then scrolls to it, once.
+    pub to_practice: StoredValue<bool>,
 }
 
 impl LearnState {
@@ -141,6 +144,7 @@ pub fn Learn(on_home: Callback<()>) -> impl IntoView {
         place: RwSignal::new(Place::from_hash(&browser::hash())),
         revision: RwSignal::new(0),
         today: StoredValue::new(browser::local_today()),
+        to_practice: StoredValue::new(false),
     };
     provide_context(app);
     // Back and forward inside Learn.

@@ -152,11 +152,16 @@ pub struct Options {
     pub default_mode: Mode,
     /// The highest rung hints may reach.
     pub top_rung: Rung,
-    /// Whether the model may write new review questions. Off, and held
-    /// off by the server until the owner decides: mistakes only bring
-    /// back the fact-checked questions of the lessons.
-    #[serde(default)]
+    /// Whether the tutor offers practice questions the model writes, for
+    /// a lesson that is a gap ([`Practice`]). On unless the owner turns it
+    /// off; options saved without it read as on. Mistakes still bring back
+    /// only the lessons' own, fact-checked questions for review.
+    #[serde(default = "on")]
     pub generate_reviews: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 impl Default for Options {
@@ -164,7 +169,7 @@ impl Default for Options {
         Self {
             default_mode: Mode::Explain,
             top_rung: Rung::Name,
-            generate_reviews: false,
+            generate_reviews: true,
         }
     }
 }
@@ -480,6 +485,46 @@ pub struct Gap {
     pub evidence: Vec<Evidence>,
     pub proposal: Proposal,
     pub decision: Decision,
+    /// Whether practice questions are offered for it: it is not set
+    /// aside, and the owner's option is on.
+    #[serde(default)]
+    pub practice: bool,
+}
+
+/// A multiple-choice question the model wrote for a lesson that is a gap.
+/// Live and not fact-checked: answering it changes no progress, no review
+/// and no gap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PracticeQuestion {
+    pub prompt: String,
+    /// Four, all different.
+    pub choices: Vec<String>,
+    /// The right one, from 0.
+    pub correct: usize,
+    pub explain: String,
+    /// The lesson step (from 0) it points back to.
+    pub step: u32,
+    /// Whether the owner's first answer was right, once answered.
+    #[serde(default)]
+    pub right: Option<bool>,
+}
+
+/// The practice for one lesson: whether it is offered, and the latest set
+/// of questions with what was answered.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Practice {
+    pub lesson: String,
+    pub lesson_title: String,
+    /// The lesson is a gap not set aside, and the option is on.
+    pub offered: bool,
+    /// The latest set; empty when none was written yet.
+    pub questions: Vec<PracticeQuestion>,
+    /// Questions the model wrote that did not pass the checks.
+    pub dropped: u32,
+    /// Which model wrote them.
+    pub model: String,
+    /// The day they were written.
+    pub at: String,
 }
 
 #[cfg(test)]
@@ -529,10 +574,7 @@ mod tests {
         }
         assert!(Verdict::Partly.is_mistake() && !Verdict::Right.is_mistake());
         let options = Options::default();
-        assert!(
-            !options.generate_reviews,
-            "generation is off until the owner says"
-        );
+        assert!(options.generate_reviews, "practice is on unless turned off");
         assert_eq!(options.top_rung, Rung::Name);
     }
 }
