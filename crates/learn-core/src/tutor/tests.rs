@@ -281,7 +281,7 @@ fn the_ladder_stops_at_the_owners_top_rung() {
         })
         .expect("saved");
     assert_eq!(s.tutor_options().expect("options"), saved);
-    assert!(!saved.generate_reviews);
+    assert!(saved.generate_reviews);
     let spot = at_question(&s);
     let mut rungs = Vec::new();
     for _ in 0..2 {
@@ -1140,26 +1140,367 @@ fn a_mistake_before_any_question_brings_none_back() {
 }
 
 #[test]
-fn the_options_never_turn_generation_on() {
+fn practice_is_a_saved_option_on_by_default() {
     let (s, dir) = service();
+    assert!(s.tutor_options().expect("options").generate_reviews);
     let saved = s
         .save_tutor_options(Options {
-            generate_reviews: true,
+            generate_reviews: false,
             ..Options::default()
         })
         .expect("saved");
     assert!(!saved.generate_reviews);
     assert!(!s.tutor_options().expect("options").generate_reviews);
-    // Not even when the data says otherwise.
+    // Options saved without it read as on.
     s.conn()
         .execute(
             "UPDATE tutor_options SET value = ?1 WHERE name = 'options'",
-            [r#"{"default_mode":"hint","top_rung":"name","generate_reviews":true}"#],
+            [r#"{"default_mode":"hint","top_rung":"name"}"#],
         )
         .expect("written");
     let options = s.tutor_options().expect("options");
     assert_eq!(options.default_mode, Mode::Hint);
-    assert!(!options.generate_reviews);
+    assert!(options.generate_reviews);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn options_saved_while_practice_was_held_off_open_with_it_on_once() {
+    let dir = std::env::temp_dir().join(format!("learn-practice-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("learn.sqlite3");
+    {
+        // A file the server wrote while it held practice off.
+        let conn = Connection::open(&path).expect("open");
+        conn.execute_batch(&format!(
+            "BEGIN; {} {SCHEMA} PRAGMA user_version = 1; COMMIT;",
+            crate::SCHEMA
+        ))
+        .expect("the schema");
+        conn.execute(
+            "INSERT INTO tutor_options (name, value) VALUES ('options', ?1)",
+            [r#"{"default_mode":"hint","top_rung":"narrower","generate_reviews":false}"#],
+        )
+        .expect("a row");
+    }
+    let s = Service::open(&path).expect("opens");
+    let options = s.tutor_options().expect("options");
+    assert!(options.generate_reviews);
+    assert_eq!(
+        (options.default_mode, options.top_rung),
+        (Mode::Hint, Rung::Narrower)
+    );
+    // The owner turns it off: that stands when the file opens again.
+    s.save_tutor_options(Options {
+        generate_reviews: false,
+        ..options
+    })
+    .expect("saved");
+    drop(s);
+    let s = Service::open(&path).expect("opens again");
+    assert!(!s.tutor_options().expect("options").generate_reviews);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn files_opened_together_all_open_and_turn_practice_on_once() {
+    let (s, dir) = service();
+    // As a file from before practice: no marker yet.
+    s.conn()
+        .execute("DELETE FROM tutor_options WHERE name = 'practice'", [])
+        .expect("deleted");
+    drop(s);
+    let path = dir.join("learn.sqlite3");
+    for _ in 0..3 {
+        let opened: Vec<bool> = std::thread::scope(|scope| {
+            let openers: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| Service::open(&path).is_ok()))
+                .collect();
+            openers
+                .into_iter()
+                .map(|o| o.join().expect("joined"))
+                .collect()
+        });
+        assert_eq!(opened, [true; 4]);
+    }
+    let s = Service::open(&path).expect("opens");
+    let markers: i64 = s
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM tutor_options WHERE name = 'practice'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(markers, 1);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A gap in `bits.bytes`: its question `ff` missed twice.
+fn a_gap(s: &Service) {
+    s.reach("bits.bytes", 999, "2026-12-01").expect("finish");
+    s.answer("bits.bytes.ff", false, "2026-12-02")
+        .expect("answer");
+    s.answer("bits.bytes.ff", false, "2026-12-03")
+        .expect("answer");
+}
+
+/// One practice question as the model writes it.
+fn written(question: &str, choices: &[&str], answer: i64, step: i64) -> Value {
+    json!({
+        "question": question,
+        "choices": choices,
+        "answer": answer,
+        "explain": "Because each hex digit is four bits.",
+        "step": step,
+    })
+}
+
+const FOUR: [&str; 4] = ["4", "8", "16", "2"];
+
+/// A model that writes three good practice questions.
+fn three_good() -> Scripted {
+    Scripted::new(&[json!({ "questions": [
+        written("How many bits does one hex digit hold?", &FOUR, 0, 1),
+        written("How many hex digits make a byte?", &["1", "2", "3", "4"], 1, 2),
+        written("What is 0xF in decimal?", &["15", "16", "14", "10"], 0, 3),
+    ]})])
+}
+
+#[test]
+fn practice_is_offered_where_the_rules_find_a_gap() {
+    let (s, dir) = service();
+    // No gap: nothing offered, and the model is not asked.
+    let practice = s.practice("bits.bytes", TODAY).expect("practice");
+    assert!(!practice.offered && practice.questions.is_empty());
+    let model = three_good();
+    assert_eq!(
+        s.new_practice("bits.bytes", TODAY, &model),
+        Err(practice::NOT_OFFERED.to_owned())
+    );
+    assert_eq!(model.calls(), 0);
+    a_gap(&s);
+    assert!(s.gaps(TODAY).expect("gaps")[0].practice);
+    assert!(s.practice("bits.bytes", TODAY).expect("practice").offered);
+    // Another lesson, with no gap, is still not offered.
+    assert!(!s.practice("bits.binary", TODAY).expect("practice").offered);
+    // Set aside: no practice, and the kept set is not shown.
+    s.new_practice("bits.bytes", TODAY, &three_good())
+        .expect("written");
+    s.decide_gap("bits.bytes", Decision::Dismissed, TODAY)
+        .expect("decided");
+    let practice = s.practice("bits.bytes", TODAY).expect("practice");
+    assert!(!practice.offered && practice.questions.is_empty());
+    assert!(!s.gaps(TODAY).expect("gaps")[0].practice);
+    assert_eq!(
+        s.new_practice("bits.bytes", TODAY, &three_good()),
+        Err(practice::NOT_OFFERED.to_owned())
+    );
+    assert_eq!(
+        s.answer_practice("bits.bytes", 0, true, TODAY),
+        Err(practice::NOT_OFFERED.to_owned())
+    );
+    // Taken on is still a gap: offered again, with the set as it was.
+    s.decide_gap("bits.bytes", Decision::Accepted, TODAY)
+        .expect("decided");
+    let practice = s.practice("bits.bytes", TODAY).expect("practice");
+    assert!(practice.offered && practice.questions.len() == 3);
+    assert!(s.practice("bits.nothing", TODAY).is_err());
+    assert!(s.practice("bits.bytes", "today").is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn practice_follows_the_owners_option() {
+    let (s, dir) = service();
+    a_gap(&s);
+    s.save_tutor_options(Options {
+        generate_reviews: false,
+        ..Options::default()
+    })
+    .expect("saved");
+    assert!(!s.practice("bits.bytes", TODAY).expect("practice").offered);
+    assert!(!s.gaps(TODAY).expect("gaps")[0].practice);
+    let model = three_good();
+    assert_eq!(
+        s.new_practice("bits.bytes", TODAY, &model),
+        Err(practice::NOT_OFFERED.to_owned())
+    );
+    assert_eq!(model.calls(), 0);
+    s.save_tutor_options(Options::default()).expect("saved");
+    assert!(s.practice("bits.bytes", TODAY).expect("practice").offered);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn practice_is_written_from_the_lesson_and_checked_before_it_is_shown() {
+    let (s, dir) = service();
+    a_gap(&s);
+    let lesson = learn_content::lesson("bits.bytes").expect("lesson");
+    let last = i64::try_from(lesson.steps.len()).expect("small");
+    let long = "x".repeat(401);
+    let model = Scripted::new(&[json!({ "questions": [
+        written("Good one?", &FOUR, 0, 1),
+        written("Three choices?", &["a", "b", "c"], 0, 1),
+        written("Five choices?", &["a", "b", "c", "d", "e"], 0, 1),
+        written("Two the same?", &["Four", "8", "four ", "2"], 0, 1),
+        written("An empty choice?", &["a", " ", "c", "d"], 0, 1),
+        written("Answer out of range?", &FOUR, 4, 1),
+        written("Answer below zero?", &FOUR, -1, 1),
+        written("Step 0?", &FOUR, 0, 0),
+        written("Step past the end?", &FOUR, 0, last + 1),
+        written(&long, &FOUR, 0, 1),
+        json!({ "question": "No explanation?", "choices": FOUR, "answer": 0, "explain": " ", "step": 1 }),
+        json!({ "question": "No step?", "choices": FOUR, "answer": 0, "explain": "x" }),
+        written("The last step?", &FOUR, 3, last),
+    ]})]);
+    let practice = s
+        .new_practice("bits.bytes", TODAY, &model)
+        .expect("practice");
+    let prompts: Vec<&str> = practice
+        .questions
+        .iter()
+        .map(|q| q.prompt.as_str())
+        .collect();
+    assert_eq!(prompts, ["Good one?", "The last step?"]);
+    assert_eq!(practice.dropped, 11);
+    // Steps are told from 1 and kept from 0, as everywhere else.
+    assert_eq!(practice.questions[0].step, 0);
+    assert_eq!(
+        practice.questions[1].step,
+        u32::try_from(last - 1).expect("small")
+    );
+    assert_eq!(practice.questions[1].correct, 3);
+    assert!(practice.questions.iter().all(|q| q.right.is_none()));
+    assert_eq!(
+        (practice.model.as_str(), practice.at.as_str()),
+        ("scripted", TODAY)
+    );
+    // One call, told the lesson's own text, its ideas and what was missed.
+    assert_eq!(model.calls(), 1);
+    assert!(model.system(0).contains("Write 3 new multiple-choice"));
+    let told = model.prompt(0);
+    assert!(told.contains("(bits.bytes)") && told.contains("hexadecimal"));
+    assert!(told.contains("was missed 2 of 2 times."));
+    assert!(told.contains("The lesson's text:"));
+    // At most three are kept.
+    let many: Vec<Value> = (0..5)
+        .map(|i| written(&format!("Question {i}?"), &FOUR, 0, 1))
+        .collect();
+    let (kept, dropped) =
+        practice::check(&lesson, &json!({ "questions": many }).to_string()).expect("read");
+    assert_eq!((kept.len(), dropped), (practice::COUNT, 0));
+    // Nothing that passes: a short fixed sentence, and the kept set stays.
+    let none = Scripted::new(&[json!({ "questions": [written("Step 0?", &FOUR, 0, 0)] })]);
+    assert_eq!(
+        s.new_practice("bits.bytes", TODAY, &none),
+        Err(practice::NONE_PASSED.to_owned())
+    );
+    for answer in ["not json", "{}", r#"{"questions": "three"}"#] {
+        let model = Scripted {
+            answers: RefCell::new(VecDeque::from([answer.to_owned()])),
+            told: RefCell::new(Vec::new()),
+        };
+        assert_eq!(
+            s.new_practice("bits.bytes", TODAY, &model),
+            Err(UNREADABLE.to_owned()),
+            "{answer}"
+        );
+    }
+    assert_eq!(s.practice("bits.bytes", TODAY).expect("practice"), practice);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn answering_practice_changes_no_route_and_no_gap() {
+    let (s, dir) = service();
+    a_gap(&s);
+    // Progress elsewhere too, so the route has more than one line.
+    s.reach("bits.signed", 3, "2026-12-04").expect("reach");
+    s.answer("bits.binary.three", true, "2026-12-04")
+        .expect("answer");
+    let state = || {
+        (
+            serde_json::to_string(&s.route(TODAY).expect("route")).expect("json"),
+            serde_json::to_string(&s.gaps(TODAY).expect("gaps")).expect("json"),
+            serde_json::to_string(&s.home(TODAY).expect("home")).expect("json"),
+            serde_json::to_string(&s.reviews("2027-06-01").expect("reviews")).expect("json"),
+        )
+    };
+    let before = state();
+    let practice = s
+        .new_practice("bits.bytes", TODAY, &three_good())
+        .expect("practice");
+    assert_eq!(state(), before, "writing practice changes nothing");
+    assert_eq!(practice.questions.len(), 3);
+    // Right, wrong, and wrong: the route and the gaps are the same, byte for byte.
+    s.answer_practice("bits.bytes", 0, true, TODAY)
+        .expect("answered");
+    s.answer_practice("bits.bytes", 1, false, TODAY)
+        .expect("answered");
+    s.answer_practice("bits.bytes", 2, false, TODAY)
+        .expect("answered");
+    assert_eq!(state(), before, "answering practice changes nothing");
+    // The first answer is kept, and the set reopens as it was answered.
+    let again = s
+        .answer_practice("bits.bytes", 1, true, TODAY)
+        .expect("answered");
+    let right: Vec<Option<bool>> = again.questions.iter().map(|q| q.right).collect();
+    assert_eq!(right, [Some(true), Some(false), Some(false)]);
+    assert_eq!(s.practice("bits.bytes", TODAY).expect("practice"), again);
+    assert_eq!(
+        s.answer_practice("bits.bytes", 3, true, TODAY),
+        Err(practice::NO_SUCH.to_owned())
+    );
+    assert_eq!(state(), before);
+    // New questions replace the set: one set a lesson, nothing answered.
+    let model = Scripted::new(&[json!({ "questions": [
+        written("What does 0x10 make in decimal?", &["16", "10", "8", "32"], 0, 2),
+    ]})]);
+    let fresh = s
+        .new_practice("bits.bytes", "2026-12-10", &model)
+        .expect("new");
+    assert_eq!(fresh.questions.len(), 1);
+    assert!(fresh.questions[0].right.is_none());
+    assert_eq!(fresh.at, "2026-12-10");
+    let rows: i64 = s
+        .conn()
+        .query_row("SELECT COUNT(*) FROM tutor_practice", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(rows, 1);
+    assert_eq!(state(), before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn without_a_model_no_practice_is_kept() {
+    let (s, dir) = service();
+    a_gap(&s);
+    let gemini = slot(Provider::Gemini).expect("the slot");
+    assert_eq!(
+        s.new_practice("bits.bytes", TODAY, gemini.as_ref()),
+        Err(NO_GEMINI.to_owned())
+    );
+    assert!(
+        s.new_practice("bits.bytes", TODAY, &Scripted::new(&[]))
+            .is_err()
+    );
+    let late = s.new_practice_by(
+        "bits.bytes",
+        TODAY,
+        &Slow(three_good()),
+        Instant::now() + std::time::Duration::from_millis(10),
+    );
+    assert_eq!(late, Err(TOO_LONG.to_owned()));
+    let model = three_good();
+    let past = s.new_practice_by("bits.bytes", TODAY, &model, Instant::now());
+    assert_eq!(past, Err(TOO_LONG.to_owned()));
+    assert_eq!(model.calls(), 0);
+    let practice = s.practice("bits.bytes", TODAY).expect("practice");
+    assert!(practice.offered && practice.questions.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 

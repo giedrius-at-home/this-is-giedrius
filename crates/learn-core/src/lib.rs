@@ -106,6 +106,9 @@ impl Service {
             std::fs::create_dir_all(dir).map_err(|e| format!("No Learn data folder: {e}"))?;
         }
         let conn = db(Connection::open(path))?;
+        // Another process (the server, the devserver) may be writing: wait
+        // for it a little rather than fail.
+        db(conn.busy_timeout(std::time::Duration::from_secs(5)))?;
         db(conn.pragma_update(None, "journal_mode", "WAL"))?;
         let version: i64 = db(conn.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
         if version < 1 {
@@ -113,6 +116,7 @@ impl Service {
         }
         // The tutor's tables: made when missing, whatever the version.
         db(conn.execute_batch(tutor::SCHEMA))?;
+        tutor::practice_decided(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

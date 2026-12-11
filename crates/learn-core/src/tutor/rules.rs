@@ -11,7 +11,9 @@
 //!
 //! A gap is a lesson with a question missed twice or more, or with a
 //! mistake made with the tutor (an explanation judged wrong, a build's
-//! test that needed the whole hint ladder). Each names what shows it.
+//! test that needed the whole hint ladder). Each names what shows it. A
+//! gap not set aside is offered practice questions the model writes; what
+//! is answered there is not looked at here.
 //!
 //! What the model judged (a check called wrong or partly right) is the
 //! model's word, not saved progress: it never changes the route, it is
@@ -510,6 +512,9 @@ pub fn gaps(seen: &Seen) -> Vec<Gap> {
                 concepts,
                 evidence,
                 proposal,
+                // Practice the model writes is offered for a gap not set
+                // aside; the service turns it off with the owner's option.
+                practice: decision != Decision::Dismissed,
                 decision,
             })
         })
@@ -804,8 +809,11 @@ mod tests {
             (Decision::Dismissed, "2026-12-03".into()),
         );
         assert_eq!(gaps(&s)[0].decision, Decision::Dismissed);
+        // A gap set aside is offered no practice.
+        assert!(!gaps(&s)[0].practice);
         answer(&mut s, "bits.bytes.ff", "2026-12-06", false);
         assert_eq!(gaps(&s)[0].decision, Decision::Open);
+        assert!(gaps(&s)[0].practice);
         // Open gaps come before decided ones.
         answer(&mut s, "bits.binary.three", "2026-12-01", false);
         answer(&mut s, "bits.binary.three", "2026-12-02", false);

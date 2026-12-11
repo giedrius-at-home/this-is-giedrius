@@ -10,7 +10,7 @@ use serde_json::json;
 use super::figure::FigureView;
 use super::question::QuestionView;
 use super::rich::Rich;
-use super::tutor::TutorPanel;
+use super::tutor::{PracticeCard, TutorPanel};
 use super::{Back, Place, Unavailable, send, state};
 use crate::api::load;
 use crate::browser;
@@ -220,6 +220,8 @@ fn Player(lesson: Lesson) -> impl IntoView {
                 lesson: id.get_value(),
                 step: u32::try_from(shown.get().saturating_sub(1)).unwrap_or(0),
             }) />
+            // Practice the model writes, when the rules find this lesson a gap.
+            <PracticeCard lesson=id.get_value() shown=shown />
             <Show when=move || finished.get()>
                 <div id="lesson-end" class="scroll-mt-24">
                     <Card tone=CardTone::Contrast class="grid gap-4">
