@@ -1204,6 +1204,41 @@ fn options_saved_while_practice_was_held_off_open_with_it_on_once() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn files_opened_together_all_open_and_turn_practice_on_once() {
+    let (s, dir) = service();
+    // As a file from before practice: no marker yet.
+    s.conn()
+        .execute("DELETE FROM tutor_options WHERE name = 'practice'", [])
+        .expect("deleted");
+    drop(s);
+    let path = dir.join("learn.sqlite3");
+    for _ in 0..3 {
+        let opened: Vec<bool> = std::thread::scope(|scope| {
+            let openers: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| Service::open(&path).is_ok()))
+                .collect();
+            openers
+                .into_iter()
+                .map(|o| o.join().expect("joined"))
+                .collect()
+        });
+        assert_eq!(opened, [true; 4]);
+    }
+    let s = Service::open(&path).expect("opens");
+    let markers: i64 = s
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM tutor_options WHERE name = 'practice'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(markers, 1);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A gap in `bits.bytes`: its question `ff` missed twice.
 fn a_gap(s: &Service) {
     s.reach("bits.bytes", 999, "2026-12-01").expect("finish");

@@ -491,6 +491,7 @@ fn tools_view(tools: &[ToolState]) -> impl IntoView {
 
 #[component]
 fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
+    let app = state();
     let default_mode = RwSignal::new(options.default_mode.name().to_owned());
     let top = RwSignal::new(options.top_rung.number().to_string());
     let practice = RwSignal::new(options.generate_reviews);
@@ -511,6 +512,8 @@ fn OptionsForm(options: Options, on_saved: Callback<()>) -> impl IntoView {
                 Ok(_) => {
                     error.try_set(None);
                     on_saved.run(());
+                    // The practice block on the page follows the switch.
+                    app.revision.try_update(|n| *n += 1);
                 }
                 Err(why) => {
                     error.try_set(Some(why));
@@ -754,14 +757,22 @@ fn as_question(lesson: &str, at: usize, question: &PracticeQuestion) -> Question
     }
 }
 
+/// Where the lesson step a practice question points to is, said in a
+/// line when the step is not on the page yet.
+fn step_line(step: u32) -> String {
+    format!("In step {}, further on in this lesson.", step + 1)
+}
+
 /// One practice question: asked with the lessons' own question component,
 /// or, once answered, how it went, why, and the lesson step it is from.
+/// `shown` is how many of the lesson's steps are on the page.
 fn practice_view(
     lesson: StoredValue<String>,
     at: usize,
     question: PracticeQuestion,
     model: String,
     error: RwSignal<Option<String>>,
+    shown: Signal<usize>,
 ) -> impl IntoView {
     let app = state();
     let right = RwSignal::new(question.right);
@@ -812,16 +823,25 @@ fn practice_view(
                             </div>
                             <Rich text=asked.with_value(|q| q.explain.clone()) class="!text-sm" />
                         </div>
-                        <div class=ACTIONS>
-                            <Button
-                                variant=Variant::Secondary
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| browser::scroll_into_view(&format!("step-{step}")))
-                            >
-                                <Lucide icon=Icon::BookOpen size=14 />
-                                {format!("In the lesson: step {}", step + 1)}
-                            </Button>
-                        </div>
+                        // A step on the page is a button to it; one further on
+                        // is named, and the lesson's progress is left alone.
+                        {move || if (step as usize) < shown.get() {
+                            view! {
+                                <div class=ACTIONS>
+                                    <Button
+                                        variant=Variant::Secondary
+                                        size=Size::Sm
+                                        on_click=Callback::new(move |_| browser::scroll_into_view(&format!("step-{step}")))
+                                    >
+                                        <Lucide icon=Icon::BookOpen size=14 />
+                                        {format!("In the lesson: step {}", step + 1)}
+                                    </Button>
+                                </div>
+                            }
+                            .into_any()
+                        } else {
+                            view! { <p class=HINT>{step_line(step)}</p> }.into_any()
+                        }}
                     </div>
                 }
                 .into_any(),
@@ -833,8 +853,9 @@ fn practice_view(
 /// Practice for a lesson that is a gap: a few questions the model writes
 /// on request, checked on the server before they come here. Shown only
 /// where the rules offer it; nothing is written until the owner asks.
+/// `shown` is how many of the lesson's steps the page shows.
 #[component]
-pub fn PracticeCard(lesson: String) -> impl IntoView {
+pub fn PracticeCard(lesson: String, #[prop(into)] shown: Signal<usize>) -> impl IntoView {
     let app = state();
     let lesson = StoredValue::new(lesson);
     let tick = RwSignal::new(0_u32);
@@ -864,18 +885,23 @@ pub fn PracticeCard(lesson: String) -> impl IntoView {
             busy.try_set(false);
         });
     };
-    // Asked for from the gaps: once it is there, scroll to it.
+    // Asked for from the gaps: once it is there, scroll to it. Whatever
+    // the answer (not offered, or not loaded), the ask is spent here.
     Effect::new(move |_| {
-        if practice
+        let Some(offered) = practice
             .data
-            .with(|p| matches!(p, Some(Ok(p)) if p.offered))
-            && app.to_practice.get_value()
-        {
+            .with(|p| p.as_ref().map(|p| p.as_ref().is_ok_and(|p| p.offered)))
+        else {
+            return;
+        };
+        if app.to_practice.get_value() {
             app.to_practice.set_value(false);
-            set_timeout(
-                || browser::scroll_into_view("practice"),
-                Duration::from_millis(0),
-            );
+            if offered {
+                set_timeout(
+                    || browser::scroll_into_view("practice"),
+                    Duration::from_millis(0),
+                );
+            }
         }
     });
     move || match practice.data.get() {
@@ -911,7 +937,7 @@ pub fn PracticeCard(lesson: String) -> impl IntoView {
                         {written.then(|| view! {
                             <ul class=ROW_LIST>
                                 {set.questions.into_iter().enumerate().map(|(at, question)| {
-                                    practice_view(lesson, at, question, model.clone(), error)
+                                    practice_view(lesson, at, question, model.clone(), error, shown)
                                 }).collect_view()}
                             </ul>
                         })}
@@ -1043,6 +1069,7 @@ mod tests {
             matches!(&asked.answer, Answer::Choice { options, correct: 0 } if options.len() == 4)
         );
         assert!(asked.hint.is_empty() && asked.figure.is_none());
+        assert_eq!(step_line(4), "In step 5, further on in this lesson.");
     }
 
     #[test]

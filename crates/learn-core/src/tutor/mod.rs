@@ -31,7 +31,7 @@ use learn_types::tutor::{
     Tool, ToolRun, Verdict, Wants,
 };
 use learn_types::{Answer, Build, Lesson, Step, plain};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 
 use self::context::{Asked, MAX_ASKED, Place};
@@ -355,7 +355,13 @@ fn questions_for(place: &Place, seen: &Seen) -> Vec<String> {
 /// Practice was held off until the owner decided, so options saved
 /// before then say it is off whatever the owner wanted. Once, when the
 /// file is opened, they are turned on; a choice saved since stands.
+/// Looked at and done in one immediate transaction: a second process
+/// opening the file at the same time waits, then finds the marker.
 pub(crate) fn practice_decided(conn: &Connection) -> Res<()> {
+    let conn = db(Transaction::new_unchecked(
+        conn,
+        TransactionBehavior::Immediate,
+    ))?;
     let done: bool = db(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM tutor_options WHERE name = 'practice')",
         [],
@@ -364,7 +370,6 @@ pub(crate) fn practice_decided(conn: &Connection) -> Res<()> {
     if done {
         return Ok(());
     }
-    let conn = db(conn.unchecked_transaction())?;
     let saved: Option<String> = db(conn
         .query_row(
             "SELECT value FROM tutor_options WHERE name = 'options'",
@@ -384,7 +389,7 @@ pub(crate) fn practice_decided(conn: &Connection) -> Res<()> {
         ))?;
     }
     db(conn.execute(
-        "INSERT INTO tutor_options (name, value) VALUES ('practice', 'decided')",
+        "INSERT OR IGNORE INTO tutor_options (name, value) VALUES ('practice', 'decided')",
         [],
     ))?;
     db(conn.commit())

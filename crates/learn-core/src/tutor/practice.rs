@@ -38,10 +38,35 @@ pub const NONE_PASSED: &str =
 /// Said about a question that is not in the set.
 pub const NO_SUCH: &str = "That practice question is not there any more. Open the practice again.";
 
+/// A choice as text: a string, or a number written out ("16", "2.5").
+fn choice_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.trim().to_owned()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// An index: a whole number, or a string of digits ("2").
+fn index_of(value: &Value) -> Option<usize> {
+    match value {
+        Value::Number(n) => usize::try_from(n.as_u64()?).ok(),
+        Value::String(text) => {
+            let text = text.trim();
+            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            text.parse().ok()
+        }
+        _ => None,
+    }
+}
+
 /// One question as the model wrote it, if it passes: a question, exactly
-/// [`CHOICES`] choices that are filled in and all different, the right
-/// one's index among them, an explanation, a step (numbered from 1, as
-/// the model is shown them) that `lesson` has, and nothing too long.
+/// [`CHOICES`] choices that are filled in and all different (case and
+/// spacing aside), the right one's index among them, an explanation, a
+/// step (numbered from 1, as the model is shown them) that `lesson` has,
+/// and nothing too long.
 fn one(lesson: &Lesson, value: &Value) -> Option<PracticeQuestion> {
     let fits = |text: &str, max: usize| !text.is_empty() && text.chars().count() <= max;
     let prompt = text_of(value, "question");
@@ -53,18 +78,26 @@ fn one(lesson: &Lesson, value: &Value) -> Option<PracticeQuestion> {
         .get("choices")?
         .as_array()?
         .iter()
-        .map(|c| c.as_str().map(|c| c.trim().to_owned()))
+        .map(choice_text)
         .collect::<Option<_>>()?;
     if choices.len() != CHOICES || !choices.iter().all(|c| fits(c, MAX_CHOICE)) {
         return None;
     }
-    let mut different: Vec<String> = choices.iter().map(|c| c.to_lowercase()).collect();
+    let mut different: Vec<String> = choices
+        .iter()
+        .map(|c| {
+            c.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        })
+        .collect();
     different.sort();
     different.dedup();
     if different.len() != CHOICES {
         return None;
     }
-    let correct = usize::try_from(value.get("answer")?.as_u64()?).ok()?;
+    let correct = index_of(value.get("answer")?)?;
     let step = usize::try_from(value.get("step")?.as_u64()?).ok()?;
     if correct >= CHOICES || step == 0 || step > lesson.steps.len() {
         return None;
@@ -233,5 +266,99 @@ impl Service {
             }
         }
         self.practice(lesson, today)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn lesson() -> Lesson {
+        learn_content::lesson("bits.bytes").expect("lesson")
+    }
+
+    fn kept(question: Value) -> Option<PracticeQuestion> {
+        let (kept, _) =
+            check(&lesson(), &json!({ "questions": [question] }).to_string()).expect("read");
+        kept.into_iter().next()
+    }
+
+    fn written(choices: Value, answer: Value) -> Value {
+        json!({
+            "question": "How many values does one hex digit hold?",
+            "choices": choices,
+            "answer": answer,
+            "explain": "Four bits make sixteen values.",
+            "step": 1,
+        })
+    }
+
+    #[test]
+    fn numbers_as_choices_are_written_out() {
+        let q = kept(written(json!([16, 8, 4, 2.5]), json!(0))).expect("kept");
+        assert_eq!(q.choices, ["16", "8", "4", "2.5"]);
+        // Mixed with text, too.
+        let q = kept(written(json!(["sixteen", 8, "4", 2]), json!(1))).expect("kept");
+        assert_eq!(q.choices, ["sixteen", "8", "4", "2"]);
+        // Anything else is not a choice.
+        assert!(kept(written(json!([16, 8, 4, null]), json!(0))).is_none());
+        assert!(kept(written(json!([16, 8, 4, true]), json!(0))).is_none());
+        assert!(kept(written(json!([16, 8, 4, [2]]), json!(0))).is_none());
+    }
+
+    #[test]
+    fn an_answer_may_be_a_string_of_digits() {
+        let four = json!(["16", "8", "4", "2"]);
+        assert_eq!(
+            kept(written(four.clone(), json!("2"))).map(|q| q.correct),
+            Some(2)
+        );
+        assert_eq!(
+            kept(written(four.clone(), json!(" 3 "))).map(|q| q.correct),
+            Some(3)
+        );
+        for answer in [
+            json!("4"),
+            json!("two"),
+            json!("-1"),
+            json!("1.0"),
+            json!(""),
+            json!(1.5),
+            json!(-1),
+            json!(null),
+        ] {
+            assert!(
+                kept(written(four.clone(), answer.clone())).is_none(),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn choices_that_differ_only_in_spacing_are_the_same() {
+        assert!(
+            kept(written(
+                json!(["two  bits", "Two bits", "4", "8"]),
+                json!(0)
+            ))
+            .is_none()
+        );
+        assert!(
+            kept(written(
+                json!(["two\tbits", "two bits", "4", "8"]),
+                json!(0)
+            ))
+            .is_none()
+        );
+        assert!(kept(written(json!([16, "16", "4", "8"]), json!(0))).is_none());
+        // Different words stay different; the choice is shown as written.
+        let q = kept(written(
+            json!(["two  bits", "two bytes", "4", "8"]),
+            json!(0),
+        ))
+        .expect("kept");
+        assert_eq!(q.choices[0], "two  bits");
     }
 }

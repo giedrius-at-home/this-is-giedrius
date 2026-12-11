@@ -425,7 +425,7 @@ pub fn practice_system(count: usize) -> String {
     format!(
         "You are the tutor inside a learning app for one learner. The lessons are fixed and fact-checked; what you write is live and is not. Write {count} new multiple-choice practice questions on the lesson below, aimed at what the learner missed (\"What shows the gap\").
 - Build each one only from the lesson's text and its ideas. State no fact, figure or version the lesson does not give.
-- Do not copy the lesson's own questions; ask about the same ideas another way.
+- Do not repeat or reword the lesson's own questions, and do not state their answers: the learner still has to answer those. Ask about the same ideas another way.
 - Each question has exactly 4 choices, all different, and exactly one right one.
 - Plain text only: no HTML, no code blocks. Keep a question under 300 characters, a choice under 150, an explanation under 400.
 
@@ -465,9 +465,11 @@ fn evidence_text(lesson: &Lesson, evidence: &[Evidence]) -> String {
 }
 
 /// The prompt for practice questions on `lesson`, a gap that `evidence`
-/// shows: the lesson's own text step by step (each step as in a lookup,
-/// the steps the evidence names first when there is no room for all),
-/// its ideas from `links`, and what was missed.
+/// shows: the lesson's own text step by step (the steps the evidence
+/// names first when there is no room for all), its ideas from `links`,
+/// and what was missed. The lesson's own questions are told without
+/// their answers: those questions are what clears the gap, and what the
+/// model writes must not give them away.
 pub fn practice_prompt(lesson: &Lesson, evidence: &[Evidence]) -> String {
     let link = links::link(&lesson.id);
     let named: Vec<usize> = evidence
@@ -481,7 +483,7 @@ pub fn practice_prompt(lesson: &Lesson, evidence: &[Evidence]) -> String {
         .steps
         .iter()
         .enumerate()
-        .map(|(at, step)| (at, step_text(step, true)))
+        .map(|(at, step)| (at, step_text(step, false)))
         .collect();
     steps.sort_by_key(|(at, _)| (!named.contains(at), *at));
     let mut kept = Vec::new();
@@ -670,6 +672,66 @@ mod tests {
         assert!(system.contains("Write 3 new multiple-choice"));
         assert!(system.contains("exactly 4 choices"));
         assert!(system.contains("\"questions\""));
+        assert!(system.contains("do not state their answers"));
+    }
+
+    #[test]
+    fn practice_is_not_told_the_lessons_own_answers() {
+        for id in ["bits.bytes", "bits.binary", "bits.cache"] {
+            let lesson = learn_content::lesson(id).expect("lesson");
+            let text = practice_prompt(&lesson, &[]);
+            assert!(!text.contains("Its right answer"), "{id}");
+            let mut explained = 0;
+            for q in lesson.questions() {
+                // Its explanation names the answer: it is never told.
+                let why = q.explain.trim();
+                if why.chars().count() >= 20 {
+                    assert!(!text.contains(why), "{}", q.id);
+                    explained += 1;
+                }
+            }
+            assert!(explained > 0, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_long_lesson_is_cut_and_keeps_the_steps_the_evidence_names() {
+        let steps = (0..30)
+            .map(|i| Step::Text {
+                body: format!("marker-{i} {}", "word ".repeat(280)),
+            })
+            .collect();
+        let lesson = Lesson {
+            id: "test.long".into(),
+            title: "A long lesson".into(),
+            steps,
+            ..Lesson::default()
+        };
+        let evidence = [Evidence::Step {
+            lesson: "test.long".into(),
+            step: 25,
+            what: "The tutor's judgement".into(),
+            at: "2026-12-05".into(),
+        }];
+        let whole: usize = lesson
+            .steps
+            .iter()
+            .map(|s| step_text(s, false).chars().count())
+            .sum();
+        assert!(whole > MAX_LESSON * 3, "the lesson is longer than the cap");
+        let text = practice_prompt(&lesson, &evidence);
+        // Cut to the cap.
+        assert!(text.chars().count() <= MAX_LESSON + 1_000);
+        // The step the evidence names is kept, though it comes late.
+        assert!(text.contains("\nStep 26: marker-25 "));
+        // The rest is filled from the start, in order, as room allows.
+        assert!(text.contains("\nStep 1: marker-0 "));
+        assert!(!text.contains("marker-29 "));
+        let kept: Vec<usize> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("Step ")?.split_once(':')?.0.parse().ok())
+            .collect();
+        assert!(kept.is_sorted() && kept.len() < 10);
     }
 
     #[test]
