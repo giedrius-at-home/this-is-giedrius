@@ -934,7 +934,7 @@ impl Workers {
 
 impl Figure for Workers {
     fn size(&self) -> (u32, u32) {
-        (400, 330)
+        (400, 336)
     }
 
     fn draw(&self) -> String {

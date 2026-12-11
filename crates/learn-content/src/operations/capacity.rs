@@ -272,11 +272,13 @@ impl Figure for Queue {
             svg.text((44.0, q_y(h) + 4.0), "lf-small lf-end lf-muted", label);
         }
         for p in [50, 60, 70, 80, 90, 100] {
-            svg.text(
-                (q_x(f64::from(p)), 186.0),
-                "lf-small lf-mid lf-muted",
-                &format!("{p}%"),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if p == 100 {
+                (q_x(f64::from(p)) + 2.0, "lf-small lf-end lf-muted")
+            } else {
+                (q_x(f64::from(p)), "lf-small lf-mid lf-muted")
+            };
+            svg.text((x, 186.0), class, &format!("{p}%"));
         }
         svg.line((50.0, q_y(1.0)), (390.0, q_y(1.0)), "lf-bad-line lf-dash");
         for (k, c) in SIZES.iter().enumerate() {
@@ -899,11 +901,13 @@ impl Figure for Budget {
         svg.line((60.0, 30.0), (60.0, 170.0), "lf-rule");
         svg.line((60.0, 170.0), (390.0, 170.0), "lf-rule");
         for m in [0, 3, 6, 9, 12] {
-            svg.text(
-                (x(f64::from(m)), 184.0),
-                "lf-small lf-mid lf-muted",
-                &format!("{m} mo"),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (lx, class) = if m == 12 {
+                (x(f64::from(m)) + 2.0, "lf-small lf-end lf-muted")
+            } else {
+                (x(f64::from(m)), "lf-small lf-mid lf-muted")
+            };
+            svg.text((lx, 184.0), class, &format!("{m} mo"));
         }
         svg.line((60.0, y(GRANT)), (390.0, y(GRANT)), "lf-bad-line");
         svg.text((54.0, y(GRANT) + 4.0), "lf-small lf-end lf-muted", "grant");

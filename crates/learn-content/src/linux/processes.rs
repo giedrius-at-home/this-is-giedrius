@@ -1637,7 +1637,8 @@ impl Figure for Grace {
             };
             svg.text((x(second), 107.0), "lf-mid lf-tiny lf-muted", &label);
         }
-        svg.text((term, 122.0), "lf-mid lf-small lf-bold", "TERM");
+        // Its mark is at the left edge: the label is moved in a little.
+        svg.text((term + 4.0, 122.0), "lf-mid lf-small lf-bold", "TERM");
         svg.text((kill, 122.0), "lf-mid lf-small lf-bold lf-bad", "KILL");
         let (verdict, reason) = self.verdict();
         let tone = match self.end {

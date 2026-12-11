@@ -1302,7 +1302,13 @@ impl Figure for Down {
         svg.line((DOWN_X0, 32.0), (dx(DOWN_SPAN), 32.0), "lf-rule");
         for t in (0..=DOWN_SPAN).step_by(200) {
             svg.line((dx(t), 28.0), (dx(t), 36.0), "lf-rule");
-            svg.text((dx(t), 26.0), "lf-mid lf-small lf-muted", &t.to_string());
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if t == DOWN_SPAN {
+                (dx(t) + 2.0, "lf-end lf-small lf-muted")
+            } else {
+                (dx(t), "lf-mid lf-small lf-muted")
+            };
+            svg.text((x, 26.0), class, &t.to_string());
         }
         // The ping passes.
         svg.text((4.0, 58.0), "lf-small", "pings");

@@ -1320,7 +1320,8 @@ impl Figure for Weak {
         for (x, y) in weak.iter().chain(&strong) {
             svg.circle((*x, *y), 3.0, "lf-on");
         }
-        svg.text((8.0, 284.0), "lf-small lf-bold", "weak T");
+        // On the line above its row: the first time starts under it.
+        svg.text((8.0, 268.0), "lf-small lf-bold", "weak T");
         let (f, c, k) = self.parts();
         for e in (0..=W_TOP).step_by(2) {
             let p = f64::from(1u32 << e);

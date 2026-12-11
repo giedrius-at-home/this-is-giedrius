@@ -1042,7 +1042,7 @@ impl Figure for Deques {
         let status = if p.ended {
             format!("done at tick {}", p.finish)
         } else if self.steps == 0 {
-            "tick 0, before the first step".to_owned()
+            "tick 0, no step yet".to_owned()
         } else {
             format!("tick {}", p.now)
         };
@@ -2001,11 +2001,13 @@ impl Figure for Cutoff {
             "lf-none lf-accent-line",
         );
         for b in [0u32, 4, 8, 12, 14] {
-            svg.text(
-                (px(f64::from(b)), bottom + 14.0),
-                "lf-mid lf-small lf-muted",
-                &whole(1 << b),
-            );
+            // The last label ends at its point, inside the figure.
+            let (x, class) = if b == 14 {
+                (px(f64::from(b)) + 4.0, "lf-end lf-small lf-muted")
+            } else {
+                (px(f64::from(b)), "lf-mid lf-small lf-muted")
+            };
+            svg.text((x, bottom + 14.0), class, &whole(1 << b));
         }
         svg.text(
             (right, bottom + 30.0),

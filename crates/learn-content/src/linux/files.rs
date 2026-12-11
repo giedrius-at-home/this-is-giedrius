@@ -1237,9 +1237,10 @@ impl TinyFs {
                 );
             }
         }
+        // Ends with the box under it, inside the figure.
         svg.text(
-            (356.0, 142.0),
-            "lf-mid lf-small lf-muted",
+            (396.0, 142.0),
+            "lf-end lf-small lf-muted",
             "by inode number",
         );
         svg.rect((316.0, 150.0, 80.0, 60.0), 5.0, "lf-box");

@@ -264,11 +264,13 @@ impl Figure for Mtbf {
             svg.text((44.0, mtbf_y(p) + 4.0), "lf-small lf-end lf-muted", label);
         }
         for h in [0, 24, 48, 72, 96, 120, 144, 168] {
-            svg.text(
-                (mtbf_x(f64::from(h)), 138.0),
-                "lf-tiny lf-mid lf-muted",
-                &format!("{h} h"),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if h == 168 {
+                (mtbf_x(f64::from(h)) + 2.0, "lf-tiny lf-end lf-muted")
+            } else {
+                (mtbf_x(f64::from(h)), "lf-tiny lf-mid lf-muted")
+            };
+            svg.text((x, 138.0), class, &format!("{h} h"));
         }
         let mut d = String::new();
         for i in 0..=84 {
@@ -563,11 +565,13 @@ impl Figure for Gaps {
             (4, "10k"),
             (5, "100k"),
         ] {
-            svg.text(
-                (gap_x(10_f64.powi(e)), 194.0),
-                "lf-small lf-mid lf-muted",
-                label,
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if e == 5 {
+                (gap_x(10_f64.powi(e)) + 2.0, "lf-small lf-end lf-muted")
+            } else {
+                (gap_x(10_f64.powi(e)), "lf-small lf-mid lf-muted")
+            };
+            svg.text((x, 194.0), class, label);
         }
         svg.text(
             (220.0, 210.0),
