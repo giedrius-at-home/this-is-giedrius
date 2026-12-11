@@ -43,19 +43,40 @@ jobs:
       # The commit CI passed, not whatever main points at by now.
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
+      # A release tags its commit, and GitHub refuses that tag (403 "Resource
+      # not accessible by integration") when the commit's workflow files
+      # differ from main's: the token may not change workflows. CI runs one
+      # at a time on the Oracle runner, so a release can start for a commit
+      # main has already moved past. That commit is in the newer push, which
+      # releases it, so an older one is skipped instead of built for nothing.
+      - name: Still the newest push
+        run: |
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$main" != "$SHA" ]; then
+            echo "::notice::main moved on to $main; that push releases $SHA too."
+            echo "NEWEST=false" >> "$GITHUB_ENV"
+          else
+            echo "NEWEST=true" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.NEWEST == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Toolchain from rust-toolchain.toml
+        if: env.NEWEST == 'true'
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.NEWEST == 'true'
       - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        if: env.NEWEST == 'true'
         with:
           tool: trunk@0.22.1,cargo-binstall
       - name: Install the Tauri CLI
+        if: env.NEWEST == 'true'
         run: cargo binstall -y --locked tauri-cli@2.12.4
 
       - name: Pick the version
+        if: env.NEWEST == 'true'
         run: |
           latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || echo v0.0.0)
           LATEST="$latest" python3 - <<'PY'
@@ -72,6 +93,7 @@ jobs:
           PY
 
       - name: Build and sign
+        if: env.NEWEST == 'true'
         working-directory: app/src-tauri
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -79,6 +101,7 @@ jobs:
         run: cargo tauri build --bundles app
 
       - name: Publish release
+        if: env.NEWEST == 'true'
         run: |
           # GitHub turns the spaces of an asset's name into dots, so the
           # bundle is published under a name without any. The signature is
@@ -86,10 +109,18 @@ jobs:
           bundle="target/release/bundle/macos/This is Giedrius.app.tar.gz"
           cp "$bundle" Giedrius.app.tar.gz
           cp "$bundle.sig" Giedrius.app.tar.gz.sig
+          # main may have moved on while this built (see the first step).
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$main" != "$SHA" ]; then
+            echo "::notice::main moved on to $main while this built; that push releases $SHA too."
+            echo "NEWEST=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
           gh release create "$TAG" --target "$SHA" --title "This is Giedrius $TAG" --generate-notes \
             Giedrius.app.tar.gz Giedrius.app.tar.gz.sig
 
       - name: Publish latest.json
+        if: env.NEWEST == 'true'
         run: |
           # API asset URLs, because the repository is private: the app sends
           # its token and Accept: application/octet-stream to download them.
