@@ -1423,7 +1423,7 @@ timestamp, temperature.gpu, power.draw [W], clocks_event_reasons.active, utiliza
 2026/12/10 03:40:28.779, 49, 21.53 W, 0x0000000000000001, 0 %, 367 MHz
 ```
 
-{capped} samples in a row carry the same reason. *Inside a GPU server* read this GPU's `Current Power Limit` as `60.00 W`. And from `nvidia-smi -q` after the load:
+{capped} samples in a row carry the same reason. *Inside a GPU server*, in the next course, reads this GPU's `Current Power Limit` as `60.00 W`. And from `nvidia-smi -q` after the load:
 
 ```
     Clocks Event Reasons Counters
