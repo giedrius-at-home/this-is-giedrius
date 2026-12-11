@@ -192,7 +192,6 @@ fn Published(project: String, url: String) -> impl IntoView {
             <CardHeader>
                 <div>
                     <CardTitle level=Heading::H3>"Published"</CardTitle>
-                    <CardDescription>"A finished build is yours to show: its repository, with a README that says what you measured."</CardDescription>
                 </div>
             </CardHeader>
             <form
@@ -299,7 +298,7 @@ pub fn BuildPage(id: String) -> impl IntoView {
                         <CardHeader>
                             <div>
                                 <CardTitle level=Heading::H3>"Measured"</CardTitle>
-                                <CardDescription>"Your own numbers, on your own machine. Write down what changed each time."</CardDescription>
+                                <CardDescription>"Write down what changed each time."</CardDescription>
                             </div>
                         </CardHeader>
                         <div class=ROW_LIST>

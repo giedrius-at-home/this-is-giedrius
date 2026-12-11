@@ -97,7 +97,7 @@ pub fn CoursePage(id: String) -> impl IntoView {
                             />
                         })}
                         {if build.id.is_empty() {
-                            view! { <p class=HINT>"Its spec and tests come with the course."</p> }.into_any()
+                            ().into_any()
                         } else {
                             view! {
                                 <div class=ACTIONS>
@@ -181,7 +181,6 @@ pub fn CoursePage(id: String) -> impl IntoView {
                                     <Lucide icon=Icon::BookOpen size=12 />
                                     "Reading"
                                 </span>
-                                <CardDescription>"The primary sources. Read them beside the lessons, not instead."</CardDescription>
                             </div>
                         </CardHeader>
                         <ul class=ROW_LIST>
