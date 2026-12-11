@@ -7,6 +7,7 @@
 
 mod ai;
 mod bank;
+mod learn;
 mod model;
 mod notify;
 mod remote;
@@ -586,6 +587,10 @@ fn main() {
     let remote: Option<&'static remote::Remote> = remote::Remote::configured()
         .expect("this-is-giedrius/server-url")
         .map(|r| &*Box::leak(Box::new(r)));
+    // Local mode: Learn's file beside the ledger (`learn.rs`).
+    let learn: Option<&'static learn_commands::laptop::Local> = remote
+        .is_none()
+        .then(|| &*Box::leak(Box::new(learn_commands::laptop::Local::open())));
     let local: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
             dashboard,
@@ -688,9 +693,15 @@ fn main() {
         .manage(this_is_giedrius_bank::Syncer::default())
         .manage(model::Model::default())
         .manage(this_is_giedrius_ai::Assistant::default())
-        .invoke_handler(move |invoke| match remote {
-            Some(remote) if remote.takes(invoke.message.command()) => {
+        .invoke_handler(move |invoke| match (remote, learn) {
+            (Some(remote), _) if remote.takes(invoke.message.command()) => {
                 remote.forward(invoke);
+                true
+            }
+            // Learn's commands are answered by name, from the one list
+            // the server answers too.
+            (None, Some(learn)) if learn::takes(invoke.message.command()) => {
+                learn::answer(learn, invoke);
                 true
             }
             _ => local(invoke),

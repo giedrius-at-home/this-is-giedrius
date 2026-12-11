@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-tutor-ask"
+description = "Enables the learn_tutor_ask command without any pre-configured scope."
+commands.allow = ["learn_tutor_ask"]
+
+[[permission]]
+identifier = "deny-learn-tutor-ask"
+description = "Denies the learn_tutor_ask command without any pre-configured scope."
+commands.deny = ["learn_tutor_ask"]

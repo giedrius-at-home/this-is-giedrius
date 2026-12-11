@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-practice-new"
+description = "Enables the learn_practice_new command without any pre-configured scope."
+commands.allow = ["learn_practice_new"]
+
+[[permission]]
+identifier = "deny-learn-practice-new"
+description = "Denies the learn_practice_new command without any pre-configured scope."
+commands.deny = ["learn_practice_new"]

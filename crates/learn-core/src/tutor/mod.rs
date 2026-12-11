@@ -604,7 +604,34 @@ impl Service {
             predict: place.is_run(),
             rung: Self::rung_in(&conn, spot)?,
             log: Self::log_in(&conn, spot)?,
+            builds_folder: tools.folder(),
         })
+    }
+
+    /// The folder that holds the owner's builds, as the owner set it for
+    /// the tools that run code on the laptop; empty until then. Kept with
+    /// the tutor's options, apart from them: only the desktop app uses it.
+    pub fn builds_folder(&self) -> Res<String> {
+        let saved: Option<String> = db(self
+            .conn()
+            .query_row(
+                "SELECT value FROM tutor_options WHERE name = 'builds_folder'",
+                [],
+                |r| r.get(0),
+            )
+            .optional())?;
+        Ok(saved.unwrap_or_default())
+    }
+
+    /// Keep `folder` as the builds folder (empty: unset). Whether it is a
+    /// folder that may be used is the caller's to check.
+    pub fn save_builds_folder(&self, folder: &str) -> Res<String> {
+        db(self.conn().execute(
+            "INSERT INTO tutor_options (name, value) VALUES ('builds_folder', ?1)
+             ON CONFLICT (name) DO UPDATE SET value = ?1",
+            [folder],
+        ))?;
+        Ok(folder.to_owned())
     }
 
     /// Lines of code the hints at `spot` have held, all told.

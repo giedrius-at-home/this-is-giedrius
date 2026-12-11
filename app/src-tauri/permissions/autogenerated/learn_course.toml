@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-course"
+description = "Enables the learn_course command without any pre-configured scope."
+commands.allow = ["learn_course"]
+
+[[permission]]
+identifier = "deny-learn-course"
+description = "Denies the learn_course command without any pre-configured scope."
+commands.deny = ["learn_course"]

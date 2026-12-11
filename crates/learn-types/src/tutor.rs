@@ -366,6 +366,11 @@ pub struct Panel {
     pub rung: Option<Rung>,
     /// The exchanges at this spot, oldest first.
     pub log: Vec<Exchange>,
+    /// The folder that holds the owner's builds, where the tools that run
+    /// code run them: only where they can (the desktop app in local
+    /// mode), empty until the owner sets it. Absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds_folder: Option<String>,
 }
 
 /// What a line of the route asks the owner to do.

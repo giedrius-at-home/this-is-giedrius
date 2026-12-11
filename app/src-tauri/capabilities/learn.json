@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "learn",
+  "description": "The main window may call Learn's commands. Written by build.rs from crates/learn-commands/src/names.rs: do not edit.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-learn-home",
+    "allow-learn-course",
+    "allow-learn-lesson",
+    "allow-learn-reach",
+    "allow-learn-answer",
+    "allow-learn-reviews",
+    "allow-learn-build",
+    "allow-learn-set-milestone",
+    "allow-learn-add-measurement",
+    "allow-learn-delete-measurement",
+    "allow-learn-publish",
+    "allow-learn-route",
+    "allow-learn-gaps",
+    "allow-learn-decide-gap",
+    "allow-learn-tutor-panel",
+    "allow-learn-tutor-options",
+    "allow-learn-tutor-reset",
+    "allow-learn-practice",
+    "allow-learn-practice-answer",
+    "allow-learn-tutor-ask",
+    "allow-learn-route-words",
+    "allow-learn-practice-new",
+    "allow-learn-builds-folder"
+  ]
+}

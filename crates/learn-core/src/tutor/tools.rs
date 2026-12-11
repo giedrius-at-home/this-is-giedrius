@@ -4,7 +4,9 @@
 //! tools that run the owner's code (tests, a compile, Miri, sanitizers)
 //! run only on the owner's laptop, through the desktop app: from the web
 //! there is [`NotHere`], which runs nothing and says so. The laptop's
-//! own implementation of [`Tools`] comes with the desktop work.
+//! own implementation of [`Tools`] is the desktop app's (the `laptop`
+//! part of `learn-commands`): it runs a milestone's fixed check, and
+//! nothing the model names.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -36,6 +38,12 @@ pub trait Tools {
     /// model asked for (a test's name, a file). It must not claim a run
     /// that did not happen: `ran` is false unless the tool really ran.
     fn run(&self, tool: Tool, spot: &Spot, asked: &str) -> ToolRun;
+
+    /// The folder that holds the owner's builds, where these tools run
+    /// them (empty until the owner sets it); `None` where nothing runs.
+    fn folder(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Said when the model names the reference solutions.

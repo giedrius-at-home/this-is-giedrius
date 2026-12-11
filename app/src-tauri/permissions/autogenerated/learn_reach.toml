@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-reach"
+description = "Enables the learn_reach command without any pre-configured scope."
+commands.allow = ["learn_reach"]
+
+[[permission]]
+identifier = "deny-learn-reach"
+description = "Denies the learn_reach command without any pre-configured scope."
+commands.deny = ["learn_reach"]

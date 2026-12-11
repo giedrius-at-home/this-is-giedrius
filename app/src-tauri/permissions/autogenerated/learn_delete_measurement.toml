@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-delete-measurement"
+description = "Enables the learn_delete_measurement command without any pre-configured scope."
+commands.allow = ["learn_delete_measurement"]
+
+[[permission]]
+identifier = "deny-learn-delete-measurement"
+description = "Denies the learn_delete_measurement command without any pre-configured scope."
+commands.deny = ["learn_delete_measurement"]

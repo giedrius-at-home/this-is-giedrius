@@ -202,6 +202,23 @@ fn each_hint_is_one_rung_up_and_the_last_feeds_review() {
     s.tutor_reset(&spot).expect("reset");
     let panel = s.tutor_panel(&spot, &NotHere).expect("panel");
     assert!(panel.rung.is_none() && panel.log.is_empty());
+    // Where nothing runs there is no builds folder, not even in the JSON.
+    assert_eq!(panel.builds_folder, None);
+    let json = serde_json::to_value(&panel).expect("json");
+    assert!(json.get("builds_folder").is_none());
+    // The laptop's folder is kept apart from the options.
+    assert_eq!(s.builds_folder().expect("folder"), "");
+    s.save_builds_folder("/Users/me/code").expect("saved");
+    assert_eq!(s.builds_folder().expect("folder"), "/Users/me/code");
+    assert_eq!(s.tutor_options().expect("options"), panel.options);
+    assert_eq!(
+        s.tutor_panel(&spot, &Laptop { passes: true })
+            .expect("panel")
+            .builds_folder,
+        None
+    );
+    s.save_builds_folder("").expect("unset");
+    assert_eq!(s.builds_folder().expect("folder"), "");
     // Started again, the ladder climbs from the bottom.
     let reply = s
         .ask_tutor(

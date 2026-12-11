@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-decide-gap"
+description = "Enables the learn_decide_gap command without any pre-configured scope."
+commands.allow = ["learn_decide_gap"]
+
+[[permission]]
+identifier = "deny-learn-decide-gap"
+description = "Denies the learn_decide_gap command without any pre-configured scope."
+commands.deny = ["learn_decide_gap"]

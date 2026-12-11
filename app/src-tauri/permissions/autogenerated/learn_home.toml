@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-home"
+description = "Enables the learn_home command without any pre-configured scope."
+commands.allow = ["learn_home"]
+
+[[permission]]
+identifier = "deny-learn-home"
+description = "Denies the learn_home command without any pre-configured scope."
+commands.deny = ["learn_home"]

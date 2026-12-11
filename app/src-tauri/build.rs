@@ -87,10 +87,46 @@ const COMMANDS: &[&str] = &[
     "research_merchant",
 ];
 
+// Learn's command names (`PLAIN`, `ASKS_A_MODEL`, `LAPTOP_ONLY`), from the
+// one list the dispatcher answers.
+include!("../../crates/learn-commands/src/names.rs");
+
+/// Learn's commands, all of them.
+fn learn() -> Vec<&'static str> {
+    PLAIN
+        .iter()
+        .chain(ASKS_A_MODEL.iter())
+        .chain(LAPTOP_ONLY.iter())
+        .copied()
+        .collect()
+}
+
+/// The capability that lets the main window call Learn's commands,
+/// written from the names: `capabilities/learn.json`. Rewritten only when
+/// it changes, so it does not make the next build run again.
+fn learn_capability(names: &[&str]) {
+    let allows: Vec<String> = names
+        .iter()
+        .map(|n| format!("    \"allow-{}\"", n.replace('_', "-")))
+        .collect();
+    let json = format!(
+        "{{\n  \"$schema\": \"../gen/schemas/desktop-schema.json\",\n  \"identifier\": \"learn\",\n  \"description\": \"The main window may call Learn's commands. Written by build.rs from crates/learn-commands/src/names.rs: do not edit.\",\n  \"windows\": [\n    \"main\"\n  ],\n  \"permissions\": [\n{}\n  ]\n}}\n",
+        allows.join(",\n")
+    );
+    let path = std::path::Path::new("capabilities/learn.json");
+    if std::fs::read_to_string(path).ok().as_deref() != Some(json.as_str()) {
+        std::fs::write(path, json).expect("capabilities/learn.json");
+    }
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=../../crates/learn-commands/src/names.rs");
+    let learn = learn();
+    learn_capability(&learn);
+    let commands: Vec<&'static str> = COMMANDS.iter().copied().chain(learn).collect();
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+            .app_manifest(tauri_build::AppManifest::new().commands(Vec::leak(commands))),
     )
     .expect("failed to run tauri-build");
 }
