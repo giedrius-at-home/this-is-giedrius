@@ -69,6 +69,14 @@ export function remembered(key) {
 export function remember(key, value) {
   try { localStorage.setItem(key, value); } catch (_) {}
 }
+// A note kept only while this window is open: a reload keeps it, closing
+// the app (or the browser tab) forgets it.
+export function session_get(key) {
+  try { return sessionStorage.getItem(key) || ''; } catch (_) { return ''; }
+}
+export function session_set(key, value) {
+  try { sessionStorage.setItem(key, value); } catch (_) {}
+}
 export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
 export function origin() { return location.origin; }
@@ -123,6 +131,10 @@ extern "C" {
     /// What [`remember`] kept under `key` on this device; empty when nothing.
     pub fn remembered(key: &str) -> String;
     pub fn remember(key: &str, value: &str);
+    /// What [`session_set`] kept under `key` while this window is open;
+    /// empty when nothing.
+    pub fn session_get(key: &str) -> String;
+    pub fn session_set(key: &str, value: &str);
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
@@ -142,4 +154,27 @@ pub fn reason(error: &JsValue) -> String {
     error
         .as_string()
         .unwrap_or_else(|| "Something went wrong in the browser.".to_owned())
+}
+
+/// Keeps the choice in `chosen` (one of `all`) across a reload of the page,
+/// until the app is closed: the kept choice is put back now, and every
+/// later choice is kept under `key`.
+pub fn keep_choice<T>(key: &'static str, chosen: leptos::prelude::RwSignal<T>, all: &'static [T])
+where
+    T: Copy + PartialEq + Send + Sync + 'static,
+{
+    use leptos::prelude::*;
+    if let Some(kept) = session_get(key)
+        .parse::<usize>()
+        .ok()
+        .and_then(|i| all.get(i))
+    {
+        chosen.set(*kept);
+    }
+    Effect::new(move |_| {
+        let now = chosen.get();
+        if let Some(i) = all.iter().position(|t| *t == now) {
+            session_set(key, &i.to_string());
+        }
+    });
 }
