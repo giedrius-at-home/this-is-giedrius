@@ -316,11 +316,13 @@ impl Figure for Rate {
         for k in 0..=5 {
             let t = f64::from(k) * 60.0;
             svg.line((rate_x(t), 190.0), (rate_x(t), 194.0), "lf-line");
-            svg.text(
-                (rate_x(t), 206.0),
-                "lf-small lf-mid lf-muted",
-                &format!("{} s", k * 60),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if k == 5 {
+                (rate_x(t) + 2.0, "lf-small lf-end lf-muted")
+            } else {
+                (rate_x(t), "lf-small lf-mid lf-muted")
+            };
+            svg.text((x, 206.0), class, &format!("{} s", k * 60));
         }
         for v in [0.0, 200.0, 400.0] {
             svg.text(

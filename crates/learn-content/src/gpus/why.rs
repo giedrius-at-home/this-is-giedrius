@@ -1149,11 +1149,13 @@ impl Figure for Pipeline {
             svg.text((x0 - 4.0, gy(g) + 4.0), "lf-end lf-small lf-muted", name);
         }
         for s in [0.0, 50.0, 100.0] {
-            svg.text(
-                (sx(s), y1 + 16.0),
-                "lf-mid lf-small lf-muted",
-                &format!("{s:.0}%"),
-            );
+            // The last label ends at the plot's edge, inside the figure.
+            let (x, class) = if s == 100.0 {
+                (x1 + 2.0, "lf-end lf-small lf-muted")
+            } else {
+                (sx(s), "lf-mid lf-small lf-muted")
+            };
+            svg.text((x, y1 + 16.0), class, &format!("{s:.0}%"));
         }
         svg.text((x1, y1 + 30.0), "lf-end lf-small lf-muted", "share moved");
         let mut d = String::new();

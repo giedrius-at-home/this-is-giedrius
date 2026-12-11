@@ -2019,13 +2019,22 @@ impl Cwnd {
         };
         svg.path(&polyline(&pts(reno)), "lf-none lf-line lf-dash");
         svg.path(&polyline(&pts(cubic)), "lf-none lf-accent-line");
-        for (avg, name, class) in [
-            (self.cubic.avg, "CUBIC avg", "lf-tiny lf-accent"),
-            (self.reno.avg, "Reno avg", "lf-tiny"),
+        // Two averages closer than a line of text: Reno's label goes
+        // left of CUBIC's instead of on top of it.
+        let at = |avg: f64| y0 + h - h * avg / top;
+        let close = (at(self.cubic.avg) - at(self.reno.avg)).abs() < 12.0;
+        for (avg, name, class, end) in [
+            (self.cubic.avg, "CUBIC avg", "lf-tiny lf-accent", x0 + w),
+            (
+                self.reno.avg,
+                "Reno avg",
+                "lf-tiny",
+                if close { x0 + w - 62.0 } else { x0 + w },
+            ),
         ] {
-            let y = y0 + h - h * avg / top;
+            let y = at(avg);
             svg.line((x0, y), (x0 + w, y), "lf-rule lf-dash");
-            svg.text((x0 + w, y - 3.0), &format!("lf-end {class}"), name);
+            svg.text((end, y - 3.0), &format!("lf-end {class}"), name);
         }
         svg.text(
             (x0, y0 + h + 14.0),

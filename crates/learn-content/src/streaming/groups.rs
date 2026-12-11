@@ -1125,18 +1125,17 @@ impl Figure for Assign {
         svg.text(
             (10.0, foot),
             "lf-small lf-bold",
-            &format!(
-                "last rebalance: {}; {} moved, {} paused",
-                self.last.what,
-                self.last.moved.len(),
-                self.last.paused.len()
-            ),
+            &format!("last rebalance: {}", self.last.what),
         );
+        // The counts go on the next line: "the group started with 8
+        // consumers" and them do not fit on one.
         svg.text(
             (10.0, foot + 20.0),
             "lf-small",
             &format!(
-                "{} working, {}",
+                "{} moved, {} paused; {} working, {}",
+                self.last.moved.len(),
+                self.last.paused.len(),
                 counted(self.members.len() - self.idle(), "consumer", "consumers"),
                 counted(self.idle(), "idle", "idle")
             ),
@@ -2176,7 +2175,8 @@ mod tests {
         assert!(f.reached(&want));
         assert!(f.readout().contains("c1 p0 p1, c2 p2 p3, c3 p4, c4 p5"));
         let d = f.draw();
-        assert!(d.contains("c4 joined; 1 moved, 1 paused"));
+        assert!(d.contains("last rebalance: c4 joined<"));
+        assert!(d.contains("1 moved, 1 paused; "));
         assert!(d.contains("group alerts"));
         assert!(d.contains(r#"data-hit="leave:4""#));
     }

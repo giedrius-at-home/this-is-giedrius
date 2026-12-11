@@ -1470,11 +1470,13 @@ impl Figure for Cache {
         svg.line((64.0, 140.0), (388.0, 140.0), "lf-line");
         for t in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0] {
             svg.line((x_of(t), 140.0), (x_of(t), 144.0), "lf-line");
-            svg.text(
-                (x_of(t), 155.0),
-                "lf-mid lf-tiny lf-muted",
-                &format!("{t} ms"),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if t == 12.0 {
+                (x_of(t) + 2.0, "lf-end lf-tiny lf-muted")
+            } else {
+                (x_of(t), "lf-mid lf-tiny lf-muted")
+            };
+            svg.text((x, 155.0), class, &format!("{t} ms"));
         }
         svg.line((x_of(cut), 28.0), (x_of(cut), 140.0), "lf-bad-line lf-dash");
         let told = self.told();

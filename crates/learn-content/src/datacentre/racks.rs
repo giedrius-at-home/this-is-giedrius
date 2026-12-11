@@ -1828,7 +1828,13 @@ impl Figure for Reach {
         svg.line((120.0, 116.0), (390.0, 116.0), "lf-rule");
         for (m, label) in [(1, "1 m"), (10, "10 m"), (100, "100 m"), (1000, "1 km")] {
             svg.line((x(m), 113.0), (x(m), 119.0), "lf-rule");
-            svg.text((x(m), 130.0), "lf-tiny lf-mid lf-muted", label);
+            // The last label ends at its tick, inside the figure.
+            let (lx, class) = if m == 1000 {
+                (x(m) + 2.0, "lf-tiny lf-end lf-muted")
+            } else {
+                (x(m), "lf-tiny lf-mid lf-muted")
+            };
+            svg.text((lx, 130.0), class, label);
         }
         for (_, short, d) in LINKS {
             svg.line(

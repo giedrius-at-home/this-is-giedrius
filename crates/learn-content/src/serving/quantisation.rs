@@ -1848,7 +1848,13 @@ impl Figure for Floor {
         for e in 0..=4 {
             let x = Self::x(10f64.powi(e));
             svg.line((x, 56.0), (x, 214.0), "lf-rule");
-            svg.text((x, 232.0), "lf-mid lf-small", &tidy(10f64.powi(e), 0));
+            // The last label ends at its line, inside the figure.
+            let (lx, class) = if e == 4 {
+                (x + 2.0, "lf-end lf-small")
+            } else {
+                (x, "lf-mid lf-small")
+            };
+            svg.text((lx, 232.0), class, &tidy(10f64.powi(e), 0));
         }
         svg.text(
             ((FX0 + FX1) / 2.0, 250.0),

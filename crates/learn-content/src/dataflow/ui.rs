@@ -792,7 +792,13 @@ impl Figure for Timeline {
         for t in (0..=600).step_by(120) {
             let tx = x(f64::from(t));
             svg.line((tx, 134.0), (tx, 138.0), "lf-rule");
-            svg.text((tx, 150.0), "lf-mid lf-tiny lf-muted", &format!("{t} s"));
+            // The last label ends at its tick, inside the figure.
+            let (lx, class) = if t == 600 {
+                (tx + 2.0, "lf-end lf-tiny lf-muted")
+            } else {
+                (tx, "lf-mid lf-tiny lf-muted")
+            };
+            svg.text((lx, 150.0), class, &format!("{t} s"));
         }
         // What the pressed item was.
         let mut y = 174.0;

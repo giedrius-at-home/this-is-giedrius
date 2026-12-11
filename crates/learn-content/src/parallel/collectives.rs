@@ -1692,22 +1692,23 @@ impl Figure for Time {
         ];
         let marks = ["lf-bad-line", "lf-accent-line", "lf-good-line lf-dash"];
         for (i, (text, mark)) in rows.iter().zip(marks).enumerate() {
-            let y = 262.0 + 18.0 * i as f64;
+            // A row lower than "ranks P" under the axis, clear of it.
+            let y = 268.0 + 18.0 * i as f64;
             svg.line((8.0, y - 4.0), (28.0, y - 4.0), mark);
             svg.text((34.0, y), "lf-small", text);
         }
         svg.text(
-            (392.0, 262.0),
+            (392.0, 268.0),
             "lf-end lf-small lf-bold",
             &format!("P = {}", self.p),
         );
         svg.text(
-            (392.0, 280.0),
+            (392.0, 286.0),
             "lf-end lf-small",
             &format!("tree {}× linear", tidy(self.ratio(), 2)),
         );
         svg.text(
-            (392.0, 298.0),
+            (392.0, 304.0),
             "lf-end lf-small",
             &format!("fastest: {}", self.fastest()),
         );

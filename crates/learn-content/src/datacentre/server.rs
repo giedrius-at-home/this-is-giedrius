@@ -695,7 +695,7 @@ impl Dimms {
 
 impl Figure for Dimms {
     fn size(&self) -> (u32, u32) {
-        (400, 318)
+        (400, 334)
     }
 
     #[allow(clippy::cast_precision_loss, clippy::needless_range_loop)]
@@ -765,21 +765,30 @@ impl Figure for Dimms {
             },
             &format!("Every byte at {} GB/s or more", gbs(every)),
         );
-        match self.unbalanced() {
-            None => svg.text(
+        if let Some(why) = self.unbalanced() {
+            // The rule LP2283 wants goes on a line of its own.
+            let (head, rule) = match why.split_once("; ") {
+                Some((head, rule)) => (format!("{head};"), Some(rule)),
+                None => (why.clone(), None),
+            };
+            svg.text(
+                (8.0, 268.0),
+                "lf-small lf-bad",
+                &format!("Unbalanced: {head}"),
+            );
+            if let Some(rule) = rule {
+                svg.text((8.0, 284.0), "lf-small lf-bad", rule);
+            }
+        } else {
+            svg.text(
                 (8.0, 268.0),
                 "lf-small lf-good",
                 "Balanced by LP2283's rules",
-            ),
-            Some(why) => svg.text(
-                (8.0, 268.0),
-                "lf-small lf-bad",
-                &format!("Unbalanced: {why}"),
-            ),
-        };
-        svg.text((8.0, 290.0), "lf-tiny lf-muted", &self.said);
+            );
+        }
+        svg.text((8.0, 306.0), "lf-tiny lf-muted", &self.said);
         svg.text(
-            (8.0, 308.0),
+            (8.0, 324.0),
             "lf-tiny lf-muted",
             "One DIMM a channel: 6 400 MT/s; two in any channel: 4 400 MT/s",
         );

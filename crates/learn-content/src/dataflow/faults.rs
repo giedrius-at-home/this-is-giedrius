@@ -675,7 +675,13 @@ impl Figure for Graph {
         svg.text((8.0, 204.0), "lf-small lf-muted", "time, s");
         for k in 0..=10 {
             let t = f64::from(k) * 10.0;
-            svg.text((Self::x(t), 204.0), "lf-mid lf-small", &tidy(t, 0));
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if k == 10 {
+                (Self::x(t) + 2.0, "lf-end lf-small")
+            } else {
+                (Self::x(t), "lf-mid lf-small")
+            };
+            svg.text((x, 204.0), class, &tidy(t, 0));
         }
         // The key.
         let key = [
@@ -1506,11 +1512,13 @@ impl Figure for Spec {
         svg.text((4.0, 250.0), "lf-small lf-muted", "time, s");
         for k in 0..=7 {
             let t = k * 200;
-            svg.text(
-                (Self::x(t), 250.0),
-                "lf-mid lf-small",
-                &tidy(f64::from(t) / 10.0, 0),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if k == 7 {
+                (Self::x(t) + 2.0, "lf-end lf-small")
+            } else {
+                (Self::x(t), "lf-mid lf-small")
+            };
+            svg.text((x, 250.0), class, &tidy(f64::from(t) / 10.0, 0));
         }
         svg.text(
             (8.0, 276.0),

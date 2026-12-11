@@ -1927,7 +1927,8 @@ impl Figure for Hist {
                 self.queue()
             ),
         };
-        svg.text((8.0, 310.0), "lf-small lf-bold", &info);
+        // Not bold: the longest line only just fits as it is.
+        svg.text((8.0, 310.0), "lf-small", &info);
         svg.done()
     }
 

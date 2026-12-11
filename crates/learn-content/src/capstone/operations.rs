@@ -900,7 +900,7 @@ impl Hist {
 
 impl Figure for Hist {
     fn size(&self) -> (u32, u32) {
-        (400, 320)
+        (400, 324)
     }
 
     fn draw(&self) -> String {
@@ -1020,18 +1020,32 @@ impl Figure for Hist {
             ((xt + 4.0, ""), (xe - 4.0, "lf-end"))
         };
         svg.text((tl.0, yq - 6.0), &format!("lf-small {}", tl.1), "true");
+        let (word, wide) = if self.estimate() > H_TOP {
+            ("estimate, off the edge", 126.0)
+        } else {
+            ("estimate", 50.0)
+        };
+        // Too near the right edge for the label on the right of its
+        // point: it goes on the left, under the line, clear of "true".
+        let (ex, ey, anchor) = if el.1.is_empty() && el.0 + wide > 396.0 {
+            (xe - 4.0, yq + 16.0, "lf-end")
+        } else {
+            (el.0, yq - 6.0, el.1)
+        };
+        svg.text((ex, ey), &format!("lf-small lf-accent {anchor}"), word);
+        // The share on two lines when the buckets cannot say it.
+        let share = self.share_text();
+        match share.split_once("; ") {
+            Some((head, tail)) => {
+                svg.text((8.0, 278.0), "lf-small", &format!("{head};"));
+                svg.text((8.0, 294.0), "lf-small", tail);
+            }
+            None => {
+                svg.text((8.0, 278.0), "lf-small", &share);
+            }
+        }
         svg.text(
-            (el.0, yq - 6.0),
-            &format!("lf-small lf-accent {}", el.1),
-            if self.estimate() > H_TOP {
-                "estimate, off the edge"
-            } else {
-                "estimate"
-            },
-        );
-        svg.text((8.0, 284.0), "lf-small", &self.share_text());
-        svg.text(
-            (8.0, 304.0),
+            (8.0, 314.0),
             "lf-small lf-muted",
             if self.in_top() {
                 "The percentile is in the +Inf bucket: the answer is the last finite bound."
@@ -1605,11 +1619,13 @@ impl Figure for Burn {
             svg.text((x_of(s as f64), top - 4.0), "lf-mid lf-tiny", name);
         }
         for day in (0..=30).step_by(5) {
-            svg.text(
-                (x_of(day as f64 * 1440.0), bottom + 12.0),
-                "lf-mid lf-tiny lf-muted",
-                &format!("day {day}"),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if day == 30 {
+                (x_of(day as f64 * 1440.0) + 2.0, "lf-end lf-tiny lf-muted")
+            } else {
+                (x_of(day as f64 * 1440.0), "lf-mid lf-tiny lf-muted")
+            };
+            svg.text((x, bottom + 12.0), class, &format!("day {day}"));
         }
         // The alerts.
         for (row, (page, label)) in [(true, "pages"), (false, "tickets")].iter().enumerate() {

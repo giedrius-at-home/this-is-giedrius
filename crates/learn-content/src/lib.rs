@@ -306,4 +306,205 @@ mod tests {
             }
         }
     }
+
+    /// The width of `c` in a sans-serif face, in ems: Helvetica's
+    /// advances. The faces the app uses (San Francisco, Segoe UI, Roboto)
+    /// measured in Chrome at 1.07 to 1.09 times these on the figures'
+    /// labels; [`text_box`] adds a tenth to that.
+    fn em(c: char) -> f64 {
+        match c {
+            'i' | 'j' | 'l' => 0.222,
+            '\'' | '|' => 0.26,
+            ' ' | '.' | ',' | ':' | ';' | '!' | 'f' | 't' | 'I' | '/' | '\\' | '[' | ']' | '·' => {
+                0.278
+            }
+            '(' | ')' | '-' | 'r' | '`' | '{' | '}' => 0.334,
+            '"' => 0.355,
+            '*' => 0.389,
+            'J' | 'c' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' => 0.5,
+            'a'
+            | 'b'
+            | 'd'
+            | 'e'
+            | 'g'
+            | 'h'
+            | 'n'
+            | 'o'
+            | 'p'
+            | 'q'
+            | 'u'
+            | 'L'
+            | '#'
+            | '$'
+            | '?'
+            | '_'
+            | '0'..='9' => 0.556,
+            '+' | '<' | '=' | '>' | '~' | '^' | '−' | '×' | '÷' => 0.584,
+            'F' | 'T' | 'Z' => 0.611,
+            'A' | 'B' | 'E' | 'K' | 'P' | 'S' | 'V' | 'X' | 'Y' | '&' => 0.667,
+            'C' | 'D' | 'H' | 'N' | 'R' | 'U' | 'w' => 0.722,
+            'G' | 'O' | 'Q' => 0.778,
+            'M' | 'm' => 0.833,
+            '%' => 0.889,
+            'W' => 0.944,
+            '@' => 1.015,
+            '\u{2009}' | '\u{202f}' => 0.17,
+            // Greek, arrows, superscripts, symbols: as wide as most.
+            _ => 0.6,
+        }
+    }
+
+    /// A label's box as (left, right, top, bottom), judged on the wide
+    /// side from its classes, as the app's stylesheet sizes them.
+    fn text_box(x: f64, y: f64, class: &str, text: &str) -> (f64, f64, f64, f64) {
+        let has = |name: &str| class.split_whitespace().any(|c| c == name);
+        let size = if has("lf-digit") {
+            20.0
+        } else if has("lf-big") {
+            17.0
+        } else if has("lf-small") {
+            11.0
+        } else if has("lf-tiny") {
+            9.5
+        } else {
+            13.0
+        };
+        let mut wide = if has("lf-mono") || has("lf-digit") {
+            text.chars().count() as f64 * 0.6 * size
+        } else {
+            text.chars().map(em).sum::<f64>() * size * 1.1
+        };
+        if has("lf-bold") || has("lf-big") || has("lf-digit") {
+            wide *= 1.06;
+        }
+        let left = if has("lf-mid") {
+            x - wide / 2.0
+        } else if has("lf-end") {
+            x - wide
+        } else {
+            x
+        };
+        (left, left + wide, y - 0.8 * size, y + 0.25 * size)
+    }
+
+    /// Every label of a drawing with its box, moved by the groups it is
+    /// in: (box, text).
+    fn labels(drawn: &str) -> Vec<((f64, f64, f64, f64), String)> {
+        let attr = |tag: &str, name: &str| -> Option<String> {
+            let from = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            let to = from + tag[from..].find('"')?;
+            Some(tag[from..to].to_owned())
+        };
+        let mut out = Vec::new();
+        let mut moved = vec![(0.0, 0.0)];
+        let mut rest = drawn;
+        while let Some(at) = rest.find('<') {
+            rest = &rest[at..];
+            let end = rest.find('>').expect("a tag ends");
+            let tag = &rest[..=end];
+            if tag.starts_with("<g") {
+                let (dx, dy) = *moved.last().expect("a group");
+                let by = attr(tag, "transform")
+                    .and_then(|t| {
+                        let inner = t.strip_prefix("translate(")?.strip_suffix(')')?;
+                        let mut parts = inner.split([' ', ',']).filter(|p| !p.is_empty());
+                        Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+                    })
+                    .unwrap_or((0.0, 0.0));
+                // An empty group, `<g/>`, has nothing to move.
+                if !tag.ends_with("/>") {
+                    moved.push((dx + by.0, dy + by.1));
+                }
+            } else if tag.starts_with("</g") {
+                moved.pop();
+            } else if tag.starts_with("<text") {
+                let close = rest.find("</text>").expect("a text ends");
+                let mut body = String::new();
+                let mut inside = false;
+                for c in rest[end + 1..close].chars() {
+                    match c {
+                        '<' => inside = true,
+                        '>' => inside = false,
+                        _ if !inside => body.push(c),
+                        _ => {}
+                    }
+                }
+                let body = body
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&amp;", "&");
+                let number = |name: &str| -> f64 {
+                    attr(tag, name)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or_else(|| panic!("a number {name} in {tag}"))
+                };
+                let (dx, dy) = *moved.last().expect("a group");
+                let class = attr(tag, "class").unwrap_or_default();
+                if !body.trim().is_empty() {
+                    out.push((
+                        text_box(number("x") + dx, number("y") + dy, &class, &body),
+                        body,
+                    ));
+                }
+                rest = &rest[close + "</text>".len()..];
+                continue;
+            }
+            rest = &rest[end + 1..];
+        }
+        out
+    }
+
+    /// No label of any figure, as a lesson first shows it, runs past the
+    /// edge of its drawing: the page clips the drawing there. The widths
+    /// are estimates on the wide side, so a label passes here with a
+    /// little room to spare in a browser.
+    #[test]
+    fn every_label_stays_inside_its_figure() {
+        // The measure itself: a moved, centred label, and one cut off.
+        let drawn = r#"<g transform="translate(10 20)"><text x="200" y="10" class="lf-text lf-mid lf-small">100</text></g><text x="392" y="10" class="lf-text lf-small">100</text>"#;
+        let found = labels(drawn);
+        assert_eq!(found.len(), 2);
+        let ((left, right, top, _), _) = found[0];
+        assert!(left > 198.0 && left < 201.0 && right > 219.0 && right < 222.0);
+        assert!((top - 21.2).abs() < 1e-9);
+        assert!(found[1].0.1 > 400.0);
+        let mut seen = BTreeSet::new();
+        let mut bad = Vec::new();
+        let mut checked = 0;
+        for lesson in lessons() {
+            for step in &lesson.steps {
+                let spec = match step {
+                    Step::Figure { figure, .. } => figure,
+                    Step::Question(q) => match &q.figure {
+                        Some(figure) => figure,
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                if !seen.insert(format!("{spec:?}")) {
+                    continue;
+                }
+                let f = figure(spec).unwrap_or_else(|| panic!("no figure {}", spec.id));
+                let (w, h) = f.size();
+                let (w, h) = (f64::from(w), f64::from(h));
+                for ((left, right, top, bottom), text) in labels(&f.draw()) {
+                    checked += 1;
+                    if left < 0.0 || right > w || top < 0.0 || bottom > h {
+                        bad.push(format!(
+                            "{} {} {:?}: \"{text}\" at x {left:.0} to {right:.0} of {w}, y {top:.0} to {bottom:.0} of {h}",
+                            lesson.id, spec.id, spec.params
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "only {checked} labels found");
+        assert!(
+            bad.is_empty(),
+            "{} labels leave their figure:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
+    }
 }

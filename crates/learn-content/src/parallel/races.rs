@@ -2006,7 +2006,12 @@ impl Figure for Fix {
             } else {
                 moves.to_string()
             };
-            svg.text((x + w / 2.0, 71.0), "lf-mid lf-small", &word);
+            if spans.len() == 1 && w < 150.0 {
+                // Too long for a line under two or three cores: beside it.
+                svg.text((x + w + 6.0, 71.0), "lf-small", &word);
+            } else {
+                svg.text((x + w / 2.0, 71.0), "lf-mid lf-small", &word);
+            }
         }
         let path = if self.variant.shared() || self.variant == Variant::Adjacent {
             let p: Vec<String> = run.lines[0].path.iter().map(ToString::to_string).collect();

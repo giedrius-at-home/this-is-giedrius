@@ -1024,6 +1024,31 @@ impl Shared {
         )
     }
 
+    /// [`Self::what`] on two lines for the drawing, which is too narrow
+    /// for it on one: the pattern, then the blocks and stripes.
+    fn what_lines(&self) -> (String, Option<String>) {
+        let how = match self.pattern {
+            Pattern::Each => return (self.what(), None),
+            Pattern::Segments => "in segments",
+            Pattern::Strided => "strided",
+        };
+        (
+            format!(
+                "16 ranks writing one file {how}, {}",
+                if self.shift {
+                    "after a 1-byte header"
+                } else {
+                    "aligned"
+                }
+            ),
+            Some(format!(
+                "blocks of {} on {} stripes over 8 objects",
+                bytes(u64_f(BLOCKS[self.block])),
+                bytes(u64_f(STRIPES[self.stripe])),
+            )),
+        )
+    }
+
     /// The object's size the drawing spans.
     fn object_span(&self) -> u64 {
         let total = ROUNDS * u64::from(RANKS) * BLOCKS[self.block] + u64::from(self.shift);
@@ -1035,108 +1060,115 @@ impl Shared {
 #[allow(clippy::cast_precision_loss)]
 impl Figure for Shared {
     fn size(&self) -> (u32, u32) {
-        (400, 316)
+        (400, 332)
     }
 
     fn draw(&self) -> String {
         let mut svg = Svg::new();
-        svg.text((8.0, 15.0), "lf-small lf-bold", &self.what());
-        if self.pattern == Pattern::Each {
-            svg.text(
-                (8.0, 40.0),
-                "lf-small",
-                "Each rank creates its own file: 16 creates at the MDS.",
-            );
-            for p in 0..RANKS {
-                let (col, row) = (f64::from(p % 4), f64::from(p / 4));
-                let (x, y) = (8.0 + col * 97.0, 52.0 + row * 34.0);
-                svg.rect((x, y, 91.0, 28.0), 3.0, "lf-c1");
+        let (head, tail) = self.what_lines();
+        svg.text((8.0, 15.0), "lf-small lf-bold", &head);
+        if let Some(tail) = tail {
+            svg.text((8.0, 30.0), "lf-small", &tail);
+        }
+        // The rest sits under the title's two lines.
+        svg.at((0.0, 16.0), |svg| {
+            if self.pattern == Pattern::Each {
                 svg.text(
-                    (x + 45.5, y + 18.0),
-                    "lf-mid lf-small",
-                    &format!("file {p}: lock 0→"),
+                    (8.0, 40.0),
+                    "lf-small",
+                    "Each rank creates its own file: 16 creates at the MDS.",
                 );
-            }
-        } else {
-            svg.text(
-                (8.0, 34.0),
-                "lf-tiny lf-muted",
-                "Locks held at the end, per object, by rank",
-            );
-            let span = self.object_span() as f64;
-            for (o, locks) in self.run.locks.iter().enumerate() {
-                let y = 40.0 + o as f64 * 18.0;
-                svg.text((8.0, y + 11.0), "lf-tiny", &format!("obj {o}"));
-                svg.rect((40.0, y, 352.0, 14.0), 2.0, "lf-box");
-                for l in locks {
-                    let x0 = 40.0 + 352.0 * (l.start as f64 / span).min(1.0);
-                    let to_end = l.end == EOF || l.end as f64 >= span;
-                    let x1 = if to_end {
-                        392.0
-                    } else {
-                        40.0 + 352.0 * ((l.end + 1) as f64 / span)
-                    };
-                    let w = (x1 - x0).max(1.0);
-                    svg.rect((x0, y, w, 14.0), 2.0, &format!("lf-c{}", l.owner % 6 + 1));
-                    if w >= 14.0 {
-                        let label = if l.end == EOF {
-                            format!("{}→", l.owner)
+                for p in 0..RANKS {
+                    let (col, row) = (f64::from(p % 4), f64::from(p / 4));
+                    let (x, y) = (8.0 + col * 97.0, 52.0 + row * 34.0);
+                    svg.rect((x, y, 91.0, 28.0), 3.0, "lf-c1");
+                    svg.text(
+                        (x + 45.5, y + 18.0),
+                        "lf-mid lf-small",
+                        &format!("file {p}: lock 0→"),
+                    );
+                }
+            } else {
+                svg.text(
+                    (8.0, 34.0),
+                    "lf-tiny lf-muted",
+                    "Locks held at the end, per object, by rank",
+                );
+                let span = self.object_span() as f64;
+                for (o, locks) in self.run.locks.iter().enumerate() {
+                    let y = 40.0 + o as f64 * 18.0;
+                    svg.text((8.0, y + 11.0), "lf-tiny", &format!("obj {o}"));
+                    svg.rect((40.0, y, 352.0, 14.0), 2.0, "lf-box");
+                    for l in locks {
+                        let x0 = 40.0 + 352.0 * (l.start as f64 / span).min(1.0);
+                        let to_end = l.end == EOF || l.end as f64 >= span;
+                        let x1 = if to_end {
+                            392.0
                         } else {
-                            l.owner.to_string()
+                            40.0 + 352.0 * ((l.end + 1) as f64 / span)
                         };
-                        svg.text((x0 + w / 2.0, y + 11.0), "lf-mid lf-tiny", &label);
+                        let w = (x1 - x0).max(1.0);
+                        svg.rect((x0, y, w, 14.0), 2.0, &format!("lf-c{}", l.owner % 6 + 1));
+                        if w >= 14.0 {
+                            let label = if l.end == EOF {
+                                format!("{}→", l.owner)
+                            } else {
+                                l.owner.to_string()
+                            };
+                            svg.text((x0 + w / 2.0, y + 11.0), "lf-mid lf-tiny", &label);
+                        }
                     }
                 }
             }
-        }
-        // Callbacks per round.
-        let (px, py, ph) = (40.0, 198.0, 56.0);
-        let most = self.run.callbacks.iter().copied().max().unwrap_or(0).max(1);
-        svg.text((8.0, py + 10.0), "lf-tiny lf-muted", "call-");
-        svg.text((8.0, py + 22.0), "lf-tiny lf-muted", "backs");
-        svg.text(
-            (px - 2.0, py + 8.0),
-            "lf-end lf-tiny lf-muted",
-            &most.to_string(),
-        );
-        let bw = 352.0 / self.run.callbacks.len() as f64;
-        for (i, &c) in self.run.callbacks.iter().enumerate() {
-            let h = ph * f64::from(c) / f64::from(most);
-            let x = px + i as f64 * bw;
-            svg.rect(
-                (x + 1.0, py + ph - h.max(0.5), bw - 2.0, h.max(0.5)),
-                1.0,
-                if i < ROUNDS as usize {
-                    "lf-fill-warn"
+            // Callbacks per round.
+            let (px, py, ph) = (40.0, 198.0, 56.0);
+            let most = self.run.callbacks.iter().copied().max().unwrap_or(0).max(1);
+            svg.text((8.0, py + 10.0), "lf-tiny lf-muted", "call-");
+            svg.text((8.0, py + 22.0), "lf-tiny lf-muted", "backs");
+            svg.text(
+                (px - 2.0, py + 8.0),
+                "lf-end lf-tiny lf-muted",
+                &most.to_string(),
+            );
+            let bw = 352.0 / self.run.callbacks.len() as f64;
+            for (i, &c) in self.run.callbacks.iter().enumerate() {
+                let h = ph * f64::from(c) / f64::from(most);
+                let x = px + i as f64 * bw;
+                svg.rect(
+                    (x + 1.0, py + ph - h.max(0.5), bw - 2.0, h.max(0.5)),
+                    1.0,
+                    if i < ROUNDS as usize {
+                        "lf-fill-warn"
+                    } else {
+                        "lf-fill-bad"
+                    },
+                );
+            }
+            svg.line((px, py + ph), (392.0, py + ph), "lf-line");
+            svg.line((216.0, py), (216.0, py + ph + 4.0), "lf-rule lf-dash");
+            svg.text((128.0, py + ph + 13.0), "lf-mid lf-tiny lf-muted", "pass 1");
+            svg.text((304.0, py + ph + 13.0), "lf-mid lf-tiny lf-muted", "pass 2");
+            svg.text(
+                (8.0, 290.0),
+                "lf-small",
+                &format!(
+                    "{}, {}: {} in pass 1, {} in pass 2",
+                    counted(self.run.requests as usize, "lock request", "lock requests"),
+                    counted(self.run.total() as usize, "callback", "callbacks"),
+                    self.run.pass(0),
+                    self.run.pass(1)
+                ),
+            );
+            svg.text(
+                (8.0, 308.0),
+                "lf-small lf-muted",
+                if self.pattern == Pattern::Each {
+                    "A file each: 16 creates, 16 locks, no callback"
                 } else {
-                    "lf-fill-bad"
+                    "One file: 1 create. A file each: 16 creates, 16 locks"
                 },
             );
-        }
-        svg.line((px, py + ph), (392.0, py + ph), "lf-line");
-        svg.line((216.0, py), (216.0, py + ph + 4.0), "lf-rule lf-dash");
-        svg.text((128.0, py + ph + 13.0), "lf-mid lf-tiny lf-muted", "pass 1");
-        svg.text((304.0, py + ph + 13.0), "lf-mid lf-tiny lf-muted", "pass 2");
-        svg.text(
-            (8.0, 290.0),
-            "lf-small",
-            &format!(
-                "{}, {}: {} in pass 1, {} in pass 2",
-                counted(self.run.requests as usize, "lock request", "lock requests"),
-                counted(self.run.total() as usize, "callback", "callbacks"),
-                self.run.pass(0),
-                self.run.pass(1)
-            ),
-        );
-        svg.text(
-            (8.0, 308.0),
-            "lf-small lf-muted",
-            if self.pattern == Pattern::Each {
-                "A file each: 16 creates, 16 locks, no callback"
-            } else {
-                "One file: 1 create. A file each: 16 creates, 16 locks"
-            },
-        );
+        });
         svg.done()
     }
 

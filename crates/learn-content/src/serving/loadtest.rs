@@ -917,7 +917,7 @@ impl Omission {
 
 impl Figure for Omission {
     fn size(&self) -> (u32, u32) {
-        (400, 330)
+        (400, 340)
     }
 
     fn draw(&self) -> String {
@@ -979,11 +979,13 @@ impl Figure for Omission {
         for t in [0.0, 25.0, 50.0, 75.0, 100.0] {
             let x = Self::x(t);
             svg.line((x, axis), (x, axis + 4.0), "lf-line");
-            svg.text(
-                (x, axis + 16.0),
-                "lf-small lf-mid",
-                &format!("{} s", tidy(t, 0)),
-            );
+            // The last label ends at its tick, inside the figure.
+            let (lx, class) = if t == 100.0 {
+                (x + 2.0, "lf-small lf-end")
+            } else {
+                (x, "lf-small lf-mid")
+            };
+            svg.text((lx, axis + 16.0), class, &format!("{} s", tidy(t, 0)));
         }
         svg.text(
             ((X0 + X1) / 2.0, axis + 29.0),

@@ -338,8 +338,16 @@ impl Figure for Heat {
             (390.0, temp_y(a)),
             "lf-accent-line lf-dash",
         );
+        // The label starts past the T mark when the alert fires under it.
+        let label_y = temp_y(a) + 10.0;
+        let label_x = match self.fired().temp {
+            Some(t) if heat_x(f64::from(t)) < 112.0 && (label_y - 63.0).abs() < 12.0 => {
+                heat_x(f64::from(t)) + 10.0
+            }
+            _ => 42.0,
+        };
         svg.text(
-            (42.0, temp_y(a) + 10.0),
+            (label_x, label_y),
             "lf-tiny lf-accent",
             &format!("alert > {} \u{b0}C", self.alert),
         );
@@ -387,7 +395,13 @@ impl Figure for Heat {
         svg.line((40.0, 228.0), (390.0, 228.0), "lf-line");
         for m in [0, 10, 20, 30, 40] {
             let x = heat_x(f64::from(m * 60));
-            svg.text((x, 240.0), "lf-small lf-mid lf-muted", &format!("{m} min"));
+            // The last label ends at its tick, inside the figure.
+            let (x, class) = if m == 40 {
+                (x + 2.0, "lf-small lf-end lf-muted")
+            } else {
+                (x, "lf-small lf-mid lf-muted")
+            };
+            svg.text((x, 240.0), class, &format!("{m} min"));
         }
         if self.failing() {
             let x = heat_x(f64::from(FAIL_AT));
@@ -408,7 +422,7 @@ impl Figure for Heat {
                 "Fan {}%{}; hottest {} \u{b0}C; hardware slowdown {} s.",
                 self.fan,
                 if self.failing() {
-                    format!(", failing to {}% at 5 min", self.left)
+                    format!(", {}% from 5 min", self.left)
                 } else {
                     String::new()
                 },
