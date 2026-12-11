@@ -13,7 +13,7 @@ mod common;
 
 use std::io::{BufReader, Cursor};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use batch_server::model::{Model, text_of, tokens_of};
@@ -30,7 +30,14 @@ fn parse(raw: &[u8]) -> Result<batch_server::HttpRequest, HttpError> {
     read_request(&mut BufReader::new(raw))
 }
 
+/// Held for reading while a test takes a port and for writing by the one
+/// test that asks whether a port is free again: the tests of this file run
+/// at the same time, and the system may give a port just freed to the next
+/// server that asks.
+static PORTS: RwLock<()> = RwLock::new(());
+
 fn start(config: ServerConfig) -> Server {
+    let _taking = PORTS.read().unwrap_or_else(|e| e.into_inner());
     Server::start(config, Model::new(), Arc::new(RealClock::new()), 0).expect("a server")
 }
 
@@ -321,8 +328,15 @@ fn a_stopped_server_listens_no_more() {
         let server = start(ServerConfig::default());
         let addr = server.addr();
         assert_eq!(post(addr, "/generate?max_tokens=2", "hoi").status, 200);
+        // No other test takes a port from here on, so nothing but this
+        // server can be listening on `addr`.
+        let _alone = PORTS.write().unwrap_or_else(|e| e.into_inner());
         server.stop();
-        assert!(TcpStream::connect_timeout(&addr, WAIT).is_err());
+        // A connection that reaches only itself (the system chose `addr`
+        // as its own end too) is no listener either.
+        let listening = TcpStream::connect_timeout(&addr, WAIT)
+            .is_ok_and(|s| s.local_addr().ok() != s.peer_addr().ok());
+        assert!(!listening, "something still listens on {addr}");
     });
 }
 
@@ -663,7 +677,9 @@ fn the_closed_loop_sends_when_the_last_answer_is_in() {
 #[test]
 fn no_server_is_a_failure_not_a_hang() {
     within("a closed port", || {
-        // A port that was free a moment ago and has no listener now.
+        // A port that was free a moment ago and has no listener now: no
+        // other test takes a port while this one runs.
+        let _alone = PORTS.write().unwrap_or_else(|e| e.into_inner());
         let addr = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
