@@ -318,6 +318,17 @@ pub fn fmt(f: impl Fn(f64) -> String + Send + Sync + 'static) -> Fmt {
     Arc::new(f)
 }
 
+/// The class of one thinned axis label, the `k`-th of `shown`. On a phone
+/// every other one is hidden once there are more than four, so dates such
+/// as "Tue 10 Nov" never run into each other on a narrow chart.
+pub(super) fn axis_label_class(k: usize, shown: usize) -> &'static str {
+    if shown > 4 && k % 2 == 1 {
+        "absolute top-2 -translate-x-1/2 whitespace-nowrap max-sm:hidden"
+    } else {
+        "absolute top-2 -translate-x-1/2 whitespace-nowrap"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{label_step, nice_axis};

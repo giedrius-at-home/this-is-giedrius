@@ -2544,7 +2544,7 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "learn-commands"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "learn-content",
  "learn-core",
@@ -2561,14 +2561,14 @@ dependencies = [
 
 [[package]]
 name = "learn-content"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "learn-types",
 ]
 
 [[package]]
 name = "learn-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "learn-content",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "learn-types"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "move-commands"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "move-core",
  "move-types",
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "move-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "jiff",
@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "move-types"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
@@ -5430,7 +5430,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-ai"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "reqwest",
@@ -5443,7 +5443,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "learn-commands",
@@ -5473,7 +5473,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-bank"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -5488,7 +5488,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "jiff",
@@ -5507,7 +5507,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-devserver"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "learn-core",
@@ -5522,7 +5522,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-migrate"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5535,7 +5535,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-mistral"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "reqwest",
@@ -5546,7 +5546,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-notify"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -5562,7 +5562,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-secrets"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "thiserror 2.0.21",
  "zeroize",
@@ -5570,7 +5570,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -5599,7 +5599,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "rusqlite",
@@ -5613,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-timesfm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blas-src",
@@ -5628,7 +5628,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-types"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rust_decimal",
  "serde",
@@ -5637,7 +5637,7 @@ dependencies = [
 
 [[package]]
 name = "this-is-giedrius-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
