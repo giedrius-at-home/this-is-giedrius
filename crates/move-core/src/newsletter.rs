@@ -473,7 +473,9 @@ impl Service {
         }
         let mut names: Vec<&str> = Vec::new();
         for e in workouts.iter().flat_map(|w| &w.exercises) {
-            if e.load != Load::Body && !names.iter().any(|n| n.eq_ignore_ascii_case(&e.name)) {
+            if !matches!(e.load, Load::Body | Load::Time)
+                && !names.iter().any(|n| n.eq_ignore_ascii_case(&e.name))
+            {
                 names.push(&e.name);
             }
         }
@@ -789,7 +791,7 @@ mod tests {
             exercise: Exercise {
                 name: "Pull ups".into(),
                 load: Load::Assist,
-                sets: vec![Set { reps: 8, kg: help }; 3],
+                sets: vec![Set::of(8, help); 3],
                 ..Exercise::default()
             },
             ..ExerciseDraft::default()
