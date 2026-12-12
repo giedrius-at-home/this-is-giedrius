@@ -497,6 +497,8 @@ pub struct Brief {
     pub usual: Vec<(String, u32)>,
     /// The kinds the two weeks have too much of.
     pub week_over: Vec<String>,
+    /// Everything else Move knows, summed up (`Service::state`).
+    pub state: Vec<crate::newsletter::Section>,
 }
 
 fn quoted(name: &str) -> String {
@@ -611,6 +613,19 @@ pub fn prompt(next: &NextMeal, brief: &Brief) -> String {
         .filter(|(key, _, _)| !AVOID.contains(key))
         .map(|(key, label, _)| format!("\"{key}\": {label}"))
         .collect();
+    let state: String = brief
+        .state
+        .iter()
+        .map(|s| format!("{}: {}\n", s.heading, s.lines.join(" ")))
+        .collect();
+    let state = if state.is_empty() {
+        state
+    } else {
+        format!(
+            "The bigger picture, to judge by (training, food, body, watch); today's figures above \
+             come first, and nothing here is to be repeated:\n{state}\n"
+        )
+    };
     format!(
         "What should this person have next today?\n\n\
          Their goal: {goal}.\n\
@@ -622,6 +637,7 @@ pub fn prompt(next: &NextMeal, brief: &Brief) -> String {
          What they have most at this meal, over eight weeks: {usual}.\n\
          {manner}\n\
          Already offered to them from their own diary (do not repeat these): {offered}.\n\n\
+         {state}\
          Answer a JSON object {{\"note\": \"…\", \"ideas\": [{{\"food\": \"…\", \"amount\": 250, \
          \"unit\": \"g\", \"kinds\": [\"…\"], \"drink\": false, \"shop\": \"…\", \"why\": \"…\"}}, …]}}.\n\
          \"note\": one sentence of at most twenty words, said to them (\"you\"), on what matters \
@@ -1006,6 +1022,7 @@ impl Service {
                 today: todays,
                 usual,
                 week_over,
+                state: Vec::new(),
             },
         ))
     }
@@ -1023,7 +1040,7 @@ impl Service {
         hour: u8,
         ask: impl Fn(&str, &str, &str, f64) -> Res<String>,
     ) -> Res<MealAdvice> {
-        let (next, brief) = self.next_meal_with(date, hour)?;
+        let (next, mut brief) = self.next_meal_with(date, hour)?;
         if next.done {
             return Ok(MealAdvice::default());
         }
@@ -1049,6 +1066,7 @@ impl Service {
         if let Some((_, advice)) = kept.filter(|(of, _)| *of == state) {
             return Ok(advice);
         }
+        brief.state = self.state(&next.date)?;
         let answer = ask(SYSTEM, &model, &prompt(&next, &brief), TEMPERATURE)?;
         let taken: Vec<String> = brief
             .today
@@ -1482,6 +1500,10 @@ mod tests {
             }],
             usual: vec![("Skyr".into(), 12)],
             week_over: Vec::new(),
+            state: vec![crate::newsletter::Section {
+                heading: "Gym".into(),
+                lines: vec!["2 of 3 planned sessions.".into()],
+            }],
         };
         let prompt = prompt(&next, &brief);
         for part in [
@@ -1494,6 +1516,7 @@ mod tests {
             r#""Skyr" (12 days)"#,
             r#"They had "Skyr" at 6 of their last 7 of this meal"#,
             r#"(do not repeat these): "Skyr" 200 g."#,
+            "Gym: 2 of 3 planned sessions.\n",
         ] {
             assert!(prompt.contains(part), "{part}\n{prompt}");
         }

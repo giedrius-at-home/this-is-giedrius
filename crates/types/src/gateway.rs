@@ -497,7 +497,14 @@ pub struct EventDetails {
     /// by hand. Nothing dated after it follows the event; it reads as past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_on: Option<String>,
+    /// What it was about, in the owner's words ("my mom visited, I paid
+    /// for nearly everything"); empty when the name says enough.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
+
+/// The longest note on an event, in characters.
+pub const MAX_EVENT_NOTE: usize = 300;
 
 /// What to do with a payment on an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -729,6 +736,7 @@ mod tests {
                 excluded_ids: Vec::new(),
                 on_top: false,
                 closed_on: None,
+                note: String::new(),
             })
         );
         let kind: WishKind =

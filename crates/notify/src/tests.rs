@@ -91,7 +91,7 @@ fn mistral_gets_the_persona_and_signals_only() {
     );
     let request: Value = serde_json::from_str(&server.join().unwrap()[0].body).unwrap();
     assert_eq!(request["model"], "mistral-small-latest");
-    assert_eq!(request["temperature"], 0.0);
+    assert_eq!(request["temperature"], 0.7);
     assert_eq!(
         request["messages"][0]["content"],
         this_is_giedrius_core::spending_email::writer_system("Rafael")

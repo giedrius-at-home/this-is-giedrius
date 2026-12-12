@@ -46,8 +46,8 @@ use this_is_giedrius_server::learn_commands;
 use this_is_giedrius_server::move_commands;
 use this_is_giedrius_timesfm::{FILES, NAME, TimesFm};
 use this_is_giedrius_types::notify::{
-    Brief, BriefPreview, BriefSettings, BriefStatus, DaySummary, EmailSettings, Persona,
-    PushStatus, PushSubscription, VoiceOption,
+    Brief, BriefPreview, BriefSettings, BriefStatus, DaySummary, EmailSettings, MoveNews, Persona,
+    PushStatus, PushSubscription, StateTopic, VoiceOption,
 };
 
 /// Bank sync checks for due banks this often; each bank syncs once a day.
@@ -1048,18 +1048,31 @@ fn brief_status(app: &App, voices: bool) -> Result<BriefStatus, String> {
     })
 }
 
-/// How the gym and food habits are going on `date`, for the daily brief:
-/// Move's own lines, or none when Move is not open or has nothing to say.
-fn move_habits(app: &App, date: &str) -> Vec<String> {
-    app.moves
-        .as_ref()
-        .and_then(|moves| {
-            moves
-                .habit_lines(date)
-                .inspect_err(|why| eprintln!("brief: no Move habits ({why})"))
-                .ok()
-        })
+/// What Move tells the daily brief on the morning of `date`: how the habits
+/// are going, and its state up to the day before. Empty when Move is not
+/// open or has nothing to say.
+fn move_news(app: &App, date: &str) -> MoveNews {
+    let Some(moves) = app.moves.as_ref() else {
+        return MoveNews::default();
+    };
+    let habits = moves
+        .habit_lines(date)
+        .inspect_err(|why| eprintln!("brief: no Move habits ({why})"))
+        .unwrap_or_default();
+    let state = date
+        .parse::<jiff::civil::Date>()
+        .and_then(|d| d.yesterday())
+        .map_err(|e| e.to_string())
+        .and_then(|d| moves.state(&d.to_string()))
+        .inspect_err(|why| eprintln!("brief: no Move state ({why})"))
         .unwrap_or_default()
+        .into_iter()
+        .map(|s| StateTopic {
+            topic: s.heading,
+            lines: s.lines,
+        })
+        .collect();
+    MoveNews { habits, state }
 }
 
 /// "Make today's brief now": written, spoken and pushed, outside the
@@ -1072,7 +1085,7 @@ fn brief_now(app: &App) -> Result<BriefStatus, String> {
         &maker,
         &maker,
         &|| voices(app),
-        &|d| move_habits(app, d),
+        &|d| move_news(app, d),
         &|b| deliver_brief(app, b, now),
     )?;
     brief_status(app, false)
@@ -1088,7 +1101,7 @@ fn brief_preview(app: &App, settings: &BriefSettings) -> Result<BriefPreview, St
         &maker,
         &maker,
         &|| voices(app),
-        &|d| move_habits(app, d),
+        &|d| move_news(app, d),
     )?;
     Ok(BriefPreview {
         brief,
@@ -1309,7 +1322,7 @@ fn schedule(app: &'static App) {
                 &maker,
                 &maker,
                 &|| voices(app),
-                &|d| move_habits(app, d),
+                &|d| move_news(app, d),
                 &|b| deliver_brief(app, b, now),
             ) {
                 Ok(true) => eprintln!("brief made"),

@@ -474,6 +474,54 @@ pub struct BriefHabit {
     pub weeks_in_a_row: i64,
 }
 
+/// An event on now or just over, so the persona knows what the money was
+/// for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefEvent {
+    pub name: String,
+    /// The owner's own words on it; empty when there are none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// "on now, last day today", "on now, 3 days to go after today",
+    /// "ended yesterday" or "ended 4 days ago".
+    pub when: String,
+    /// What it has cost so far ("€640"); empty when nothing yet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spent: String,
+}
+
+/// One topic of the state: summed-up lines, never a transaction.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateTopic {
+    pub topic: String,
+    pub lines: Vec<String>,
+}
+
+/// The whole picture at the moment a model is asked: every summary Money
+/// and Move have.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub money: Vec<StateTopic>,
+    /// Gym, food, body and watch.
+    pub moves: Vec<StateTopic>,
+}
+
+impl State {
+    pub fn is_empty(&self) -> bool {
+        self.money.is_empty() && self.moves.is_empty()
+    }
+}
+
+/// What Move tells the daily brief.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoveNews {
+    /// How the habits are going, as its own lines.
+    pub habits: Vec<String>,
+    /// Its part of the state.
+    pub state: Vec<StateTopic>,
+}
+
 /// Everything Gisel may talk about today. Amounts are already words to
 /// say; she may use no number that is not here.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,10 +539,21 @@ pub struct BriefFacts {
     pub habits: Vec<BriefHabit>,
     /// Avoidable spending as a whole (eating out, coffee, shopping...).
     pub avoidable: Option<BriefHabit>,
+    /// Events on now or over this month or in the last week. What they cost
+    /// is in none of the figures above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<BriefEvent>,
     /// How the gym and food habits are going, as Move's own lines
     /// (`move_core::newsletter`); empty when Move has nothing to say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub move_habits: Vec<String>,
+    /// The whole picture behind the facts above.
+    #[serde(skip_serializing_if = "State::is_empty")]
+    pub state: State,
+    /// What was said on the last days, for the writer to steer away from:
+    /// not a fact, so it is neither sent as one nor kept.
+    #[serde(skip)]
+    pub recent: Vec<String>,
 }
 
 /// One day's brief, without the audio.
