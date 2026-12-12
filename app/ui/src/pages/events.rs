@@ -7,7 +7,9 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use rust_decimal::Decimal;
 use serde::Serialize;
-use this_is_giedrius_types::gateway::{EventDetails, EventPick, WishKind, WishSource};
+use this_is_giedrius_types::gateway::{
+    EventDetails, EventPick, MAX_EVENT_NOTE, WishKind, WishSource,
+};
 use this_is_giedrius_types::report::Currency;
 use this_is_giedrius_types::report::events::{EventPhase, EventRow, EventsView, Pace};
 use this_is_giedrius_types::report::review::SearchRow;
@@ -165,6 +167,9 @@ struct Own {
     new_starts: RwSignal<String>,
     new_ends: RwSignal<String>,
     new_amount: RwSignal<String>,
+    /// What the event was about: the add form's, and the change form's.
+    note: RwSignal<String>,
+    new_note: RwSignal<String>,
     /// `total` or `extra`: the add form's, and the change form's.
     mode: RwSignal<String>,
     new_mode: RwSignal<String>,
@@ -186,6 +191,8 @@ impl Own {
             new_starts: text(),
             new_ends: text(),
             new_amount: text(),
+            note: text(),
+            new_note: text(),
             mode: RwSignal::new("total".into()),
             new_mode: RwSignal::new("total".into()),
         }
@@ -220,6 +227,23 @@ fn text_input(id: String, value: RwSignal<String>, kind: &'static str) -> impl I
             prop:value=move || value.get()
             on:input=move |e| value.set(event_target_value(&e))
         />
+    }
+}
+
+/// What the event was about, in the owner's words; may stay empty.
+fn note_field(id: String, value: RwSignal<String>) -> impl IntoView {
+    view! {
+        <Field label="What it was about (optional)" id=id.clone() class="sm:col-span-full">
+            <input
+                id=id
+                type="text"
+                maxlength=MAX_EVENT_NOTE.to_string()
+                placeholder="My mom visited, I paid for nearly everything"
+                class=CONTROL
+                prop:value=move || value.get()
+                on:input=move |e| value.set(event_target_value(&e))
+            />
+        </Field>
     }
 }
 
@@ -554,6 +578,7 @@ fn add_form(ui: Ui, own: Own, currency: Currency) -> impl IntoView + use<> {
                 starts_on: starts,
                 ends_on: own.ends.get_untracked(),
                 on_top: own.mode.get_untracked() == "extra",
+                note: own.note.get_untracked(),
                 ..EventDetails::default()
             }),
         };
@@ -563,7 +588,7 @@ fn add_form(ui: Ui, own: Own, currency: Currency) -> impl IntoView + use<> {
             DraftArgs { draft },
             "Event planned.",
             move || {
-                for field in [own.name, own.amount, own.starts, own.ends] {
+                for field in [own.name, own.amount, own.starts, own.ends, own.note] {
                     field.set(String::new());
                 }
                 own.must.set(false);
@@ -581,6 +606,7 @@ fn add_form(ui: Ui, own: Own, currency: Currency) -> impl IntoView + use<> {
             <Field label="The amount is" id="event-mode" hint="In total: wishes put into the event come out of it. Extra: it is for the days, and those wishes come on top.">
                 {mode_select("event-mode".into(), own.mode)}
             </Field>
+            {note_field("event-note".into(), own.note)}
             <label class=CHECK_LABEL_START>
                 <Checkbox
                     checked=Signal::derive(move || own.must.get())
@@ -765,6 +791,7 @@ fn event_block(
                 starts_on: starts,
                 ends_on: own.new_ends.get_untracked(),
                 on_top: own.new_mode.get_untracked() == "extra",
+                note: own.new_note.get_untracked(),
                 ..EventDetails::default()
             }),
         };
@@ -809,10 +836,12 @@ fn event_block(
     let extra = details.on_top;
     let open_dates = {
         let (starts, ends) = (details.starts_on.clone(), details.ends_on.clone());
+        let note = details.note.clone();
         move |_| {
             own.new_starts.set(starts.clone());
             own.new_ends.set(ends.clone());
             own.new_amount.set(planned_amount.clone());
+            own.new_note.set(note.clone());
             own.new_mode
                 .set(if extra { "extra" } else { "total" }.into());
             id.with_value(|id| own.toggle(id, "dates"));
@@ -836,6 +865,9 @@ fn event_block(
                 {chip}
                 <FactsRow rows=facts />
             </div>
+            {(!details.note.is_empty()).then(|| view! {
+                <p class=cn([MUTED, "mt-2"])>{details.note.clone()}</p>
+            })}
             <div class="mt-3">{body}</div>
             {has_payments.then(|| view! {
                 <div class="mt-2">
@@ -854,7 +886,7 @@ fn event_block(
                 >
                     "Add a payment"
                 </Button>
-                <Button size=Size::Sm variant=Variant::Ghost on_click=Callback::new(open_dates)>"Change dates or amount"</Button>
+                <Button size=Size::Sm variant=Variant::Ghost on_click=Callback::new(open_dates)>"Change dates, amount or note"</Button>
                 {upcoming.then(|| view! {
                     <Button size=Size::Sm variant=Variant::Ghost disabled=Signal::derive(move || ui.busy.get()) on_click=Callback::new(back)>
                         "Back to wishes"
@@ -892,6 +924,7 @@ fn event_block(
                     <Field label="Last day" id=field_id("new-ends")>{text_input(field_id("new-ends"), own.new_ends, "date")}</Field>
                     <Field label="To spend" id=field_id("new-amount")>{text_input(field_id("new-amount"), own.new_amount, "amount")}</Field>
                     <Field label="The amount is" id=field_id("new-mode")>{mode_select(field_id("new-mode"), own.new_mode)}</Field>
+                    {note_field(field_id("new-note"), own.new_note)}
                     <Button submit=true size=Size::Sm disabled=Signal::derive(move || ui.busy.get())>"Save"</Button>
                 </form>
             </Show>

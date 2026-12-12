@@ -365,6 +365,18 @@ fn briefs_are_saved_with_audio_and_pruned() {
         .query_row("SELECT COUNT(*) FROM voice_briefs", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 1);
+    // The writer is shown what a model said before, without its tags.
+    let mut said = brief("2026-11-24");
+    said.source = "mistral".into();
+    said.script = "[emotion=warm]Hola. [sigh] Vale.".into();
+    save(&conn, &said, None).unwrap();
+    assert!(recent_scripts(&conn, "2026-11-24").unwrap().is_empty());
+    let mut f = today_facts();
+    f.recent = recent_scripts(&conn, "2026-11-26").unwrap();
+    assert_eq!(f.recent, vec!["Hola. Vale.".to_owned()]);
+    let prompt = system_prompt(&BriefSettings::default(), &f);
+    assert!(prompt.contains("Do not repeat it") && prompt.contains("- Hola. Vale."));
+    assert!(!serde_json::to_string(&f).unwrap().contains("Hola"));
 }
 
 #[test]
@@ -652,4 +664,85 @@ fn weeks_before_are_compared_on_the_days_at_home() {
     // A week that was away on a compared day is left out.
     assert_eq!(habit_weeks(&days, &own(&[9])), Some(weeks(&["70", "70"])));
     assert_eq!(habit_weeks(&days, &own(&[0, 1, 2, 3])), None);
+}
+
+#[test]
+fn an_event_is_told_with_its_note_and_cost_and_handled_gently() {
+    let (snap, mut trip) = with_trip();
+    trip[0].name = "Parents in [NL]".into();
+    trip[0].note = "My mom visited, I paid for nearly everything.".into();
+    let with =
+        |events: &[EventClaim]| facts(&limits(), &[], &snap, &now(), &HashMap::new(), events);
+    let f = with(&trip);
+    assert_eq!(
+        f.events,
+        vec![BriefEvent {
+            name: "Parents in NL".into(),
+            note: "My mom visited, I paid for nearly everything.".into(),
+            when: "ended 4 days ago".into(),
+            spent: "€200".into(),
+        }]
+    );
+    let settings = BriefSettings {
+        owner_name: "Giedrius".into(),
+        ..BriefSettings::default()
+    };
+    let prompt = system_prompt(&settings, &f);
+    assert!(prompt.contains("be lenient about events") && !prompt.contains('{'));
+    assert!(
+        fixed_brief(&f, &settings)
+            .script
+            .contains("Parents in NL came to €200")
+    );
+    // Without events neither the rules nor the key are there.
+    let none = with(&[]);
+    assert!(!system_prompt(&settings, &none).contains("lenient"));
+    assert!(!serde_json::to_string(&none).unwrap().contains("events"));
+}
+
+#[test]
+fn only_events_on_now_or_just_over_are_told() {
+    let claim = crate::events::tests::claim;
+    let told = |starts: &str, ends: &str, today: &str| {
+        event_facts(&[claim(starts, ends)], &[], today.parse().unwrap())
+            .pop()
+            .map(|e| e.when)
+    };
+    let when = |text: &str| Some(text.to_owned());
+    assert_eq!(told("2026-11-26", "2026-11-28", "2026-11-25"), None);
+    assert_eq!(
+        told("2026-11-25", "2026-11-28", "2026-11-25"),
+        when("on now, 3 days to go after today")
+    );
+    assert_eq!(
+        told("2026-11-20", "2026-11-25", "2026-11-25"),
+        when("on now, last day today")
+    );
+    // Over early this month still explains it; last month's only for a week.
+    assert_eq!(
+        told("2026-11-01", "2026-11-03", "2026-11-25"),
+        when("ended 22 days ago")
+    );
+    assert_eq!(
+        told("2026-11-20", "2026-11-28", "2026-12-05"),
+        when("ended 7 days ago")
+    );
+    assert_eq!(told("2026-11-20", "2026-11-28", "2026-12-06"), None);
+}
+
+#[test]
+fn the_state_comes_with_its_rules_and_its_figures_may_be_said() {
+    let mut f = today_facts();
+    let settings = BriefSettings::default();
+    assert!(!system_prompt(&settings, &f).contains("whole picture"));
+    assert!(!allowed_numbers(&f).contains(&"12,345".to_owned()));
+    f.state
+        .money
+        .push(this_is_giedrius_types::notify::StateTopic {
+            topic: "Overall".into(),
+            lines: vec!["Net worth €12,345.".into()],
+        });
+    let prompt = system_prompt(&settings, &f);
+    assert!(prompt.contains("whole picture") && !prompt.contains('{'));
+    assert!(allowed_numbers(&f).contains(&"12,345".to_owned()));
 }

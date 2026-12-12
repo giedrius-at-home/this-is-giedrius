@@ -129,12 +129,16 @@ All off until switched on in Settings (the third app on the home screen):
 - **Notifications**: goal alerts as macOS notifications.
 - **Daily spending email** at 20:00 over SMTP (password in the secret store),
   with a "Send test" button; Gisel's opening lines are written by Mistral.
-- **Gisel's daily voice brief**: at the chosen hour (08:00 by default) Mistral
-  writes a short script from the day's facts (what is left, groups near their
-  limit, bills this week, habits against the four weeks before, one thing to
-  change, a passing thought), Voxtral speaks it, and the phone gets a push that
+- **Gisel's daily voice brief**: at the chosen hour (08:00 by default) the
+  server takes the state, every summary Money and Move have at that moment
+  (groups, plans, goals, events, forecasts, gym, food, body, watch; never a
+  transaction or an account), and Mistral writes a short script on how you are
+  doing against your plans. It picks its own focus and sees its last five
+  scripts, so the days differ. Voxtral speaks it, and the phone gets a push that
   opens the player on Overview. Every number Gisel says is checked against
-  the facts; otherwise fixed words are used. With "Also send it on Telegram",
+  the facts; otherwise fixed words are used. Events on now or just over are
+  told with their name, cost and the optional note you wrote on them ("my mom
+  visited, I paid for nearly everything"), and are never roasted. With "Also send it on Telegram",
   the brief also arrives as a Telegram voice message from the speaker's own
   bot: make one bot each for Gisel and Rafael with @BotFather, paste the
   tokens in the brief card (stored as `telegram-bot-gisel` and

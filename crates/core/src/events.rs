@@ -21,6 +21,8 @@ pub const KEY: &str = "event:";
 pub struct EventClaim {
     pub wish_id: String,
     pub name: String,
+    /// The owner's words on what it was about; may be empty.
+    pub note: String,
     /// `event:<wish id>`.
     pub key: String,
     pub currency: Currency,
@@ -74,6 +76,7 @@ pub fn claims(wishes: &[Wish]) -> Vec<EventClaim> {
             Some(EventClaim {
                 wish_id: w.wish_id.clone(),
                 name: w.name.clone(),
+                note: event.note.clone(),
                 key: format!("{KEY}{}", w.wish_id),
                 currency: w.currency.clone(),
                 starts,
@@ -88,6 +91,23 @@ pub fn claims(wishes: &[Wish]) -> Vec<EventClaim> {
         })
         .collect();
     out.sort_by(|a, b| (a.starts, &a.wish_id).cmp(&(b.starts, &b.wish_id)));
+    out
+}
+
+/// Days after its end an event still explains the money, in a new month too.
+const RECENT_DAYS: i32 = 7;
+
+/// The events that explain the money of `today`: on now, or over this
+/// calendar month or in the last week; the latest to end first.
+pub fn recent(claims: &[EventClaim], today: Date) -> Vec<&EventClaim> {
+    let mut out: Vec<&EventClaim> = claims
+        .iter()
+        .filter(|c| {
+            c.starts <= today
+                && (c.ends >= today.first_of_month() || (today - c.ends).get_days() <= RECENT_DAYS)
+        })
+        .collect();
+    out.sort_by_key(|c| std::cmp::Reverse(c.ends));
     out
 }
 
@@ -406,6 +426,7 @@ pub(crate) mod tests {
         EventClaim {
             wish_id: "e".into(),
             name: "Parents".into(),
+            note: String::new(),
             key: "event:e".into(),
             currency: eur(),
             starts: starts.parse().unwrap(),

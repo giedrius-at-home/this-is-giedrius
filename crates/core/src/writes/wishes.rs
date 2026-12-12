@@ -4,8 +4,8 @@ use jiff::civil::Date;
 use rust_decimal::Decimal;
 use this_is_giedrius_types::gateway::{
     BillCreateRequest, BillEditRequest, BillRef, CardCharge, Direction, EventDetails, EventPick,
-    PlannedPayment, Repeat, Wish, WishDraft, WishKind, WishPurchase, WishSettings, WishSource,
-    WishStatus,
+    MAX_EVENT_NOTE, PlannedPayment, Repeat, Wish, WishDraft, WishKind, WishPurchase, WishSettings,
+    WishSource, WishStatus,
 };
 use this_is_giedrius_types::report::wishes::Cut;
 use this_is_giedrius_types::report::{Currency, UnitMoney};
@@ -93,6 +93,9 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
     }
     if let Some(event) = &draft.event {
         event_dates(&event.starts_on, &event.ends_on)?;
+        if event.note.chars().count() > MAX_EVENT_NOTE {
+            return Err(invalid("the event note is too long"));
+        }
         if draft.kind != WishKind::OneOff || draft.parent_id.is_some() {
             return Err(invalid(EVENT_KIND));
         }
@@ -159,6 +162,7 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                         starts_on: new.starts_on,
                         ends_on: new.ends_on,
                         on_top: new.on_top,
+                        note: new.note.trim().to_owned(),
                         ..kept
                     }),
                     (Some(new), None) => Some(new_event(&new)),
@@ -218,13 +222,14 @@ fn event_dates(starts_on: &str, ends_on: &str) -> Result<(Date, Date)> {
     Ok((starts, ends))
 }
 
-/// A new event keeps only what a draft may set: its dates and how its
-/// amount counts.
+/// A new event keeps only what a draft may set: its dates, how its amount
+/// counts and its note.
 fn new_event(draft: &EventDetails) -> EventDetails {
     EventDetails {
         starts_on: draft.starts_on.clone(),
         ends_on: draft.ends_on.clone(),
         on_top: draft.on_top,
+        note: draft.note.trim().to_owned(),
         ..EventDetails::default()
     }
 }
@@ -931,6 +936,44 @@ mod tests {
             ends_on: ends.into(),
             ..EventDetails::default()
         })
+    }
+
+    #[test]
+    fn an_event_keeps_its_note() {
+        let mut db = db();
+        let noted = |id: Option<String>, note: &str| WishDraft {
+            wish_id: id,
+            event: Some(EventDetails {
+                note: note.into(),
+                ..dates("2026-10-20", "2026-10-30").unwrap()
+            }),
+            ..draft("Parents in NL")
+        };
+        let note = |w: Wish| w.event.unwrap().note;
+        let wish = db
+            .write(|w, s| save_wish(w, s, noted(None, " My mom visited. ")))
+            .unwrap();
+        let id = wish.wish_id.clone();
+        assert_eq!(note(wish), "My mom visited.");
+        // New dates alone, or a wish edit without the event, keep it.
+        let moved = db.write(|w, _| plan_as_event(w, &id, "2026-10-21", "2026-10-30"));
+        assert_eq!(note(moved.unwrap()), "My mom visited.");
+        let edited = db.write(|w, s| {
+            let plain = WishDraft {
+                wish_id: Some(id.clone()),
+                ..draft("Parents")
+            };
+            save_wish(w, s, plain)
+        });
+        assert_eq!(note(edited.unwrap()), "My mom visited.");
+        // The form can change it and empty it; too long is refused.
+        let long = "x".repeat(MAX_EVENT_NOTE + 1);
+        assert!(
+            db.write(|w, s| save_wish(w, s, noted(Some(id.clone()), &long)))
+                .is_err()
+        );
+        let emptied = db.write(|w, s| save_wish(w, s, noted(Some(id.clone()), "")));
+        assert_eq!(note(emptied.unwrap()), "");
     }
 
     #[test]

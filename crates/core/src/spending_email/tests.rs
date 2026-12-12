@@ -132,6 +132,25 @@ fn writer_reply_is_checked_like_python() {
     );
 }
 
+#[test]
+fn the_writer_hears_what_an_event_was_about() {
+    let risk = Risk {
+        events: vec![RiskEvent {
+            name: "Parents in \"NL\"".into(),
+            note: "My mom visited.".into(),
+        }],
+        state: vec![this_is_giedrius_types::notify::StateTopic {
+            topic: "Overall".into(),
+            lines: vec!["Net worth €10.".into()],
+        }],
+        ..Risk::default()
+    };
+    let prompt: serde_json::Value = serde_json::from_str(&writer_prompt(&risk)).unwrap();
+    assert_eq!(prompt["events"][0]["name"], "Parents in \"NL\"");
+    assert_eq!(prompt["events"][0]["note"], "My mom visited.");
+    assert_eq!(prompt["state"][0]["lines"][0], "Net worth €10.");
+}
+
 fn at(s: &str) -> Timestamp {
     s.parse().unwrap()
 }
