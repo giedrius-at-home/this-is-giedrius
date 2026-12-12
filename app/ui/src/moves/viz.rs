@@ -237,7 +237,8 @@ pub fn Meter(
 }
 
 /// Meters side by side from a phone's width up.
-pub const METERS: &str = "grid gap-x-8 gap-y-3 sm:grid-cols-2";
+pub const METERS: &str =
+    "grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]";
 
 /// A small heading over a figure inside a card.
 pub const FIGURE_TITLE: &str = "text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted";
