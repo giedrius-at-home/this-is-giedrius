@@ -2,7 +2,8 @@ use leptos::prelude::*;
 
 use super::line::join;
 use super::{
-    Fmt, Legend, Line, Series, Tooltip, ValueTable, YTicks, cn, nice_axis, pct, series_table,
+    Fmt, Legend, Line, Series, Tooltip, ValueTable, YTicks, axis_label_class, cn, nice_axis, pct,
+    series_table,
 };
 
 /// Grouped or stacked bars along a category axis (`BarChart`, layout "horizontal").
@@ -249,18 +250,22 @@ pub fn BarChart(
                 // Thinned labels sit at their band's centre and may be wider than it.
                 view! {
                     <div class="relative h-6 text-eyebrow text-chart-axis" style=format!("margin-left:{y_axis_width}px;margin-right:8px")>
-                        {categories
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| i % label_every == 0)
-                            .map(|(i, c)| {
-                                view! {
-                                    <span class="absolute top-2 -translate-x-1/2 whitespace-nowrap" style:left=pct(band * (i as f64 + 0.5))>
-                                        {c.clone()}
-                                    </span>
-                                }
-                            })
-                            .collect_view()}
+                        {
+                    let shown = categories.len().div_ceil(label_every);
+                    categories
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| i % label_every == 0)
+                        .enumerate()
+                        .map(|(k, (i, c))| {
+                            view! {
+                                <span class=axis_label_class(k, shown) style:left=pct(band * (i as f64 + 0.5))>
+                                    {c.clone()}
+                                </span>
+                            }
+                        })
+                        .collect_view()
+                }
                     </div>
                 }
                     .into_any()

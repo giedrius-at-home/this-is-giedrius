@@ -140,3 +140,25 @@ html.glass [role="tooltip"] {
     -webkit-app-region: drag;
   }
 }
+
+/* A one-column grid (no grid-cols-* of its own) is never wider than its
+   box: without this, one long unbreakable line inside (a food's name in a
+   pill, a nowrap label) widened the whole column past a phone's screen and
+   every field in it with it. Grids with their own columns keep theirs, and
+   a min-w-* utility on the item still wins. */
+@layer base {
+  .grid:not([class*="grid-cols"]) > * {
+    min-width: 0;
+  }
+}
+
+/* iOS Safari zooms the page in when a field under 16px is focused, and
+   leaves it zoomed: typing a food on the phone threw the whole layout off.
+   On a touch screen fields use 16px (unlayered, to beat text-sm). */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}

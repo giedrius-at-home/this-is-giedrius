@@ -1,7 +1,8 @@
 use leptos::prelude::*;
 
 use super::{
-    Fmt, Legend, Line, Series, Tooltip, ValueTable, YTicks, cn, nice_axis, pct, series_table,
+    Fmt, Legend, Line, Series, Tooltip, ValueTable, YTicks, axis_label_class, cn, nice_axis, pct,
+    series_table,
 };
 
 /// Lines or filled areas over a category axis (`LineChart` / `AreaChart`).
@@ -188,18 +189,22 @@ pub fn LineChart(
                 </div>
             </div>
             <div class="relative h-6 text-eyebrow text-chart-axis" style=format!("margin-left:{y_axis_width}px;margin-right:8px")>
-                {categories
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| i % label_every.max(1) == 0)
-                    .map(|(i, c)| {
-                        view! {
-                            <span class="absolute top-2 -translate-x-1/2 whitespace-nowrap" style:left=pct(x(i))>
-                                {c.clone()}
-                            </span>
-                        }
-                    })
-                    .collect_view()}
+                {
+                    let shown = categories.len().div_ceil(label_every.max(1));
+                    categories
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| i % label_every.max(1) == 0)
+                        .enumerate()
+                        .map(|(k, (i, c))| {
+                            view! {
+                                <span class=axis_label_class(k, shown) style:left=pct(x(i))>
+                                    {c.clone()}
+                                </span>
+                            }
+                        })
+                        .collect_view()
+                }
             </div>
             {legend}
             {table}
