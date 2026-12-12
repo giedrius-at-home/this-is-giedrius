@@ -13,6 +13,7 @@ pub mod nutrition;
 pub mod products;
 pub mod scan;
 pub mod session;
+pub mod state;
 pub mod tables;
 pub mod watch;
 
