@@ -22,7 +22,7 @@ fn pull_ups(date: &str) -> ExerciseDraft {
         exercise: Exercise {
             name: "Pull ups".into(),
             load: Load::Assist,
-            sets: vec![Set { reps: 8, kg: 40.0 }; 3],
+            sets: vec![Set::of(8, 40.0); 3],
             ..Exercise::default()
         },
         ..ExerciseDraft::default()
@@ -49,7 +49,7 @@ fn an_exercise_makes_the_days_workout_and_is_remembered() {
 
     // Less help is the better day.
     let mut lighter = pull_ups("2026-12-03");
-    lighter.exercise.sets = vec![Set { reps: 8, kg: 35.0 }, Set { reps: 6, kg: 30.0 }];
+    lighter.exercise.sets = vec![Set::of(8, 35.0), Set::of(6, 30.0)];
     s.save_exercise(lighter).unwrap();
     let history = s.exercise_history("pull ups").unwrap();
     assert_eq!(history.last().unwrap().best_kg, 30.0);
@@ -61,6 +61,42 @@ fn an_exercise_makes_the_days_workout_and_is_remembered() {
     }
     assert_eq!(s.workouts(10).unwrap().len(), 1);
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn an_exercise_by_time_is_saved_with_its_seconds() {
+    let (s, dir) = service();
+    let plank = |sets: Vec<Set>| {
+        let mut draft = pull_ups("2026-12-01");
+        draft.exercise = Exercise {
+            name: "Plank".into(),
+            load: Load::Time,
+            sets,
+            ..Exercise::default()
+        };
+        draft
+    };
+    assert!(s.save_exercise(plank(vec![Set::of(8, 0.0)])).is_err());
+    assert!(
+        s.save_exercise(plank(vec![Set::timed(MAX_SECS + 1)]))
+            .is_err()
+    );
+    let sets = vec![Set::timed(45), Set::timed(60)];
+    let saved = s.save_exercise(plank(sets.clone())).unwrap();
+    assert_eq!(saved.exercises[0].load, Load::Time);
+    assert_eq!(saved.exercises[0].sets, sets);
+    let known = s.known_exercises().unwrap();
+    assert_eq!((known[0].load, &known[0].last_sets), (Load::Time, &sets));
+    assert_eq!(s.exercise_history("plank").unwrap()[0].best_secs, 60);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_set_of_repetitions_is_written_as_before() {
+    let text = serde_json::to_string(&Set::of(8, 40.0)).unwrap();
+    assert_eq!(text, r#"{"reps":8,"kg":40.0}"#);
+    let back: Set = serde_json::from_str(r#"{"secs":45}"#).unwrap();
+    assert_eq!(back, Set::timed(45));
 }
 
 #[test]
@@ -155,7 +191,7 @@ fn a_ticked_session_is_saved_whole_or_not_at_all() {
         // An id from last time's workout must not change that workout.
         id: "1".into(),
         name: name.into(),
-        sets: vec![Set { reps: 8, kg: 40.0 }; sets],
+        sets: vec![Set::of(8, 40.0); sets],
         ..Exercise::default()
     };
     let session = |exercises: Vec<Exercise>| QuickSession {
