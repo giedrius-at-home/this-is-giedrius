@@ -218,7 +218,8 @@ pub struct Food {
     #[serde(default)]
     pub unit: String,
     /// What that amount weighs in grams (a millilitre counts as a gram;
-    /// two eggs are about 120). `None` without an amount.
+    /// two eggs are about 120); without an amount, what a usual portion of
+    /// it was estimated to weigh. `None` when nothing says.
     #[serde(default)]
     pub grams: Option<f64>,
     /// The dish it is part of ("Chicken curry with rice"), the same on
@@ -242,6 +243,10 @@ pub struct Food {
     /// `None` with [`Food::kcal`], and until it is sorted.
     #[serde(default)]
     pub kcal_about: Option<f64>,
+    /// Its energy and nutrients as the day counts them. Worked out by the
+    /// server; `None` until it is sorted.
+    #[serde(default)]
+    pub gives: Option<DayGives>,
 }
 
 /// A product from a food database, with what 100 g (or 100 ml) of it
@@ -295,14 +300,16 @@ pub fn product_source_label(key: &str) -> &'static str {
 }
 
 /// The units an amount is written in: key, one, several.
-pub const FOOD_UNITS: [(&str, &str, &str); 9] = [
+pub const FOOD_UNITS: [(&str, &str, &str); 10] = [
     ("g", "g", "g"),
     ("ml", "ml", "ml"),
     ("piece", "piece", "pieces"),
     ("slice", "slice", "slices"),
     ("cup", "cup", "cups"),
     ("glass", "glass", "glasses"),
+    // A tablespoon, and the small one: a third of it.
     ("spoon", "spoon", "spoons"),
+    ("teaspoon", "teaspoon", "teaspoons"),
     ("portion", "portion", "portions"),
     // A whole pack as it is sold: a ready meal, a tub, a bag.
     ("pack", "pack", "packs"),
@@ -335,12 +342,20 @@ pub fn in_unit(amount: f64, unit: &str) -> Option<(f64, &'static str)> {
         "cl" => (10.0, "ml"),
         "dl" => (100.0, "ml"),
         "l" | "liter" | "litre" | "liters" | "litres" => (1000.0, "ml"),
-        "piece" | "pieces" | "pc" | "pcs" | "x" | "×" => (1.0, "piece"),
-        "slice" | "slices" => (1.0, "slice"),
-        "cup" | "cups" => (1.0, "cup"),
-        "glass" | "glasses" => (1.0, "glass"),
-        "spoon" | "spoons" | "tbsp" | "tsp" | "tablespoon" | "teaspoon" => (1.0, "spoon"),
-        "portion" | "portions" | "serving" | "servings" | "bowl" | "plate" => (1.0, "portion"),
+        "piece" | "pieces" | "pc" | "pcs" | "x" | "×" | "stuk" | "stuks" => (1.0, "piece"),
+        "slice" | "slices" | "snee" | "sneetje" | "sneetjes" | "plak" | "plakken" | "plakje"
+        | "plakjes" => (1.0, "slice"),
+        "cup" | "cups" | "mug" | "mugs" | "kop" | "kopje" | "kopjes" | "mok" | "beker" => {
+            (1.0, "cup")
+        }
+        "glass" | "glasses" | "glas" | "glazen" => (1.0, "glass"),
+        "spoon" | "spoons" | "tbsp" | "tablespoon" | "tablespoons" | "el" | "eetlepel"
+        | "eetlepels" => (1.0, "spoon"),
+        "tsp" | "teaspoon" | "teaspoons" | "tl" | "theelepel" | "theelepels" => (1.0, "teaspoon"),
+        "portion" | "portions" | "serving" | "servings" | "bowl" | "bowls" | "plate" | "plates"
+        | "portie" | "porties" | "kom" | "bord" | "handful" | "handfuls" | "handje" => {
+            (1.0, "portion")
+        }
         "pack" | "packs" | "package" | "packages" | "packet" | "packets" | "pak" | "verpakking" => {
             (1.0, "pack")
         }
@@ -348,31 +363,54 @@ pub fn in_unit(amount: f64, unit: &str) -> Option<(f64, &'static str)> {
     };
     let amount = amount * times;
     (amount.is_finite() && amount > 0.0 && amount <= 10_000.0)
-        .then_some(((amount * 10.0).round() / 10.0, key))
+        .then_some(((amount * 100.0).round() / 100.0, key))
+        .filter(|(amount, _)| *amount > 0.0)
 }
 
 /// An amount as it is written in one field: "9 g", "9g", "1,5 kg",
-/// "2 slices", and a bare "2" (or "2×") for two pieces. `None` when the
-/// field is empty; an error says how to write it.
+/// "2 slices", "1/2" or "½", and a bare "2" (or "2×") for two pieces.
+/// `None` when the field is empty; an error says how to write it.
 pub fn amount_from(text: &str) -> Result<Option<(f64, &'static str)>, String> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
-    let digits = text
-        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
-        .unwrap_or(text.len());
-    let (number, unit) = text.split_at(digits);
+    // "½" is "1/2", and "1½" is "1 1/2".
+    let plain = [("½", " 1/2"), ("¼", " 1/4"), ("¾", " 3/4")]
+        .iter()
+        .fold(text.to_owned(), |t, (sign, spelled)| {
+            t.replace(sign, spelled)
+        });
+    let plain = plain.trim();
+    let digits = plain
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '/' | ' ')))
+        .unwrap_or(plain.len());
+    let (number, unit) = plain.split_at(digits);
     let unit = unit.trim();
-    number
-        .replace(',', ".")
-        .parse::<f64>()
-        .ok()
+    quantity(number)
         .and_then(|amount| in_unit(amount, if unit.is_empty() { "piece" } else { unit }))
         .map(Some)
         .ok_or_else(|| {
             format!("\"{text}\" is not an amount. Write it like 9 g, 250 ml, 2 or 2 slices.")
         })
+}
+
+/// "1.5", "1,5", "1/2" or "1 1/2" as a number.
+fn quantity(text: &str) -> Option<f64> {
+    let one = |part: &str| match part.split_once('/') {
+        Some((over, under)) => {
+            let (over, under) = (over.parse::<f64>().ok()?, under.parse::<f64>().ok()?);
+            (under > 0.0).then(|| over / under)
+        }
+        None => part.replace(',', ".").parse::<f64>().ok(),
+    };
+    match text.split_whitespace().collect::<Vec<_>>().as_slice() {
+        [number] => one(number),
+        [whole, part] if part.contains('/') && !whole.contains('/') => {
+            Some(one(whole)? + one(part)?)
+        }
+        _ => None,
+    }
 }
 
 /// The kinds of food an entry is sorted into: key, label, and the group it
@@ -495,6 +533,19 @@ pub struct FoodHistoryDay {
     /// The day's score ([`DayScore::score`]); `None` with nothing sorted.
     #[serde(default)]
     pub score: Option<u32>,
+    /// What the day's food gives; `None` with nothing sorted.
+    #[serde(default)]
+    pub gives: Option<DayGives>,
+}
+
+/// What a food, or all of a day, gives: as far as the log tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayGives {
+    pub kcal: f64,
+    pub protein: f64,
+    pub carbs: f64,
+    pub fat: f64,
+    pub fibre: f64,
 }
 
 /// Several foods eaten as one plate, as they were last logged.
@@ -1365,7 +1416,16 @@ mod tests {
         assert_eq!(in_unit(1.0, "tbsp"), Some((1.0, "spoon")));
         assert_eq!(in_unit(0.0, "g"), None);
         assert_eq!(in_unit(f64::NAN, "g"), None);
-        assert_eq!(in_unit(2.0, "handfuls"), None);
+        assert_eq!(in_unit(2.0, "handfuls"), Some((2.0, "portion")));
+        assert_eq!(in_unit(2.0, "ladles"), None);
+        // A teaspoon is not a tablespoon, and a quarter stays a quarter.
+        assert_eq!(in_unit(1.0, "tsp"), Some((1.0, "teaspoon")));
+        assert_eq!(in_unit(0.25, "piece"), Some((0.25, "piece")));
+        // As it is said in Dutch.
+        assert_eq!(in_unit(2.0, "sneetjes"), Some((2.0, "slice")));
+        assert_eq!(in_unit(1.0, "el"), Some((1.0, "spoon")));
+        assert_eq!(in_unit(1.0, "tl"), Some((1.0, "teaspoon")));
+        assert_eq!(in_unit(1.0, "glas"), Some((1.0, "glass")));
     }
 
     #[test]
@@ -1378,7 +1438,13 @@ mod tests {
         assert_eq!(amount_from("2 Slices"), Ok(Some((2.0, "slice"))));
         assert_eq!(amount_from(""), Ok(None));
         assert!(amount_from("a lot").is_err());
-        assert!(amount_from("2 handfuls").is_err());
+        assert!(amount_from("2 ladles").is_err());
+        assert_eq!(amount_from("1/2"), Ok(Some((0.5, "piece"))));
+        assert_eq!(amount_from("½ pack"), Ok(Some((0.5, "pack"))));
+        assert_eq!(amount_from("1½ slices"), Ok(Some((1.5, "slice"))));
+        assert_eq!(amount_from("1 1/2 cups"), Ok(Some((1.5, "cup"))));
+        assert!(amount_from("1/0").is_err());
+        assert!(amount_from("1 2 g").is_err());
         assert!(amount_from("0 g").is_err());
         // What the screen shows is what the field takes back.
         for (amount, unit) in [(9.0, "g"), (2.0, "piece"), (1.0, "glass"), (1.5, "portion")] {

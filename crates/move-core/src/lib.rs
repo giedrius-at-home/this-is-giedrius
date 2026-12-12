@@ -24,10 +24,10 @@ use base64::Engine;
 use jiff::civil::Date;
 use jiff::{ToSpan, Unit};
 use move_types::{
-    Body, Dish, Exercise, ExerciseDay, ExerciseDraft, FOOD_KINDS, Food, FoodDay, FoodHistoryDay,
-    FoodTotal, FoodTrend, KINDS, KindPortion, KnownExercise, Load, Measurement, MeasurementsDraft,
-    Nutrition, OtherSource, Photo, Picture, Product, QuickSession, Scan, SessionAnswers, Set,
-    Settings, Today, Watch, WatchDay, WatchSession, Week, Workout,
+    Body, DayGives, Dish, Exercise, ExerciseDay, ExerciseDraft, FOOD_KINDS, Food, FoodDay,
+    FoodHistoryDay, FoodTotal, FoodTrend, KINDS, KindPortion, KnownExercise, Load, Measurement,
+    MeasurementsDraft, Nutrition, OtherSource, Photo, Picture, Product, QuickSession, Scan,
+    SessionAnswers, Set, Settings, Today, Watch, WatchDay, WatchSession, Week, Workout,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -179,6 +179,43 @@ impl Service {
                 "BEGIN; ALTER TABLE foods ADD COLUMN store TEXT NOT NULL DEFAULT '';
                  ALTER TABLE products ADD COLUMN p_pack_g REAL;
                  PRAGMA user_version = 8; COMMIT;",
+            ))?;
+        }
+        if version < 9 {
+            // `weighed`: the model has been asked what an entry without a
+            // weight usually weighs (0 for all that was logged before, so
+            // those are asked about once: [`Self::weigh_waiting_foods`]).
+            // A teaspoon was read as a tablespoon until now: an entry
+            // whose line says teaspoon, and no tablespoon, is put right,
+            // and its weight, a tablespoon's, is worked out afresh.
+            //
+            // Two more that were saved wrong. The size of a jar or a
+            // bottle taken for what was eaten of it (300 ml of mustard) is
+            // no amount. And a food cut from a line was looked up on the
+            // web with the whole line beside it, so one of them could get
+            // the figures of the whole plate ("Vegetables" those of the
+            // chicken, the potatoes and the vegetables): those are looked
+            // up again, each on its own. Only the web's figures: what the
+            // owner picked is never one of them.
+            db(conn.execute_batch(
+                "BEGIN; ALTER TABLE foods ADD COLUMN weighed INTEGER NOT NULL DEFAULT 0;
+                 UPDATE foods SET unit = 'teaspoon', grams = NULL
+                  WHERE unit = 'spoon' AND typed IS NOT NULL
+                    AND (typed LIKE '%teaspoon%' OR typed LIKE '%theelepel%'
+                         OR ' ' || typed || ' ' LIKE '% tsp %' OR ' ' || typed || ' ' LIKE '% tl %')
+                    AND typed NOT LIKE '%tablespoon%' AND typed NOT LIKE '%eetlepel%'
+                    AND ' ' || typed || ' ' NOT LIKE '% tbsp %'
+                    AND ' ' || typed || ' ' NOT LIKE '% el %';
+                 UPDATE foods SET amount = NULL, unit = '', grams = NULL
+                  WHERE unit IN ('g', 'ml')
+                    AND ((kinds = '[\"sauces\"]' AND amount > 250)
+                      OR (kinds = '[\"oils\"]' AND amount > 100));
+                 UPDATE foods SET grams = CASE WHEN amount IS NULL THEN NULL ELSE grams END,
+                        product_source = NULL, product_code = NULL, product_checked = 1
+                  WHERE product_source = 'web' AND product_code IN
+                    (SELECT product_code FROM foods
+                      WHERE product_source = 'web' AND line IS NOT NULL);
+                 PRAGMA user_version = 9; COMMIT;",
             ))?;
         }
         let photos = path
@@ -821,13 +858,30 @@ impl Service {
             product: Self::product_row(r, 10)?,
             kcal: None,
             kcal_about: None,
+            gives: None,
         }))
     }
 
     /// `food` with the portions it counts as and its kilocalories: by its
     /// product, or once sorted, about what its kinds give.
+    fn day_gives(eaten: &nutrition::Eaten) -> DayGives {
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        DayGives {
+            kcal: eaten.kcal().round(),
+            protein: tenth(eaten.protein),
+            carbs: tenth(eaten.carbs),
+            fat: tenth(eaten.fat),
+            fibre: tenth(eaten.fibre),
+        }
+    }
+
     fn counted(mut food: Food) -> Food {
-        food.kcal = nutrition::kcal_by_pack(&food);
+        food.gives = food
+            .kinds
+            .is_some()
+            .then(|| Self::day_gives(&nutrition::of(&food)));
+        // Without an amount the weight is a usual portion's: an estimate.
+        food.kcal = nutrition::kcal_by_pack(&food).filter(|_| food.amount.is_some());
         food.kcal_about = match (food.kcal, &food.kinds) {
             (None, Some(_)) => Some(nutrition::of(&food).kcal().round()),
             _ => None,
@@ -979,7 +1033,10 @@ impl Service {
                             .iter()
                             .map(|k| hundredth(nutrition::portions_of(of_day.clone(), k)))
                             .collect(),
-                        score: nutrition::day_score(of_day, aims).map(|s| s.score),
+                        score: nutrition::day_score(of_day.clone(), aims).map(|s| s.score),
+                        gives: of_day.clone().any(|f| f.kinds.is_some()).then(|| {
+                            Self::day_gives(&nutrition::eaten(of_day.filter(|f| f.kinds.is_some())))
+                        }),
                         kinds,
                         date,
                     }
@@ -1147,7 +1204,11 @@ impl Service {
         // product, what the Dutch portion sizes or the pack's serving say;
         // otherwise what a piece of this food weighed before.
         food.grams = match (food.amount, food.unit.as_str()) {
-            (None, _) => None,
+            // No amount, now as last time: the usual portion it weighed then.
+            (None, _) => like
+                .as_ref()
+                .filter(|l| l.amount.is_none())
+                .and_then(|l| l.grams),
             (Some(amount), "g" | "ml") => Some(amount),
             (Some(amount), unit) => {
                 let before = like
@@ -1250,6 +1311,36 @@ impl Service {
         db(rows.collect())
     }
 
+    /// [`Self::unsorted_foods`] as the model is to read each: its name, and
+    /// the amount the owner gave it in a field of its own ("Bread, 2
+    /// slices") where nothing says yet what that weighs.
+    fn waiting_lines(&self, limit: u32) -> Res<Vec<(String, String)>> {
+        let names = self.unsorted_foods(limit)?;
+        let conn = self.conn();
+        names
+            .into_iter()
+            .map(|name| {
+                let written: Option<(f64, String)> = db(conn
+                    .query_row(
+                        "SELECT amount, unit FROM foods
+                          WHERE name = ?1 COLLATE NOCASE AND (kinds IS NULL OR parted = 0)
+                            AND amount IS NOT NULL AND grams IS NULL
+                          ORDER BY id DESC LIMIT 1",
+                        [&name],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional())?;
+                let line = match written
+                    .and_then(|(amount, unit)| move_types::amount_text(Some(amount), &unit))
+                {
+                    Some(amount) => format!("{name}, {}", amount.replace('×', " piece")),
+                    None => name.clone(),
+                };
+                Ok((name, line))
+            })
+            .collect()
+    }
+
     /// Cut and sort every waiting entry called `name`. One food: the
     /// entry takes its plain name, its amount and its kinds, keeping an
     /// amount, kinds or drinks it already has (the owner's own, or from
@@ -1268,7 +1359,10 @@ impl Service {
                    name = CASE WHEN ?2 <> '' THEN ?2 ELSE name END,
                    amount = COALESCE(amount, ?3),
                    unit = CASE WHEN amount IS NULL THEN ?4 ELSE unit END,
-                   grams = CASE WHEN amount IS NULL THEN ?5 ELSE grams END,
+                   grams = CASE WHEN amount IS NULL THEN ?5
+                                WHEN grams IS NULL AND unit = ?4 AND ?3 > 0
+                                  THEN ROUND(?5 / ?3 * amount)
+                                ELSE grams END,
                    kinds = COALESCE(kinds, ?6), drinks = COALESCE(drinks, ?7), parted = 1,
                    shop = ?8, store = ?9, english = (?2 <> '')
                  WHERE name = ?1 COLLATE NOCASE AND (kinds IS NULL OR parted = 0)",
@@ -1336,11 +1430,12 @@ impl Service {
     /// one call of the model: `ask(model, prompt)` answers its text. How
     /// many names were sorted.
     pub fn sort_waiting_foods(&self, ask: impl FnOnce(&str, &str) -> Res<String>) -> Res<u32> {
-        let names = self.unsorted_foods(food::BATCH as u32)?;
+        let (names, lines): (Vec<String>, Vec<String>) =
+            self.waiting_lines(food::BATCH as u32)?.into_iter().unzip();
         if names.is_empty() {
             return Ok(0);
         }
-        let answer = ask(&self.settings()?.text_model, &food::prompt(&names))?;
+        let answer = ask(&self.settings()?.text_model, &food::prompt(&lines))?;
         let mut done = 0;
         for (name, sorted) in names.iter().zip(food::parse(&answer, names.len())?) {
             if let Some(sorted) = sorted {
@@ -1411,6 +1506,76 @@ impl Service {
         }
         db(tx.commit())?;
         Ok(done)
+    }
+
+    /// Ask once what the sorted foods without a weight (the newest
+    /// [`food::BATCH`]) usually weigh, with one call of the model:
+    /// `ask(model, prompt)` answers its text. Only a weight that is
+    /// missing is filled in: names, amounts, kinds and products stay as
+    /// they are. How many entries were asked about; 0 when none wait.
+    pub fn weigh_waiting_foods(&self, ask: impl FnOnce(&str, &str) -> Res<String>) -> Res<u32> {
+        struct Waits {
+            id: i64,
+            amount: Option<f64>,
+            unit: String,
+            line: food::Unweighed,
+        }
+        let waiting: Vec<Waits> = {
+            let conn = self.conn();
+            let mut statement = db(conn.prepare(
+                "SELECT id, amount, unit, name, dish, COALESCE(typed, '') FROM foods
+                  WHERE kinds IS NOT NULL AND parted = 1 AND grams IS NULL AND weighed = 0
+                  ORDER BY id DESC LIMIT ?1",
+            ))?;
+            let rows = db(statement.query_map([food::BATCH as i64], |r| {
+                let (amount, unit): (Option<f64>, String) = (r.get(1)?, r.get(2)?);
+                Ok(Waits {
+                    id: r.get(0)?,
+                    line: food::Unweighed {
+                        name: r.get(3)?,
+                        amount: move_types::amount_text(amount, &unit).unwrap_or_default(),
+                        dish: r.get(4)?,
+                        typed: r.get(5)?,
+                    },
+                    amount,
+                    unit,
+                })
+            }))?;
+            db(rows.collect())?
+        };
+        if waiting.is_empty() {
+            return Ok(0);
+        }
+        let (waiting, lines): (Vec<_>, Vec<food::Unweighed>) = waiting
+            .into_iter()
+            .map(|w| ((w.id, w.amount, w.unit), w.line))
+            .unzip();
+        let answer = ask(&self.settings()?.text_model, &food::weigh_prompt(&lines))?;
+        let weights = food::parse_weights(&answer, lines.len())?;
+        let mut conn = self.conn();
+        let tx = db(conn.transaction())?;
+        for ((id, amount, unit), guess) in waiting.iter().zip(weights) {
+            let product = Self::foods_where(&tx, "WHERE id = ?1", &[id])?
+                .pop()
+                .and_then(|f| f.product);
+            // A counted food of a known product weighs what its table or
+            // pack says of that measure; the model's weight otherwise.
+            let grams = match (product, amount) {
+                (Some(p), Some(amount)) => {
+                    Self::each(&tx, &p, unit, guess.map(|g| g / amount))?.map(|each| each * amount)
+                }
+                (Some(p), None) if p.source == "web" => p.serving_g,
+                _ => None,
+            }
+            .or(guess)
+            .map(f64::round);
+            db(tx.execute(
+                "UPDATE foods SET weighed = 1, grams = COALESCE(grams, ?2) WHERE id = ?1",
+                params![id, grams],
+            ))?;
+        }
+        db(tx.commit())?;
+        Ok(lines.len() as u32)
     }
 
     /// Log the dish called `name` again on `date`, every food of it as it
@@ -1680,6 +1845,14 @@ impl Service {
             // Without the pack's weight on the label, what such a pack
             // was estimated to weigh says more than one serving of it.
             "pack" => product.pack_g.or(guess).or(product.serving_g),
+            // A looked up estimate says what one is, unless that is far
+            // from what this one was said to be (a nugget, not six).
+            "portion" | "piece" if product.source == "web" => {
+                match (product.serving_g, guess.filter(|g| *g > 0.0)) {
+                    (Some(one), Some(guess)) if (one / guess).max(guess / one) > 3.0 => Some(guess),
+                    (one, guess) => one.or(guess),
+                }
+            }
             "portion" | "piece" => product.serving_g,
             _ => None,
         })
@@ -1768,29 +1941,41 @@ impl Service {
         };
         let p = Self::as_kept(&conn, products::checked(product.clone())?)?;
         Self::keep_product(&conn, &p)?;
-        let waiting: Vec<(i64, Option<f64>, String, Option<f64>)> = {
+        // Its id, amount, unit and grams, and whether it was cut from a line.
+        type Waiting = (i64, Option<f64>, String, Option<f64>, bool);
+        let waiting: Vec<Waiting> = {
             let mut statement = db(conn.prepare(
-                "SELECT id, amount, unit, grams FROM foods
+                "SELECT id, amount, unit, grams, line IS NOT NULL FROM foods
                   WHERE name = ?1 COLLATE NOCASE AND product_source IS NULL
                     AND product_checked = ?2",
             ))?;
             let rows = db(statement.query_map(params![name, from], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             }))?;
             db(rows.collect())?
         };
-        for (id, amount, unit, grams) in waiting {
+        for (id, amount, unit, grams, cut) in waiting {
             let weighed = match amount {
                 Some(amount) if !matches!(unit.as_str(), "g" | "ml" | "") => {
                     Self::each(&conn, &p, &unit, grams.map(|g| g / amount))?
                         // A pack's own weight is its label's; any other
                         // count of a pack keeps a weight it already has.
-                        .filter(|_| p.source == "nevo" || grams.is_none() || unit == "pack")
+                        .filter(|_| {
+                            matches!(p.source.as_str(), "nevo" | "web")
+                                || grams.is_none()
+                                || unit == "pack"
+                        })
                         .map(|each| (each * amount).round())
                 }
-                // An estimate says what a portion weighs, for a food
-                // that was written without an amount.
-                None if p.source == "web" && grams.is_none() => p.serving_g,
+                // Written without an amount: an estimate looked up for
+                // this very food says what a portion weighs, unless it was
+                // weighed as a part of its plate; a pack and the Dutch
+                // table only where nothing was estimated.
+                None if p.source == "web" && !(cut && grams.is_some()) => p.serving_g,
+                None if grams.is_some() => None,
+                None if p.source == "nevo" => Self::each(&conn, &p, "portion", None)?
+                    .or(Self::each(&conn, &p, "piece", None)?),
+                None => p.serving_g,
                 _ => None,
             };
             db(conn.execute(
@@ -1845,7 +2030,12 @@ impl Service {
                     add(find(&query)?);
                 }
                 add(self.known_products(&shop)?);
+                add(self.known_products(&name)?);
                 add(find(&query)?);
+            } else if store.is_empty() {
+                // No shop sells it as it is, but the Dutch table has many
+                // a cooked dish. A restaurant's own is looked up as that.
+                add(self.known_products(&name)?);
             }
             // Bought at a shop, it is never another shop's own pack.
             if let Some(shop) = products::shop_named(&store) {
@@ -1885,7 +2075,10 @@ impl Service {
     pub fn unfound_foods(&self, limit: usize) -> Res<Vec<products::Unfound>> {
         let conn = self.conn();
         let mut statement = db(conn.prepare(
-            "SELECT name, COALESCE(typed, ''), COALESCE(shop, ''), store FROM foods
+            // The line a food was cut from names the other foods too, and
+            // the figures would be of them all: only its own name is told.
+            "SELECT name, CASE WHEN line IS NULL THEN COALESCE(typed, '') ELSE '' END,
+                    COALESCE(shop, ''), store FROM foods
               WHERE id IN (SELECT MAX(id) FROM foods
                             WHERE kinds IS NOT NULL AND parted = 1 AND product_source IS NULL
                               AND product_checked = 1

@@ -1244,7 +1244,7 @@ fn a_line_is_cut_into_foods_with_their_amounts() {
     assert_eq!((two.grams, two.portions), (Some(240.0), 1.85));
     assert!(
         s.save_food(Food {
-            unit: "handful".into(),
+            unit: "ladle".into(),
             ..two
         })
         .is_err()
@@ -2379,5 +2379,275 @@ fn an_idea_takes_its_figures_from_the_dutch_table_when_a_food_of_it_is_picked() 
     let rough = s.meal_advice("2026-12-07", 15, ask("")).unwrap();
     assert_eq!(rough.picks[0].food.product, None);
     assert_eq!(rough.picks[0].gives.protein, 11.0);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn an_amount_typed_in_its_own_field_gets_its_weight() {
+    let (s, dir) = service();
+    for (amount, unit) in [(3.0, "slice"), (1.0, "slice"), (40.0, "g")] {
+        s.save_food(Food {
+            date: "2026-12-07".into(),
+            name: "Rye bread".into(),
+            amount: Some(amount),
+            unit: unit.into(),
+            ..Food::default()
+        })
+        .unwrap();
+    }
+    s.sort_waiting_foods(|_, prompt| {
+        // The newest without a weight stands for the name.
+        assert!(prompt.contains("1. \"Rye bread, 1 slice\""));
+        Ok(
+            r#"{"items": [{"n": 1, "foods": [{"food": "Rye bread", "amount": 1, "unit": "slice",
+            "grams": 45, "kinds": ["whole_grains"]}]}]}"#
+                .into(),
+        )
+    })
+    .unwrap();
+    let grams: Vec<Option<f64>> = s
+        .food_day("2026-12-07")
+        .unwrap()
+        .entries
+        .iter()
+        .map(|f| f.grams)
+        .collect();
+    assert_eq!(grams, [Some(135.0), Some(45.0), Some(40.0)]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_food_without_an_amount_weighs_a_usual_portion_and_keeps_it() {
+    let (s, dir) = service();
+    let log = |date: &str, name: &str| {
+        s.save_food(Food {
+            date: date.into(),
+            meal: "Lunch".into(),
+            name: name.into(),
+            ..Food::default()
+        })
+        .unwrap()
+    };
+    log("2026-12-07", "a sandwich with chicken, and a kapsalon");
+    s.sort_waiting_foods(|_, prompt| {
+        assert!(prompt.contains("is four (bread, chicken breast, avocado, mayonnaise)"));
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "White bread", "grams": 100, "dish": "Chicken sandwich", "kinds": ["refined_grains"], "shop": "Wit brood"},
+            {"food": "Chicken breast", "grams": 60, "dish": "Chicken sandwich", "kinds": ["poultry"], "shop": "Kipfilet"},
+            {"food": "Kapsalon", "kinds": ["fried", "red_meat"], "shop": null}]}]}"#
+            .into())
+    })
+    .unwrap();
+    let chicken = Product {
+        source: "off".into(),
+        code: "31".into(),
+        name: "Kipfilet".into(),
+        kcal: Some(110.0),
+        protein: Some(24.0),
+        carbs: Some(0.0),
+        fat: Some(1.5),
+        serving_g: Some(125.0),
+        ..Product::default()
+    };
+    s.match_food("Chicken breast", Some(&chicken)).unwrap();
+    s.match_food("Kapsalon", None).unwrap();
+    s.estimate_waiting_foods(|_, _| {
+        Ok(
+            r#"{"foods": [{"n": 1, "kcal": 200, "protein": 10, "carbs": 15, "fat": 11,
+            "portion_g": 600}]}"#
+                .into(),
+        )
+    })
+    .unwrap();
+    let day = s.food_day("2026-12-07").unwrap();
+    let of = |name: &str| day.entries.iter().find(|f| f.name == name).unwrap().clone();
+    // What goes on a sandwich, not the pack's serving; no amount is
+    // claimed, and the energy is said to be an estimate.
+    let filling = of("Chicken breast");
+    assert_eq!((filling.amount, filling.grams), (None, Some(60.0)));
+    assert_eq!((filling.kcal, filling.kcal_about), (None, Some(66.0)));
+    assert_eq!(of("Kapsalon").kcal_about, Some(1200.0));
+    // Logged again without an amount it weighs, and gives, the same.
+    let again = log("2026-12-08", "Kapsalon");
+    assert_eq!((again.grams, again.kcal_about), (Some(600.0), Some(1200.0)));
+    // The day's total is the sum of what its foods show.
+    let gives = day.history.last().unwrap().gives.unwrap();
+    // Each food carries what it gives, and they add up to the day.
+    let each: f64 = day
+        .entries
+        .iter()
+        .filter_map(|f| f.gives)
+        .map(|g| g.kcal)
+        .sum();
+    assert!((each - gives.kcal).abs() <= day.entries.len() as f64);
+    let shown: f64 = day
+        .entries
+        .iter()
+        .filter_map(|f| f.kcal.or(f.kcal_about))
+        .sum();
+    assert!((gives.kcal - shown).abs() <= 2.0, "{} {shown}", gives.kcal);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_dish_no_shop_sells_is_looked_for_in_the_dutch_table_but_not_a_restaurants() {
+    let (s, dir) = service();
+    s.conn()
+        .execute(
+            "INSERT INTO products (p_source, p_code, p_name, p_brand, p_kcal, p_seen, p_search)
+             VALUES ('nevo', '7', 'Lasagne bolognese', '', 150, '', 'lasagne bolognese lasagna')",
+            [],
+        )
+        .unwrap();
+    s.save_food(Food {
+        date: "2026-12-07".into(),
+        name: "lasagna, and one from Vapiano".into(),
+        ..Food::default()
+    })
+    .unwrap();
+    s.sort_waiting_foods(|_, _| {
+        Ok(r#"{"items": [{"n": 1, "foods": [
+            {"food": "Lasagna", "grams": 350, "kinds": ["refined_grains"], "shop": null},
+            {"food": "Lasagna Vapiano", "grams": 400, "kinds": ["refined_grains"], "shop": null, "store": "Vapiano"}]}]}"#
+            .into())
+    })
+    .unwrap();
+    let matched = s
+        .match_waiting_products(
+            &[],
+            |_| unreachable!("no shop sells it"),
+            |_, prompt| {
+                assert!(prompt.contains("1. \"Lasagna\"") && !prompt.contains("Vapiano"));
+                Ok(r#"{"picks": [{"n": 1, "pick": 1}]}"#.into())
+            },
+        )
+        .unwrap();
+    assert_eq!(matched, 1);
+    let left = s.unfound_foods(10).unwrap();
+    assert_eq!((left.len(), left[0].store.as_str()), (1, "Vapiano"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn what_was_logged_without_a_weight_is_weighed_once_and_nothing_else_changes() {
+    let (s, dir) = service();
+    let log = |name: &str, amount: Option<f64>, unit: &str| {
+        s.save_food(Food {
+            date: "2026-12-06".into(),
+            name: name.into(),
+            kinds: Some(vec!["fruit".into()]),
+            amount,
+            unit: unit.into(),
+            ..Food::default()
+        })
+        .unwrap()
+    };
+    log("Melon", None, "");
+    log("Mango", Some(2.0), "slice");
+    log("Grapes", Some(80.0), "g");
+    // A failed call leaves them to be asked about again.
+    assert!(s.weigh_waiting_foods(|_, _| Err("down".into())).is_err());
+    let asked = s
+        .weigh_waiting_foods(|_, prompt| {
+            assert!(prompt.contains("1. \"Mango\", amount \"2 slices\""));
+            assert!(prompt.contains("2. \"Melon\"") && !prompt.contains("Grapes"));
+            Ok(r#"{"items": [{"n": 1, "grams": 90}, {"n": 2, "grams": 150}, {"n": 3, "grams": 7}]}"#.into())
+        })
+        .unwrap();
+    assert_eq!(asked, 2);
+    let foods = s.food_day("2026-12-06").unwrap().entries;
+    let seen: Vec<_> = foods
+        .iter()
+        .map(|f| (f.name.as_str(), f.amount, f.grams))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Melon", None, Some(150.0)),
+            ("Mango", Some(2.0), Some(90.0)),
+            ("Grapes", Some(80.0), Some(80.0))
+        ]
+    );
+    // Asked once, also about what the model could not say.
+    log("Something", None, "");
+    s.weigh_waiting_foods(|_, _| Ok(r#"{"items": [{"n": 1, "grams": null}]}"#.into()))
+        .unwrap();
+    assert_eq!(s.weigh_waiting_foods(|_, _| unreachable!()), Ok(0));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_teaspoon_saved_as_a_tablespoon_is_put_right() {
+    let dir = std::env::temp_dir().join(format!("move-core-test-{}-v8", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("move.sqlite3");
+    drop(Service::open(&path).unwrap());
+    // The data as version 8 left it.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE foods DROP COLUMN weighed; PRAGMA user_version = 8;
+         INSERT INTO foods (date, name, kinds, parted, typed, amount, unit, grams) VALUES
+           ('2026-12-06', 'Sugar', '[\"sweets\"]', 1, 'coffee with 1 tsp sugar', 1, 'spoon', 15),
+           ('2026-12-06', 'Honey', '[\"sweets\"]', 1, '1 el honing', 1, 'spoon', 20),
+           ('2026-12-06', 'Oil', '[\"oils\"]', 1, '1 tl zout en 1 el olie', 1, 'spoon', 14);",
+    )
+    .unwrap();
+    drop(conn);
+    let s = Service::open(&path).unwrap();
+    let foods = s.food_day("2026-12-06").unwrap().entries;
+    let seen: Vec<_> = foods.iter().map(|f| (f.unit.as_str(), f.grams)).collect();
+    // The one that could be either is left as it is.
+    assert_eq!(
+        seen,
+        [
+            ("teaspoon", None),
+            ("spoon", Some(20.0)),
+            ("spoon", Some(14.0))
+        ]
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_jars_size_and_a_whole_plates_figures_are_put_right_in_what_was_saved() {
+    let dir = std::env::temp_dir().join(format!("move-core-test-{}-v8b", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("move.sqlite3");
+    drop(Service::open(&path).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE foods DROP COLUMN weighed; PRAGMA user_version = 8;
+         INSERT INTO products (p_source, p_code, p_name, p_kcal, p_serving_g, p_seen, p_search) VALUES
+           ('web', 'w1', 'Chicken leg with potatoes and vegetables', 140, 450, '', ''),
+           ('web', 'w2', 'Subway sandwich', 250, 220, '', ''), ('off', '3', 'Kipfilet', 110, 125, '', '');
+         INSERT INTO foods (date, name, kinds, parted, typed, amount, unit, grams, line,
+                            product_source, product_code, product_checked) VALUES
+           ('2026-12-06', 'Mustard', '[\"sauces\"]', 1, 'mustard 300 ml', 300, 'ml', 300, NULL, NULL, NULL, 2),
+           ('2026-12-06', 'Vegetables', '[\"vegetables\"]', 1, 'chicken, vegetables', NULL, '', 450, 1, 'web', 'w1', 2),
+           ('2026-12-06', 'Chicken', '[\"poultry\"]', 1, 'chicken, vegetables', 100, 'g', 100, 1, 'off', '3', 1),
+           ('2026-12-06', 'Subway sandwich', '[\"poultry\"]', 1, NULL, NULL, '', 220, NULL, 'web', 'w2', 2);",
+    )
+    .unwrap();
+    drop(conn);
+    let s = Service::open(&path).unwrap();
+    let foods = s.food_day("2026-12-06").unwrap().entries;
+    let of = |name: &str| foods.iter().find(|f| f.name == name).unwrap();
+    assert_eq!((of("Mustard").amount, of("Mustard").grams), (None, None));
+    assert_eq!(
+        (of("Vegetables").grams, &of("Vegetables").product),
+        (None, &None)
+    );
+    // A pack, and a dish that was the whole line, stay.
+    assert_eq!(of("Chicken").kcal, Some(110.0));
+    assert_eq!(of("Subway sandwich").kcal_about, Some(550.0));
+    // Looked up again by its own name, without the line.
+    let waits = s.unfound_foods(10).unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(
+        (waits[0].name.as_str(), waits[0].typed.as_str()),
+        ("Vegetables", "")
+    );
     std::fs::remove_dir_all(dir).ok();
 }
