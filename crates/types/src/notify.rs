@@ -43,6 +43,8 @@ pub struct EmailSettings {
     /// Email each new goal or budget alert (80% used, over plan) as it
     /// happens: how the phone hears of them when the app runs as the server.
     pub alerts: bool,
+    /// The daily email in the app's dark look; off is the light one.
+    pub dark: bool,
 }
 
 impl Default for EmailSettings {
@@ -59,6 +61,7 @@ impl Default for EmailSettings {
             daily_digest: true,
             ai_writer: true,
             alerts: false,
+            dark: true,
         }
     }
 }
@@ -505,11 +508,14 @@ pub struct State {
     pub money: Vec<StateTopic>,
     /// Gym, food, body and watch.
     pub moves: Vec<StateTopic>,
+    /// Lessons, reviews and builds. Only the daily email fills it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub learn: Vec<StateTopic>,
 }
 
 impl State {
     pub fn is_empty(&self) -> bool {
-        self.money.is_empty() && self.moves.is_empty()
+        self.money.is_empty() && self.moves.is_empty() && self.learn.is_empty()
     }
 }
 
@@ -625,4 +631,425 @@ pub struct BriefStatus {
     /// Whether the GIPHY key is stored.
     #[serde(default)]
     pub giphy: bool,
+}
+
+// ---------------------------------------------------------------------------
+// The daily email: charts the app draws and the layout the persona picks
+
+/// The colours of the app's two looks, as red, green and blue: the design
+/// tokens (`design/tokens`), which a mail client cannot read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    pub page: Rgb,
+    pub card: Rgb,
+    pub card_strong: Rgb,
+    pub soft: Rgb,
+    pub contrast: Rgb,
+    pub fg: Rgb,
+    pub fg_muted: Rgb,
+    pub fg_on_contrast: Rgb,
+    pub border: Rgb,
+    pub positive: Rgb,
+    pub over: Rgb,
+    /// `chart-1` to `chart-6`.
+    pub chart: [Rgb; 6],
+    pub chart_fixed: Rgb,
+    pub chart_free: Rgb,
+    pub chart_limit: Rgb,
+    pub chart_grid: Rgb,
+    pub chart_axis: Rgb,
+}
+
+pub type Rgb = (u8, u8, u8);
+
+/// A colour as CSS writes it ("#6288cf").
+pub fn hex(rgb: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
+}
+
+impl Palette {
+    pub const LIGHT: Self = Self {
+        page: (0xf4, 0xf3, 0xef),
+        card: (0xfb, 0xfa, 0xf7),
+        card_strong: (0xff, 0xff, 0xff),
+        soft: (0xee, 0xed, 0xe8),
+        contrast: (0x29, 0x2a, 0x2d),
+        fg: (0x22, 0x22, 0x1f),
+        fg_muted: (0x56, 0x56, 0x4f),
+        fg_on_contrast: (0xf4, 0xf3, 0xef),
+        border: (0xdf, 0xde, 0xd8),
+        positive: (0x4c, 0x8a, 0x69),
+        over: (0xef, 0x61, 0x3d),
+        chart: [
+            (0x62, 0x88, 0xcf),
+            (0x41, 0x83, 0x45),
+            (0x81, 0x3f, 0x74),
+            (0xc3, 0x70, 0x4f),
+            (0x00, 0x9e, 0x9f),
+            (0x90, 0x6b, 0x00),
+        ],
+        chart_fixed: (0x8b, 0x87, 0x7c),
+        chart_free: (0xd9, 0xd7, 0xcf),
+        chart_limit: (0xa6, 0x9f, 0x8d),
+        chart_grid: (0xdf, 0xde, 0xd8),
+        chart_axis: (0x68, 0x67, 0x60),
+    };
+
+    pub const DARK: Self = Self {
+        page: (0x1e, 0x1f, 0x1c),
+        card: (0x27, 0x28, 0x24),
+        card_strong: (0x2c, 0x2d, 0x29),
+        soft: (0x33, 0x34, 0x2f),
+        contrast: (0xf1, 0xf0, 0xeb),
+        fg: (0xf1, 0xf0, 0xeb),
+        fg_muted: (0xaa, 0xa9, 0xa2),
+        fg_on_contrast: (0x1e, 0x1f, 0x1c),
+        border: (0x3b, 0x3c, 0x37),
+        positive: (0x78, 0xbd, 0x94),
+        over: (0xff, 0x79, 0x56),
+        chart: [
+            (0x69, 0x93, 0xe0),
+            (0x3e, 0x87, 0x43),
+            (0xad, 0x61, 0x9e),
+            (0xd3, 0x78, 0x53),
+            (0x00, 0xa1, 0xa2),
+            (0xa2, 0x79, 0x00),
+        ],
+        chart_fixed: (0x8f, 0x8c, 0x82),
+        chart_free: (0x55, 0x56, 0x50),
+        chart_limit: (0x8a, 0x86, 0x79),
+        chart_grid: (0x3b, 0x3c, 0x37),
+        chart_axis: (0xaa, 0xa9, 0xa2),
+    };
+
+    /// The dark look or the light one.
+    pub fn of(dark: bool) -> &'static Self {
+        if dark { &Self::DARK } else { &Self::LIGHT }
+    }
+}
+
+/// How a chart is drawn: the app's own charts (`ds/charts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    /// Lines over a category axis (`LineChart`).
+    #[default]
+    Line,
+    /// Upright bars over a category axis, side by side or stacked
+    /// (`BarChart`).
+    Bars,
+    /// One row per label: the first series against the second, its limit
+    /// (`BudgetBar`), drawn as table cells with the row's text beside it.
+    Rows,
+}
+
+/// The colour a series is drawn in, by the app's token.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartColor {
+    #[default]
+    One,
+    Two,
+    Three,
+    Four,
+    Five,
+    Six,
+    Fixed,
+    Free,
+    Limit,
+    Muted,
+    Positive,
+    Over,
+}
+
+impl ChartColor {
+    pub fn rgb(self, palette: &Palette) -> Rgb {
+        match self {
+            Self::One => palette.chart[0],
+            Self::Two => palette.chart[1],
+            Self::Three => palette.chart[2],
+            Self::Four => palette.chart[3],
+            Self::Five => palette.chart[4],
+            Self::Six => palette.chart[5],
+            Self::Fixed => palette.chart_fixed,
+            Self::Free => palette.chart_free,
+            Self::Limit => palette.chart_limit,
+            Self::Muted => palette.fg_muted,
+            Self::Positive => palette.positive,
+            Self::Over => palette.over,
+        }
+    }
+
+    /// The colour of the `index`-th series when none is named.
+    pub fn nth(index: usize) -> Self {
+        [
+            Self::One,
+            Self::Two,
+            Self::Three,
+            Self::Four,
+            Self::Five,
+            Self::Six,
+        ][index % 6]
+    }
+}
+
+/// How a line runs between its points.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartLine {
+    #[default]
+    Smooth,
+    Straight,
+    Step,
+    Dashed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChartSeries {
+    pub name: String,
+    /// One value per label; `None` where there is none (yet).
+    pub values: Vec<Option<f64>>,
+    pub color: ChartColor,
+    pub line: ChartLine,
+}
+
+/// A chart of the daily email, made by the app from its own figures and
+/// drawn like the same chart in the app. The persona only chooses whether
+/// to show it, by `id`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmailChart {
+    /// What the persona asks for it by ("money_month").
+    pub id: String,
+    pub title: String,
+    /// The line under the title in the app, when it has one.
+    pub description: String,
+    /// What it shows, in words without figures, for the persona.
+    pub about: String,
+    pub kind: ChartKind,
+    /// One per point or bar, or per row.
+    pub labels: Vec<String>,
+    pub series: Vec<ChartSeries>,
+    /// [`ChartKind::Bars`]: series drawn as lines over the bars.
+    pub lines: Vec<ChartSeries>,
+    /// [`ChartKind::Bars`]: one bar per label, the series on top of each
+    /// other; otherwise side by side.
+    pub stacked: bool,
+    /// [`ChartKind::Line`]: fill under each line.
+    pub area: bool,
+    /// The last label is unfinished (this week so far): drawn lighter.
+    pub partial_last: bool,
+    /// A named upright line at one label ("Today").
+    pub marker: Option<(usize, String)>,
+    /// Print every n-th label under the axis; 0 picks a step that fits.
+    pub label_every: usize,
+    /// Put around a value to print it: "€" before, " kg" after.
+    pub prefix: String,
+    pub suffix: String,
+    /// [`ChartKind::Rows`]: the text beside each row ("€120 of €200").
+    pub notes: Vec<String>,
+}
+
+fn digit_count(value: f64) -> i32 {
+    if value == 0.0 {
+        1
+    } else {
+        value.abs().log10().floor() as i32 + 1
+    }
+}
+
+fn adaptive_step(rough: f64, correction: u32) -> f64 {
+    if rough <= 0.0 {
+        return 0.0;
+    }
+    let digits = digit_count(rough);
+    let magnitude = 10f64.powi(digits);
+    let scale = if digits == 1 { 0.1 } else { 0.05 };
+    (((rough / magnitude) / scale - 1e-12).ceil() + f64::from(correction)) * scale * magnitude
+}
+
+/// The app's axis (`ds/charts` `nice_axis`): the start, the end and five
+/// round ticks that hold `min`, `max` and zero.
+pub fn nice_axis(min: f64, max: f64) -> (f64, f64, Vec<f64>) {
+    const TICKS: i32 = 5;
+    let (lo, hi) = (min.min(0.0), max.max(0.0));
+    if hi - lo <= f64::EPSILON {
+        return (0.0, 4.0, vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+    let mut correction = 0;
+    loop {
+        let step = adaptive_step((hi - lo) / f64::from(TICKS - 1), correction);
+        let middle = 0.0;
+        let mut below = ((middle - lo) / step - 1e-9).ceil() as i32;
+        let mut up = ((hi - middle) / step - 1e-9).ceil() as i32;
+        let count = below + up + 1;
+        if count > TICKS {
+            correction += 1;
+            continue;
+        }
+        if count < TICKS {
+            if hi > 0.0 {
+                up += TICKS - count;
+            } else {
+                below += TICKS - count;
+            }
+        }
+        let start = middle - f64::from(below) * step;
+        let end = middle + f64::from(up) * step;
+        let ticks = (0..TICKS)
+            .map(|i| ((start + f64::from(i) * step) * 1e9).round() / 1e9)
+            .collect();
+        return (start, end, ticks);
+    }
+}
+
+impl EmailChart {
+    /// The name the email's HTML and the attached picture share.
+    pub fn cid(&self) -> String {
+        format!("{}@daily-email", self.id)
+    }
+
+    /// Whether there is anything to draw.
+    pub fn has_data(&self) -> bool {
+        self.series
+            .iter()
+            .any(|s| s.values.iter().flatten().any(|v| *v != 0.0))
+    }
+
+    /// The lowest and highest level the chart reaches: of a stacked bar,
+    /// its sums below and above zero.
+    pub fn extent(&self) -> (f64, f64) {
+        let mut lo = 0.0_f64;
+        let mut hi = 0.0_f64;
+        if self.kind == ChartKind::Bars && self.stacked {
+            for i in 0..self.labels.len() {
+                let (mut up, mut down) = (0.0, 0.0);
+                for v in self
+                    .series
+                    .iter()
+                    .filter_map(|s| s.values.get(i).copied().flatten())
+                {
+                    if v >= 0.0 { up += v } else { down += v }
+                }
+                lo = lo.min(down);
+                hi = hi.max(up);
+            }
+        } else {
+            for v in self.series.iter().flat_map(|s| s.values.iter().flatten()) {
+                lo = lo.min(*v);
+                hi = hi.max(*v);
+            }
+        }
+        for v in self.lines.iter().flat_map(|s| s.values.iter().flatten()) {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
+        }
+        (lo, hi)
+    }
+
+    /// The y axis: start, end and ticks.
+    pub fn axis(&self) -> (f64, f64, Vec<f64>) {
+        let (lo, hi) = self.extent();
+        nice_axis(lo, hi)
+    }
+
+    /// How many labels apart the printed ones are.
+    pub fn label_step(&self) -> usize {
+        if self.label_every > 0 {
+            return self.label_every;
+        }
+        // The app's `label_step`: six long labels across, or twelve short.
+        let long = self.labels.iter().any(|l| l.chars().count() > 4);
+        self.labels.len().div_ceil(if long { 6 } else { 12 }).max(1)
+    }
+
+    /// A value as the chart prints it: whole with thousands commas, or
+    /// with one decimal when it is small and not whole.
+    pub fn print(&self, value: f64) -> String {
+        let sign = if value < -0.04 { "-" } else { "" };
+        let size = value.abs();
+        let body = if size < 100.0 && (size - size.round()).abs() > 0.04 {
+            format!("{size:.1}")
+        } else {
+            let digits = (size.round() as u64).to_string();
+            let mut out = String::new();
+            for (i, c) in digits.chars().enumerate() {
+                if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                    out.push(',');
+                }
+                out.push(c);
+            }
+            out
+        };
+        format!("{sign}{}{body}{}", self.prefix, self.suffix)
+    }
+}
+
+/// How a callout is coloured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalloutTone {
+    #[default]
+    Plain,
+    Good,
+    Warn,
+}
+
+/// A figure with its name ("Left this month", "€412").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailStat {
+    pub label: String,
+    pub value: String,
+}
+
+/// One piece of the daily email. The persona lays the email out as a list
+/// of these, in any order and number; the app draws each.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EmailBlock {
+    /// A section's headline, with an optional small line above it.
+    Heading {
+        text: String,
+        #[serde(default)]
+        kicker: String,
+    },
+    /// A paragraph.
+    Text { text: String },
+    /// Two to four figures side by side.
+    Stats { items: Vec<EmailStat> },
+    /// Bullet points.
+    List { items: Vec<String> },
+    /// A boxed line that stands out.
+    Callout {
+        text: String,
+        #[serde(default)]
+        tone: CalloutTone,
+    },
+    /// A large quoted line.
+    Quote { text: String },
+    /// One of the day's charts, by its id.
+    Chart { id: String },
+    /// A line between sections.
+    Divider,
+}
+
+/// The daily email as the persona laid it out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailLayout {
+    pub subject: String,
+    /// The headline in the dark band at the top.
+    pub headline: String,
+    /// The line under the headline.
+    #[serde(default)]
+    pub tagline: String,
+    pub blocks: Vec<EmailBlock>,
+}
+
+/// What the other apps tell the daily email on `date`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EmailNews {
+    pub moves: MoveNews,
+    /// Learn's part of the state.
+    pub learn: Vec<StateTopic>,
+    /// Their charts, after Money's.
+    pub charts: Vec<EmailChart>,
 }

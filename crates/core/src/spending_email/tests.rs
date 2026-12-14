@@ -315,11 +315,14 @@ fn service(name: &str) -> (Service, std::path::PathBuf) {
 fn runner_keeps_its_slot_and_never_sends_when_off() {
     let (service, dir) = service("runner");
     let sender = FakeSender::default();
-    let writer = FakeWriter(Err(()));
+    let writer = daily::NoWriter;
+    let news = |_: &str| EmailNews::default();
     let now = at("2026-10-26T19:30:00Z");
     // Off by default: nothing happens, nothing is claimed.
     assert_eq!(
-        service.run_spending_email(now, &writer, &sender).unwrap(),
+        service
+            .run_spending_email(now, &writer, &sender, &news)
+            .unwrap(),
         RunOutcome::NotDue
     );
     service
@@ -335,25 +338,27 @@ fn runner_keeps_its_slot_and_never_sends_when_off() {
     // so the run is skipped like Python's, and the slot counts as done.
     assert_eq!(
         service
-            .run_spending_email(at("2026-10-26T18:30:00Z"), &writer, &sender)
+            .run_spending_email(at("2026-10-26T18:30:00Z"), &writer, &sender, &news)
             .unwrap(),
         RunOutcome::Stale
     );
     assert_eq!(
         service
-            .run_spending_email(at("2026-10-26T18:45:00Z"), &writer, &sender)
+            .run_spending_email(at("2026-10-26T18:45:00Z"), &writer, &sender, &news)
             .unwrap(),
         RunOutcome::NotDue
     );
     assert_eq!(
-        service.run_spending_email(now, &writer, &sender).unwrap(),
+        service
+            .run_spending_email(now, &writer, &sender, &news)
+            .unwrap(),
         RunOutcome::Stale
     );
     // Also for a restarted app.
     let again = Service::new(dir.join("finance.sqlite3"));
     assert_eq!(
         again
-            .run_spending_email(at("2026-10-26T21:00:00Z"), &writer, &sender)
+            .run_spending_email(at("2026-10-26T21:00:00Z"), &writer, &sender, &news)
             .unwrap(),
         RunOutcome::NotDue
     );
@@ -373,6 +378,8 @@ fn rafael_signs_when_he_is_the_persona() {
         subject: "Gisel: your spending forecast".into(),
         body: "— Gisel".into(),
         html_body: Some("<td>GISEL</td> The Gisel Report".into()),
+        images: Vec::new(),
+        dark: false,
     };
     let same = personalise(message.clone(), "Gisel");
     assert_eq!(same, message);
@@ -381,4 +388,225 @@ fn rafael_signs_when_he_is_the_persona() {
     assert_eq!(his.body, "— Rafael");
     assert_eq!(his.html_body.unwrap(), "<td>RAFAEL</td> The Rafael Report");
     assert!(writer_system("Rafael").starts_with("You are Rafael, "));
+}
+
+// The daily email ----------------------------------------------------------------
+
+use this_is_giedrius_types::notify::{
+    BriefSettings, ChartKind, ChartSeries, EmailBlock, EmailChart, StateTopic,
+};
+
+fn chart(id: &str, kind: ChartKind) -> EmailChart {
+    EmailChart {
+        id: id.into(),
+        title: format!("Chart {id}"),
+        about: "What it shows".into(),
+        kind,
+        labels: vec!["Mon".into(), "Tue".into(), "Wed".into()],
+        series: vec![ChartSeries {
+            name: "Spent".into(),
+            values: vec![Some(10.0), Some(40.0), None],
+            ..ChartSeries::default()
+        }],
+        notes: vec!["€10 of €50".into(), "€40 of €50".into(), String::new()],
+        prefix: "€".into(),
+        ..EmailChart::default()
+    }
+}
+
+fn content() -> daily::Content {
+    let mut facts = this_is_giedrius_types::notify::BriefFacts {
+        date: "2026-12-14".into(),
+        weekday: "Monday".into(),
+        spent_yesterday: vec!["€34".into()],
+        ..Default::default()
+    };
+    facts.state.money = vec![StateTopic {
+        topic: "This month".into(),
+        lines: vec!["Spent €412 of €900 planned.".into()],
+    }];
+    facts.state.learn = vec![StateTopic {
+        topic: "Learning".into(),
+        lines: vec!["Lessons done: 12 of 80 in the whole curriculum.".into()],
+    }];
+    daily::Content {
+        facts,
+        warning: Vec::new(),
+        charts: vec![
+            chart("money_month", ChartKind::Line),
+            chart("money_groups", ChartKind::Rows),
+            chart("learn_days", ChartKind::Bars),
+        ],
+    }
+}
+
+#[test]
+fn a_layout_is_taken_as_the_persona_made_it() {
+    let content = content();
+    let reply = r#"{"subject":"Venga, €412 down","headline":"Monday, hombre.","tagline":"Not bad.",
+        "blocks":[
+          {"type":"heading","text":"Money","kicker":"first"},
+          {"type":"stats","items":[{"label":"Spent","value":"€412"},{"label":"Yesterday","value":"€34"}]},
+          {"type":"chart","id":"money_month"},
+          {"type":"chart","id":"money_month"},
+          {"type":"chart","id":"made_up"},
+          {"type":"sparkles","text":"?"},
+          {"type":"callout","text":"12 of 80 lessons.","tone":"good"},
+          {"type":"divider"},
+          {"type":"list","items":["One thing", ""]}
+        ]}"#;
+    let layout = daily::parse_layout(reply, &content).unwrap();
+    assert_eq!(layout.headline, "Monday, hombre.");
+    // A chart shown twice, one not on offer and a block the app does not
+    // know are left out; the rest stands in its order.
+    assert_eq!(layout.blocks.len(), 6);
+    assert_eq!(
+        layout.blocks[2],
+        EmailBlock::Chart {
+            id: "money_month".into()
+        }
+    );
+    assert_eq!(
+        layout.blocks[5],
+        EmailBlock::List {
+            items: vec!["One thing".into()]
+        }
+    );
+}
+
+#[test]
+fn a_layout_with_a_made_up_number_or_a_link_is_refused() {
+    let content = content();
+    let with = |text: &str| {
+        format!(
+            r#"{{"subject":"Hola","headline":"Hola","blocks":[
+            {{"type":"text","text":"{text}"}},{{"type":"text","text":"b"}},{{"type":"text","text":"c"}}]}}"#
+        )
+    };
+    assert!(daily::parse_layout(&with("You spent €412."), &content).is_ok());
+    assert!(daily::parse_layout(&with("You spent €413."), &content).is_err());
+    assert!(daily::parse_layout(&with("See https://example.com"), &content).is_err());
+    assert!(daily::parse_layout("not json", &content).is_err());
+    // Too little to be an email.
+    assert!(
+        daily::parse_layout(
+            r#"{"subject":"Hola","headline":"Hola","blocks":[{"type":"divider"}]}"#,
+            &content
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn the_fixed_layout_shows_everything_and_draws() {
+    let mut content = content();
+    content.warning = vec!["Unplanned spending: EUR 120.".into()];
+    let settings = BriefSettings::default();
+    let (layout, source) = daily::compose(&content, &settings, &daily::NoWriter);
+    assert_eq!(source, "fixed");
+    let shown: Vec<&str> = layout
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            EmailBlock::Chart { id } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, ["money_month", "money_groups", "learn_days"]);
+    assert!(matches!(layout.blocks[0], EmailBlock::Callout { .. }));
+    let message = daily::message(&layout, &content, &settings, true, true);
+    // Charts over time travel as pictures; the rows chart is table cells.
+    let pictures: Vec<&str> = message.images.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(pictures, ["money_month", "learn_days"]);
+    let html = message.html_body.unwrap();
+    assert!(html.contains("cid:money_month@daily-email"));
+    assert!(!html.contains("cid:money_groups"));
+    assert!(html.contains("€10 of €50"));
+    assert!(html.contains("Test · Monday 14 December"));
+    assert!(html.contains("Lessons done: 12 of 80"));
+    assert!(message.body.contains("- Mon: €10 of €50"));
+    assert!(message.body.contains("[Chart: Chart money_month]"));
+}
+
+#[test]
+fn the_prompt_offers_charts_without_their_figures() {
+    let sent = daily::prompt(&content());
+    assert!(sent.contains(r#""id":"money_month""#));
+    assert!(sent.contains("What it shows"));
+    assert!(!sent.contains("40.0"));
+    let system = daily::system_prompt(&BriefSettings::default(), &content());
+    assert!(
+        !system.contains("{owner}") && !system.contains("{tone}") && !system.contains("{name}")
+    );
+}
+
+#[test]
+fn a_chart_uses_the_apps_axis_and_colours() {
+    use this_is_giedrius_types::notify::{ChartColor, Palette, nice_axis};
+    let mut c = chart("x", ChartKind::Bars);
+    assert_eq!(c.axis(), (0.0, 40.0, vec![0.0, 10.0, 20.0, 30.0, 40.0]));
+    assert_eq!(c.print(1234.4), "€1,234");
+    // The same round ticks the app's charts print.
+    assert_eq!(
+        nice_axis(0.0, 2300.0).2,
+        [0.0, 600.0, 1200.0, 1800.0, 2400.0]
+    );
+    assert_eq!(nice_axis(0.0, 236.96).2, [0.0, 60.0, 120.0, 180.0, 240.0]);
+    assert_eq!(nice_axis(0.0, 9.0).2, [0.0, 3.0, 6.0, 9.0, 12.0]);
+    assert_eq!(nice_axis(-10.0, 30.0).2, [-10.0, 0.0, 10.0, 20.0, 30.0]);
+    // A stacked bar reaches the sum of its pieces.
+    c.stacked = true;
+    c.series.push(c.series[0].clone());
+    assert_eq!(c.extent(), (0.0, 80.0));
+    // A series is drawn in the app's token for the look in use.
+    assert_eq!(ChartColor::One.rgb(&Palette::LIGHT), (0x62, 0x88, 0xcf));
+    assert_eq!(ChartColor::One.rgb(&Palette::DARK), (0x69, 0x93, 0xe0));
+}
+
+#[test]
+fn a_chart_is_laid_out_like_the_apps() {
+    use this_is_giedrius_types::notify::{EmailLayout, Palette};
+    let layout = EmailLayout {
+        blocks: vec![EmailBlock::Chart { id: "x".into() }],
+        ..EmailLayout::default()
+    };
+    let mut c = chart("x", ChartKind::Line);
+    c.series.push(c.series[0].clone());
+    c.series[1].name = "Planned".into();
+    let html = page::render(&layout, &[c], "Rafael", "Monday", false, &Palette::DARK);
+    // The axis figures beside the picture, top first, and the labels under.
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("no {text}"));
+    assert!(at(">€40<") < at(">€20<") && at(">€20<") < at(">€0<"));
+    assert!(at("cid:x@daily-email") < at(">Mon<") && at(">Mon<") < at(">Wed<"));
+    // The legend names both series, and the page is in the dark look.
+    assert!(html.contains("Planned") && html.contains("background:#6993e0"));
+    assert!(html.contains("background:#1e1f1c"));
+    let light = page::render(&layout, &[], "Rafael", "Monday", false, &Palette::LIGHT);
+    assert!(light.contains("background:#f4f3ef"));
+}
+
+#[test]
+fn a_test_email_is_made_from_the_ledger() {
+    let (service, dir) = service("daily-test");
+    let settings = EmailSettings::default();
+    let news = |_: &str| EmailNews {
+        learn: vec![StateTopic {
+            topic: "Learning".into(),
+            lines: vec!["Streak: 3 days in a row with something done.".into()],
+        }],
+        charts: vec![chart("learn_days", ChartKind::Bars)],
+        ..EmailNews::default()
+    };
+    let message = service
+        .spending_email_test(
+            at("2026-10-26T19:30:00Z"),
+            &settings,
+            &daily::NoWriter,
+            &news,
+        )
+        .unwrap();
+    assert!(message.subject.contains("your day"));
+    assert!(message.images.iter().any(|c| c.id == "learn_days"));
+    assert!(message.html_body.unwrap().contains("Your day in full."));
+    let _ = std::fs::remove_dir_all(dir);
 }
