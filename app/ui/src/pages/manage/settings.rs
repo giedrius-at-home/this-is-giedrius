@@ -361,6 +361,17 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
+        id: "manage.general.calendar",
+        title: "Google Calendar",
+        page: GENERAL,
+        movable: false,
+        initial: Initial::Folded,
+        half: false,
+        render: || super::calendar::CalendarCard().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
         id: "manage.general.data",
         title: "Local data",
         page: GENERAL,

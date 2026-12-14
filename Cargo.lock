@@ -5675,6 +5675,7 @@ dependencies = [
 name = "this-is-giedrius-ui"
 version = "0.4.0"
 dependencies = [
+ "calendar-types",
  "console_error_panic_hook",
  "js-sys",
  "learn-content",

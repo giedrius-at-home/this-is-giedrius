@@ -24,6 +24,20 @@ pub enum Role {
     NotRead,
 }
 
+impl Role {
+    /// Every role, in the order a choice lists them.
+    pub const ALL: [Self; 3] = [Self::Events, Self::Details, Self::NotRead];
+
+    /// What the settings call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Events => "Events",
+            Self::Details => "Details",
+            Self::NotRead => "Not read",
+        }
+    }
+}
+
 /// One entry of a calendar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
@@ -109,5 +123,17 @@ impl std::fmt::Debug for ClientDraft {
             .field("client_secret", &"<redacted>")
             .field("address", &self.address)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_role_has_a_label() {
+        assert_eq!(Role::Events.label(), "Events");
+        assert_eq!(Role::Details.label(), "Details");
+        assert_eq!(Role::NotRead.label(), "Not read");
     }
 }
