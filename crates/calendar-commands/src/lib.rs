@@ -8,6 +8,7 @@
 //! client secret or a sign-in code.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use calendar_core::{Res, Service};
@@ -37,6 +38,14 @@ const DEFAULT_ADDRESS: &str = "https://giedriusathome.com";
 const COMING_UP: usize = 10;
 /// The last day [`Status::coming_up`] looks at.
 const LAST_DAY: &str = "9999-12-31";
+
+/// Held across a whole live sync and across a disconnect, so that a sync
+/// that fetched before a disconnect cannot store Google's entries after it.
+static SYNCING: Mutex<()> = Mutex::new(());
+
+fn syncing() -> MutexGuard<'static, ()> {
+    SYNCING.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Whether `cmd` is one of Calendar's commands, in either list.
 pub fn is_calendar(cmd: &str) -> bool {
@@ -91,7 +100,7 @@ fn status_of(service: &Service, today: &str, client_saved: bool, connected: bool
         address: service
             .setting("address")?
             .unwrap_or_else(|| DEFAULT_ADDRESS.to_owned()),
-        last_sync: service.setting("last_sync")?,
+        last_sync: service.setting("last_sync")?.filter(|s| !s.is_empty()),
         error: service.setting("error")?.unwrap_or_default(),
         calendars: service.calendars()?,
         coming_up,
@@ -206,6 +215,20 @@ fn now() -> String {
     Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// Whether a tick asks Google, given the error the last sync left: not
+/// while the owner must sign in again (each try would send the refused
+/// refresh token anew). A new sign-in, or a "Sync now" that goes well,
+/// clears it.
+fn tick_wanted(stored_error: &str) -> bool {
+    stored_error != google::SIGN_IN_AGAIN
+}
+
+/// Whether a failed tick is worth a line in the log: only when it fails
+/// otherwise than the last time.
+fn worth_telling(before: &str, now: &str) -> bool {
+    before != now
+}
+
 /// What the server's commands need besides Calendar's file: the sign-in
 /// states it issued.
 #[derive(Debug)]
@@ -235,11 +258,18 @@ impl Parts<'_> {
         })
     }
 
+    /// A client with another id cannot use the old refresh token: Google is
+    /// then disconnected, as by [`Self::disconnect`].
     fn save_client(&self, draft: ClientDraft) -> Res<()> {
         let draft = checked(draft)?;
         let saved = |item, value: String| {
             secrets::set(item, &Secret::new(value)).map_err(|e| e.to_string())
         };
+        let before = secret(Item::GoogleClientId)?;
+        let changed = before.is_some_and(|id| id.expose() != draft.client_id);
+        if changed {
+            self.disconnect()?;
+        }
         saved(Item::GoogleClientId, draft.client_id)?;
         saved(Item::GoogleClientSecret, draft.client_secret)?;
         self.calendar.set_setting("address", &draft.address)
@@ -262,11 +292,14 @@ impl Parts<'_> {
         ))
     }
 
-    /// Google's own entries are marked removed and the refresh token
-    /// deleted; the client stays.
+    /// Google's own entries are marked removed, the refresh token deleted
+    /// and the last sync and error cleared; the client stays. Waits for a
+    /// sync that is running.
     fn disconnect(&self) -> Res<()> {
+        let _syncing = syncing();
         secrets::delete(Item::GoogleRefreshToken).map_err(|e| e.to_string())?;
         self.calendar.remove_google_entries()?;
+        self.calendar.set_setting("last_sync", "")?;
         self.calendar.set_setting("error", "")
     }
 
@@ -287,9 +320,11 @@ impl Parts<'_> {
         Ok(google::Live::new(http, Secret::new(access)))
     }
 
-    /// One sync with Google itself; a failed sign-in is left in the status
-    /// too.
+    /// One sync with Google itself, under the sync lock; the refresh token
+    /// is read once the lock is held, so nothing is stored after a
+    /// disconnect. A failed sign-in is left in the status too.
     fn sync_live(&self) -> Res<()> {
+        let _syncing = syncing();
         let today = jiff::Zoned::now().date();
         match self.live() {
             Ok(google) => sync(self.calendar, &google, today, &now()),
@@ -301,7 +336,9 @@ impl Parts<'_> {
     }
 
     /// One sync when Google is connected, every [`SYNC_EVERY`]; what fails
-    /// is left in the status.
+    /// is left in the status. While the owner must sign in again Google is
+    /// not asked at all, and a failure is logged only when it differs from
+    /// the last one.
     pub fn tick(&self) {
         match secret(Item::GoogleRefreshToken) {
             Ok(Some(_)) => {}
@@ -311,7 +348,19 @@ impl Parts<'_> {
                 return;
             }
         }
-        if let Err(why) = self.sync_live() {
+        let before = match self.calendar.setting("error") {
+            Ok(error) => error.unwrap_or_default(),
+            Err(why) => {
+                eprintln!("calendar: {why}");
+                return;
+            }
+        };
+        if !tick_wanted(&before) {
+            return;
+        }
+        if let Err(why) = self.sync_live()
+            && worth_telling(&before, &why)
+        {
             eprintln!("calendar: sync failed ({why})");
         }
     }
@@ -358,8 +407,11 @@ impl Parts<'_> {
         let Some(refresh_token) = refresh_token else {
             return Err("Google gave no refresh token: connect again.".to_owned());
         };
+        let _syncing = syncing();
         secrets::set(Item::GoogleRefreshToken, &Secret::new(refresh_token))
             .map_err(|e| e.to_string())?;
+        // A new sign-in: "Sign in again" no longer holds the ticks back.
+        self.calendar.set_setting("error", "")?;
         let google = google::Live::new(http, Secret::new(access));
         if let Err(why) = sync(self.calendar, &google, jiff::Zoned::now().date(), &now()) {
             eprintln!("calendar: the first sync failed ({why})");
@@ -845,8 +897,33 @@ mod tests {
         sync(&s, &three(), TODAY, LATER).unwrap();
         assert_eq!(ids(&s), ["a1", "a2", "c1", "h1"]);
 
-        // Disconnecting removes Google's entries and the refresh token; the
-        // client stays.
+        // The same client id saved again keeps the sign-in and the entries.
+        secrets::set(Item::GoogleRefreshToken, &Secret::new("refresh-1".into())).unwrap();
+        call("calendar_save_client", draft("id-1", "https://home.test")).unwrap();
+        assert!(read_status().connected);
+        assert_eq!(ids(&s), ["a1", "a2", "c1", "h1"]);
+
+        // Another client id: the old refresh token is no use to it, so the
+        // sign-in and Google's entries go, as on disconnect.
+        let changed = call("calendar_save_client", draft("id-2", "https://home.test")).unwrap();
+        assert!(!changed.to_string().contains("refresh-1"));
+        assert!(secrets::get(Item::GoogleRefreshToken).unwrap().is_none());
+        assert!(ids(&s).is_empty());
+        let status = read_status();
+        assert!(status.client_saved && !status.connected);
+        assert_eq!((status.last_sync, status.error.as_str()), (None, ""));
+        assert_eq!(
+            secrets::get(Item::GoogleClientId)
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "id-2"
+        );
+
+        // Disconnecting removes Google's entries, the refresh token, the
+        // last sync and the error; the client stays.
+        sync(&s, &three(), TODAY, NOW).unwrap();
+        s.set_setting("error", "HTTP 500").unwrap();
         secrets::set(Item::GoogleRefreshToken, &Secret::new("refresh-1".into())).unwrap();
         assert!(read_status().connected);
         let after = call("calendar_disconnect", json!({})).unwrap();
@@ -856,5 +933,16 @@ mod tests {
         let status = read_status();
         assert!(status.client_saved && !status.connected);
         assert!(status.coming_up.is_empty());
+        assert_eq!((status.last_sync, status.error.as_str()), (None, ""));
+    }
+
+    #[test]
+    fn a_tick_waits_for_a_new_sign_in_and_tells_a_failure_once() {
+        assert!(tick_wanted(""));
+        assert!(tick_wanted("HTTP 500"));
+        assert!(!tick_wanted("Sign in again"));
+        assert!(worth_telling("", "HTTP 500"));
+        assert!(worth_telling("HTTP 500", "HTTP 503"));
+        assert!(!worth_telling("HTTP 500", "HTTP 500"));
     }
 }
