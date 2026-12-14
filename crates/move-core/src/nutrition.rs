@@ -34,7 +34,8 @@
 
 use move_types::{
     BodyGoal, DayMet, DayScore, Energy, EnergyBalance, EnergyShares, FOOD_KINDS, Food, KindCheck,
-    Level, NutrientCheck, ScorePart, Sex, Verdict, WeightCheck, food_kind_label, number,
+    Level, NutrientCheck, ScorePart, Sex, Verdict, WeightCheck, food_kind_group, food_kind_label,
+    number,
 };
 
 /// Logged days (of the last 14) before the food is judged.
@@ -397,6 +398,58 @@ pub fn drinks<'a>(entries: impl IntoIterator<Item = &'a Food>) -> f64 {
         .fold(0.0, |sum, f| sum + f.drinks.unwrap_or(1.0))
 }
 
+/// What a measure weighs when nothing else says: a Dutch slice, cup,
+/// glass, tablespoon and teaspoon, in grams. A piece, a portion and a pack
+/// are as heavy as the food they are of.
+const UNIT_GRAMS: [(&str, f64); 5] = [
+    ("slice", 30.0),
+    ("cup", 150.0),
+    ("glass", 200.0),
+    ("spoon", 15.0),
+    ("teaspoon", 5.0),
+];
+
+/// What `food` weighs: as it is kept, else by its measure.
+fn weight_of(food: &Food) -> Option<f64> {
+    food.grams.filter(|g| *g > 0.0).or_else(|| {
+        let (_, each) = UNIT_GRAMS.iter().find(|(unit, _)| *unit == food.unit)?;
+        Some(food.amount.filter(|a| *a > 0.0)? * each)
+    })
+}
+
+/// What `food` is taken to weigh for its product's figures when nothing
+/// says: its servings, else a standard portion of its kinds (together for
+/// a dish; a drink is one glass, whatever is in it). `None` for what is
+/// not counted by weight, such as a drink of alcohol.
+fn usual_weight(food: &Food) -> Option<f64> {
+    let kinds = food.kinds.as_deref().unwrap_or_default();
+    if kinds.iter().any(|k| k == "alcohol") {
+        return None;
+    }
+    let standard = kinds
+        .iter()
+        .filter_map(|k| PORTIONS.iter().find(|(key, ..)| key == k))
+        .map(|p| (p.0, p.1));
+    let drink = standard
+        .clone()
+        .any(|(k, _)| matches!(food_kind_group(k), "drinks") || k == "sugary_drinks");
+    let standard = if drink {
+        standard.map(|(_, g)| g).fold(0.0, f64::max)
+    } else {
+        standard.map(|(_, g)| g).sum()
+    };
+    let one = food
+        .product
+        .as_ref()
+        .and_then(|p| p.serving_g)
+        .or((standard > 0.0).then_some(standard))?;
+    let times = match food.unit.as_str() {
+        "portion" => food.amount.unwrap_or(1.0),
+        _ => 1.0,
+    };
+    Some(one * times)
+}
+
 /// The standard portions `food` counts as, kind by kind. With a weight it
 /// is the weight over the kind's portion (shared evenly between the kinds
 /// that are counted by weight, so not with a shake or a drink of alcohol);
@@ -412,13 +465,14 @@ pub fn portions(food: &Food) -> Vec<(&str, f64)> {
             .map_or(0.0, |p| p.1)
     };
     let weighed = kinds.iter().filter(|k| standard_of(k) > 0.0).count().max(1) as f64;
+    let weight = weight_of(food);
     kinds
         .iter()
         .map(|kind| {
             let standard = standard_of(kind);
             let count = if kind == "alcohol" {
                 food.drinks.unwrap_or(1.0)
-            } else if let Some(grams) = food.grams.filter(|g| *g > 0.0 && standard > 0.0) {
+            } else if let Some(grams) = weight.filter(|_| standard > 0.0) {
                 grams / weighed / standard
             } else if food.unit == "portion" {
                 food.amount.unwrap_or(1.0)
@@ -444,8 +498,13 @@ pub fn portions_of<'a>(entries: impl IntoIterator<Item = &'a Food>, kind: &str) 
 /// pack's protein, carbohydrates and fat. Alcohol stays counted by the
 /// drink. The energy is the pack's own where it states it.
 pub fn by_pack(food: &Food) -> Option<Eaten> {
+    pack_gives(food, weight_of(food)?)
+}
+
+/// [`by_pack`] for `grams` of the food.
+fn pack_gives(food: &Food, grams: f64) -> Option<Eaten> {
     let product = food.product.as_ref()?;
-    let times = food.grams.filter(|g| *g > 0.0)? / 100.0;
+    let times = grams / 100.0;
     let alcohol = food.kinds.iter().flatten().any(|k| k == "alcohol");
     let mut pack = Eaten {
         protein: product.protein? * times,
@@ -469,11 +528,14 @@ pub fn by_pack(food: &Food) -> Option<Eaten> {
 /// The kilocalories in `food` by its product's pack and its weight: the
 /// pack's own energy, or the energy of its protein, carbohydrates and fat.
 pub fn kcal_by_pack(food: &Food) -> Option<f64> {
-    let product = food.product.as_ref()?;
-    let grams = food.grams.filter(|g| *g > 0.0)?;
-    match product.kcal {
+    pack_kcal(food, weight_of(food)?)
+}
+
+/// [`kcal_by_pack`] for `grams` of the food.
+fn pack_kcal(food: &Food, grams: f64) -> Option<f64> {
+    match food.product.as_ref()?.kcal {
         Some(kcal) => Some((kcal * grams / 100.0).round()),
-        None => by_pack(food).map(|e| e.kcal()),
+        None => pack_gives(food, grams).map(|e| e.kcal()),
     }
 }
 
@@ -501,14 +563,16 @@ fn by_portions(food: &Food) -> Eaten {
 /// What one food gives. With a product and a weight it is what the pack
 /// says ([`by_pack`]). A pack that states its energy but not its protein,
 /// carbohydrates and fat gives that energy, shared out as the standard
-/// portions of the food's kinds would share it. Any other sorted entry
-/// gives its standard portions.
+/// portions of the food's kinds would share it. A product without a
+/// weight is taken for a usual portion of it: what the food is says more
+/// than its kinds do. Any other sorted entry gives its standard portions.
 pub fn of(food: &Food) -> Eaten {
-    if let Some(pack) = by_pack(food) {
+    let grams = weight_of(food).or_else(|| usual_weight(food));
+    if let Some(pack) = grams.and_then(|g| pack_gives(food, g)) {
         return pack;
     }
     let standard = by_portions(food);
-    match kcal_by_pack(food) {
+    match grams.and_then(|g| pack_kcal(food, g)) {
         Some(kcal) if standard.energy > 0.0 => standard.times(kcal / standard.energy),
         Some(kcal) => Eaten {
             energy: kcal,

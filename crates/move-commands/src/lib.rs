@@ -202,6 +202,16 @@ impl Parts<'_> {
                 }
             }
         }
+        for _ in 0..40 {
+            match self.weigh_foods() {
+                Ok(0) => break,
+                Ok(asked) => eprintln!("move: {asked} foods without a weight looked at"),
+                Err(why) => {
+                    eprintln!("move: {why}");
+                    break;
+                }
+            }
+        }
         match self.find_figures() {
             Ok(0) => {}
             Ok(matched) => eprintln!("move: {matched} foods got their product"),
@@ -314,6 +324,20 @@ impl Parts<'_> {
                     temperature,
                 )
             })
+    }
+
+    /// Say what the foods without a weight usually weigh, a batch a call;
+    /// how many were asked about.
+    pub fn weigh_foods(&self) -> Result<u32, String> {
+        self.moves.weigh_waiting_foods(|model, prompt| {
+            self.ask(
+                move_core::food::WEIGH_SYSTEM,
+                "The foods could not be weighed",
+                model,
+                prompt,
+                0.0,
+            )
+        })
     }
 
     /// Give the foods logged before names were English their English names,
