@@ -1,0 +1,15 @@
+[package]
+name = "calendar-core"
+description = "Calendar: the entries read from Google Calendar kept in their own SQLite file."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calendar-types.workspace = true
+rusqlite.workspace = true
+
+[lints]
+workspace = true
