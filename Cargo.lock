@@ -546,6 +546,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar-commands"
+version = "0.4.0"
+dependencies = [
+ "calendar-types",
+ "jiff",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "calendar-core"
 version = "0.4.0"
 dependencies = [

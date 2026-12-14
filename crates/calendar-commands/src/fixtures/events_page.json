@@ -1,0 +1,13 @@
+{
+  "kind": "calendar#events",
+  "nextPageToken": "abc",
+  "items": [
+    {"id": "allday1", "status": "confirmed", "summary": "Winter break", "description": "Private notes that must not be kept", "attendees": [{"email": "guest@example.test"}], "start": {"date": "2026-12-22"}, "end": {"date": "2027-01-11"}},
+    {"id": "timed1", "status": "confirmed", "summary": "Dinner", "location": "Example Street 1", "start": {"dateTime": "2026-12-13T20:00:00+01:00"}, "end": {"dateTime": "2026-12-13T23:00:00+01:00"}},
+    {"id": "over1", "status": "confirmed", "summary": "Night shift", "start": {"dateTime": "2026-12-13T23:00:00+01:00"}, "end": {"dateTime": "2026-12-14T01:00:00+01:00"}},
+    {"id": "tomid1", "status": "confirmed", "summary": "Party", "start": {"dateTime": "2026-12-13T20:00:00+01:00"}, "end": {"dateTime": "2026-12-14T00:00:00+01:00"}},
+    {"id": "gone1", "status": "cancelled", "summary": "Called off", "start": {"dateTime": "2026-12-15T10:00:00+01:00"}, "end": {"dateTime": "2026-12-15T11:00:00+01:00"}},
+    {"id": "rep1_20261216", "status": "confirmed", "summary": "Standup", "recurringEventId": "rep1", "start": {"dateTime": "2026-12-16T09:00:00+01:00"}, "end": {"dateTime": "2026-12-16T09:15:00+01:00"}},
+    {"id": "bare1", "status": "confirmed", "start": {"dateTime": "2026-12-17T09:00:00+01:00"}, "end": {"dateTime": "2026-12-17T10:00:00+01:00"}}
+  ]
+}
