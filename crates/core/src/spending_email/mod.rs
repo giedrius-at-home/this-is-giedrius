@@ -6,7 +6,9 @@
 //! lines (Mistral) and sending (SMTP) are the [`Writer`] and [`Sender`] the
 //! app passes in; the `finance-notify` crate implements them.
 
+pub mod daily;
 pub mod html;
+pub mod page;
 
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -19,7 +21,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use this_is_giedrius_types::gateway::Direction;
-use this_is_giedrius_types::notify::{EmailSettings, EmailStatus, SmtpSecurity};
+use this_is_giedrius_types::notify::{EmailNews, EmailSettings, EmailStatus, SmtpSecurity};
 use this_is_giedrius_types::report::Currency;
 use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::report::outlook::{DailySpendingForecast, ThreeDaySignal};
@@ -107,11 +109,18 @@ pub struct RiskEvent {
 }
 
 /// One email (Python `SpendingEmailMessage`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub subject: String,
     pub body: String,
     pub html_body: Option<String>,
+    /// The charts the HTML shows as pictures (`cid:` of
+    /// [`EmailChart::cid`]); the sender draws and attaches them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<this_is_giedrius_types::notify::EmailChart>,
+    /// Draw the pictures in the app's dark look.
+    #[serde(default)]
+    pub dark: bool,
 }
 
 /// The opening lines the model writes (or the fixed copy).
@@ -627,6 +636,8 @@ pub fn alert_message(risk: &Risk, copy: &Copy, sample: bool) -> Message {
         subject: copy.subject.clone(),
         body: chars(&format!("{opening}\n\n{}", factual_summary(risk)), 1800),
         html_body: Some(html::render(risk, &opening, sample, false)),
+        images: Vec::new(),
+        dark: false,
     }
 }
 
@@ -645,6 +656,8 @@ pub fn digest_message(forecasts: &[DailySpendingForecast], sample: bool) -> Mess
             1800,
         ),
         html_body: Some(html::render(&risk, DIGEST_INTRO, sample, true)),
+        images: Vec::new(),
+        dark: false,
     }
 }
 
@@ -1030,14 +1043,15 @@ impl Service {
         Ok(sent_today(last.as_ref(), now))
     }
 
-    /// Python `run_scheduled` with `DailySpendingEmailRunner`: at most one
-    /// run per daily slot; a failed run keeps its lease and is retried after
-    /// it expires.
+    /// Once per daily slot: the day's email, laid out by the persona. A
+    /// failed run keeps its lease and is retried after it expires. `news`
+    /// gives what Move and Learn have for the email's date.
     pub fn run_spending_email(
         &self,
         now: Timestamp,
-        writer: &dyn Writer,
+        writer: &dyn daily::EmailWriter,
         sender: &dyn Sender,
+        news: &dyn Fn(&str) -> EmailNews,
     ) -> std::result::Result<RunOutcome, String> {
         let settings = self.email_settings()?;
         if !settings.enabled {
@@ -1048,21 +1062,37 @@ impl Service {
         if !self.with_connection(|c| claim(c, JOB, now, due))? {
             return Ok(RunOutcome::NotDue);
         }
-        let outcome = self.spending_email_once(now, &settings, writer, sender)?;
+        let Some((message, severity)) = self.daily_email(now, &settings, writer, news, false)?
+        else {
+            // Nothing to say from an old ledger; the slot counts as done.
+            self.with_connection(|c| complete(c, JOB, now))?;
+            return Ok(RunOutcome::Stale);
+        };
+        sender.send(&message)?;
+        self.with_connection(|c| match severity {
+            Some(severity) => save_receipt(c, ReceiptKind::Alert, now, Some(severity)),
+            None => save_receipt(c, ReceiptKind::Digest, now, None),
+        })?;
         self.with_connection(|c| complete(c, JOB, now))?;
-        Ok(outcome)
+        Ok(if severity.is_some() {
+            RunOutcome::AlertSent
+        } else {
+            RunOutcome::DigestSent
+        })
     }
 
-    /// One evaluation (Python `DailySpendingEmailRunner.__call__`).
-    fn spending_email_once(
+    /// Today's email and, on a day spending runs ahead, how bad it is.
+    /// `None` when the ledger is stale (a test is made all the same).
+    fn daily_email(
         &self,
         now: Timestamp,
         settings: &EmailSettings,
-        writer: &dyn Writer,
-        sender: &dyn Sender,
-    ) -> std::result::Result<RunOutcome, String> {
+        writer: &dyn daily::EmailWriter,
+        news: &dyn Fn(&str) -> EmailNews,
+        sample: bool,
+    ) -> std::result::Result<Option<(Message, Option<Decimal>)>, String> {
         let built = self.read_forecast_at(now, |store, snap, zoned, model| {
-            if !fresh(snap, now) {
+            if !sample && !fresh(snap, now) {
                 return Ok(None);
             }
             let zoned = zoned.clone();
@@ -1074,94 +1104,65 @@ impl Service {
                 snap,
                 &zoned,
             )?;
-            Ok(Some((report, risk, !snap.accounts.is_empty())))
+            let facts = crate::brief::facts_of(&report, store, snap, &zoned)?;
+            let charts = daily::money_charts(&report);
+            let preparing = report.savings_outlooks.is_empty() && !snap.accounts.is_empty();
+            Ok(Some((risk, facts, charts, preparing)))
         })?;
-        let Some((report, risk, has_accounts)) = built else {
-            return Ok(RunOutcome::Stale);
+        let Some((risk, mut facts, mut charts, preparing)) = built else {
+            return Ok(None);
         };
-        // Python waited for its background forecast and then gave up; the
-        // outlook here is computed in place, so missing means no history.
-        if report.savings_outlooks.is_empty() && has_accounts {
+        // The outlook is computed in place, so missing means no history
+        // yet; a test shows what there is.
+        if preparing && !sample {
             return Err("Savings forecast is still preparing".into());
         }
-        let receipts = self.read_store(|c| {
-            Ok((
-                receipt(c, ReceiptKind::Alert)?,
-                receipt(c, ReceiptKind::Digest)?,
-            ))
-        })?;
-        let plan = plan(
-            risk.as_ref(),
-            !report.daily_forecasts.is_empty(),
-            settings,
-            receipts.0.as_ref(),
-            receipts.1.as_ref(),
-            now,
+        let news = news(&facts.date);
+        facts.move_habits = news.moves.habits;
+        facts.state.moves = news.moves.state;
+        facts.state.learn = news.learn;
+        charts.extend(
+            news.charts
+                .into_iter()
+                .filter(|c| c.has_data() && c.labels.len() > 1),
         );
-        let Some(message) = compose(
-            plan,
-            risk.as_ref(),
-            &report.daily_forecasts,
-            settings,
-            writer,
-            false,
-        ) else {
-            return Ok(RunOutcome::Quiet);
+        let content = daily::Content {
+            facts,
+            warning: risk
+                .as_ref()
+                .map(|r| {
+                    factual_summary(r)
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            charts,
         };
-        let message = personalise(message, self.persona_name());
-        sender.send(&message)?;
-        self.with_connection(|c| match plan {
-            Plan::Alert { severity } => save_receipt(c, ReceiptKind::Alert, now, Some(severity)),
-            Plan::Digest => save_receipt(c, ReceiptKind::Digest, now, None),
-            Plan::Quiet => Ok(()),
-        })?;
-        Ok(match plan {
-            Plan::Alert { .. } => RunOutcome::AlertSent,
-            Plan::Digest => RunOutcome::DigestSent,
-            Plan::Quiet => RunOutcome::Quiet,
-        })
+        let persona = self.brief_settings()?;
+        let (layout, _) = if settings.ai_writer {
+            daily::compose(&content, &persona, writer)
+        } else {
+            daily::compose(&content, &persona, &daily::NoWriter)
+        };
+        let message = daily::message(&layout, &content, &persona, sample, settings.dark);
+        Ok(Some((message, risk.as_ref().map(|r| severity(Some(r))))))
     }
 
     /// The "Send test" button: today's email as it would go out now, marked
-    /// as a test edition. It leaves the receipts and the schedule alone.
+    /// as a test. It leaves the receipts and the schedule alone.
     pub fn spending_email_test(
         &self,
         now: Timestamp,
         settings: &EmailSettings,
-        writer: &dyn Writer,
+        writer: &dyn daily::EmailWriter,
+        news: &dyn Fn(&str) -> EmailNews,
     ) -> std::result::Result<Message, String> {
-        let (report, risk) = self.read_forecast_at(now, |store, snap, zoned, model| {
-            let zoned = zoned.clone();
-            let report = crate::dashboard::dashboard(store, snap, &zoned, model)?;
-            let risk = with_day(
-                spending_risk(&report, snap, &zoned),
-                &report,
-                store,
-                snap,
-                &zoned,
-            )?;
-            Ok((report, risk))
-        })?;
-        let plan = if risk.is_some() {
-            Plan::Alert {
-                severity: severity(risk.as_ref()),
-            }
-        } else if report.daily_forecasts.is_empty() {
-            // Python `send_now`'s answer.
-            return Err("Forecast is not ready yet (it needs four weeks of history).".into());
-        } else {
-            Plan::Digest
-        };
-        compose(
-            plan,
-            risk.as_ref(),
-            &report.daily_forecasts,
-            settings,
-            writer,
-            true,
-        )
-        .map(|m| personalise(m, self.persona_name()))
-        .ok_or_else(|| "Nothing to send yet.".to_owned())
+        self.daily_email(now, settings, writer, news, true)?
+            .map(|(message, _)| message)
+            .ok_or_else(|| "Nothing to send yet.".to_owned())
     }
 }
 

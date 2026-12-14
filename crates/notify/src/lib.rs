@@ -6,23 +6,30 @@
 //! and to Mistral. Both block, so callers run them on their own thread,
 //! never on the async runtime.
 
+pub mod chart;
+pub mod daily;
 pub mod giphy;
 pub mod push;
 pub mod telegram;
 
 use std::time::Duration;
 
-use lettre::message::{Mailbox, MultiPart, SinglePart, header::ContentType};
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{SmtpTransport, Transport};
 use this_is_giedrius_core::alerts::{Notification, Notifier, Outcome};
 use this_is_giedrius_core::brief::{BriefWriter, Speaker, Written, parse_brief, system_prompt};
+use this_is_giedrius_core::spending_email::daily::{
+    Content, EmailWriter, parse_layout, prompt as email_prompt, system_prompt as email_system,
+};
 use this_is_giedrius_core::spending_email::{
     Copy, Message, Risk, Sender, Smtp, Writer, parse_writer_reply, writer_prompt, writer_system,
 };
 use this_is_giedrius_mistral::Mistral;
 use this_is_giedrius_secrets::Secret;
-use this_is_giedrius_types::notify::{BriefFacts, BriefSettings, EmailSettings, SmtpSecurity};
+use this_is_giedrius_types::notify::{
+    BriefFacts, BriefSettings, EmailLayout, EmailSettings, Palette, SmtpSecurity,
+};
 
 /// The email as the mail server receives it: from the persona, plain text with
 /// an HTML alternative when there is one.
@@ -44,6 +51,22 @@ pub fn email(message: &Message, smtp: &Smtp) -> Result<lettre::Message, String> 
         .to(to)
         .subject(message.subject.clone());
     match &message.html_body {
+        Some(html) if !message.images.is_empty() => {
+            // The pictures travel with the HTML that shows them.
+            let mut related = MultiPart::related().singlepart(SinglePart::html(html.clone()));
+            let png = ContentType::parse("image/png").map_err(|e| e.to_string())?;
+            for image in &message.images {
+                related = related.singlepart(
+                    Attachment::new_inline(image.cid())
+                        .body(chart::png(image, Palette::of(message.dark))?, png.clone()),
+                );
+            }
+            builder.multipart(
+                MultiPart::alternative()
+                    .singlepart(SinglePart::plain(message.body.clone()))
+                    .multipart(related),
+            )
+        }
         Some(html) => builder.multipart(MultiPart::alternative_plain_html(
             message.body.clone(),
             html.clone(),
@@ -127,6 +150,8 @@ pub fn alert_email(n: &Notification) -> Message {
             this_is_giedrius_core::spending_email::PLAN_LINK
         ),
         html_body: None,
+        images: Vec::new(),
+        dark: false,
     }
 }
 
@@ -239,6 +264,38 @@ impl Writer for MistralWriter {
             )
             .map_err(|e| this_is_giedrius_mistral::message(&e))?;
         parse_writer_reply(&reply)
+    }
+}
+
+/// The daily email on Mistral: the persona's layout from the content
+/// (three tries, each checked: a block the app cannot draw is dropped, a
+/// number that is not in the facts refuses the answer). Without a key, or
+/// when every try is refused, the fixed layout goes out.
+#[derive(Debug)]
+pub struct MistralEmail {
+    pub client: Option<Mistral>,
+    pub model: String,
+}
+
+impl EmailWriter for MistralEmail {
+    fn write(&self, content: &Content, settings: &BriefSettings) -> Result<EmailLayout, String> {
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| "No Mistral key.".to_owned())?;
+        let system = email_system(settings, content);
+        let prompt = email_prompt(content);
+        let mut last = String::new();
+        for _ in 0..3 {
+            let reply = client
+                .chat_json(&self.model, Some(&system), &prompt, 0.9)
+                .map_err(|e| this_is_giedrius_mistral::message(&e))?;
+            match parse_layout(&reply, content) {
+                Ok(layout) => return Ok(layout),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     }
 }
 
