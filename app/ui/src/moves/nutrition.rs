@@ -12,12 +12,9 @@ use serde_json::json;
 
 use super::viz::{FIGURE_TITLE, METERS, Meter, ScoreRing, share_of, verdict_tone};
 use super::{Tab, day_label, state};
-use crate::api::load;
+use crate::api::{Loaded, load};
 use crate::ds::patterns::{ACTIONS, HINT, MUTED};
-use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Heading, Help, METRIC_STRIP, Metric,
-    Size, Skeleton, Tone, Variant,
-};
+use crate::ds::{Button, Help, Metric, Size, Skeleton, Tone, Variant};
 
 fn chip(verdict: Verdict) -> (Tone, String) {
     (verdict_tone(verdict), verdict.label().to_owned())
@@ -66,7 +63,7 @@ fn figures(
                 facts=vec![
                     ("About".to_owned(), format!("{} kcal, give or take {}", number(b.eaten), number(b.margin))),
                     ("Target".to_owned(), format!("{} kcal", number(b.target))),
-                    ("Read from".to_owned(), "your weight over four weeks, not from the food log".to_owned()),
+                    ("Read from".to_owned(), "your weight, not the food log".to_owned()),
                 ]
             >
                 {said}
@@ -108,7 +105,7 @@ fn figures(
         }
     });
     view! {
-        <div class=METRIC_STRIP>
+        <div class="metric-strip grid gap-6 md:grid-cols-3">
             <Metric
                 label="To eat a day"
                 facts=vec![
@@ -283,9 +280,9 @@ fn report(mut n: Nutrition) -> AnyView {
     };
     view! {
         <div class="grid gap-6">
-            <div class="grid items-start gap-x-8 gap-y-5 md:grid-cols-[auto_minmax(0,1fr)]">
+            <div class="grid gap-6">
                 {score}
-                <div>{figures(n.goal, energy, n.weight, n.balance, n.forecast)}</div>
+                <div class="min-w-0">{figures(n.goal, energy, n.weight, n.balance, n.forecast)}</div>
             </div>
             {(!n.advice.is_empty()).then(|| view! {
                 <div class="grid gap-1.5">
@@ -303,33 +300,13 @@ fn report(mut n: Nutrition) -> AnyView {
     .into_any()
 }
 
-/// The card, for the 14 days up to `date`.
+/// The whole of it, for the 14 days up to the day it was loaded for.
 #[component]
-pub fn ForYourGoal(date: RwSignal<String>) -> impl IntoView {
-    let app = state();
-    let nutrition = load::<Nutrition, _>("move_nutrition", move || {
-        app.revision.track();
-        json!({ "date": date.get() })
-    });
-    view! {
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"For your goal"</CardTitle>
-                    <CardDescription>
-                        {move || {
-                            let goal = nutrition.data.get().and_then(Result::ok).map(|n| n.goal).unwrap_or_default();
-                            format!("{}: the last two weeks as a score, and each nutrient and kind of food against what you need.", goal.label())
-                        }}
-                    </CardDescription>
-                </div>
-            </CardHeader>
-            {move || match nutrition.data.get() {
-                None => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
-                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
-                Some(Ok(n)) => report(n),
-            }}
-        </Card>
+pub fn ForYourGoal(nutrition: Loaded<Nutrition>) -> impl IntoView {
+    move || match nutrition.data.get() {
+        None => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
+        Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+        Some(Ok(n)) => report(n),
     }
 }
 
@@ -374,47 +351,20 @@ fn pace_words(p: &DayPace) -> String {
     said
 }
 
-/// "about 1450 of 2380 kcal": what the day's food gives of a target.
-fn met_text(m: &DayMet) -> String {
-    format!("about {} of {} {}", number(m.eaten), number(m.aim), m.unit)
+/// The day's targets as rings, each with what the food logged so far
+/// gives of it.
+fn met_rings(met: &[DayMet]) -> Option<AnyView> {
+    (!met.is_empty()).then(|| super::dash::rings(met, None))
 }
 
-/// The day's targets as bars, each with what the food logged so far
-/// gives of it. The aim sits at two thirds of the bar, so over it shows.
-fn met_meters(met: Vec<DayMet>) -> Option<impl IntoView> {
-    (!met.is_empty()).then(|| {
-        let meters = met
-            .into_iter()
-            .map(|m| {
-                let full = m.aim * 1.5;
-                view! {
-                    <Meter
-                        label=m.label.clone()
-                        value=met_text(&m)
-                        share=share_of(m.eaten, full)
-                        mark=share_of(m.aim, full)
-                    />
-                }
-            })
-            .collect_view();
-        view! {
-            <div class="grid gap-3">
-                <span class=format!("{FIGURE_TITLE} flex items-center gap-1.5")>
-                    "The day's targets, met so far"
-                    <Help text="An estimate, not a count. A food with a product and a weight gives what its pack says for that weight; any other food counts as a standard portion of each of its kinds. The targets are those of For your goal." />
-                </span>
-                <div class=METERS>{meters}</div>
-            </div>
-        }
-    })
-}
-
-fn pace_view(p: DayPace) -> AnyView {
+/// How the day is going; its targets first, unless the page that shows it
+/// has them already (`met` empty).
+pub(super) fn pace_view(p: DayPace) -> AnyView {
     if p.entries == 0 {
         return view! {
             <div class="grid gap-4">
+                {met_rings(&p.met)}
                 <p class=MUTED>"Nothing sorted on this day yet."</p>
-                {met_meters(p.met)}
             </div>
         }
         .into_any();
@@ -452,6 +402,7 @@ fn pace_view(p: DayPace) -> AnyView {
     let changes = p.changes;
     view! {
         <div class="grid gap-5">
+            {met_rings(&p.met)}
             <div class="grid gap-3">
                 {bars}
                 <p class="text-sm">
@@ -467,7 +418,6 @@ fn pace_view(p: DayPace) -> AnyView {
                     </ul>
                 </div>
             })}
-            {met_meters(p.met)}
             <p class=format!("{HINT} flex items-center gap-1.5")>
                 "A pace, not a count of calories."
                 <Help text="A food counts by the amount you wrote, or as one standard portion of each of its kinds. The kilocalories of the pace come from what your weight says a usual day is." />
@@ -477,13 +427,10 @@ fn pace_view(p: DayPace) -> AnyView {
     .into_any()
 }
 
-/// How the day `date` is going as it is logged: the pace against a usual
-/// day, what to skip, add or swap, and how much of the day's targets is
-/// met. Without a card around it, for the page that shows it.
-#[component]
-pub fn DayPaceView(date: RwSignal<String>) -> impl IntoView {
+/// How `date` is going, loaded again with every change.
+pub(super) fn load_pace(date: RwSignal<String>) -> Loaded<DayPace> {
     let app = state();
-    let pace = load::<DayPace, _>("move_day_pace", move || {
+    load::<DayPace, _>("move_day_pace", move || {
         app.revision.track();
         let date = date.get();
         // A day that is not today is over (or not begun).
@@ -493,7 +440,15 @@ pub fn DayPaceView(date: RwSignal<String>) -> impl IntoView {
             24
         };
         json!({ "date": date, "hour": hour })
-    });
+    })
+}
+
+/// How the day `date` is going as it is logged: how much of its targets is
+/// met, the pace against a usual day, and what to skip, add or swap.
+/// Without a card around it, for the page that shows it.
+#[component]
+pub fn DayPaceView(date: RwSignal<String>) -> impl IntoView {
+    let pace = load_pace(date);
     move || match pace.data.get() {
         None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
         Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
@@ -522,17 +477,5 @@ mod tests {
         assert_eq!(a_week(&check("fish"), 1.0), "1 day");
         assert_eq!(a_week(&check("fish"), 3.5), "3.5 days");
         assert_eq!(a_week(&check("alcohol"), 7.0), "7 drinks");
-    }
-
-    #[test]
-    fn a_target_reads_with_what_is_met_of_it() {
-        let energy = DayMet {
-            key: "energy".into(),
-            label: "Energy".into(),
-            eaten: 1450.0,
-            aim: 2380.0,
-            unit: "kcal".into(),
-        };
-        assert_eq!(met_text(&energy), "about 1450 of 2380 kcal");
     }
 }

@@ -3,7 +3,7 @@
 //! are logged with one tap. The owner's own foods and every figure are
 //! worked out on the server by fixed formulas (`move_core::coach`); the
 //! nutritionist's sentence and ideas are a language model's, asked after
-//! the rest is on the page, and the card is whole without them.
+//! the rest is on the page, and the rest is whole without them.
 
 use leptos::prelude::*;
 use move_types::{Food, Left, MealAdvice, MealPick, NextMeal, PickTag, number};
@@ -14,10 +14,7 @@ use super::viz::{Dot, FIGURE_TITLE, kind_color};
 use super::{Refusal, send, state};
 use crate::api::{Loaded, load};
 use crate::ds::patterns::{CHIPS, HINT, MUTED};
-use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, Heading, Icon, Lucide, Size,
-    Skeleton, Tone, Variant,
-};
+use crate::ds::{Badge, Button, Icon, Lucide, Size, Skeleton, Tone, Variant};
 
 /// A pick: its colour, what it is and why, what it gives, and the button.
 const PICK_ROW: &str = "grid grid-cols-[0.625rem_minmax(0,1fr)_auto_auto] items-center gap-x-3 border-t border-line py-2 text-sm";
@@ -227,7 +224,7 @@ fn ideas(
     )
 }
 
-/// The card, for today: `next` is loaded by the page, which also sets the
+/// The whole of it, for today: `next` is loaded by the page, which also sets the
 /// form's meal by it.
 #[component]
 pub fn WhatNext(date: RwSignal<String>, next: Loaded<NextMeal>) -> impl IntoView {
@@ -239,36 +236,26 @@ pub fn WhatNext(date: RwSignal<String>, next: Loaded<NextMeal>) -> impl IntoView
         json!({ "date": date.get(), "hour": super::js::local_hour() })
     });
     view! {
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"What to have next"</CardTitle>
-                    <CardDescription>
-                        {move || match next.data.get() {
-                            Some(Ok(n)) => when_words(&n),
-                            _ => "The next meal by the clock and your own habits, and what the day still asks for.".to_owned(),
-                        }}
-                    </CardDescription>
-                </div>
-            </CardHeader>
-            <div class="grid gap-4">
-                {move || match next.data.get() {
-                    None => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
-                    Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
-                    Some(Ok(n)) => own(n, date, error),
-                }}
-                {move || match advice.data.get() {
-                    None => Some(view! { <Skeleton class="h-16 rounded-xl" /> }.into_any()),
-                    // Without the nutritionist the card stands as it is.
-                    Some(Err(why)) => Some(view! { <p class=HINT>{format!("No nutritionist's read: {why}")}</p> }.into_any()),
-                    Some(Ok(a)) => ideas(a, date, error),
-                }}
-                <Refusal error />
-                <p class=HINT>
-                    "Your own foods and every figure are worked out from your log by fixed formulas: a food gives what its pack says (or, for a food no database has, what was found for it on the web), or a standard portion of its kinds. The nutritionist's sentence and ideas are a Mistral model's, told those figures; what an idea gives is the Dutch food table's when it has the food. General guidance for a healthy adult, not medical advice."
-                </p>
-            </div>
-        </Card>
+        <div class="grid gap-4">
+            {move || match next.data.get() {
+                None => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
+                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+                Some(Ok(n)) => view! {
+                    <p class="text-sm font-medium">{when_words(&n)}</p>
+                    {own(n, date, error)}
+                }.into_any(),
+            }}
+            {move || match advice.data.get() {
+                None => Some(view! { <Skeleton class="h-16 rounded-xl" /> }.into_any()),
+                // Without the nutritionist the rest stands as it is.
+                Some(Err(why)) => Some(view! { <p class=HINT>{format!("No nutritionist's read: {why}")}</p> }.into_any()),
+                Some(Ok(a)) => ideas(a, date, error),
+            }}
+            <Refusal error />
+            <p class=HINT>
+                "Your own foods and every figure are worked out from your log by fixed formulas: a food gives what its pack says (or, for a food no database has, what was found for it on the web), or a standard portion of its kinds. The nutritionist's sentence and ideas are a Mistral model's, told those figures; what an idea gives is the Dutch food table's when it has the food. General guidance for a healthy adult, not medical advice."
+            </p>
+        </div>
     }
 }
 

@@ -18,5 +18,8 @@ this-is-giedrius-core.workspace = true
 this-is-giedrius-mistral.workspace = true
 this-is-giedrius-storage.workspace = true
 
+[dev-dependencies]
+this-is-giedrius-secrets.workspace = true
+
 [lints]
 workspace = true
