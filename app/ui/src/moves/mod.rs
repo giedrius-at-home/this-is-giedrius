@@ -3,6 +3,7 @@
 //! and flat sections, in the site's "personal" accent.
 
 mod body;
+mod dash;
 mod food;
 mod gym;
 mod next;

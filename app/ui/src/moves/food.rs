@@ -1,36 +1,39 @@
 //! Move → Food & drink: what was eaten and drunk on a day, shown as what
 //! it is made of rather than as the lines that were typed. A line is cut
 //! into its foods (by Mistral, on the server), each with its English
-//! name, its amount and its kinds. The page begins with what matters
-//! while the day goes: how it is going, what to change and how much of
-//! the day's targets is met ([`super::nutrition`]); then the form, the
-//! foods themselves (each once a meal, however often it was logged), what
-//! the goal asks, the day's score and the last two weeks. A food can be
-//! looked up as what it is: the food in general from the Dutch table
-//! (NEVO, when the owner has downloaded it) or one pack (Open Food
-//! Facts, products sold in the Netherlands); its figures then come from
-//! there, and the sources are named at the foot of the page. On today,
-//! what to have next is [`super::next`]'s card.
+//! name, its amount and its kinds. The page is a dashboard
+//! ([`super::dash`]): the day's energy and nutrients as rings at the top,
+//! a tile for each section under them, and a section opens over the page.
+//! This file holds the form, the foods themselves (each once a meal,
+//! however often it was logged), the day's score and the last two weeks;
+//! the pace and the goal are [`super::nutrition`]'s, what to have next is
+//! [`super::next`]'s. A food can be looked up as what it is: the food in
+//! general from the Dutch table (NEVO, when the owner has downloaded it)
+//! or one pack (Open Food Facts, products sold in the Netherlands); its
+//! figures then come from there, and the sources are named at the foot of
+//! the page.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use move_types::{
-    Dish, FOOD_GROUPS, FOOD_KINDS, Food, FoodDay, NextMeal, Product, amount_from, amount_text,
-    food_kind_group, food_kind_label, number, product_source_label,
+    DayMet, DayPace, Dish, FOOD_GROUPS, FOOD_KINDS, Food, FoodDay, NextMeal, Nutrition, Product,
+    amount_from, amount_text, food_kind_group, food_kind_label, number, product_source_label,
 };
 use serde_json::json;
 
+use super::dash::{NutrientDetail, NutrientPanel, Section, Tiles};
+use super::nutrition::{ForYourGoal, load_pace, pace_view};
 use super::today::Unavailable;
 use super::viz::{
     Dot, FIGURE_TITLE, METERS, Meter, ScoreRing, ShareBar, group_color, kind_color, share_of,
 };
 use super::{Refusal, day_label, send, shift_day, state};
-use crate::api::{invoke, load};
+use crate::api::{Loaded, invoke, load};
 use crate::ds::charts::{BarChart, Heatmap, Series, fmt};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon,
-    Input, Lucide, Select, Size, Skeleton, StepState, Tone, Variant, button_class, cn, step_class,
+    Badge, Button, CONTROL, Field, Icon, Input, Lucide, Popup, Select, Size, Skeleton, StepState,
+    Tone, Variant, button_class, cn, step_class,
 };
 
 /// Foods and dishes offered to log again, at most: typing finds the rest.
@@ -136,6 +139,7 @@ impl Form {
             product: self.product.get_untracked(),
             kcal: None,
             kcal_about: None,
+            gives: None,
         })
     }
 
@@ -199,13 +203,15 @@ fn pack_text(product: &Product) -> String {
     parts.join(" · ")
 }
 
-/// "9 g", "2×", or "2 drinks" for a drink without an amount; nothing when
-/// neither was written.
+/// "9 g", "2×", or "2 drinks" for a drink without an amount; "about 60 g"
+/// for what a usual portion weighs when none was written; nothing when
+/// that is not known either.
 pub(super) fn how_much(food: &Food) -> Option<String> {
     amount_text(food.amount, &food.unit).or_else(|| {
         food.drinks
             .filter(|d| *d > 0.0)
             .map(|d| format!("{} drinks", number(d)))
+            .or_else(|| food.grams.map(|g| format!("about {} g", number(g.round()))))
     })
 }
 
@@ -293,7 +299,13 @@ fn total_amount(entries: &[Food]) -> Option<String> {
         return amount_text(Some(amount), &first.unit);
     }
     if let Some(grams) = sum(|f| f.grams) {
-        return Some(format!("{} g", number(grams.round())));
+        // A usual portion's weight, where no amount was written.
+        let about = if entries.iter().any(|f| f.amount.is_none()) {
+            "about "
+        } else {
+            ""
+        };
+        return Some(format!("{about}{} g", number(grams.round())));
     }
     if entries.iter().all(|f| f.amount.is_none()) {
         let drinks = entries
@@ -335,7 +347,7 @@ fn kinds_text(food: &Food) -> String {
 }
 
 /// The day of the month of a date, for a narrow axis ("7").
-fn day_number(date: &str) -> String {
+pub(super) fn day_number(date: &str) -> String {
     date.rsplit('-')
         .next()
         .unwrap_or(date)
@@ -394,13 +406,17 @@ fn again_chip(
 fn entry_buttons(
     food: &Food,
     form: Form,
+    open: RwSignal<Option<Section>>,
     error: RwSignal<Option<String>>,
 ) -> impl IntoView + use<> {
     let (id, kept) = (food.id.clone(), StoredValue::new(food.clone()));
     view! {
         <span class="flex items-center gap-1">
             <Button variant=Variant::Ghost size=Size::IconSm label=format!("Change {}", food.name)
-                on_click=Callback::new(move |_| form.fill(&kept.get_value()))>
+                on_click=Callback::new(move |_| {
+                    form.fill(&kept.get_value());
+                    open.set(Some(Section::Add));
+                })>
                 <Lucide icon=Icon::Pencil size=14 />
             </Button>
             <Button variant=Variant::Ghost size=Size::IconSm label=format!("Remove {}", food.name)
@@ -421,6 +437,7 @@ fn food_row(
     key: String,
     most: f64,
     form: Form,
+    open: RwSignal<Option<Section>>,
     error: RwSignal<Option<String>>,
     opened: RwSignal<Vec<String>>,
 ) -> AnyView {
@@ -459,7 +476,7 @@ fn food_row(
         move || opened.with(|open| open.contains(&key))
     };
     let buttons = if count == 1 {
-        entry_buttons(&first, form, error).into_any()
+        entry_buttons(&first, form, open, error).into_any()
     } else {
         let is_open = is_open.clone();
         view! {
@@ -521,7 +538,7 @@ fn food_row(
                                 {if food.dish.is_empty() { "On its own".to_owned() } else { format!("In {}", food.dish) }}
                             </span>
                             <span class="text-right tabular-nums">{how_much(food).unwrap_or_else(|| "–".to_owned())}</span>
-                            {entry_buttons(food, form, error)}
+                            {entry_buttons(food, form, open, error)}
                         </li>
                     }).collect_view()}
                 </ul>
@@ -641,9 +658,10 @@ fn day_figures(d: &FoodDay, so_far: bool) -> AnyView {
     .into_any()
 }
 
-/// The last two weeks up to the day shown: the score of each day, the
+/// The last two weeks up to the day shown: the energy and protein of each
+/// day against their targets, the score of each day, the
 /// portions of each group, every kind day by day, and the foods eaten most.
-fn two_weeks(d: &FoodDay) -> AnyView {
+fn two_weeks(d: &FoodDay, met: &[DayMet]) -> AnyView {
     if !d.history.iter().any(|h| h.logged) {
         return view! { <p class=MUTED>"Log what you eat and the two weeks show here."</p> }
             .into_any();
@@ -732,7 +750,8 @@ fn two_weeks(d: &FoodDay) -> AnyView {
         .collect_view();
     let portions = fmt(|v| number((v * 10.0).round() / 10.0));
     view! {
-        <div class="grid gap-8">
+        <div class="relative grid min-w-0 gap-8 overflow-x-clip">
+            {super::dash::weeks_charts(d, met)}
             <div class="grid gap-1">
                 <span class=FIGURE_TITLE>"Score, day by day"</span>
                 <BarChart
@@ -783,6 +802,310 @@ fn two_weeks(d: &FoodDay) -> AnyView {
     .into_any()
 }
 
+/// The form: a new food, or the one being changed. Its fields are the
+/// page's, so what is typed stays when the popup is closed.
+#[component]
+fn AddFood(
+    date: RwSignal<String>,
+    form: Form,
+    day: Loaded<FoodDay>,
+    open: RwSignal<Option<Section>>,
+) -> impl IntoView {
+    let loaded = move || day.data.get().and_then(Result::ok);
+    // What was last added, to say so: the list is behind the popup.
+    let added = RwSignal::new(None::<String>);
+    // What a lookup found; `None` until one was asked for.
+    let found = RwSignal::new(None::<Vec<Product>>);
+    let looking = RwSignal::new(false);
+    let look_up = move |_| {
+        let query = form.name.get_untracked();
+        looking.set(true);
+        spawn_local(async move {
+            match invoke::<Vec<Product>>("move_find_products", &json!({ "query": query })).await {
+                Ok(products) => {
+                    form.error.set(None);
+                    found.set(Some(products));
+                }
+                Err(why) => form.error.set(Some(why)),
+            }
+            looking.set(false);
+        });
+    };
+    let save = move |_| match form.food(date.get_untracked()) {
+        Ok(food) => {
+            let changed = !food.id.is_empty();
+            send::<Food>(
+                "move_save_food",
+                json!({ "food": food }),
+                form.error,
+                move |food| {
+                    form.clear();
+                    if changed {
+                        // Back to the list it was opened from.
+                        open.set(Some(Section::Meals));
+                    } else {
+                        found.set(None);
+                        added.set(Some(food.name));
+                    }
+                },
+            );
+        }
+        Err(why) => form.error.set(Some(why)),
+    };
+    let meals = Signal::derive(|| {
+        MEALS
+            .iter()
+            .map(|m| ((*m).to_owned(), (*m).to_owned()))
+            .collect::<Vec<_>>()
+    });
+    let editing = move || !form.id.get().is_empty();
+    view! {
+        // A kept draft is a new food's: put back over the food being
+        // changed, it would replace what that one says (`crate::drafts`).
+        <div class="grid gap-4" data-no-draft=move || editing().then_some("")>
+            <div class=FIELD_ROW>
+                <Field label="Food" id="food-name" class="min-w-0 flex-[2] basis-56">
+                    <input
+                        id="food-name"
+                        class=CONTROL
+                        placeholder="Chocolate"
+                        autocomplete="off"
+                        prop:value=move || form.name.get()
+                        on:input=move |e| form.name.set(event_target_value(&e))
+                    />
+                </Field>
+                <Field label="Amount" id="food-amount" class="basis-28 flex-1" hint="9 g, 250 ml, 2, 1½ slices, 1/2 cup, 1 teaspoon or 1 portion. Left empty, a usual portion is taken.">
+                    <Input value=form.amount id="food-amount" placeholder="9 g" />
+                </Field>
+                <Field label="Meal" id="food-meal" class="basis-36 flex-1">
+                    <Select value=form.meal options=meals id="food-meal" />
+                </Field>
+                {move || editing().then(|| view! {
+                    <Field label="Alcohol" id="food-drinks" class="basis-28 flex-1" hint="In standard drinks of about 10 g of alcohol: a small beer, a small glass of wine or a shot is one.">
+                        <Input value=form.drinks id="food-drinks" kind="number" min="0" step="any" placeholder="None" />
+                    </Field>
+                })}
+            </div>
+            {move || editing().then(|| view! {
+                <div class="grid gap-1.5">
+                    <span class="text-sm font-medium">"Kinds of food"</span>
+                    <div class=CHIPS role="group" aria-label="Kinds of food in this entry">
+                        {FOOD_KINDS.iter().map(|(key, label, _)| {
+                            let on = move || form.kinds.with(|k| k.iter().flatten().any(|k| k == key));
+                            view! {
+                                <button
+                                    type="button"
+                                    aria-pressed=move || on().to_string()
+                                    class=move || step_class(if on() { StepState::Current } else { StepState::Upcoming })
+                                    on:click=move |_| {
+                                        form.kinds_touched.set(true);
+                                        form.kinds.update(|kinds| {
+                                            let kinds = kinds.get_or_insert_default();
+                                            if kinds.iter().any(|k| k == key) {
+                                                kinds.retain(|k| k != key);
+                                            } else {
+                                                kinds.push((*key).to_owned());
+                                            }
+                                        });
+                                    }
+                                >
+                                    {*label}
+                                </button>
+                            }
+                        }).collect_view()}
+                    </div>
+                    <span class=HINT>"Put right what was sorted wrong; the same food is sorted your way from then on."</span>
+                </div>
+            })}
+            {move || form.product.get().map(|product| view! {
+                <div class="flex items-center gap-3 rounded-lg bg-soft px-3 py-2 text-sm">
+                    <Lucide icon=Icon::Search size=14 />
+                    <div class="grid min-w-0 flex-1">
+                        <span class="truncate font-medium">{product.name.clone()}</span>
+                        <span class="truncate text-xs text-fg-muted">
+                            {format!("{} · {}", product_source_label(&product.source), pack_text(&product))}
+                        </span>
+                    </div>
+                    <Button variant=Variant::Ghost size=Size::IconSm label="Not this product"
+                        on_click=Callback::new(move |_| form.product.set(None))>
+                        <Lucide icon=Icon::X size=14 />
+                    </Button>
+                </div>
+            })}
+            <div class=ACTIONS>
+                <Button on_click=Callback::new(save)>
+                    {move || if editing() { "Save changes" } else { "Add" }}
+                </Button>
+                <Button variant=Variant::Secondary disabled=looking on_click=Callback::new(look_up)>
+                    <Lucide icon=Icon::Search size=14 />
+                    {move || if looking.get() { "Looking…" } else { "Look it up" }}
+                </Button>
+                {move || editing().then(|| view! {
+                    <Button variant=Variant::Ghost on_click=Callback::new(move |_| {
+                        form.clear();
+                        open.set(Some(Section::Meals));
+                    })>"Cancel"</Button>
+                })}
+            </div>
+            {move || added.get().map(|name| view! {
+                <p role="status" class="flex min-w-0 items-center gap-1.5 text-sm text-positive-fg">
+                    <Lucide icon=Icon::Check size=14 />
+                    <span class="truncate">{format!("Added: {name}")}</span>
+                </p>
+            })}
+            <Refusal error=form.error />
+            {move || found.get().map(|products| {
+                let none = products.is_empty();
+                let rows = products.into_iter().map(|product| {
+                    let (name, detail) = (product.name.clone(), pack_text(&product));
+                    view! {
+                        <li>
+                            <button
+                                type="button"
+                                class="grid w-full gap-0.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-soft"
+                                on:click=move |_| {
+                                    form.pick(product.clone());
+                                    found.set(None);
+                                }
+                            >
+                                <span class="truncate font-medium">{name}</span>
+                                <span class="truncate text-xs tabular-nums text-fg-muted">{detail}</span>
+                            </button>
+                        </li>
+                    }
+                }).collect_view();
+                view! {
+                    <div class="grid gap-2 border-t border-line pt-4">
+                        <span class=HINT>
+                            {if none {
+                                "Nothing found for that among the products sold in the Netherlands. A shorter name, or the brand, may find it."
+                            } else {
+                                "Pick what it is. NEVO is the Dutch table's figure for the food in general. Open Food Facts (ODbL) is one pack, typed in by its users: check its figures against yours."
+                            }}
+                        </span>
+                        <ul class="m-0 grid list-none gap-0.5 p-0" aria-label="Products found">{rows}</ul>
+                    </div>
+                }
+            })}
+            {move || {
+                if editing() || found.with(Option::is_some) {
+                    return None;
+                }
+                let d = loaded()?;
+                let (dishes, foods) = offered(&form.name.get(), &d.dishes, &d.known);
+                if dishes.is_empty() && foods.is_empty() {
+                    return None;
+                }
+                let dishes = dishes.into_iter().map(|dish| {
+                    let title = dish.items.iter().map(|f| match how_much(f) {
+                        Some(amount) => format!("{} {amount}", f.name),
+                        None => f.name.clone(),
+                    }).collect::<Vec<_>>().join(", ");
+                    let name = dish.name.clone();
+                    again_chip(None, dish.name, Some(format!("{} foods", dish.items.len())), title, move || {
+                        send::<u32>(
+                            "move_log_dish",
+                            json!({ "name": name.clone(), "date": date.get_untracked(), "meal": form.meal.get_untracked() }),
+                            form.error,
+                            {
+                                let name = name.clone();
+                                move |_| {
+                                    form.name.set(String::new());
+                                    added.set(Some(name));
+                                }
+                            },
+                        );
+                    })
+                }).collect_view();
+                let foods = foods.into_iter().map(|food| {
+                    let (color, detail, title) = (kind_color(main_kind(&food)), how_much(&food), kinds_text(&food));
+                    again_chip(Some(color), food.name.clone(), detail, title, move || {
+                        let entry = Food {
+                            id: String::new(),
+                            date: date.get_untracked(),
+                            meal: form.meal.get_untracked(),
+                            dish: String::new(),
+                            ..food.clone()
+                        };
+                        send::<Food>("move_save_food", json!({ "food": entry }), form.error, move |food: Food| {
+                            form.name.set(String::new());
+                            added.set(Some(food.name));
+                        });
+                    })
+                }).collect_view();
+                Some(view! {
+                    <div class="grid gap-2 border-t border-line pt-4">
+                        <span class=HINT>"Again, as last time. Type to find any food you logged before."</span>
+                        <div class=CHIPS role="group" aria-label="Food to log again">{dishes}{foods}</div>
+                    </div>
+                })
+            }}
+        </div>
+    }
+}
+
+/// The day's foods, each meal under its name, and what still waits to be
+/// cut into foods.
+#[component]
+fn MealList(form: Form, day: Loaded<FoodDay>, open: RwSignal<Option<Section>>) -> impl IntoView {
+    let loaded = move || day.data.get().and_then(Result::ok);
+    let list_error = RwSignal::new(None::<String>);
+    // The foods of the list that are open to their entries.
+    let opened = RwSignal::new(Vec::<String>::new());
+    let sorting = RwSignal::new(false);
+    // Sorting ends with a fresh day or a refusal.
+    Effect::new(move |_| {
+        day.data.track();
+        list_error.track();
+        sorting.set(false);
+    });
+    view! {
+        <div>
+            {move || {
+                let entries = loaded().map(|d| d.entries).unwrap_or_default();
+                if entries.is_empty() {
+                    return view! { <p class=MUTED>"Nothing logged on this day."</p> }.into_any();
+                }
+                let meals = day_rows(&entries);
+                let most = meals.iter().flat_map(|(_, rows)| rows).map(Row::portions).fold(1.0, f64::max);
+                meals.into_iter().map(|(meal, rows)| {
+                    let rows = rows.into_iter().map(|row| {
+                        let key = format!("{meal}\u{1f}{}", row.name.to_lowercase());
+                        food_row(row, key, most, form, open, list_error, opened)
+                    }).collect_view();
+                    view! {
+                        <section class="mt-4 first:mt-0">
+                            <div class=format!("{FOOD_ROW} {FIGURE_TITLE}")>
+                                <h3 class="col-span-2 m-0 text-inherit">{if meal.is_empty() { "Other".to_owned() } else { meal }}</h3>
+                                <span class="text-right">"Amount"</span>
+                                <span aria-hidden="true"></span>
+                            </div>
+                            <ul class="m-0 mt-1 list-none p-0">{rows}</ul>
+                        </section>
+                    }
+                }).collect_view().into_any()
+            }}
+            {move || {
+                let waiting = loaded().map_or(0, |d| d.unsorted);
+                (waiting > 0).then(|| view! {
+                    <div class=format!("{ACTIONS} mt-4 border-t border-line pt-4")>
+                        <span class=HINT>
+                            {if waiting == 1 { "1 entry waits to be cut into foods.".to_owned() } else { format!("{waiting} entries wait to be cut into foods.") }}
+                        </span>
+                        <Button variant=Variant::Secondary size=Size::Sm disabled=sorting on_click=Callback::new(move |_| {
+                            sorting.set(true);
+                            send::<u32>("move_sort_foods", json!({}), list_error, |_| {});
+                        })>
+                            {move || if sorting.get() { "Cutting…" } else { "Cut them now" }}
+                        </Button>
+                    </div>
+                })
+            }}
+            <Refusal error=list_error />
+        </div>
+    }
+}
+
 #[component]
 pub fn FoodPage() -> impl IntoView {
     let app = state();
@@ -814,334 +1137,119 @@ pub fn FoodPage() -> impl IntoView {
         }
         guessed.set_value(None);
     });
-    // What a lookup found; `None` until one was asked for.
-    let found = RwSignal::new(None::<Vec<Product>>);
-    let looking = RwSignal::new(false);
-    let look_up = move |_| {
-        let query = form.name.get_untracked();
-        looking.set(true);
-        spawn_local(async move {
-            match invoke::<Vec<Product>>("move_find_products", &json!({ "query": query })).await {
-                Ok(products) => {
-                    form.error.set(None);
-                    found.set(Some(products));
-                }
-                Err(why) => form.error.set(Some(why)),
+    let pace = load_pace(date);
+    let nutrition = load::<Nutrition, _>("move_nutrition", move || {
+        app.revision.track();
+        json!({ "date": date.get() })
+    });
+    let met = Signal::derive(move || {
+        pace.data
+            .get()
+            .and_then(Result::ok)
+            .map(|p| p.met)
+            .unwrap_or_default()
+    });
+    let is_today = move || date.get() == app.today.get_value();
+    // Today counts as a whole day from the evening on.
+    let so_far = move || is_today() && super::js::local_hour() < DAY_OVER_HOUR;
+    let open = RwSignal::new(None::<Section>);
+    let close = Callback::new(move |()| {
+        // A change left half done is not the next food's.
+        if !form.id.get_untracked().is_empty() {
+            form.clear();
+        }
+        open.set(None);
+    });
+    // Only the section itself rebuilds the popup: fresh figures change it
+    // from inside, and what is typed or scrolled to stays.
+    let popup = move || {
+        let section = open.get()?;
+        let title = if section == Section::Add && !form.id.get_untracked().is_empty() {
+            "Change the food"
+        } else {
+            section.title()
+        };
+        let body = match section {
+            Section::Add => view! { <AddFood date form day open /> }.into_any(),
+            Section::Meals => view! { <MealList form day open /> }.into_any(),
+            Section::Nutrients => {
+                view! { <NutrientDetail day=Signal::derive(loaded) met /> }.into_any()
             }
-            looking.set(false);
-        });
+            Section::Next => view! { <super::next::WhatNext date next /> }.into_any(),
+            Section::Pace => (move || match pace.data.get() {
+                Some(Ok(p)) => pace_view(DayPace {
+                    met: Vec::new(),
+                    ..p
+                }),
+                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+                None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
+            })
+            .into_any(),
+            Section::Score => (move || loaded().map(|d| day_figures(&d, so_far()))).into_any(),
+            Section::Goal => view! { <ForYourGoal nutrition /> }.into_any(),
+            Section::Weeks => (move || loaded().map(|d| two_weeks(&d, &met.get()))).into_any(),
+        };
+        let wide = match section {
+            Section::Add | Section::Meals | Section::Nutrients | Section::Next => {
+                "w-[min(94vw,44rem)] p-4 sm:p-6"
+            }
+            _ => "w-[min(94vw,60rem)] p-4 sm:p-6",
+        };
+        Some(view! {
+            <Popup title description=section.about() class=wide on_close=close>
+                <div class="min-w-0">{body}</div>
+            </Popup>
+        })
     };
-    let save = move |_| match form.food(date.get_untracked()) {
-        Ok(food) => send::<Food>(
-            "move_save_food",
-            json!({ "food": food }),
-            form.error,
-            move |_| {
-                form.clear();
-                found.set(None);
-            },
-        ),
-        Err(why) => form.error.set(Some(why)),
-    };
-    let list_error = RwSignal::new(None::<String>);
-    // The foods of the list that are open to their entries.
-    let opened = RwSignal::new(Vec::<String>::new());
-    let sorting = RwSignal::new(false);
-    // Sorting ends with a fresh day or a refusal.
-    Effect::new(move |_| {
-        day.data.track();
-        list_error.track();
-        sorting.set(false);
-    });
-    let meals = Signal::derive(|| {
-        MEALS
-            .iter()
-            .map(|m| ((*m).to_owned(), (*m).to_owned()))
-            .collect::<Vec<_>>()
-    });
-    let editing = move || !form.id.get().is_empty();
     view! {
         <div class=SECTION_GRID>
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>{move || day_label(&date.get())}</CardTitle>
-                        <CardDescription>
-                            {move || if date.get() == app.today.get_value() {
-                                "Today: how it is going, what to change, and how much of your targets is met."
-                            } else {
-                                "How the day went, and how much of your targets it met."
-                            }}
-                        </CardDescription>
-                    </div>
-                    <div class=ACTIONS>
-                        <Button variant=Variant::Secondary size=Size::IconSm label="The day before"
-                            on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, -1)))>
-                            <Lucide icon=Icon::ChevronLeft size=16 />
-                        </Button>
-                        <Input value=date kind="date" label="Day" class="w-40" />
-                        <Button variant=Variant::Secondary size=Size::IconSm label="The day after"
-                            on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, 1)))>
-                            <Lucide icon=Icon::ChevronRight size=16 />
-                        </Button>
-                    </div>
-                </CardHeader>
-                <Show
-                    when=move || !matches!(day.data.get(), Some(Err(_)))
-                    fallback=move || view! { <Unavailable why=day.data.get().and_then(Result::err).unwrap_or_default() /> }
-                >
-                    <super::nutrition::DayPaceView date />
-                </Show>
-            </Card>
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>{move || if editing() { "Change the food" } else { "Add food or a drink" }}</CardTitle>
-                        <CardDescription>"The food and how much of it: Chocolate, 9 g. A whole line in the food field (\"9g of chocolate, two eggs and a coffee\") is cut into a food each. Each food is looked up as a product sold in Dutch shops and takes its pack's figures; what no database has is looked up on the web a little later, and marked as from there or as an estimate. \"Look it up\" lets you choose it yourself."</CardDescription>
-                    </div>
-                </CardHeader>
-                <div class="grid gap-4">
-                    <div class=FIELD_ROW>
-                        <Field label="Food" id="food-name" class="min-w-0 flex-[2] basis-56">
-                            <input
-                                id="food-name"
-                                class=CONTROL
-                                placeholder="Chocolate"
-                                autocomplete="off"
-                                prop:value=move || form.name.get()
-                                on:input=move |e| form.name.set(event_target_value(&e))
-                            />
-                        </Field>
-                        <Field label="Amount" id="food-amount" class="basis-28 flex-1" hint="9 g, 250 ml, 2, 2 slices, 1 cup, 1 glass, 1 spoon or 1 portion. Left empty, the last time's amount is taken.">
-                            <Input value=form.amount id="food-amount" placeholder="9 g" />
-                        </Field>
-                        <Field label="Meal" id="food-meal" class="basis-36 flex-1">
-                            <Select value=form.meal options=meals id="food-meal" />
-                        </Field>
-                        {move || editing().then(|| view! {
-                            <Field label="Alcohol" id="food-drinks" class="basis-28 flex-1" hint="In standard drinks of about 10 g of alcohol: a small beer, a small glass of wine or a shot is one.">
-                                <Input value=form.drinks id="food-drinks" kind="number" min="0" step="any" placeholder="None" />
-                            </Field>
-                        })}
-                    </div>
-                    {move || editing().then(|| view! {
-                        <div class="grid gap-1.5">
-                            <span class="text-sm font-medium">"Kinds of food"</span>
-                            <div class=CHIPS role="group" aria-label="Kinds of food in this entry">
-                                {FOOD_KINDS.iter().map(|(key, label, _)| {
-                                    let on = move || form.kinds.with(|k| k.iter().flatten().any(|k| k == key));
-                                    view! {
-                                        <button
-                                            type="button"
-                                            aria-pressed=move || on().to_string()
-                                            class=move || step_class(if on() { StepState::Current } else { StepState::Upcoming })
-                                            on:click=move |_| {
-                                                form.kinds_touched.set(true);
-                                                form.kinds.update(|kinds| {
-                                                    let kinds = kinds.get_or_insert_default();
-                                                    if kinds.iter().any(|k| k == key) {
-                                                        kinds.retain(|k| k != key);
-                                                    } else {
-                                                        kinds.push((*key).to_owned());
-                                                    }
-                                                });
-                                            }
-                                        >
-                                            {*label}
-                                        </button>
-                                    }
-                                }).collect_view()}
-                            </div>
-                            <span class=HINT>"Put right what was sorted wrong; the same food is sorted your way from then on."</span>
-                        </div>
-                    })}
-                    {move || form.product.get().map(|product| view! {
-                        <div class="flex items-center gap-3 rounded-lg bg-soft px-3 py-2 text-sm">
-                            <Lucide icon=Icon::Search size=14 />
-                            <div class="grid min-w-0 flex-1">
-                                <span class="truncate font-medium">{product.name.clone()}</span>
-                                <span class="truncate text-xs text-fg-muted">
-                                    {format!("{} · {}", product_source_label(&product.source), pack_text(&product))}
-                                </span>
-                            </div>
-                            <Button variant=Variant::Ghost size=Size::IconSm label="Not this product"
-                                on_click=Callback::new(move |_| form.product.set(None))>
-                                <Lucide icon=Icon::X size=14 />
-                            </Button>
-                        </div>
-                    })}
-                    <div class=ACTIONS>
-                        <Button on_click=Callback::new(save)>
-                            {move || if editing() { "Save changes" } else { "Add" }}
-                        </Button>
-                        <Button variant=Variant::Secondary disabled=looking on_click=Callback::new(look_up)>
-                            <Lucide icon=Icon::Search size=14 />
-                            {move || if looking.get() { "Looking…" } else { "Look it up" }}
-                        </Button>
-                        {move || editing().then(|| view! {
-                            <Button variant=Variant::Ghost on_click=Callback::new(move |_| form.clear())>"Cancel"</Button>
-                        })}
-                    </div>
-                    <Refusal error=form.error />
-                    {move || found.get().map(|products| {
-                        let none = products.is_empty();
-                        let rows = products.into_iter().map(|product| {
-                            let (name, detail) = (product.name.clone(), pack_text(&product));
-                            view! {
-                                <li>
-                                    <button
-                                        type="button"
-                                        class="grid w-full gap-0.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-soft"
-                                        on:click=move |_| {
-                                            form.pick(product.clone());
-                                            found.set(None);
-                                        }
-                                    >
-                                        <span class="truncate font-medium">{name}</span>
-                                        <span class="truncate text-xs tabular-nums text-fg-muted">{detail}</span>
-                                    </button>
-                                </li>
-                            }
-                        }).collect_view();
-                        view! {
-                            <div class="grid gap-2 border-t border-line pt-4">
-                                <span class=HINT>
-                                    {if none {
-                                        "Nothing found for that among the products sold in the Netherlands. A shorter name, or the brand, may find it."
-                                    } else {
-                                        "Pick what it is. NEVO is the Dutch table's figure for the food in general. Open Food Facts (ODbL) is one pack, typed in by its users: check its figures against yours."
-                                    }}
-                                </span>
-                                <ul class="m-0 grid list-none gap-0.5 p-0" aria-label="Products found">{rows}</ul>
-                            </div>
-                        }
-                    })}
-                    {move || {
-                        if editing() || found.with(Option::is_some) {
-                            return None;
-                        }
-                        let d = loaded()?;
-                        let (dishes, foods) = offered(&form.name.get(), &d.dishes, &d.known);
-                        if dishes.is_empty() && foods.is_empty() {
-                            return None;
-                        }
-                        let dishes = dishes.into_iter().map(|dish| {
-                            let title = dish.items.iter().map(|f| match how_much(f) {
-                                Some(amount) => format!("{} {amount}", f.name),
-                                None => f.name.clone(),
-                            }).collect::<Vec<_>>().join(", ");
-                            let name = dish.name.clone();
-                            again_chip(None, dish.name, Some(format!("{} foods", dish.items.len())), title, move || {
-                                send::<u32>(
-                                    "move_log_dish",
-                                    json!({ "name": name.clone(), "date": date.get_untracked(), "meal": form.meal.get_untracked() }),
-                                    form.error,
-                                    move |_| form.name.set(String::new()),
-                                );
-                            })
-                        }).collect_view();
-                        let foods = foods.into_iter().map(|food| {
-                            let (color, detail, title) = (kind_color(main_kind(&food)), how_much(&food), kinds_text(&food));
-                            again_chip(Some(color), food.name.clone(), detail, title, move || {
-                                let entry = Food {
-                                    id: String::new(),
-                                    date: date.get_untracked(),
-                                    meal: form.meal.get_untracked(),
-                                    dish: String::new(),
-                                    ..food.clone()
-                                };
-                                send::<Food>("move_save_food", json!({ "food": entry }), form.error, move |_| form.name.set(String::new()));
-                            })
-                        }).collect_view();
-                        Some(view! {
-                            <div class="grid gap-2 border-t border-line pt-4">
-                                <span class=HINT>"Again, as last time. Type to find any food you logged before."</span>
-                                <div class=CHIPS role="group" aria-label="Food to log again">{dishes}{foods}</div>
-                            </div>
-                        })
-                    }}
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <h2 class="mr-auto text-xl font-semibold">
+                    {move || if is_today() { format!("Today, {}", day_label(&date.get())) } else { day_label(&date.get()) }}
+                </h2>
+                // On a phone "Add food" stands beside the day, above its arrows.
+                <div class=format!("{ACTIONS} order-last sm:order-none")>
+                    <Button variant=Variant::Secondary size=Size::IconSm label="The day before"
+                        on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, -1)))>
+                        <Lucide icon=Icon::ChevronLeft size=16 />
+                    </Button>
+                    <Input value=date kind="date" label="Day" class="w-40" />
+                    <Button variant=Variant::Secondary size=Size::IconSm label="The day after"
+                        on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, 1)))>
+                        <Lucide icon=Icon::ChevronRight size=16 />
+                    </Button>
                 </div>
-            </Card>
-            {move || (date.get() == app.today.get_value()).then(|| view! { <super::next::WhatNext date next /> })}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>"Eaten and drunk"</CardTitle>
-                        <CardDescription>"Each food once a meal, with all of it added up."</CardDescription>
-                    </div>
-                </CardHeader>
-                {move || {
-                    let entries = loaded().map(|d| d.entries).unwrap_or_default();
-                    if entries.is_empty() {
-                        return view! { <p class=MUTED>"Nothing logged on this day."</p> }.into_any();
-                    }
-                    let meals = day_rows(&entries);
-                    let most = meals.iter().flat_map(|(_, rows)| rows).map(Row::portions).fold(1.0, f64::max);
-                    meals.into_iter().map(|(meal, rows)| {
-                        let rows = rows.into_iter().map(|row| {
-                            let key = format!("{meal}\u{1f}{}", row.name.to_lowercase());
-                            food_row(row, key, most, form, list_error, opened)
-                        }).collect_view();
-                        view! {
-                            <section class="mt-4 first:mt-0">
-                                <div class=format!("{FOOD_ROW} {FIGURE_TITLE}")>
-                                    <h3 class="col-span-2 m-0 text-inherit">{if meal.is_empty() { "Other".to_owned() } else { meal }}</h3>
-                                    <span class="text-right">"Amount"</span>
-                                    <span aria-hidden="true"></span>
-                                </div>
-                                <ul class="m-0 mt-1 list-none p-0">{rows}</ul>
-                            </section>
-                        }
-                    }).collect_view().into_any()
-                }}
-                {move || {
-                    let waiting = loaded().map_or(0, |d| d.unsorted);
-                    (waiting > 0).then(|| view! {
-                        <div class=format!("{ACTIONS} mt-4 border-t border-line pt-4")>
-                            <span class=HINT>
-                                {if waiting == 1 { "1 entry waits to be cut into foods.".to_owned() } else { format!("{waiting} entries wait to be cut into foods.") }}
-                            </span>
-                            <Button variant=Variant::Secondary size=Size::Sm disabled=sorting on_click=Callback::new(move |_| {
-                                sorting.set(true);
-                                send::<u32>("move_sort_foods", json!({}), list_error, |_| {});
-                            })>
-                                {move || if sorting.get() { "Cutting…" } else { "Cut them now" }}
-                            </Button>
-                        </div>
-                    })
-                }}
-                <Refusal error=list_error />
-            </Card>
-            <super::nutrition::ForYourGoal date />
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>"The day's score"</CardTitle>
-                        <CardDescription>"What earned and lost it, the portions of each kind of food, and where the energy comes from."</CardDescription>
-                    </div>
-                </CardHeader>
-                {move || match day.data.get() {
-                    Some(Ok(d)) => {
-                        // Today counts as a whole day from the evening on.
-                        let so_far = d.date == app.today.get_value()
-                            && super::js::local_hour() < DAY_OVER_HOUR;
-                        day_figures(&d, so_far)
-                    }
-                    _ => view! { <Skeleton class="h-40 rounded-xl" /> }.into_any(),
-                }}
-            </Card>
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>"The last two weeks"</CardTitle>
-                        <CardDescription>"Up to the day shown. A portion is a standard serving of a kind: a food with a weight counts by it, anything else as one."</CardDescription>
-                    </div>
-                </CardHeader>
-                {move || match day.data.get() {
-                    Some(Ok(d)) => two_weeks(&d),
-                    _ => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                }}
-            </Card>
+                <Button on_click=Callback::new(move |_| open.set(Some(Section::Add)))>
+                    <Lucide icon=Icon::Plus size=16 />
+                    "Add food"
+                </Button>
+            </div>
+            {move || match day.data.get() {
+                None => view! {
+                    <Skeleton class="h-56 rounded-xl" />
+                    <Skeleton class="h-40 rounded-xl" />
+                }.into_any(),
+                Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
+                Some(Ok(d)) => {
+                    let gives = d.history.last().and_then(|h| h.gives);
+                    let meals = day_rows(&d.entries)
+                        .into_iter()
+                        .map(|(meal, rows)| (meal, rows.into_iter().flat_map(|r| r.entries).collect()))
+                        .collect();
+                    let is_today = d.date == app.today.get_value();
+                    let next = next.data.get().and_then(Result::ok).filter(|n| is_today && n.date == d.date);
+                    let pace = pace.data.get().and_then(Result::ok);
+                    let goal = nutrition.data.get().and_then(Result::ok);
+                    let no_targets = goal.as_ref().filter(|n| n.energy.is_none()).map(|n| view! {
+                        <p class=HINT>{format!("Targets for the rings show once there is {}: see For your goal.", n.missing.join(", "))}</p>
+                    });
+                    view! {
+                        <NutrientPanel open met=met.get() gives entries=d.entries.clone() />
+                        {no_targets}
+                        <Tiles open day=d meals next pace goal so_far=so_far() />
+                    }.into_any()
+                }
+            }}
             {move || {
                 let credits = loaded().map(|d| d.credits).unwrap_or_default();
                 (!credits.is_empty()).then(|| view! {
@@ -1150,6 +1258,7 @@ pub fn FoodPage() -> impl IntoView {
                     </footer>
                 })
             }}
+            {popup}
         </div>
     }
 }
@@ -1333,7 +1442,15 @@ mod tests {
         let mut beer = food("Beer", Some(&["alcohol"]));
         beer.drinks = Some(2.0);
         assert_eq!(how_much(&beer).as_deref(), Some("2 drinks"));
-        assert_eq!(how_much(&food("Soup", Some(&["vegetables"]))), None);
+        let mut soup = food("Soup", Some(&["vegetables"]));
+        assert_eq!(how_much(&soup), None);
+        // Nothing written: what a usual portion weighs, and that it is one.
+        soup.grams = Some(300.0);
+        assert_eq!(how_much(&soup).as_deref(), Some("about 300 g"));
+        assert_eq!(
+            total_amount(&[soup.clone(), soup]).as_deref(),
+            Some("about 600 g")
+        );
         assert_eq!(main_kind(&chocolate), "sweets");
         assert_eq!(main_kind(&food("Typed", None)), "");
         assert_eq!(day_number("2026-12-07"), "7");

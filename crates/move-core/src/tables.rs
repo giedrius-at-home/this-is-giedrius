@@ -22,7 +22,7 @@ use crate::Res;
 /// of their names in lower case: "stuk" is "stuks", "stukje" and "stuks
 /// middel (zonder schil)". Which of them weighs the unit is
 /// [`weight_of`]'s to say.
-const MEASURES: [(&str, &[&str]); 6] = [
+const MEASURES: [(&str, &[&str]); 7] = [
     ("piece", &["stuk"]),
     ("slice", &["snee", "plak", "voorgesneden plak", "schijf"]),
     (
@@ -38,6 +38,7 @@ const MEASURES: [(&str, &[&str]); 6] = [
     ),
     ("cup", &["kop", "beker", "mok"]),
     ("spoon", &["eetlepel"]),
+    ("teaspoon", &["theelepel"]),
     (
         "portion",
         &[

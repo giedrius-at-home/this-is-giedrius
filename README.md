@@ -180,8 +180,9 @@ the server (`app/server/README.md`).
   help", where less is better) or not at all
   (body weight). Progress per exercise, and visits a week against the plan.
 - **Food & drink**: what was eaten, as two fields: the food
-  ("Chocolate") and its amount ("9 g", "250 ml", "2", "2 slices"), and
-  the day's list shows them as two columns. A whole line typed into the
+  ("Chocolate") and its amount ("9 g", "250 ml", "2", "1½ slices",
+  "1/2 cup", "2 theelepels"), and the day's list shows them as two
+  columns. A whole line typed into the
   food field ("9g of chocolate, chicken curry with rice and a beer") is
   taken too. A Mistral model (the key from
   Settings → General → AI) cuts each line into its foods: a name
@@ -194,13 +195,28 @@ the server (`app/server/README.md`).
   sent, a food eaten before is not sent again, and the owner can put the
   amount, the unit and the kinds right by hand; without a key entries are
   kept and wait ("Cut them now").
-  The screen is figures, not sentences. A portion is a standard serving
+  A dish that is described ("a sandwich with cheese, ham and avocado") is
+  cut into its bread and fillings, each weighed by a usual Dutch portion;
+  a chain's item stays whole under the chain's name. A food logged
+  without an amount always has a usual portion's weight, shown as "about
+  60 g", and foods saved before that are weighed the same way in the
+  background. An amount over 250 g of sauce or 100 g of oil is what the
+  jar holds, and is not taken.
+  The screen is a dashboard (`app/ui/src/moves/dash.rs`): at the top the
+  day's energy, protein, carbohydrates, fat and fibre as rings against
+  their targets, with what is left or over, and how much of the energy
+  stands on a pack or the food table at a written amount; under them a
+  tile for each section (the meals, what to have next, the score, the
+  pace, the goal, the two weeks) with its main figure. A tile opens its
+  section over the page, and the rings open which foods gave the most of
+  each. A portion is a standard serving
   of a kind (`PORTIONS` in `crates/move-core/src/nutrition.rs`): a food
   with a weight counts by it (shared between its kinds, but not with a
   shake, which is never counted by weight), anything else as one. The day shows its
   score as a ring, each part of the score as a bar against its aim, the
   portions by group and by kind, and where the energy comes from; the
-  last two weeks show the score a day, the portions a day by group, a
+  last two weeks show the energy and protein a day against their targets,
+  the score a day, the portions a day by group, a
   kinds × days grid and what is eaten most. The day score (0 to 100) is
   the app's own index, built like the diet quality indexes but not one of
   them, with the day held against the goal's targets: energy 20 (all
@@ -245,7 +261,12 @@ the server (`app/server/README.md`).
   the owner to choose from, and taking a product off a food keeps it off.
   Only the search words are sent to Open Food Facts, under a plain app
   name; its figures were typed in from packs by that site's users and can
-  be wrong. Foods without a product are still estimated by their kinds.
+  be wrong. A food neither place has (a restaurant's dish, home cooking)
+  is looked up on the web by Mistral, a chain's own Dutch page first; for
+  a dish nobody publishes it names the parts with a usual weight each and
+  the server does the sum, and turns away figures whose macros hold more
+  energy than they say. Those are marked as from the web or an estimate.
+  Anything else is still estimated by its kinds.
   The RIVM's two tables are not part of the program: its conditions are
   agreed by whoever downloads them, so the owner fetches them once
   (`app/server/deploy/fetch-nevo.sh` and `fetch-portie.sh`) into

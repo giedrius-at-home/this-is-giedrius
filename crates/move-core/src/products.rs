@@ -256,22 +256,36 @@ pub fn estimate_prompt(foods: &[Unfound]) -> String {
     format!(
         "No food database had the foods below. Find what each gives. Answer a JSON object \
          {{\"foods\": [{{\"n\": 1, \"name\": \"…\", \"kcal\": 0, \"protein\": 0, \"carbs\": 0, \
-         \"fat\": 0, \"fibre\": 0, \"portion_g\": 0, \"source\": null}}, …]}} with one item per \
-         food, \"n\" being its number.\n\
+         \"fat\": 0, \"fibre\": 0, \"per\": \"100g\", \"portion_g\": 0, \"parts\": null, \
+         \"source\": null}}, …]}} with one item per food, \"n\" being its number.\n\
          Look first for the label of the product itself: for a food bought at a shop, that \
          shop's own page for it (lidl.nl, ah.nl, jumbo.com and the like), then a Dutch or \
-         European page that gives the pack's figures. For a dish cooked at home or eaten \
-         out, a Dutch or European source for that dish as it is usually made \
-         (voedingscentrum.nl, a food table, the restaurant's own page). Do not use American \
-         serving sizes. When no page gives it, estimate from what the food is usually made of.\n\
+         European page that gives the pack's figures. For what a restaurant or a chain sells \
+         (McDonald's, Burger King, KFC, Subway, Domino's, New York Pizza, FEBO, Starbucks, La \
+         Place and the like), its own Dutch nutrition page, or that of a neighbouring \
+         European country, for that very item and size. For a dish cooked at home or eaten \
+         anywhere else, a Dutch or European source for that dish as it is usually made \
+         (voedingscentrum.nl, a food table). Do not use American recipes or serving sizes.\n\
+         When no page gives it, work it out with \"parts\": what one usual Dutch portion of it \
+         is made of, as it was typed, each {{\"food\": \"…\", \"grams\": 0, \"kcal\": 0, \
+         \"protein\": 0, \"carbs\": 0, \"fat\": 0, \"fibre\": 0}} with the grams of it in the \
+         portion and its figures for 100 g. Name every part that counts, the butter, oil, \
+         sauce and cheese too, and leave the food's own figures null: they are added up \
+         from the parts. \"parts\" is null when a page gave the figures.\n\
          \"name\": what the figures are of, as the page calls it, or the food's own name for \
          an estimate.\n\
-         \"kcal\", \"protein\", \"carbs\", \"fat\", \"fibre\": in 100 g of the food as eaten \
-         (kilocalories, and grams); null for a figure you cannot give.\n\
-         \"portion_g\": what the whole pack weighs for a meal bought ready, otherwise what one \
-         usual portion weighs, in grams.\n\
+         \"kcal\", \"protein\", \"carbs\", \"fat\", \"fibre\": of the food as eaten (kilocalories, \
+         not kilojoules, and grams), as the page gives them; null for a figure you cannot \
+         give. \"per\": \"100g\" when they are for 100 g, \"portion\" when they are for one whole \
+         portion, as a restaurant's often are. Do not convert them yourself.\n\
+         \"portion_g\": what the whole pack weighs for a meal bought ready, what the item \
+         weighs as a restaurant serves it, otherwise what one usual portion weighs, in \
+         grams. Always needed when \"per\" is \"portion\".\n\
          \"source\": the address of the page the figures are from, or null when they are \
          your own estimate. Never invent an address.\n\
+         Each food is one thing: give the figures of that alone, never of a plate it may have \
+         been part of. \"Vegetables\" are only the vegetables, \"Coffee\" is black coffee \
+         without the milk.\n\
          Leave a food out when you cannot say anything sound about it.\n\nFoods:\n{}",
         listed.join("\n")
     )
@@ -307,6 +321,128 @@ fn estimate_code(name: &str) -> String {
     format!("w{hash:016x}")
 }
 
+/// The figures of an estimate for 100 g, and what a portion weighs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Figures {
+    kcal: Option<f64>,
+    protein: Option<f64>,
+    carbs: Option<f64>,
+    fat: Option<f64>,
+    fibre: Option<f64>,
+    portion_g: Option<f64>,
+}
+
+impl Figures {
+    fn of(item: &Value) -> Self {
+        let figure = |key: &str| {
+            item.get(key)
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+        };
+        Self {
+            kcal: figure("kcal"),
+            protein: figure("protein"),
+            carbs: figure("carbs"),
+            fat: figure("fat"),
+            fibre: figure("fibre"),
+            portion_g: figure("portion_g").filter(|g| *g > 0.0),
+        }
+    }
+
+    fn each(self, change: impl Fn(f64) -> f64) -> Self {
+        let tenth = |v: f64| (change(v) * 10.0).round() / 10.0;
+        Self {
+            kcal: self.kcal.map(tenth),
+            protein: self.protein.map(tenth),
+            carbs: self.carbs.map(tenth),
+            fat: self.fat.map(tenth),
+            fibre: self.fibre.map(tenth),
+            portion_g: self.portion_g,
+        }
+    }
+
+    /// The energy in its protein, carbohydrates and fat.
+    fn by_grams(&self) -> Option<f64> {
+        Some(4.0 * self.protein? + 4.0 * self.carbs? + 9.0 * self.fat?)
+    }
+
+    /// Whether the figures can be of one food: the energy is at least
+    /// what its protein, carbohydrates and fat hold (more is alcohol or
+    /// fibre), give or take the rounding of a label.
+    fn sound(&self) -> bool {
+        match (self.kcal, self.by_grams()) {
+            (Some(kcal), Some(held)) => held <= kcal * 1.3 + 20.0,
+            _ => true,
+        }
+    }
+
+    /// Kilojoules written as kilocalories, put right: the energy is then
+    /// 4.184 times what the grams hold.
+    fn in_kcal(mut self) -> Self {
+        if let (Some(kcal), Some(held)) = (self.kcal, self.by_grams())
+            && held > 20.0
+            && (3.8..=4.6).contains(&(kcal / held))
+        {
+            self.kcal = Some((kcal / 4.184 * 10.0).round() / 10.0);
+        }
+        self
+    }
+}
+
+/// A dish added up from its `parts`: the portion is their weight
+/// together, and the figures for 100 g follow from each part's. `None`
+/// when a part has no weight or no energy, since a sum with a hole in it
+/// reads as less than was eaten.
+fn added_up(parts: &[Value]) -> Option<Figures> {
+    let parts: Vec<(f64, Figures)> = parts
+        .iter()
+        .map(|part| {
+            let grams = part.get("grams")?.as_f64().filter(|g| *g > 0.0)?;
+            let figures = Figures::of(part).in_kcal();
+            (figures.kcal.is_some() && figures.sound()).then_some((grams, figures))
+        })
+        .collect::<Option<_>>()?;
+    let weight: f64 = parts.iter().map(|(grams, _)| grams).sum();
+    if parts.is_empty() || weight > 2000.0 {
+        return None;
+    }
+    let sum = |of: fn(&Figures) -> Option<f64>| {
+        parts
+            .iter()
+            .map(|(grams, figures)| Some(grams * of(figures)?))
+            .sum::<Option<f64>>()
+            .map(|total| total / weight)
+    };
+    Some(
+        Figures {
+            kcal: sum(|f| f.kcal),
+            protein: sum(|f| f.protein),
+            carbs: sum(|f| f.carbs),
+            fat: sum(|f| f.fat),
+            fibre: sum(|f| Some(f.fibre.unwrap_or(0.0))),
+            portion_g: Some(weight.round()),
+        }
+        .each(|v| v),
+    )
+}
+
+/// An item of the answer as figures for 100 g: added up from its parts,
+/// or as they are, brought from a portion to 100 g where they are for a
+/// portion. `None` when they cannot be of a food.
+fn figures_of(item: &Value) -> Option<Figures> {
+    let given = Figures::of(item);
+    let figures = match item.get("parts").and_then(Value::as_array) {
+        Some(parts) if given.kcal.is_none() && !parts.is_empty() => added_up(parts)?,
+        _ if item.get("per").and_then(Value::as_str) == Some("portion") => {
+            let portion = given.portion_g?;
+            given.each(|v| v / portion * 100.0)
+        }
+        _ => given,
+    }
+    .in_kcal();
+    figures.sound().then_some(figures)
+}
+
 /// The model's answer for `foods`: for each, in their order, the figures
 /// as a product of source "web", or `None` where it gave none. Its brand
 /// is the site the figures are from (empty for the model's own estimate).
@@ -333,7 +469,9 @@ pub fn parse_estimates(answer: &str, foods: &[Unfound]) -> Res<Vec<Option<Produc
         else {
             continue;
         };
-        let figure = |key: &str| item.get(key).and_then(Value::as_f64);
+        let Some(figures) = figures_of(item) else {
+            continue;
+        };
         let name = item
             .get("name")
             .and_then(Value::as_str)
@@ -349,12 +487,12 @@ pub fn parse_estimates(answer: &str, foods: &[Unfound]) -> Res<Vec<Option<Produc
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
-            kcal: figure("kcal"),
-            protein: figure("protein"),
-            carbs: figure("carbs"),
-            fat: figure("fat"),
-            fibre: figure("fibre"),
-            serving_g: figure("portion_g"),
+            kcal: figures.kcal,
+            protein: figures.protein,
+            carbs: figures.carbs,
+            fat: figures.fat,
+            fibre: figures.fibre,
+            serving_g: figures.portion_g,
             ..Product::default()
         });
         // Figures that cannot be are no estimate: energy is what the
@@ -690,7 +828,7 @@ pub fn pick_prompt(foods: &[Asked], visited: &[&str]) -> String {
          Pick a product only when it plainly is the food as it was eaten: the same thing, plain \
          where the food is plain (\"Skyr\" is a plain skyr, not a flavoured one; \"Bread\" is \
          not a bread mix), and of the brand when the food names one. A product that only shares \
-         a word with the food is not it, and a ready meal is not a dish cooked at home. A food \
+         a word with the food is not it (\"Cottage cheese\" is hüttenkäse, not kwark), and a ready meal is not a dish cooked at home. A food \
          that names no brand is the general food from the Dutch food table when one fits \
          (\"Eggs\" is a boiled or raw hen's egg, \"Banana\" a banana), and a pack only when \
          the food names its brand or no general food fits. A food \"bought at\" a shop is a \
@@ -946,5 +1084,59 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_estimate_is_brought_to_100_g_and_checked() {
+        let foods: Vec<Unfound> = [
+            "Big Mac McDonald's",
+            "Club sandwich",
+            "Soup",
+            "Stew",
+            "Wrap",
+        ]
+        .iter()
+        .map(|name| Unfound {
+            name: (*name).to_owned(),
+            ..Unfound::default()
+        })
+        .collect();
+        let estimates = parse_estimates(
+            r#"{"foods": [
+                {"n": 1, "name": "Big Mac", "per": "portion", "portion_g": 220, "kcal": 506,
+                 "protein": 26.4, "carbs": 41.8, "fat": 25.3, "fibre": 3.3, "parts": null,
+                 "source": "https://www.mcdonalds.com/nl/nl-nl/product/big-mac.html"},
+                {"n": 2, "kcal": null, "portion_g": 999, "parts": [
+                    {"food": "Bread", "grams": 100, "kcal": 250, "protein": 9, "carbs": 46, "fat": 2, "fibre": 4},
+                    {"food": "Chicken", "grams": 60, "kcal": 110, "protein": 24, "carbs": 0, "fat": 1.5},
+                    {"food": "Mayonnaise", "grams": 40, "kcal": 700, "protein": 1, "carbs": 2, "fat": 76}]},
+                {"n": 3, "per": "100g", "kcal": 167, "protein": 2, "carbs": 4, "fat": 1.8, "portion_g": 300},
+                {"n": 4, "kcal": 40, "protein": 20, "carbs": 10, "fat": 15},
+                {"n": 5, "parts": [{"food": "Wrap", "grams": 60, "kcal": 300},
+                                   {"food": "Something", "kcal": 100}]}]}"#,
+            &foods,
+        )
+        .unwrap();
+        // For a whole burger: brought to 100 g, the burger is a portion.
+        let burger = estimates[0].as_ref().unwrap();
+        assert_eq!(burger.brand, "mcdonalds.com");
+        assert_eq!(
+            (burger.kcal, burger.protein, burger.serving_g),
+            (Some(230.0), Some(12.0), Some(220.0))
+        );
+        // Added up here, whatever portion the model named.
+        let sandwich = estimates[1].as_ref().unwrap();
+        assert_eq!(
+            (sandwich.kcal, sandwich.protein, sandwich.serving_g),
+            (Some(298.0), Some(11.9), Some(200.0))
+        );
+        // Kilojoules called kilocalories are put right.
+        assert_eq!(estimates[2].as_ref().unwrap().kcal, Some(39.9));
+        // More in the grams than in the energy, and a part without a
+        // weight: no estimate is better than a wrong one.
+        assert_eq!(estimates[3], None);
+        assert_eq!(estimates[4], None);
+        let prompt = estimate_prompt(&foods);
+        assert!(prompt.contains("\"parts\": null") && prompt.contains("McDonald's"));
     }
 }
