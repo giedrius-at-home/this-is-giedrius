@@ -1,0 +1,18 @@
+// Calendar's command names, in one place. The dispatcher (`lib.rs`)
+// answers them, and a build script can include this file to allow them in
+// the app. Plain constants only, and no inner doc comments: a build script
+// includes it as it is.
+
+/// Calendar's commands that read its own file only (and whether the Google
+/// secrets are saved), answered alike wherever the file is.
+pub const PLAIN: [&str; 2] = ["calendar_status", "calendar_entries"];
+
+/// Calendar's commands only the server answers: they hold the Google
+/// secrets, the sign-in and the sync.
+pub const SERVER_ONLY: [&str; 5] = [
+    "calendar_save_client",
+    "calendar_connect",
+    "calendar_set_role",
+    "calendar_sync_now",
+    "calendar_disconnect",
+];

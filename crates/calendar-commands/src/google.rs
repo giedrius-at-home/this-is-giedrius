@@ -1,10 +1,20 @@
 //! Google Calendar API v3's JSON answers, parsed into the calendar types.
 //! Only a title, times and a location are read; the description and the
 //! guests are not even named in the structs below.
+//!
+//! [`Live`] asks Google over HTTP; it is kept thin: the addresses, the
+//! answers and the paging are decided by the functions beside it.
+
+use std::time::Duration;
 
 use calendar_types::Read;
-use jiff::{ToSpan, civil::Date};
+use jiff::{Timestamp, ToSpan, civil::Date};
+use reqwest::Url;
+use reqwest::blocking::Client;
 use serde::Deserialize;
+use this_is_giedrius_secrets::Secret;
+
+use crate::oauth::TokenError;
 
 /// One calendar of the owner's calendar list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +36,8 @@ pub struct Page {
 struct CalendarList {
     #[serde(default)]
     items: Vec<CalendarItem>,
+    #[serde(default, rename = "nextPageToken")]
+    next_page_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,9 +81,14 @@ struct When {
 
 /// Reads a calendarList.list answer.
 pub fn parse_calendars(json: &str) -> Result<Vec<ListedCalendar>, String> {
+    parse_calendar_page(json).map(|(calendars, _)| calendars)
+}
+
+/// Reads a calendarList.list answer, with the token of the next page.
+pub fn parse_calendar_page(json: &str) -> Result<(Vec<ListedCalendar>, Option<String>), String> {
     let list: CalendarList =
         serde_json::from_str(json).map_err(|e| format!("calendar list: {e}"))?;
-    Ok(list
+    let calendars = list
         .items
         .into_iter()
         .map(|c| ListedCalendar {
@@ -80,7 +97,8 @@ pub fn parse_calendars(json: &str) -> Result<Vec<ListedCalendar>, String> {
             primary: c.primary,
             owned: c.access_role == "owner",
         })
-        .collect())
+        .collect();
+    Ok((calendars, list.next_page_token))
 }
 
 /// Reads an events.list answer; cancelled events are left out, even those
@@ -145,6 +163,172 @@ fn day_of(time: &str) -> Option<String> {
     let day = time.get(..10)?;
     day.parse::<Date>().ok()?;
     Some(day.to_string())
+}
+
+/// What the owner is told when Google no longer accepts the sign-in.
+pub const SIGN_IN_AGAIN: &str = "Sign in again";
+/// How long one request to Google may take.
+pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// Calendars or events asked for per page: the most the calendar list
+/// gives.
+const PAGE_SIZE: &str = "250";
+/// More pages than this is not an answer that ends.
+const MOST_PAGES: usize = 200;
+const API: &str = "https://www.googleapis.com/calendar/v3";
+
+/// The text a failed token request leaves in the status: never a secret,
+/// as [`TokenError`] holds none.
+pub fn token_message(error: TokenError) -> String {
+    match error {
+        TokenError::SignInAgain => SIGN_IN_AGAIN.to_owned(),
+        TokenError::Other(why) => format!("Google sign-in failed: {why}"),
+    }
+}
+
+/// The body of a Calendar API answer, or what went wrong: a 401 means the
+/// sign-in is no longer accepted.
+pub fn answer(status: u16, body: String) -> Result<String, String> {
+    match status {
+        200..=299 => Ok(body),
+        401 => Err(SIGN_IN_AGAIN.to_owned()),
+        _ => Err(format!("Google Calendar answered HTTP {status}")),
+    }
+}
+
+/// The address of one page of the owner's calendar list.
+///
+/// # Panics
+/// Never in practice: the base address is a constant.
+pub fn calendars_url(page: Option<&str>) -> Url {
+    let mut url = Url::parse(&format!("{API}/users/me/calendarList")).expect("a constant address");
+    url.query_pairs_mut().append_pair("maxResults", PAGE_SIZE);
+    if let Some(page) = page {
+        url.query_pairs_mut().append_pair("pageToken", page);
+    }
+    url
+}
+
+/// The instants that hold the days `from` to `to` (inclusive) wherever
+/// they are lived: from the start of `from` at UTC+14 to the end of `to`
+/// at UTC-12. Google's `timeMin` bounds an event's end and `timeMax` its
+/// start, so every entry that touches those days is read.
+fn bounds(from: &str, to: &str) -> Result<(String, String), String> {
+    let bad = |what: &str| format!("not a day: {what}");
+    let from: Date = from.parse().map_err(|_| bad(from))?;
+    let to: Date = to.parse().map_err(|_| bad(to))?;
+    let after = to
+        .checked_add(1.day())
+        .map_err(|_| bad("after the last day"))?;
+    let instant = |text: String| {
+        text.parse::<Timestamp>()
+            .map(|t| t.to_string())
+            .map_err(|e| e.to_string())
+    };
+    Ok((
+        instant(format!("{from}T00:00:00+14:00"))?,
+        instant(format!("{after}T00:00:00-12:00"))?,
+    ))
+}
+
+/// The address of one page of a calendar's entries over the days `from`
+/// to `to`: each occurrence of a repeating entry by itself, no deleted
+/// ones.
+///
+/// # Panics
+/// Never in practice: the base address is a constant.
+pub fn events_url(
+    calendar_id: &str,
+    from: &str,
+    to: &str,
+    page: Option<&str>,
+) -> Result<Url, String> {
+    let (time_min, time_max) = bounds(from, to)?;
+    let mut url = Url::parse(API).expect("a constant address");
+    url.path_segments_mut()
+        .expect("an https address")
+        .extend(["calendars", calendar_id, "events"]);
+    url.query_pairs_mut()
+        .append_pair("singleEvents", "true")
+        .append_pair("showDeleted", "false")
+        .append_pair("timeMin", &time_min)
+        .append_pair("timeMax", &time_max)
+        .append_pair("maxResults", PAGE_SIZE);
+    if let Some(page) = page {
+        url.query_pairs_mut().append_pair("pageToken", page);
+    }
+    Ok(url)
+}
+
+/// Every page `fetch` gives, following the next page's token, or the first
+/// error: never a part.
+pub fn every_page<T>(
+    mut fetch: impl FnMut(Option<&str>) -> Result<(Vec<T>, Option<String>), String>,
+) -> Result<Vec<T>, String> {
+    let mut all = Vec::new();
+    let mut next: Option<String> = None;
+    for _ in 0..MOST_PAGES {
+        let (items, token) = fetch(next.as_deref())?;
+        all.extend(items);
+        match token {
+            Some(token) => next = Some(token),
+            None => return Ok(all),
+        }
+    }
+    Err("Google Calendar kept sending more pages".to_owned())
+}
+
+/// A client for Google's APIs, waiting at most [`TIMEOUT`].
+pub fn client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(TIMEOUT)
+        .build()
+        .map_err(|e| format!("No HTTP client: {e}"))
+}
+
+/// Google Calendar itself, asked with an access token.
+pub struct Live {
+    http: Client,
+    access: Secret,
+}
+
+impl std::fmt::Debug for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Live(<redacted>)")
+    }
+}
+
+impl Live {
+    pub fn new(http: Client, access: Secret) -> Self {
+        Self { http, access }
+    }
+
+    fn get(&self, url: Url) -> Result<String, String> {
+        // The transport's error is dropped: only a fixed text goes out.
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(self.access.expose())
+            .send()
+            .map_err(|_| "Google Calendar could not be reached".to_owned())?;
+        let status = response.status().as_u16();
+        let body = response
+            .text()
+            .map_err(|_| format!("Google Calendar answered HTTP {status}"))?;
+        answer(status, body)
+    }
+}
+
+impl crate::Google for Live {
+    fn calendars(&self) -> Result<Vec<ListedCalendar>, String> {
+        every_page(|page| parse_calendar_page(&self.get(calendars_url(page))?))
+    }
+
+    fn events(&self, calendar_id: &str, from: &str, to: &str) -> Result<Vec<Read>, String> {
+        every_page(|page| {
+            let page = parse_events(&self.get(events_url(calendar_id, from, to, page)?)?)?;
+            Ok((page.read, page.next))
+        })
+    }
 }
 
 #[cfg(test)]

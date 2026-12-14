@@ -72,3 +72,42 @@ pub struct Read {
     pub ends_at: Option<String>,
     pub repeating: bool,
 }
+
+/// What the Calendar settings show: the Google client and connection,
+/// the last sync and the calendars, with what comes up next.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    /// A client id and secret are saved; never the values themselves.
+    pub client_saved: bool,
+    /// A refresh token is saved.
+    pub connected: bool,
+    /// The app's address Google sends the owner back to.
+    pub address: String,
+    /// RFC 3339; None before the first sync that went well.
+    pub last_sync: Option<String>,
+    /// Empty when the last sync went well; "Sign in again" when Google no
+    /// longer accepts the sign-in.
+    pub error: String,
+    pub calendars: Vec<CalendarInfo>,
+    /// The next ten entries from today, not removed.
+    pub coming_up: Vec<Entry>,
+}
+
+/// The Google OAuth client the owner saves, and the app's address. Its
+/// `Debug` leaves the secret out.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientDraft {
+    pub client_id: String,
+    pub client_secret: String,
+    pub address: String,
+}
+
+impl std::fmt::Debug for ClientDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientDraft")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"<redacted>")
+            .field("address", &self.address)
+            .finish()
+    }
+}
