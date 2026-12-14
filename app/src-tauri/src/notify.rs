@@ -12,9 +12,9 @@ use this_is_giedrius_ai::Assistant;
 use this_is_giedrius_core::alerts::{Notification, Notifier, Outcome};
 use this_is_giedrius_core::service::Service;
 use this_is_giedrius_core::spending_email::{Message, Sender, Smtp};
-use this_is_giedrius_notify::{Mailer, MistralWriter};
+use this_is_giedrius_notify::{Mailer, MistralEmail};
 use this_is_giedrius_secrets::{Item, Secret};
-use this_is_giedrius_types::notify::{EmailSettings, EmailStatus};
+use this_is_giedrius_types::notify::{EmailNews, EmailSettings, EmailStatus};
 
 /// How often the scheduler looks at the daily slot (Python's loop).
 const EVERY: Duration = Duration::from_secs(15 * 60);
@@ -136,8 +136,12 @@ pub async fn send_test_email(app: AppHandle) -> Result<String, String> {
             ..settings
         })
         .map_err(|e| e.to_string())?;
-        let message =
-            service.spending_email_test(jiff::Timestamp::now(), &settings, &writer(&app))?;
+        let message = service.spending_email_test(
+            jiff::Timestamp::now(),
+            &settings,
+            &writer(&app),
+            &no_news,
+        )?;
         StoredMailer(Smtp::from_settings(&settings)).send(&message)?;
         Ok(format!("Test email sent to {}.", settings.recipient))
     });
@@ -150,9 +154,10 @@ pub async fn send_test_email(app: AppHandle) -> Result<String, String> {
     )
 }
 
-/// The persona's email lines on Mistral; without a key the fixed lines stand in.
-fn writer(app: &AppHandle) -> MistralWriter {
-    MistralWriter {
+/// The persona lays the daily email out on Mistral; without a key the
+/// fixed layout stands in.
+fn writer(app: &AppHandle) -> MistralEmail {
+    MistralEmail {
         client: app
             .state::<Assistant>()
             .mistral(Duration::from_secs(60))
@@ -162,8 +167,13 @@ fn writer(app: &AppHandle) -> MistralWriter {
             .ai_settings()
             .map(|s| s.mistral_model)
             .unwrap_or_else(|_| this_is_giedrius_types::ai::DEFAULT_MISTRAL_MODEL.into()),
-        name: app.state::<Service>().persona_name().into(),
     }
+}
+
+/// The Mac app's own email is about Money alone: Move and Learn join it
+/// when the server sends it.
+fn no_news(_: &str) -> EmailNews {
+    EmailNews::default()
 }
 
 /// Check the daily slot every 15 minutes for as long as the app runs. The
@@ -175,7 +185,7 @@ pub fn schedule(app: AppHandle) {
             let service = app.state::<Service>();
             let outcome = service.email_settings().and_then(|settings| {
                 let mailer = StoredMailer(Smtp::from_settings(&settings));
-                service.run_spending_email(jiff::Timestamp::now(), &writer(&app), &mailer)
+                service.run_spending_email(jiff::Timestamp::now(), &writer(&app), &mailer, &no_news)
             });
             if crate::tracing() {
                 match &outcome {

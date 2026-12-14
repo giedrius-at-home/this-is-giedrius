@@ -296,7 +296,7 @@ pub const PANELS: &[PanelDef] = &[
     },
     PanelDef {
         id: "manage.settings.email",
-        title: "Daily spending email",
+        title: "Daily email",
         page: PAGE,
         movable: false,
         initial: Initial::Folded,

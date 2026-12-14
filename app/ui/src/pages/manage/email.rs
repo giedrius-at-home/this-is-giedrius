@@ -1,6 +1,7 @@
-//! Manage → Settings → Daily email: the Gisel spending email the Python
-//! service sent (its `PFA_SPENDING_EMAIL_*` and `PFA_SMTP_*` settings), with
-//! the SMTP password kept in the secret store and a "Send test" button.
+//! Manage → Settings → Daily email: the email the persona lays out each
+//! day from Money, Move and Learn (the mail settings are the Python
+//! service's `PFA_SPENDING_EMAIL_*` and `PFA_SMTP_*`), with the SMTP
+//! password kept in the secret store and a "Send test" button.
 
 use leptos::html::Input as InputElement;
 use leptos::prelude::*;
@@ -32,6 +33,7 @@ struct Draft {
     digest: RwSignal<bool>,
     ai_writer: RwSignal<bool>,
     alerts: RwSignal<bool>,
+    dark: RwSignal<bool>,
 }
 
 impl Draft {
@@ -49,6 +51,7 @@ impl Draft {
             digest: RwSignal::new(true),
             ai_writer: RwSignal::new(true),
             alerts: RwSignal::new(false),
+            dark: RwSignal::new(true),
         }
     }
 
@@ -70,6 +73,7 @@ impl Draft {
         self.digest.set(s.daily_digest);
         self.ai_writer.set(s.ai_writer);
         self.alerts.set(s.alerts);
+        self.dark.set(s.dark);
     }
 
     fn settings(self) -> Result<EmailSettings, String> {
@@ -105,6 +109,7 @@ impl Draft {
             daily_digest: self.digest.get_untracked(),
             ai_writer: self.ai_writer.get_untracked(),
             alerts: self.alerts.get_untracked(),
+            dark: self.dark.get_untracked(),
         })
     }
 }
@@ -209,8 +214,14 @@ pub fn EmailCard() -> impl IntoView {
         let password_set = s.password_set;
         let ready = password_set && !s.settings.recipient.is_empty();
         let facts = [
-            ("Last spending email", local_date(s.last_alert.as_deref())),
-            ("Last forecast digest", local_date(s.last_digest.as_deref())),
+            (
+                "Last email with a warning",
+                local_date(s.last_alert.as_deref()),
+            ),
+            (
+                "Last email on a quiet day",
+                local_date(s.last_digest.as_deref()),
+            ),
             ("Last daily check", local_date(s.last_run.as_deref())),
         ];
         view! {
@@ -218,8 +229,8 @@ pub fn EmailCard() -> impl IntoView {
                 <fieldset disabled=move || busy.get() class=FIELDSET>
                     <div class="mt-5">
                         {check(
-                            "Send the daily spending email",
-                            "Once a day after the hour below: a warning when spending runs ahead of the plan, otherwise the forecast digest.",
+                            "Send the daily email",
+                            "Once a day after the hour below: the day in full, with charts, from Money, Move and Learn. A warning leads when spending runs ahead of the plan.",
                             draft.enabled,
                             busy,
                         )}
@@ -257,15 +268,15 @@ pub fn EmailCard() -> impl IntoView {
                     </div>
                     <div class="mb-5 grid gap-3">
                         {check(
-                            "Forecast digest on quiet days",
-                            "Without a warning, send the next days' forecast instead.",
-                            draft.digest,
+                            "Let Gisel or Rafael (Mistral) lay it out",
+                            "The persona gets what the brief on Telegram gets and decides what leads, what to say and which charts to show, so no two days look the same. The app draws every chart and refuses a number that is not in the facts. Off, without a Mistral key, or if Mistral is down, a fixed layout with everything is sent.",
+                            draft.ai_writer,
                             busy,
                         )}
                         {check(
-                            "Let Gisel (Mistral) write the opening lines",
-                            "Mistral writes two sentences without figures; every amount is added by the app. Off, without a Mistral key, or if Mistral is down, fixed text is used.",
-                            draft.ai_writer,
+                            "Dark look",
+                            "The email and its charts in the app's dark colours. Off, they are in the light ones.",
+                            draft.dark,
                             busy,
                         )}
                     </div>
@@ -344,7 +355,7 @@ pub fn EmailCard() -> impl IntoView {
     view! {
         <Card>
             <Eyebrow level=Heading::P>"EMAIL"</Eyebrow>
-            <CardTitle level=Heading::H2 class="mt-1">"Daily spending email"</CardTitle>
+            <CardTitle level=Heading::H2 class="mt-1">"Daily email"</CardTitle>
             <div class=LIST_STACK>
                 <Messages ops=ops />
             </div>

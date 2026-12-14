@@ -24,6 +24,8 @@ fn sends_from_the_persona_with_an_html_alternative() {
         subject: "Gisel: your spending forecast".into(),
         body: "Plain text".into(),
         html_body: Some("<p>Hi</p>".into()),
+        images: Vec::new(),
+        dark: false,
     };
     mailer.send(&message).unwrap();
     let sent = mailer.transport().messages();
@@ -48,6 +50,8 @@ fn transport_errors_and_bad_addresses_are_reported() {
         subject: "S".into(),
         body: "B".into(),
         html_body: None,
+        images: Vec::new(),
+        dark: false,
     };
     let failing = Mailer::new(smtp(), StubTransport::new_error());
     assert!(failing.send(&message).is_err());
@@ -319,6 +323,8 @@ fn the_sender_is_the_persona() {
         subject: "Hi".into(),
         body: "Body".into(),
         html_body: None,
+        images: Vec::new(),
+        dark: false,
     };
     mailer.send(&message).unwrap();
     assert!(
@@ -326,4 +332,59 @@ fn the_sender_is_the_persona() {
             .1
             .contains("From: Rafael <me@example.com>")
     );
+}
+
+#[test]
+fn a_chart_is_drawn_and_travels_with_the_html() {
+    use this_is_giedrius_types::notify::{
+        ChartColor, ChartKind, ChartLine, ChartSeries, EmailChart, Palette,
+    };
+    let chart = |id: &str, kind| EmailChart {
+        id: id.into(),
+        title: "Spending".into(),
+        kind,
+        labels: (1..=6).map(|d| d.to_string()).collect(),
+        series: vec![
+            ChartSeries {
+                name: "This month".into(),
+                values: vec![Some(10.0), Some(40.0), Some(55.0), Some(90.0), None, None],
+                color: ChartColor::One,
+                line: ChartLine::Smooth,
+            },
+            ChartSeries {
+                name: "Last month".into(),
+                values: (1..=6).map(|d| Some(f64::from(d) * 20.0)).collect(),
+                color: ChartColor::Fixed,
+                line: ChartLine::Dashed,
+            },
+        ],
+        marker: Some((3, "Today".into())),
+        partial_last: true,
+        ..EmailChart::default()
+    };
+    for kind in [ChartKind::Line, ChartKind::Bars] {
+        let png = crate::chart::png(&chart("c", kind), &Palette::DARK).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png.len() > 1000);
+    }
+    // Nothing to draw is still a picture, not an error.
+    assert!(crate::chart::png(&EmailChart::default(), &Palette::LIGHT).is_ok());
+
+    let message = Message {
+        subject: "Your day".into(),
+        body: "Plain".into(),
+        html_body: Some("<img src=\"cid:money_month@daily-email\">".into()),
+        images: vec![chart("money_month", ChartKind::Line)],
+        dark: true,
+    };
+    let smtp = Smtp::from_settings(&EmailSettings {
+        recipient: "me@example.com".into(),
+        username: "me@example.com".into(),
+        ..EmailSettings::default()
+    });
+    let raw = String::from_utf8_lossy(&email(&message, &smtp).unwrap().formatted()).into_owned();
+    assert!(raw.contains("multipart/alternative"));
+    assert!(raw.contains("multipart/related"));
+    assert!(raw.contains("Content-ID: <money_month@daily-email>"));
+    assert!(raw.contains("image/png"));
 }

@@ -39,7 +39,7 @@ use this_is_giedrius_core::spending_email::{Message, Sender, Smtp};
 use this_is_giedrius_notify::giphy::{self, Giphy};
 use this_is_giedrius_notify::push::{self, Http, PushAlerts, PushMessage, Pusher, Vapid};
 use this_is_giedrius_notify::telegram::{self, Bot, Https};
-use this_is_giedrius_notify::{EmailAlerts, Fanout, Mailer, MistralBrief, MistralWriter};
+use this_is_giedrius_notify::{EmailAlerts, Fanout, Mailer, MistralBrief, MistralEmail};
 use this_is_giedrius_secrets::{Item, Secret};
 use this_is_giedrius_server::access::{self, Access};
 use this_is_giedrius_server::auth;
@@ -50,8 +50,8 @@ use this_is_giedrius_server::learn_commands;
 use this_is_giedrius_server::move_commands;
 use this_is_giedrius_timesfm::{FILES, NAME, TimesFm};
 use this_is_giedrius_types::notify::{
-    Brief, BriefPreview, BriefSettings, BriefStatus, DaySummary, EmailSettings, MoveNews, Persona,
-    PushStatus, PushSubscription, StateTopic, VoiceOption,
+    Brief, BriefPreview, BriefSettings, BriefStatus, DaySummary, EmailNews, EmailSettings,
+    MoveNews, Persona, PushStatus, PushSubscription, StateTopic, VoiceOption,
 };
 
 /// Bank sync checks for due banks this often; each bank syncs once a day.
@@ -783,7 +783,10 @@ fn send_test_email(app: &App) -> Result<String, String> {
         ..settings
     })
     .map_err(|e| e.to_string())?;
-    let message = service.spending_email_test(jiff::Timestamp::now(), &settings, &writer(app))?;
+    let message =
+        service.spending_email_test(jiff::Timestamp::now(), &settings, &writer(app), &|date| {
+            email_news(app, date)
+        })?;
     StoredMailer(smtp(app, &settings)).send(&message)?;
     Ok(format!("Test email sent to {}.", settings.recipient))
 }
@@ -878,6 +881,8 @@ fn deliver_summary(app: &App, summary: &DaySummary, now: jiff::Timestamp) -> boo
             subject: title,
             body: text,
             html_body: None,
+            images: Vec::new(),
+            dark: false,
         })?;
         Ok(true)
     });
@@ -888,14 +893,49 @@ fn deliver_summary(app: &App, summary: &DaySummary, now: jiff::Timestamp) -> boo
     sent
 }
 
-/// The persona's email lines on Mistral; without a key the fixed lines
-/// stand in.
-fn writer(app: &App) -> MistralWriter {
-    MistralWriter {
+/// The persona lays the daily email out on Mistral; without a key the
+/// fixed layout stands in.
+fn writer(app: &App) -> MistralEmail {
+    MistralEmail {
         client: app.assistant.mistral(WRITE_TIMEOUT).ok(),
         model: chat_model(app),
-        name: app.service.persona_name().into(),
     }
+}
+
+/// What Move and Learn tell the daily email on the evening of `date`:
+/// their state as it stands, and their charts. Empty for an app that is
+/// not open.
+fn email_news(app: &App, date: &str) -> EmailNews {
+    let mut news = EmailNews::default();
+    if let Some(moves) = app.moves.as_ref() {
+        news.moves.habits = moves
+            .habit_lines(date)
+            .inspect_err(|why| eprintln!("daily email: no Move habits ({why})"))
+            .unwrap_or_default();
+        news.moves.state = moves
+            .state(date)
+            .inspect_err(|why| eprintln!("daily email: no Move state ({why})"))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| StateTopic {
+                topic: s.heading,
+                lines: s.lines,
+            })
+            .collect();
+        news.charts
+            .extend(this_is_giedrius_notify::daily::move_charts(moves, date));
+    }
+    if let Some(learn) = app.learn.as_ref() {
+        match learn.home(date) {
+            Ok(home) => {
+                news.learn = this_is_giedrius_notify::daily::learn_state(&home);
+                news.charts
+                    .extend(this_is_giedrius_notify::daily::learn_charts(&home));
+            }
+            Err(why) => eprintln!("daily email: no Learn ({why})"),
+        }
+    }
+    news
 }
 
 /// The SMTP account, sending as the persona.
@@ -1410,8 +1450,12 @@ fn schedule(app: &'static App) {
         loop {
             let outcome = app.service.email_settings().and_then(|settings| {
                 let mailer = StoredMailer(smtp(app, &settings));
-                app.service
-                    .run_spending_email(jiff::Timestamp::now(), &writer(app), &mailer)
+                app.service.run_spending_email(
+                    jiff::Timestamp::now(),
+                    &writer(app),
+                    &mailer,
+                    &|date| email_news(app, date),
+                )
             });
             if let Err(e) = outcome {
                 eprintln!("spending email failed: {e}");
