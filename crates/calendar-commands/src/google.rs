@@ -56,8 +56,8 @@ struct Item {
     location: Option<String>,
     #[serde(rename = "recurringEventId")]
     recurring_event_id: Option<String>,
-    start: When,
-    end: When,
+    start: Option<When>,
+    end: Option<When>,
 }
 
 #[derive(Deserialize)]
@@ -83,7 +83,10 @@ pub fn parse_calendars(json: &str) -> Result<Vec<ListedCalendar>, String> {
         .collect())
 }
 
-/// Reads an events.list answer; cancelled events are left out.
+/// Reads an events.list answer; cancelled events are left out, even those
+/// Google sends without times. A non-cancelled event with unusable times
+/// fails the whole page with an `Err` that names the event id: skipping it
+/// would look like a deletion to the store.
 pub fn parse_events(json: &str) -> Result<Page, String> {
     let events: Events = serde_json::from_str(json).map_err(|e| format!("events: {e}"))?;
     let mut read = Vec::new();
@@ -98,13 +101,17 @@ pub fn parse_events(json: &str) -> Result<Page, String> {
 
 fn to_read(item: Item) -> Result<Read, String> {
     let bad = |what: &str| format!("event {}: {what}", item.id);
+    let (Some(start), Some(end)) = (&item.start, &item.end) else {
+        return Err(bad("no start or end"));
+    };
     let (all_day, first_day, last_day, starts_at, ends_at) = match (
-        &item.start.date,
-        &item.end.date,
-        &item.start.date_time,
-        &item.end.date_time,
+        &start.date,
+        &end.date,
+        &start.date_time,
+        &end.date_time,
     ) {
         (Some(start), Some(end), _, _) => {
+            start.parse::<Date>().map_err(|_| bad("bad start date"))?;
             let end: Date = end.parse().map_err(|_| bad("bad end date"))?;
             let last = end.checked_sub(1.day()).map_err(|_| bad("bad end date"))?;
             (true, start.clone(), last.to_string(), None, None)
@@ -206,6 +213,24 @@ mod tests {
     fn the_next_page() {
         assert_eq!(parse_events(EVENTS).unwrap().next.as_deref(), Some("abc"));
         assert_eq!(parse_events(r#"{"items": []}"#).unwrap().next, None);
+    }
+
+    #[test]
+    fn a_cancelled_event_without_times_is_left_out() {
+        let json = r#"{"items": [{"id": "c1", "status": "cancelled", "recurringEventId": "r"}]}"#;
+        assert!(parse_events(json).unwrap().read.is_empty());
+    }
+
+    #[test]
+    fn unusable_times_fail_the_page_naming_the_event() {
+        let none = r#"{"items": [{"id": "x1", "status": "confirmed"}]}"#;
+        assert!(parse_events(none).unwrap_err().contains("x1"));
+        let bad_end = r#"{"items": [{"id": "x2", "start": {"date": "2026-12-22"}, "end": {"date": "nope"}}]}"#;
+        assert!(parse_events(bad_end).unwrap_err().contains("x2"));
+        let bad_start = r#"{"items": [{"id": "x3", "start": {"date": "nope"}, "end": {"date": "2026-12-23"}}]}"#;
+        assert!(parse_events(bad_start).unwrap_err().contains("x3"));
+        let bad_offset = r#"{"items": [{"id": "x4", "start": {"dateTime": "garbage"}, "end": {"dateTime": "2026-12-13T23:00:00+01:00"}}]}"#;
+        assert!(parse_events(bad_offset).unwrap_err().contains("x4"));
     }
 
     #[test]
