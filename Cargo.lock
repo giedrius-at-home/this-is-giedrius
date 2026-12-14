@@ -549,8 +549,10 @@ dependencies = [
 name = "calendar-commands"
 version = "0.4.0"
 dependencies = [
+ "aws-lc-rs",
  "calendar-types",
  "jiff",
+ "reqwest",
  "serde",
  "serde_json",
 ]
