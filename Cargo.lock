@@ -2976,6 +2976,7 @@ dependencies = [
  "this-is-giedrius-ai",
  "this-is-giedrius-core",
  "this-is-giedrius-mistral",
+ "this-is-giedrius-secrets",
  "this-is-giedrius-storage",
 ]
 
