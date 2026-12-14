@@ -114,7 +114,10 @@ pub fn parse_events(json: &str) -> Result<Page, String> {
         }
         read.push(to_read(item)?);
     }
-    Ok(Page { read, next: events.next_page_token })
+    Ok(Page {
+        read,
+        next: events.next_page_token,
+    })
 }
 
 fn to_read(item: Item) -> Result<Read, String> {
@@ -122,32 +125,34 @@ fn to_read(item: Item) -> Result<Read, String> {
     let (Some(start), Some(end)) = (&item.start, &item.end) else {
         return Err(bad("no start or end"));
     };
-    let (all_day, first_day, last_day, starts_at, ends_at) = match (
-        &start.date,
-        &end.date,
-        &start.date_time,
-        &end.date_time,
-    ) {
-        (Some(start), Some(end), _, _) => {
-            start.parse::<Date>().map_err(|_| bad("bad start date"))?;
-            let end: Date = end.parse().map_err(|_| bad("bad end date"))?;
-            let last = end.checked_sub(1.day()).map_err(|_| bad("bad end date"))?;
-            (true, start.clone(), last.to_string(), None, None)
-        }
-        (_, _, Some(start), Some(end)) => {
-            let first = day_of(start).ok_or_else(|| bad("bad start time"))?;
-            let mut last = day_of(end).ok_or_else(|| bad("bad end time"))?;
-            if last.as_str() > first.as_str() && end.get(11..19) == Some("00:00:00") {
-                let day: Date = last.parse().map_err(|_| bad("bad end time"))?;
-                last = day.checked_sub(1.day()).map_err(|_| bad("bad end time"))?.to_string();
+    let (all_day, first_day, last_day, starts_at, ends_at) =
+        match (&start.date, &end.date, &start.date_time, &end.date_time) {
+            (Some(start), Some(end), _, _) => {
+                start.parse::<Date>().map_err(|_| bad("bad start date"))?;
+                let end: Date = end.parse().map_err(|_| bad("bad end date"))?;
+                let last = end.checked_sub(1.day()).map_err(|_| bad("bad end date"))?;
+                (true, start.clone(), last.to_string(), None, None)
             }
-            (false, first, last, Some(start.clone()), Some(end.clone()))
-        }
-        _ => return Err(bad("no start or end")),
-    };
+            (_, _, Some(start), Some(end)) => {
+                let first = day_of(start).ok_or_else(|| bad("bad start time"))?;
+                let mut last = day_of(end).ok_or_else(|| bad("bad end time"))?;
+                if last.as_str() > first.as_str() && end.get(11..19) == Some("00:00:00") {
+                    let day: Date = last.parse().map_err(|_| bad("bad end time"))?;
+                    last = day
+                        .checked_sub(1.day())
+                        .map_err(|_| bad("bad end time"))?
+                        .to_string();
+                }
+                (false, first, last, Some(start.clone()), Some(end.clone()))
+            }
+            _ => return Err(bad("no start or end")),
+        };
     Ok(Read {
         google_id: item.id,
-        title: item.summary.filter(|s| !s.is_empty()).unwrap_or_else(|| "(No title)".into()),
+        title: item
+            .summary
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(No title)".into()),
         location: item.location.unwrap_or_default(),
         all_day,
         first_day,
@@ -339,7 +344,12 @@ mod tests {
     const EVENTS: &str = include_str!("fixtures/events_page.json");
 
     fn read(id: &str) -> calendar_types::Read {
-        parse_events(EVENTS).unwrap().read.into_iter().find(|r| r.google_id == id).unwrap()
+        parse_events(EVENTS)
+            .unwrap()
+            .read
+            .into_iter()
+            .find(|r| r.google_id == id)
+            .unwrap()
     }
 
     #[test]
@@ -355,7 +365,10 @@ mod tests {
     fn an_all_day_entry_ends_the_day_before_googles_end() {
         let r = read("allday1");
         assert!(r.all_day);
-        assert_eq!((r.first_day.as_str(), r.last_day.as_str()), ("2026-12-22", "2027-01-10"));
+        assert_eq!(
+            (r.first_day.as_str(), r.last_day.as_str()),
+            ("2026-12-22", "2027-01-10")
+        );
         assert_eq!((r.starts_at, r.ends_at), (None, None));
         assert!(!r.repeating);
     }
@@ -364,7 +377,10 @@ mod tests {
     fn a_timed_entry_keeps_its_offset() {
         let r = read("timed1");
         assert!(!r.all_day);
-        assert_eq!((r.first_day.as_str(), r.last_day.as_str()), ("2026-12-13", "2026-12-13"));
+        assert_eq!(
+            (r.first_day.as_str(), r.last_day.as_str()),
+            ("2026-12-13", "2026-12-13")
+        );
         assert_eq!(r.starts_at.as_deref(), Some("2026-12-13T20:00:00+01:00"));
         assert_eq!(r.ends_at.as_deref(), Some("2026-12-13T23:00:00+01:00"));
         assert_eq!(r.location, "Example Street 1");
@@ -373,9 +389,15 @@ mod tests {
     #[test]
     fn over_midnight_is_two_days_and_to_midnight_is_one() {
         let over = read("over1");
-        assert_eq!((over.first_day.as_str(), over.last_day.as_str()), ("2026-12-13", "2026-12-14"));
+        assert_eq!(
+            (over.first_day.as_str(), over.last_day.as_str()),
+            ("2026-12-13", "2026-12-14")
+        );
         let to = read("tomid1");
-        assert_eq!((to.first_day.as_str(), to.last_day.as_str()), ("2026-12-13", "2026-12-13"));
+        assert_eq!(
+            (to.first_day.as_str(), to.last_day.as_str()),
+            ("2026-12-13", "2026-12-13")
+        );
     }
 
     #[test]

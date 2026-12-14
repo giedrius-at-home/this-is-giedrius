@@ -68,7 +68,10 @@ fn a_window_is_stored_and_read_back() {
     assert_eq!(titles(&found), ["Dinner", "In Lithuania"]);
     assert_eq!(found[0].origin, Origin::Google);
     assert_eq!(found[0].location, "Home");
-    assert_eq!(titles(&s.entries_on("2027-01-10").unwrap()), ["In Lithuania"]);
+    assert_eq!(
+        titles(&s.entries_on("2027-01-10").unwrap()),
+        ["In Lithuania"]
+    );
     assert!(s.entries_on("2027-01-11").unwrap().is_empty());
 }
 
@@ -76,11 +79,21 @@ fn a_window_is_stored_and_read_back() {
 fn the_same_google_id_keeps_its_id_and_takes_the_new_title_and_days() {
     let (s, _dir) = service();
     with_calendar(&s);
-    s.store_window("work", WINDOW.0, WINDOW.1, &[timed("a", "Dinner", "2026-12-13")])
-        .unwrap();
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
     let before = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
-    s.store_window("work", WINDOW.0, WINDOW.1, &[timed("a", "Late dinner", "2026-12-14")])
-        .unwrap();
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Late dinner", "2026-12-14")],
+    )
+    .unwrap();
     let after = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].id, before[0].id);
@@ -92,10 +105,17 @@ fn the_same_google_id_keeps_its_id_and_takes_the_new_title_and_days() {
 fn an_entry_missing_from_the_next_read_is_removed() {
     let (s, _dir) = service();
     with_calendar(&s);
-    let read = [timed("a", "Dinner", "2026-12-13"), timed("b", "Lunch", "2026-12-14")];
+    let read = [
+        timed("a", "Dinner", "2026-12-13"),
+        timed("b", "Lunch", "2026-12-14"),
+    ];
     s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
-    s.store_window("work", WINDOW.0, WINDOW.1, &read[1..]).unwrap();
-    assert_eq!(titles(&s.entries_between(WINDOW.0, WINDOW.1).unwrap()), ["Lunch"]);
+    s.store_window("work", WINDOW.0, WINDOW.1, &read[1..])
+        .unwrap();
+    assert_eq!(
+        titles(&s.entries_between(WINDOW.0, WINDOW.1).unwrap()),
+        ["Lunch"]
+    );
     let all = s.entries_with_removed(WINDOW.0, WINDOW.1).unwrap();
     assert_eq!(titles(&all), ["Dinner", "Lunch"]);
     assert!(all[0].removed && !all[1].removed);
@@ -105,9 +125,15 @@ fn an_entry_missing_from_the_next_read_is_removed() {
 fn an_entry_outside_the_window_is_left_alone() {
     let (s, _dir) = service();
     with_calendar(&s);
-    s.store_window("work", "2026-11-01", "2026-11-30", &[timed("a", "Old", "2026-11-05")])
+    s.store_window(
+        "work",
+        "2026-11-01",
+        "2026-11-30",
+        &[timed("a", "Old", "2026-11-05")],
+    )
+    .unwrap();
+    s.store_window("work", "2026-12-01", "2026-12-31", &[])
         .unwrap();
-    s.store_window("work", "2026-12-01", "2026-12-31", &[]).unwrap();
     assert_eq!(
         titles(&s.entries_between("2026-11-01", "2026-11-30").unwrap()),
         ["Old"]
@@ -155,8 +181,13 @@ fn a_vanished_calendar_takes_its_entries() {
         ("home".into(), "Home".into(), true, true),
     ])
     .unwrap();
-    s.store_window("work", WINDOW.0, WINDOW.1, &[timed("a", "Dinner", "2026-12-13")])
-        .unwrap();
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
     s.set_calendars(&[("home".into(), "Home".into(), true, true)])
         .unwrap();
     assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
@@ -181,8 +212,13 @@ fn a_known_calendar_keeps_its_role() {
 fn removing_google_entries_leaves_the_apps_own() {
     let (s, _dir) = service();
     with_calendar(&s);
-    s.store_window("work", WINDOW.0, WINDOW.1, &[timed("a", "Dinner", "2026-12-13")])
-        .unwrap();
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
     s.conn()
         .execute(
             "INSERT INTO entries (calendar_id, title, all_day, first_day, last_day, origin)

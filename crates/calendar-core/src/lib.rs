@@ -54,8 +54,7 @@ impl Service {
     /// Open (and create) the calendar data at `path`.
     pub fn open(path: &Path) -> Res<Self> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("No calendar data folder: {e}"))?;
+            std::fs::create_dir_all(dir).map_err(|e| format!("No calendar data folder: {e}"))?;
         }
         let conn = db(Connection::open(path))?;
         db(conn.pragma_update(None, "journal_mode", "WAL"))?;
@@ -107,7 +106,13 @@ impl Service {
                  ON CONFLICT(id) DO UPDATE SET
                    name = excluded.name, is_primary = excluded.is_primary,
                    owned = excluded.owned",
-                params![id, name, primary, owned, role_text(default_role(*primary, *owned))],
+                params![
+                    id,
+                    name,
+                    primary,
+                    owned,
+                    role_text(default_role(*primary, *owned))
+                ],
             ))?;
         }
         let known: Vec<String> = {

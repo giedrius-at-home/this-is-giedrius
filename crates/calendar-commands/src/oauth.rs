@@ -125,7 +125,9 @@ pub fn parse_token(status: u16, json: &str) -> Result<(String, Option<String>), 
     }
     match answer.and_then(|a| a.access_token.map(|t| (t, a.refresh_token))) {
         Some(tokens) => Ok(tokens),
-        None => Err(TokenError::Other("Google's answer had no access token".into())),
+        None => Err(TokenError::Other(
+            "Google's answer had no access token".into(),
+        )),
     }
 }
 
@@ -251,7 +253,10 @@ mod tests {
             Err(TokenError::Other("HTTP 500".into()))
         );
         assert_eq!(
-            parse_token(400, r#"{"error":"invalid_client","error_description":"Unauthorized"}"#),
+            parse_token(
+                400,
+                r#"{"error":"invalid_client","error_description":"Unauthorized"}"#
+            ),
             Err(TokenError::Other("invalid_client: Unauthorized".into()))
         );
     }

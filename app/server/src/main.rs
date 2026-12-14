@@ -259,6 +259,14 @@ fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
     if request.method == "GET" && route == oauth::CALLBACK {
         return google_callback(stream, app, &request);
     }
+    if request.method == "GET" && route == "/privacy" {
+        return respond(
+            stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            PRIVACY_PAGE.as_bytes(),
+        );
+    }
     if request.method == "GET"
         && let Some(date) = route
             .strip_prefix("/brief/audio/")
@@ -324,6 +332,19 @@ fn google_callback(stream: &mut TcpStream, app: &App, request: &Request) -> Resu
         }
     }
 }
+
+/// The privacy page, the link registered with Google.
+const PRIVACY_PAGE: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy - This is Giedrius</title>
+<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}main{width:min(520px,90vw)}</style>
+</head><body><main>
+<h1>Privacy</h1>
+<p>This is one person's own app, run on the owner's own server.</p>
+<p>When the owner connects Google Calendar, the app reads the title, the times and the location of the owner's calendar entries. It does not read descriptions or guests.</p>
+<p>What it reads is kept on the owner's own server and nowhere else. Nothing is shared with anyone.</p>
+<p>To remove access, choose Disconnect in the app's Settings, or remove the app under Third-party access in the Google Account.</p>
+</main></body></html>"#;
 
 /// The page a failed Google sign-in shows, `why` escaped.
 fn callback_page(why: &str) -> String {
@@ -1570,6 +1591,25 @@ mod tests {
             !owner.contains("nope") && !owner.contains("code=x"),
             "{owner}"
         );
+    }
+
+    #[test]
+    fn the_privacy_page_is_for_a_signed_in_browser() {
+        let temp = Temp::new("privacy");
+        let app = app(&temp);
+        let get = "GET /privacy HTTP/1.1\r\nHost: s.test\r\n";
+
+        let stranger = ask(&app, &format!("{get}\r\n"));
+        assert!(
+            stranger.starts_with("HTTP/1.1 303 See Other\r\n")
+                && stranger.contains("\r\nLocation: /login\r\n"),
+            "{stranger}"
+        );
+
+        let owner = ask(&app, &format!("{get}Authorization: Bearer {TOKEN}\r\n\r\n"));
+        assert!(owner.starts_with("HTTP/1.1 200 OK\r\n"), "{owner}");
+        assert!(owner.contains("text/html"), "{owner}");
+        assert!(owner.contains("Google Calendar"), "{owner}");
     }
 
     #[test]
