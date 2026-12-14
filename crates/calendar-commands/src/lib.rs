@@ -391,9 +391,11 @@ impl Parts<'_> {
     }
 
     /// Google sent the owner back with `query`: the state is checked, the
-    /// code traded for tokens, the refresh token saved and the first sync
-    /// run. A failed first sync is left in the status; the sign-in stands.
-    pub fn callback(&self, query: &str) -> Res<()> {
+    /// code traded for tokens and the refresh token saved. The first sync
+    /// is answered for the caller to [`FirstSync::spawn`] once the browser
+    /// has its answer; a failed one is left in the status, and the sign-in
+    /// stands.
+    pub fn callback(&self, query: &str) -> Res<FirstSync> {
         let query = query.trim_start_matches('?');
         let mut state = None;
         let mut code = None;
@@ -432,16 +434,66 @@ impl Parts<'_> {
         let Some(refresh_token) = refresh_token else {
             return Err("Google gave no refresh token: connect again.".to_owned());
         };
+        let google = google::Live::new(http, Secret::new(access));
+        self.signed_in(Box::new(google), refresh_token)
+    }
+
+    /// The refresh token saved and the error cleared, under the sync lock;
+    /// the first sync is answered, to run after.
+    fn signed_in(
+        &self,
+        google: Box<dyn Google + Send>,
+        refresh_token: String,
+    ) -> Res<FirstSync> {
+        let refresh_token = Secret::new(refresh_token);
         let _syncing = syncing();
-        secrets::set(Item::GoogleRefreshToken, &Secret::new(refresh_token))
-            .map_err(|e| e.to_string())?;
+        secrets::set(Item::GoogleRefreshToken, &refresh_token).map_err(|e| e.to_string())?;
         // A new sign-in: "Sign in again" no longer holds the ticks back.
         self.calendar.set_setting("error", "")?;
-        let google = google::Live::new(http, Secret::new(access));
-        if let Err(why) = sync(self.calendar, &google, jiff::Zoned::now().date(), &now()) {
+        Ok(FirstSync {
+            google,
+            refresh_token,
+        })
+    }
+}
+
+/// The sync a sign-in starts, with the access token Google gave it. It is
+/// run after the browser is answered, so that a slow Google cannot make
+/// the sign-in look failed.
+pub struct FirstSync {
+    google: Box<dyn Google + Send>,
+    /// The refresh token this sign-in saved: the sync runs only while it is
+    /// still the one saved, so not after a disconnect or a newer sign-in.
+    refresh_token: Secret,
+}
+
+impl std::fmt::Debug for FirstSync {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FirstSync(<redacted>)")
+    }
+}
+
+impl FirstSync {
+    /// Run it on a thread of its own.
+    pub fn spawn(self, parts: Parts<'static>) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || self.run_on(&parts, jiff::Zoned::now().date(), &now()))
+    }
+
+    /// Under the sync lock, as a tick; what fails is left in the status and
+    /// logged.
+    fn run_on(self, parts: &Parts<'_>, today: Date, now: &str) {
+        let _syncing = syncing();
+        match secret(Item::GoogleRefreshToken) {
+            Ok(Some(saved)) if saved.expose() == self.refresh_token.expose() => {}
+            Ok(_) => return,
+            Err(why) => {
+                eprintln!("calendar: {why}");
+                return;
+            }
+        }
+        if let Err(why) = sync(parts.calendar, self.google.as_ref(), today, now) {
             eprintln!("calendar: the first sync failed ({why})");
         }
-        Ok(())
     }
 }
 
@@ -970,6 +1022,51 @@ mod tests {
         );
         assert!(secrets::get(Item::GoogleRefreshToken).unwrap().is_none());
         assert!(!states.take(&issued), "the state is used up");
+
+        // A sign-in stores the refresh token and clears the error at once;
+        // the first sync runs after, on its own.
+        s.set_setting("error", "Sign in again").unwrap();
+        let first = parts
+            .signed_in(Box::new(three()), "refresh-0".into())
+            .unwrap();
+        assert_eq!(
+            secrets::get(Item::GoogleRefreshToken)
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "refresh-0"
+        );
+        assert!(read_status().connected);
+        assert_eq!(read_status().error, "");
+        assert!(ids(&s).is_empty(), "nothing is read before the first sync");
+        assert!(!format!("{first:?}").contains("refresh-0"));
+        first.run_on(&parts, TODAY, NOW);
+        assert_eq!(ids(&s), ["a1", "a2", "c1"]);
+        assert_eq!(read_status().last_sync.as_deref(), Some(NOW));
+
+        // A first sync that starts after a disconnect stores nothing.
+        let first = parts
+            .signed_in(Box::new(three()), "refresh-0".into())
+            .unwrap();
+        call("calendar_disconnect", json!({})).unwrap();
+        assert_eq!(revoked_now(), ["refresh-0"]);
+        first.run_on(&parts, TODAY, LATER);
+        assert!(ids(&s).is_empty());
+        assert_eq!(read_status().last_sync, None);
+
+        // The server runs it on a thread of its own.
+        let other = Temp::new("spawned");
+        let spawned = Parts {
+            calendar: Box::leak(Box::new(service(&other))),
+            states: Box::leak(Box::new(oauth::States::new())),
+            revoke: Box::leak(Box::new(|_: &str| Ok(()))),
+        };
+        let first = spawned
+            .signed_in(Box::new(Fake::default()), "refresh-s".into())
+            .unwrap();
+        first.spawn(spawned).join().unwrap();
+        assert!(spawned.calendar.setting("last_sync").unwrap().is_some());
+        secrets::delete(Item::GoogleRefreshToken).unwrap();
 
         // Roles.
         sync(&s, &three(), TODAY, NOW).unwrap();

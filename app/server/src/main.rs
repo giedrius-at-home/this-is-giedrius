@@ -198,7 +198,7 @@ const LOGIN_PAGE: &str = r#"<!doctype html>
 <button type="submit">Open</button>
 </form></body></html>"#;
 
-fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
+fn handle(stream: &mut TcpStream, app: &'static App) -> Result<()> {
     let limit = |route: &str| match route {
         HEALTH_HOOK => MAX_HEALTH_HOOK,
         _ => http::MAX_BODY,
@@ -308,19 +308,24 @@ fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
     http::serve_file(stream, &app.dist, route)
 }
 
-/// Google's return from the sign-in: on success to Settings, where Calendar
-/// shows what the first sync read; otherwise a short page that says why.
-/// The query (the state and the code) is never echoed.
-fn google_callback(stream: &mut TcpStream, app: &App, request: &Request) -> Result<()> {
+/// Google's return from the sign-in: on success to Settings at once, while
+/// the first sync runs on a thread of its own; otherwise a short page that
+/// says why. The query (the state and the code) is never echoed.
+fn google_callback(stream: &mut TcpStream, app: &'static App, request: &Request) -> Result<()> {
     let query = request.path.split_once('?').map_or("", |(_, q)| q);
-    match calendar_parts(app).and_then(|parts| parts.callback(query)) {
-        Ok(()) => respond_with(
-            stream,
-            "303 See Other",
-            "text/plain",
-            &[("Location", "/#settings")],
-            b"",
-        ),
+    let signed_in =
+        calendar_parts(app).and_then(|parts| parts.callback(query).map(|first| (parts, first)));
+    match signed_in {
+        Ok((parts, first)) => {
+            first.spawn(parts);
+            respond_with(
+                stream,
+                "303 See Other",
+                "text/plain",
+                &[("Location", "/#settings")],
+                b"",
+            )
+        }
         Err(why) => {
             eprintln!("calendar: sign-in failed ({why})");
             respond(
@@ -1551,7 +1556,7 @@ mod tests {
     }
 
     /// `request` sent to `handle`, and its whole answer.
-    fn ask(app: &App, request: &str) -> String {
+    fn ask(app: &'static App, request: &str) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::scope(|s| {
@@ -1570,10 +1575,10 @@ mod tests {
     #[test]
     fn the_google_callback_is_only_for_a_signed_in_browser() {
         let temp = Temp::new("callback");
-        let app = app(&temp);
+        let app: &'static App = Box::leak(Box::new(app(&temp)));
         let get = "GET /google/callback?state=nope&code=x HTTP/1.1\r\nHost: s.test\r\n";
 
-        let stranger = ask(&app, &format!("{get}\r\n"));
+        let stranger = ask(app, &format!("{get}\r\n"));
         assert!(
             stranger.starts_with("HTTP/1.1 303 See Other\r\n")
                 && stranger.contains("\r\nLocation: /login\r\n"),
@@ -1581,7 +1586,7 @@ mod tests {
         );
         assert!(!stranger.contains("Sign in to Google"), "{stranger}");
 
-        let owner = ask(&app, &format!("{get}Authorization: Bearer {TOKEN}\r\n\r\n"));
+        let owner = ask(app, &format!("{get}Authorization: Bearer {TOKEN}\r\n\r\n"));
         assert!(owner.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{owner}");
         assert!(owner.contains("text/html"), "{owner}");
         assert!(
@@ -1597,17 +1602,17 @@ mod tests {
     #[test]
     fn the_privacy_page_is_for_a_signed_in_browser() {
         let temp = Temp::new("privacy");
-        let app = app(&temp);
+        let app: &'static App = Box::leak(Box::new(app(&temp)));
         let get = "GET /privacy HTTP/1.1\r\nHost: s.test\r\n";
 
-        let stranger = ask(&app, &format!("{get}\r\n"));
+        let stranger = ask(app, &format!("{get}\r\n"));
         assert!(
             stranger.starts_with("HTTP/1.1 303 See Other\r\n")
                 && stranger.contains("\r\nLocation: /login\r\n"),
             "{stranger}"
         );
 
-        let owner = ask(&app, &format!("{get}Authorization: Bearer {TOKEN}\r\n\r\n"));
+        let owner = ask(app, &format!("{get}Authorization: Bearer {TOKEN}\r\n\r\n"));
         assert!(owner.starts_with("HTTP/1.1 200 OK\r\n"), "{owner}");
         assert!(owner.contains("text/html"), "{owner}");
         assert!(owner.contains("Google Calendar"), "{owner}");
