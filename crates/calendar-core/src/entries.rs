@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
-use calendar_types::{Entry, Origin, Read};
-use rusqlite::{Connection, params};
+use calendar_types::{Entry, Origin, Read, Role};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Res, Service, db};
+use crate::{Res, Service, db, role_of};
 
 const COLUMNS: &str = "id, calendar_id, google_id, title, location, all_day, first_day, \
      last_day, starts_at, ends_at, repeating, origin, plain, removed";
@@ -48,9 +48,23 @@ impl Service {
     /// (days, inclusive): known google ids are updated in place and
     /// unremoved, new ones get an id, stored ones overlapping the window and
     /// absent from `read` are marked removed. `plain` is left as it is.
+    ///
+    /// Nothing is stored for a calendar that is unknown or not read: a sync
+    /// that fetched before the owner chose "Not read" must not bring its
+    /// entries back.
     pub fn store_window(&self, calendar_id: &str, from: &str, to: &str, read: &[Read]) -> Res<()> {
         let mut conn = self.conn();
         let tx = db(conn.transaction())?;
+        let role: Option<String> = db(tx
+            .query_row(
+                "SELECT role FROM calendars WHERE id = ?1",
+                [calendar_id],
+                |r| r.get(0),
+            )
+            .optional())?;
+        if role.is_none_or(|role| role_of(&role) == Role::NotRead) {
+            return Ok(());
+        }
         for r in read {
             db(tx.execute(
                 "INSERT INTO entries (calendar_id, google_id, title, location, all_day,

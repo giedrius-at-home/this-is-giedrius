@@ -174,6 +174,39 @@ fn not_read_removes_and_reading_again_restores_the_ids() {
 }
 
 #[test]
+fn a_window_of_a_not_read_calendar_stores_nothing() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [timed("a", "Dinner", "2026-12-13")];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    // A sync that fetched before the owner chose "Not read" stores after.
+    s.set_role("work", Role::NotRead).unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    let all = s.entries_with_removed(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].removed);
+}
+
+#[test]
+fn a_window_of_an_unknown_calendar_stores_nothing() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "gone",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    assert!(
+        s.entries_with_removed(WINDOW.0, WINDOW.1)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_vanished_calendar_takes_its_entries() {
     let (s, _dir) = service();
     s.set_calendars(&[

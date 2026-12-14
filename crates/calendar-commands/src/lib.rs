@@ -632,6 +632,54 @@ mod tests {
         assert_eq!(status.last_sync.as_deref(), Some(NOW));
     }
 
+    /// Google that, while it is asked for `calendar`'s entries, sees the
+    /// owner set that calendar to "Not read".
+    struct NotReadMeanwhile<'a> {
+        inner: Fake,
+        service: &'a Service,
+        calendar: &'static str,
+    }
+
+    impl Google for NotReadMeanwhile<'_> {
+        fn calendars(&self) -> Result<Vec<ListedCalendar>, String> {
+            self.inner.calendars()
+        }
+
+        fn events(&self, calendar_id: &str, from: &str, to: &str) -> Result<Vec<Read>, String> {
+            if calendar_id == self.calendar {
+                self.service.set_role(calendar_id, Role::NotRead)?;
+            }
+            self.inner.events(calendar_id, from, to)
+        }
+    }
+
+    #[test]
+    fn not_read_during_a_sync_stays_removed() {
+        let temp = Temp::new("not-read-meanwhile");
+        let s = service(&temp);
+        sync(&s, &three(), TODAY, NOW).unwrap();
+        assert_eq!(ids(&s), ["a1", "a2", "c1"]);
+        let meanwhile = NotReadMeanwhile {
+            inner: three(),
+            service: &s,
+            calendar: "activities",
+        };
+        sync(&s, &meanwhile, TODAY, LATER).unwrap();
+        assert_eq!(ids(&s), ["c1"]);
+        // The next sync skips it, so it stays so.
+        sync(&s, &three(), TODAY, LATER).unwrap();
+        assert_eq!(ids(&s), ["c1"]);
+        let fresh_temp = Temp::new("not-read-first");
+        let fresh = service(&fresh_temp);
+        let meanwhile = NotReadMeanwhile {
+            inner: three(),
+            service: &fresh,
+            calendar: "activities",
+        };
+        sync(&fresh, &meanwhile, TODAY, NOW).unwrap();
+        assert_eq!(ids(&fresh), ["c1"]);
+    }
+
     #[test]
     fn sign_in_again_is_told() {
         let temp = Temp::new("again");
