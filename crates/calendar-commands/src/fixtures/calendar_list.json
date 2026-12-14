@@ -1,0 +1,8 @@
+{
+  "kind": "calendar#calendarList",
+  "items": [
+    {"kind": "calendar#calendarListEntry", "id": "owner@example.test", "summary": "Main", "primary": true, "accessRole": "owner"},
+    {"kind": "calendar#calendarListEntry", "id": "side@group.example.test", "summary": "Side projects", "accessRole": "owner"},
+    {"kind": "calendar#calendarListEntry", "id": "holidays@group.example.test", "summary": "Holidays", "accessRole": "reader"}
+  ]
+}

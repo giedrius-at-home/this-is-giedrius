@@ -7,6 +7,7 @@
 
 mod ai;
 mod bank;
+mod calendar;
 mod learn;
 mod model;
 mod moves;
@@ -596,6 +597,10 @@ fn main() {
     let moves: Option<&'static moves::Local> = remote
         .is_none()
         .then(|| &*Box::leak(Box::new(moves::Local::open())));
+    // Local mode: Calendar's file beside the ledger (`calendar.rs`).
+    let calendar: Option<&'static calendar::Local> = remote
+        .is_none()
+        .then(|| &*Box::leak(Box::new(calendar::Local::open())));
     let local: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
             dashboard,
@@ -698,19 +703,23 @@ fn main() {
         .manage(this_is_giedrius_bank::Syncer::default())
         .manage(model::Model::default())
         .manage(this_is_giedrius_ai::Assistant::default())
-        .invoke_handler(move |invoke| match (remote, learn, moves) {
-            (Some(remote), _, _) if remote.takes(invoke.message.command()) => {
+        .invoke_handler(move |invoke| match (remote, learn, moves, calendar) {
+            (Some(remote), _, _, _) if remote.takes(invoke.message.command()) => {
                 remote.forward(invoke);
                 true
             }
-            // Learn's and Move's commands are answered by name, from the
-            // one list each that the server answers too.
-            (None, Some(learn), _) if learn::takes(invoke.message.command()) => {
+            // Learn's, Move's and Calendar's commands are answered by name,
+            // from the one list each that the server answers too.
+            (None, Some(learn), _, _) if learn::takes(invoke.message.command()) => {
                 learn::answer(learn, invoke);
                 true
             }
-            (None, _, Some(moves)) if moves::takes(invoke.message.command()) => {
+            (None, _, Some(moves), _) if moves::takes(invoke.message.command()) => {
                 moves::answer(moves, invoke);
+                true
+            }
+            (None, _, _, Some(calendar)) if calendar::takes(invoke.message.command()) => {
+                calendar::answer(calendar, invoke);
                 true
             }
             _ => local(invoke),

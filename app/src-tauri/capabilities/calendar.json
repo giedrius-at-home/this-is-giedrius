@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "calendar",
+  "description": "The main window may call Calendar's commands. Written by build.rs from crates/calendar-commands/src/names.rs: do not edit.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-calendar-status",
+    "allow-calendar-entries",
+    "allow-calendar-save-client",
+    "allow-calendar-connect",
+    "allow-calendar-set-role",
+    "allow-calendar-sync-now",
+    "allow-calendar-disconnect"
+  ]
+}

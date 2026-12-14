@@ -44,6 +44,12 @@ pub enum Item {
     /// The token the phone's health app sends with the watch's data. It
     /// opens that one door (`POST /move/health-hook`) and nothing else.
     HealthHookToken,
+    /// The Google OAuth client id Calendar signs in with.
+    GoogleClientId,
+    /// The Google OAuth client secret.
+    GoogleClientSecret,
+    /// The refresh token Google gave when the owner signed in.
+    GoogleRefreshToken,
 }
 
 /// The banks with a stored consent.
@@ -84,6 +90,9 @@ impl Item {
             Self::TelegramRafael => "telegram-bot-rafael",
             Self::GiphyApiKey => "giphy-api-key",
             Self::HealthHookToken => "health-hook-token",
+            Self::GoogleClientId => "google-client-id",
+            Self::GoogleClientSecret => "google-client-secret",
+            Self::GoogleRefreshToken => "google-refresh-token",
         }
     }
 }
@@ -276,6 +285,28 @@ mod tests {
         delete_in(&dir, item).unwrap();
         delete_in(&dir, item).unwrap();
         assert!(get_in(&dir, item).unwrap().is_none());
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn the_google_items_round_trip() {
+        let dir = std::env::temp_dir()
+            .join(format!("google-secrets-{}", std::process::id()))
+            .join("secrets");
+        let _ = fs::remove_dir_all(&dir);
+        for (item, file) in [
+            (Item::GoogleClientId, "google-client-id"),
+            (Item::GoogleClientSecret, "google-client-secret"),
+            (Item::GoogleRefreshToken, "google-refresh-token"),
+        ] {
+            assert!(get_in(&dir, item).unwrap().is_none());
+            set_in(&dir, item, &Secret::new(format!("value-{file}"))).unwrap();
+            assert_eq!(
+                get_in(&dir, item).unwrap().unwrap().expose(),
+                format!("value-{file}")
+            );
+            assert!(dir.join(file).is_file());
+        }
         let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 }

@@ -1,0 +1,175 @@
+//! Calendar: the owner's calendars as the backend keeps them.
+//!
+//! Its own SQLite file (`calendar.sqlite3`). Every method answers the short
+//! error text the UI shows.
+
+mod entries;
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use calendar_types::{CalendarInfo, Role};
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub type Res<T> = Result<T, String>;
+
+pub(crate) fn db<T>(result: rusqlite::Result<T>) -> Res<T> {
+    result.map_err(|e| format!("The calendar data could not be read or written ({e})."))
+}
+
+/// What a calendar is first used for: the primary one for its details, one
+/// the owner owns for events, any other not at all.
+pub fn default_role(primary: bool, owned: bool) -> Role {
+    if primary {
+        Role::Details
+    } else if owned {
+        Role::Events
+    } else {
+        Role::NotRead
+    }
+}
+
+fn role_text(role: Role) -> &'static str {
+    match role {
+        Role::Events => "events",
+        Role::Details => "details",
+        Role::NotRead => "not_read",
+    }
+}
+
+fn role_of(text: &str) -> Role {
+    match text {
+        "events" => Role::Events,
+        "details" => Role::Details,
+        _ => Role::NotRead,
+    }
+}
+
+#[derive(Debug)]
+pub struct Service {
+    conn: Mutex<Connection>,
+}
+
+impl Service {
+    /// Open (and create) the calendar data at `path`.
+    pub fn open(path: &Path) -> Res<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("No calendar data folder: {e}"))?;
+        }
+        let conn = db(Connection::open(path))?;
+        db(conn.pragma_update(None, "journal_mode", "WAL"))?;
+        db(conn.pragma_update(None, "foreign_keys", true))?;
+        let version: i64 = db(conn.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
+        if version < 1 {
+            db(conn.execute_batch(&format!(
+                "BEGIN; {} PRAGMA user_version = 1; COMMIT;",
+                include_str!("schema.sql")
+            )))?;
+        }
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn calendars(&self) -> Res<Vec<CalendarInfo>> {
+        let conn = self.conn();
+        let mut stmt = db(conn.prepare(
+            "SELECT id, name, is_primary, owned, role FROM calendars
+             ORDER BY is_primary DESC, name COLLATE NOCASE, id",
+        ))?;
+        let rows = db(stmt.query_map([], |r| {
+            Ok(CalendarInfo {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                primary: r.get(2)?,
+                owned: r.get(3)?,
+                role: role_of(&r.get::<_, String>(4)?),
+            })
+        }))?;
+        db(rows.collect())
+    }
+
+    /// Keeps the role of a known calendar; a new one gets its
+    /// [`default_role`]. A calendar not in `seen` (id, name, primary, owned)
+    /// is dropped and its entries marked removed.
+    pub fn set_calendars(&self, seen: &[(String, String, bool, bool)]) -> Res<()> {
+        let mut conn = self.conn();
+        let tx = db(conn.transaction())?;
+        for (id, name, primary, owned) in seen {
+            db(tx.execute(
+                "INSERT INTO calendars (id, name, is_primary, owned, role)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET
+                   name = excluded.name, is_primary = excluded.is_primary,
+                   owned = excluded.owned",
+                params![
+                    id,
+                    name,
+                    primary,
+                    owned,
+                    role_text(default_role(*primary, *owned))
+                ],
+            ))?;
+        }
+        let known: Vec<String> = {
+            let mut stmt = db(tx.prepare("SELECT id FROM calendars"))?;
+            let rows = db(stmt.query_map([], |r| r.get(0)))?;
+            db(rows.collect())?
+        };
+        for id in known {
+            if !seen.iter().any(|(s, ..)| *s == id) {
+                db(tx.execute(
+                    "UPDATE entries SET removed = 1 WHERE calendar_id = ?1",
+                    [&id],
+                ))?;
+                db(tx.execute("DELETE FROM calendars WHERE id = ?1", [&id]))?;
+            }
+        }
+        db(tx.commit())
+    }
+
+    /// Set what is done with a calendar; `NotRead` marks its entries removed.
+    pub fn set_role(&self, calendar_id: &str, role: Role) -> Res<()> {
+        let mut conn = self.conn();
+        let tx = db(conn.transaction())?;
+        let changed = db(tx.execute(
+            "UPDATE calendars SET role = ?2 WHERE id = ?1",
+            params![calendar_id, role_text(role)],
+        ))?;
+        if changed == 0 {
+            return Err("That calendar is not known.".to_owned());
+        }
+        if role == Role::NotRead {
+            db(tx.execute(
+                "UPDATE entries SET removed = 1 WHERE calendar_id = ?1",
+                [calendar_id],
+            ))?;
+        }
+        db(tx.commit())
+    }
+
+    pub fn setting(&self, key: &str) -> Res<Option<String>> {
+        db(self
+            .conn()
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional())
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Res<()> {
+        db(self.conn().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        ))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

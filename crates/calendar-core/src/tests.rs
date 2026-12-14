@@ -1,0 +1,275 @@
+use calendar_types::{Origin, Read, Role};
+
+use super::*;
+
+fn service() -> (Service, std::path::PathBuf) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "calendar-core-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    (Service::open(&dir.join("calendar.sqlite3")).unwrap(), dir)
+}
+
+fn all_day(google_id: &str, title: &str, first: &str, last: &str) -> Read {
+    Read {
+        google_id: google_id.into(),
+        title: title.into(),
+        location: String::new(),
+        all_day: true,
+        first_day: first.into(),
+        last_day: last.into(),
+        starts_at: None,
+        ends_at: None,
+        repeating: false,
+    }
+}
+
+fn timed(google_id: &str, title: &str, day: &str) -> Read {
+    Read {
+        starts_at: Some(format!("{day}T19:00:00+01:00")),
+        ends_at: Some(format!("{day}T21:00:00+01:00")),
+        all_day: false,
+        location: "Home".into(),
+        ..all_day(google_id, title, day, day)
+    }
+}
+
+fn titles(entries: &[calendar_types::Entry]) -> Vec<&str> {
+    entries.iter().map(|e| e.title.as_str()).collect()
+}
+
+fn with_calendar(s: &Service) {
+    s.set_calendars(&[("work".into(), "Work".into(), false, true)])
+        .unwrap();
+}
+
+const WINDOW: (&str, &str) = ("2026-12-01", "2027-01-31");
+
+#[test]
+fn default_roles() {
+    assert_eq!(default_role(true, true), Role::Details);
+    assert_eq!(default_role(false, true), Role::Events);
+    assert_eq!(default_role(false, false), Role::NotRead);
+}
+
+#[test]
+fn a_window_is_stored_and_read_back() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [
+        all_day("a", "In Lithuania", "2026-12-22", "2027-01-10"),
+        timed("b", "Dinner", "2026-12-13"),
+    ];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let found = s.entries_between("2026-12-01", "2026-12-31").unwrap();
+    assert_eq!(titles(&found), ["Dinner", "In Lithuania"]);
+    assert_eq!(found[0].origin, Origin::Google);
+    assert_eq!(found[0].location, "Home");
+    assert_eq!(
+        titles(&s.entries_on("2027-01-10").unwrap()),
+        ["In Lithuania"]
+    );
+    assert!(s.entries_on("2027-01-11").unwrap().is_empty());
+}
+
+#[test]
+fn the_same_google_id_keeps_its_id_and_takes_the_new_title_and_days() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    let before = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Late dinner", "2026-12-14")],
+    )
+    .unwrap();
+    let after = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, before[0].id);
+    assert_eq!(after[0].title, "Late dinner");
+    assert_eq!(after[0].first_day, "2026-12-14");
+}
+
+#[test]
+fn an_entry_missing_from_the_next_read_is_removed() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [
+        timed("a", "Dinner", "2026-12-13"),
+        timed("b", "Lunch", "2026-12-14"),
+    ];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read[1..])
+        .unwrap();
+    assert_eq!(
+        titles(&s.entries_between(WINDOW.0, WINDOW.1).unwrap()),
+        ["Lunch"]
+    );
+    let all = s.entries_with_removed(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(titles(&all), ["Dinner", "Lunch"]);
+    assert!(all[0].removed && !all[1].removed);
+}
+
+#[test]
+fn an_entry_outside_the_window_is_left_alone() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "work",
+        "2026-11-01",
+        "2026-11-30",
+        &[timed("a", "Old", "2026-11-05")],
+    )
+    .unwrap();
+    s.store_window("work", "2026-12-01", "2026-12-31", &[])
+        .unwrap();
+    assert_eq!(
+        titles(&s.entries_between("2026-11-01", "2026-11-30").unwrap()),
+        ["Old"]
+    );
+}
+
+#[test]
+fn a_removed_entry_that_returns_keeps_its_id_and_plain() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [timed("a", "Dinner", "2026-12-13")];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let id = s.entries_between(WINDOW.0, WINDOW.1).unwrap()[0].id.clone();
+    s.store_window("work", WINDOW.0, WINDOW.1, &[]).unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    s.conn()
+        .execute("UPDATE entries SET plain = 1 WHERE google_id = 'a'", [])
+        .unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let back = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].id, id);
+    assert!(back[0].plain && !back[0].removed);
+}
+
+#[test]
+fn not_read_removes_and_reading_again_restores_the_ids() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [timed("a", "Dinner", "2026-12-13")];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let before = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    s.set_role("work", Role::NotRead).unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    s.set_role("work", Role::Events).unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    assert_eq!(s.entries_between(WINDOW.0, WINDOW.1).unwrap(), before);
+}
+
+#[test]
+fn a_window_of_a_not_read_calendar_stores_nothing() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [timed("a", "Dinner", "2026-12-13")];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    // A sync that fetched before the owner chose "Not read" stores after.
+    s.set_role("work", Role::NotRead).unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    let all = s.entries_with_removed(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].removed);
+}
+
+#[test]
+fn a_window_of_an_unknown_calendar_stores_nothing() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "gone",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    assert!(
+        s.entries_with_removed(WINDOW.0, WINDOW.1)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_vanished_calendar_takes_its_entries() {
+    let (s, _dir) = service();
+    s.set_calendars(&[
+        ("work".into(), "Work".into(), false, true),
+        ("home".into(), "Home".into(), true, true),
+    ])
+    .unwrap();
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    s.set_calendars(&[("home".into(), "Home".into(), true, true)])
+        .unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    let ids: Vec<String> = s.calendars().unwrap().into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["home"]);
+}
+
+#[test]
+fn a_known_calendar_keeps_its_role() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    assert_eq!(s.calendars().unwrap()[0].role, Role::Events);
+    s.set_role("work", Role::Details).unwrap();
+    s.set_calendars(&[("work".into(), "Work renamed".into(), false, true)])
+        .unwrap();
+    let calendars = s.calendars().unwrap();
+    assert_eq!(calendars[0].role, Role::Details);
+    assert_eq!(calendars[0].name, "Work renamed");
+}
+
+#[test]
+fn removing_google_entries_leaves_the_apps_own() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    s.conn()
+        .execute(
+            "INSERT INTO entries (calendar_id, title, all_day, first_day, last_day, origin)
+             VALUES ('', 'Mine', 1, '2026-12-13', '2026-12-13', 'app')",
+            [],
+        )
+        .unwrap();
+    s.remove_google_entries().unwrap();
+    let left = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(titles(&left), ["Mine"]);
+    assert_eq!(left[0].origin, Origin::App);
+}
+
+#[test]
+fn settings_are_kept() {
+    let (s, _dir) = service();
+    assert_eq!(s.setting("k").unwrap(), None);
+    s.set_setting("k", "1").unwrap();
+    s.set_setting("k", "2").unwrap();
+    assert_eq!(s.setting("k").unwrap().as_deref(), Some("2"));
+}

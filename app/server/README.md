@@ -44,8 +44,9 @@ the ledger and no bank secrets: syncs report `missing_config`.
 | `/var/lib/this-is-giedrius/this-is-giedrius/finance.sqlite3` | The ledger; `backups/` next to it |
 | `/var/lib/this-is-giedrius/this-is-giedrius/move.sqlite3`, `move-photos/` | Move's data and pictures (made on first start) |
 | `/var/lib/this-is-giedrius/this-is-giedrius/learn.sqlite3` | Learn's progress: lessons reached, answers, review dates, builds (made on first start) |
+| `/var/lib/this-is-giedrius/this-is-giedrius/calendar.sqlite3` | Calendar's calendars, roles and entries, synced from Google every five minutes (made on first start; `CALENDAR_DB` moves it) |
 | `/var/lib/this-is-giedrius/this-is-giedrius/food-tables/` | The RIVM's food tables for Move, when the owner has fetched them (below) |
-| `/var/lib/this-is-giedrius/secrets/` | `server-token`, later the bank and mail secrets (0600) |
+| `/var/lib/this-is-giedrius/secrets/` | `server-token`, later the bank and mail secrets, and Google's `google-client-id`, `google-client-secret` and `google-refresh-token` (0600; the last is written by the sign-in) |
 | `/etc/this-is-giedrius-server.env` | `FINANCE_LISTEN=<tailnet ip>:8443` |
 
 Logs: `journalctl -u this-is-giedrius-server`.
@@ -119,6 +120,10 @@ would still open Money or Move directly on a hostname that starts with
 `money.` or `move.`, but each extra hostname asks for its own Access
 sign-in, and all must be in the same Access application: the server knows
 one AUD only.
+
+Calendar's Google sign-in returns to `giedriusathome.com/google/callback`,
+so it works only through that Access address (README, Calendar). `/privacy`
+there is the privacy page given to Google.
 
 ### The phone's health app
 

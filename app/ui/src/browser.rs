@@ -83,6 +83,8 @@ export function origin() { return location.origin; }
 export function set_accent(name) { document.documentElement.dataset.accent = name; }
 export function set_title(title) { document.title = title; }
 export function host_name() { return location.hostname; }
+// Leave for `address` in this tab (a sign-in that comes back here).
+export function go_to(address) { location.href = address; }
 export function hash() { return location.hash; }
 // The page scrolls inside the app's surface, not the window.
 export function scroll_to_top() {
@@ -140,6 +142,8 @@ extern "C" {
     pub fn set_accent(name: &str);
     pub fn set_title(title: &str);
     pub fn host_name() -> String;
+    /// Open `address` in this tab.
+    pub fn go_to(address: &str);
     pub fn hash() -> String;
     pub fn set_hash(value: &str);
     pub fn scroll_to_top();

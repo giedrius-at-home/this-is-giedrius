@@ -45,6 +45,9 @@ Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026
 | `crates/learn-types` | Learn's types: the map, a lesson's steps and questions, a build |
 | `crates/learn-content` | Learn's courses: the lessons' text, their figures (pure Rust that draws SVG), the builds. `README.md` there says how one is written |
 | `crates/learn-core` | Learn: its own SQLite file with what was reached, the answers, the review dates, the builds' milestones and measurements; and the tutor (`src/tutor`): the route and the gaps by rules, the hint ladder, the output filter, the tools' interface |
+| `crates/calendar-types` | Calendar's types: the calendars, their roles, the entries |
+| `crates/calendar-core` | Calendar: its own SQLite file (`calendar.sqlite3`) with the calendars, their roles and the entries read |
+| `crates/calendar-commands` | Calendar's Google client, the sign-in, the sync every five minutes and the commands |
 | `learn/` | What a course is done with outside the app: the labs' files and each build's starter crate with its tests (not part of the workspace) |
 | `app/src-tauri` | The macOS app ("This is Giedrius"): window, glass, commands, updater |
 | `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, Move in `src/moves` and Learn in `src/learn`; `src/shell.rs` is the frame every app shares |
@@ -547,6 +550,48 @@ LEARN_DB=/path/to/scratch/learn.sqlite3 cargo run -p this-is-giedrius-devserver 
 ```
 
 Then open `http://127.0.0.1:1430/#learn`.
+
+## Calendar
+
+The owner's Google Calendar, read into the app's own file `calendar.sqlite3`
+beside the others. Only the server syncs, every five minutes, and the server
+serves the sign-in's return at `GET /google/callback`. The desktop app in
+local mode and the devserver have no sync and show an empty calendar.
+
+- **What is read and kept**: the title, the times and the location of each
+  entry; never the descriptions or the guests. The window runs from the
+  first of the running month to 366 days ahead.
+- **Roles**: each calendar has one. The main calendar is **Details**, the
+  other calendars the owner owns are **Events**, the rest are **Not read**.
+  The roles are changed in Settings.
+- **Permission**: the sign-in asks Google for permission to write events
+  although this part only reads, so that the owner signs in once.
+- **The return**: Google sends the browser back to the app's address, and
+  the session cookie is `SameSite=Strict`, so it is Cloudflare Access, not
+  the token cookie, that lets Google's redirect in. The app's address in the
+  panel must therefore be the one behind the Access login
+  (`https://giedriusathome.com`); a tailnet-only address cannot complete the
+  sign-in.
+- **Privacy**: `GET /privacy` on the server is a short page about this, the
+  link given to Google.
+
+The owner's one-time steps in Google's console:
+
+1. Create a project and enable the Google Calendar API.
+2. Google Auth Platform, Get started: an app name, the owner's address as
+   support and contact email, audience External, and agree to Google's API
+   services user data policy.
+3. Branding: home page `https://giedriusathome.com`, privacy policy
+   `https://giedriusathome.com/privacy`, authorised domain
+   `giedriusathome.com`. Google does not enable "Publish app" without a home
+   page and a privacy policy link.
+4. Audience: Publish app, In production. In Testing a sign-in ends after
+   seven days. An unverified app shows a warning page once, at the sign-in.
+5. Clients: a Web application client with the redirect address
+   `https://giedriusathome.com/google/callback`. Google shows the client
+   secret only when the client is created.
+6. In the app: Settings, General, Google Calendar: paste the client ID and
+   the secret, Save, Connect.
 
 ## Checks
 
