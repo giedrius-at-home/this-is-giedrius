@@ -13,6 +13,7 @@ pub mod nutrition;
 pub mod products;
 pub mod scan;
 pub mod session;
+pub mod state;
 pub mod tables;
 pub mod watch;
 
@@ -35,6 +36,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub const MAX_PICTURE: usize = 6 << 20;
 const MAX_TEXT: usize = 200;
 const MAX_SETS: usize = 30;
+/// The longest set of an exercise that goes by time, in seconds.
+pub(crate) const MAX_SECS: u32 = 12 * 3600;
 /// Exercises in one ticked session, at most.
 const MAX_SESSION: usize = 40;
 
@@ -436,7 +439,15 @@ impl Service {
             return Err("Add 1 to 30 sets.".into());
         }
         for set in &mut exercise.sets {
-            if set.reps == 0 || set.reps > 1000 {
+            if exercise.load == Load::Time {
+                set.reps = 0;
+                if set.secs == 0 || set.secs > MAX_SECS {
+                    return Err("Each set needs a time, 12 hours at most.".into());
+                }
+            } else {
+                set.secs = 0;
+            }
+            if exercise.load != Load::Time && (set.reps == 0 || set.reps > 1000) {
                 return Err("Each set needs 1 to 1000 repetitions.".into());
             }
             if exercise.load == Load::Body {
@@ -775,6 +786,7 @@ impl Service {
                 date,
                 load,
                 reps: sets.iter().map(|s| s.reps).sum(),
+                best_secs: sets.iter().map(|s| s.secs).max().unwrap_or_default(),
                 best_kg: if best_kg.is_finite() { best_kg } else { 0.0 },
                 sets,
             });

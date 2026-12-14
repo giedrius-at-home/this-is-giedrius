@@ -235,7 +235,7 @@ impl Writer for MistralWriter {
                 &self.model,
                 Some(&writer_system(&self.name)),
                 &writer_prompt(risk),
-                0.0,
+                0.7,
             )
             .map_err(|e| this_is_giedrius_mistral::message(&e))?;
         parse_writer_reply(&reply)
@@ -266,7 +266,7 @@ impl BriefWriter for MistralBrief {
         let mut last = String::new();
         for _ in 0..2 {
             let reply = client
-                .chat_json(&self.model, Some(&system), &prompt, 0.7)
+                .chat_json(&self.model, Some(&system), &prompt, 0.9)
                 .map_err(|e| this_is_giedrius_mistral::message(&e))?;
             match parse_brief(&reply, facts, settings.length) {
                 Ok(brief) => return Ok(brief),

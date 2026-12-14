@@ -16,16 +16,48 @@ pub enum Load {
     Assist,
     /// Body weight only.
     Body,
+    /// Held or kept up for a time (a plank, a run), not counted in
+    /// repetitions; kilograms carried with it, if any, are extra.
+    Time,
 }
 
+/// Words in a name that say an exercise goes by time.
+const TIMED_WORDS: [&str; 24] = [
+    "plank",
+    "planks",
+    "hold",
+    "holds",
+    "run",
+    "running",
+    "jog",
+    "jogging",
+    "treadmill",
+    "bike",
+    "biking",
+    "cycling",
+    "elliptical",
+    "crosstrainer",
+    "walk",
+    "walking",
+    "swim",
+    "swimming",
+    "stretch",
+    "stretching",
+    "skipping",
+    "stairmaster",
+    "yoga",
+    "cardio",
+];
+
 impl Load {
-    pub const ALL: [Self; 3] = [Self::Weight, Self::Assist, Self::Body];
+    pub const ALL: [Self; 4] = [Self::Weight, Self::Assist, Self::Body, Self::Time];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Weight => "weight",
             Self::Assist => "assist",
             Self::Body => "body",
+            Self::Time => "time",
         }
     }
 
@@ -34,6 +66,26 @@ impl Load {
             Self::Weight => "kg lifted",
             Self::Assist => "kg help",
             Self::Body => "Body weight",
+            Self::Time => "Time",
+        }
+    }
+
+    /// What an exercise never done before most likely counts as, by its
+    /// name: "Side plank" goes by time.
+    pub fn guess(name: &str) -> Self {
+        let name = name.trim().to_lowercase();
+        let timed = name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| TIMED_WORDS.contains(&word))
+            || ["wall sit", "l-sit", "jump rope", "rowing machine"]
+                .iter()
+                .any(|phrase| name.contains(phrase))
+            || name.ends_with("hang");
+        // "Walking lunges" are counted.
+        if timed && !name.contains("lunge") {
+            Self::Time
+        } else {
+            Self::Weight
         }
     }
 
@@ -42,13 +94,53 @@ impl Load {
     }
 }
 
-/// One set: so many repetitions with so much weight (or help).
+/// One set: so many repetitions with so much weight (or help), or so long
+/// with [`Load::Time`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Set {
+    /// 0 with [`Load::Time`].
+    #[serde(default)]
     pub reps: u32,
     /// Kilograms; 0 with [`Load::Body`].
     #[serde(default)]
     pub kg: f64,
+    /// How long, in seconds, with [`Load::Time`]; 0 with the others.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub secs: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl Set {
+    pub fn of(reps: u32, kg: f64) -> Self {
+        Self { reps, kg, secs: 0 }
+    }
+
+    pub fn timed(secs: u32) -> Self {
+        Self {
+            secs,
+            ..Self::default()
+        }
+    }
+
+    /// The repetitions or the time: "8", "45 s".
+    fn count_text(&self, load: Load) -> String {
+        match load {
+            Load::Time => time_text(self.secs),
+            _ => self.reps.to_string(),
+        }
+    }
+}
+
+/// "45 s", "1 min 30 s", "30 min".
+pub fn time_text(secs: u32) -> String {
+    match (secs / 60, secs % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
 }
 
 /// An exercise done in a workout, as the owner typed it.
@@ -65,26 +157,34 @@ pub struct Exercise {
     pub note: String,
 }
 
-/// "3 × 8 @ 40 kg help", or each set when they differ.
+/// "3 × 8 @ 40 kg help", "3 × 45 s", or each set when they differ.
 pub fn sets_text(load: Load, sets: &[Set]) -> String {
     if sets.is_empty() {
         return "No sets".into();
     }
     let with = |kg: f64| match load {
         Load::Body => String::new(),
-        Load::Weight => format!(" @ {} kg", number(kg)),
+        Load::Time if kg == 0.0 => String::new(),
+        Load::Weight | Load::Time => format!(" @ {} kg", number(kg)),
         Load::Assist => format!(" @ {} kg help", number(kg)),
     };
     if sets.iter().all(|s| *s == sets[0]) {
-        return format!("{} × {}{}", sets.len(), sets[0].reps, with(sets[0].kg));
+        let count = sets[0].count_text(load);
+        // One run is "30 min", not "1 × 30 min".
+        let times = match (load, sets.len()) {
+            (Load::Time, 1) => String::new(),
+            (_, n) => format!("{n} × "),
+        };
+        return format!("{times}{count}{}", with(sets[0].kg));
     }
     if sets.iter().all(|s| s.kg == sets[0].kg) {
-        let reps: Vec<String> = sets.iter().map(|s| s.reps.to_string()).collect();
+        let reps: Vec<String> = sets.iter().map(|s| s.count_text(load)).collect();
         return format!("{}{}", reps.join(", "), with(sets[0].kg));
     }
     sets.iter()
         .map(|s| match load {
             Load::Body => s.reps.to_string(),
+            Load::Time => format!("{}{}", s.count_text(load), with(s.kg)),
             _ => format!("{}×{}", s.reps, number(s.kg)),
         })
         .collect::<Vec<_>>()
@@ -92,7 +192,7 @@ pub fn sets_text(load: Load, sets: &[Set]) -> String {
         + match load {
             Load::Weight => " kg",
             Load::Assist => " kg help",
-            Load::Body => "",
+            Load::Body | Load::Time => "",
         }
 }
 
@@ -187,6 +287,9 @@ pub struct ExerciseDay {
     /// Heaviest weight (or least help) of the day.
     pub best_kg: f64,
     pub reps: u32,
+    /// The longest set, in seconds, of an exercise that goes by time.
+    #[serde(default)]
+    pub best_secs: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1405,7 +1508,23 @@ mod tests {
     use super::*;
 
     fn set(reps: u32, kg: f64) -> Set {
-        Set { reps, kg }
+        Set::of(reps, kg)
+    }
+
+    #[test]
+    fn a_name_tells_whether_it_goes_by_time() {
+        for name in ["Side plank", "Running", "Dead hang", "Wall sit", "Bike "] {
+            assert_eq!(Load::guess(name), Load::Time, "{name}");
+        }
+        for name in [
+            "Crunches",
+            "Walking lunges",
+            "Hanging leg raise",
+            "Rows",
+            "",
+        ] {
+            assert_eq!(Load::guess(name), Load::Weight, "{name}");
+        }
     }
 
     #[test]
@@ -1476,6 +1595,22 @@ mod tests {
             "8, 6 @ 60 kg"
         );
         assert_eq!(sets_text(Load::Weight, &[]), "No sets");
+        let held = Set::timed;
+        assert_eq!(sets_text(Load::Time, &[held(45); 3]), "3 × 45 s");
+        assert_eq!(sets_text(Load::Time, &[held(1800)]), "30 min");
+        assert_eq!(
+            sets_text(Load::Time, &[held(90), held(60)]),
+            "1 min 30 s, 1 min"
+        );
+        let carried = |secs, kg| Set { kg, ..held(secs) };
+        assert_eq!(
+            sets_text(Load::Time, &[carried(40, 24.0); 2]),
+            "2 × 40 s @ 24 kg"
+        );
+        assert_eq!(
+            sets_text(Load::Time, &[carried(40, 24.0), held(60)]),
+            "40 s @ 24 kg, 1 min"
+        );
         assert_eq!(number(-0.0), "0");
         assert_eq!(number(100.0), "100");
     }
