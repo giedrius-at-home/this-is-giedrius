@@ -4,10 +4,11 @@
 
 use calendar_types::{CalendarInfo, ClientDraft, Entry, Role, Status};
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use serde::Serialize;
 
 use super::ui::{DETAILS, ERROR, FEEDBACK, Ops, SUMMARY};
-use crate::api::{NoArgs, in_app, load};
+use crate::api::{NoArgs, in_app, invoke, load};
 use crate::browser;
 use crate::dates::day_label;
 use crate::ds::patterns::{
@@ -78,17 +79,33 @@ pub fn CalendarCard() -> impl IntoView {
     let address = RwSignal::new(String::new());
     // The sign-in address, shown as a link in the app window.
     let sign_in = RwSignal::new(String::new());
-    let loaded = load::<Status, _>("calendar_status", || NoArgs {});
+    // Bumped by "Try again" to load the status once more.
+    let reload = RwSignal::new(0_u32);
+    // The status could not be loaded and none is shown yet.
+    let load_failed = RwSignal::new(false);
+    let loaded = load::<Status, _>("calendar_status", move || {
+        reload.track();
+        NoArgs {}
+    });
     Effect::new(move |_| match loaded.data.get() {
         Some(Ok(s)) => {
             if address.get_untracked().is_empty() {
                 address.set(s.address.clone());
             }
+            load_failed.set(false);
             status.set(Some(s));
         }
-        Some(Err(e)) => ops.error.set(e),
+        Some(Err(e)) => {
+            load_failed.set(status.with_untracked(Option::is_none));
+            ops.error.set(e);
+        }
         None => {}
     });
+    let try_again = move |_| {
+        ops.error.set(String::new());
+        load_failed.set(false);
+        reload.update(|n| *n += 1);
+    };
     let show = move |s: Status| status.set(Some(s));
 
     let save = move |_| {
@@ -120,14 +137,33 @@ pub fn CalendarCard() -> impl IntoView {
         sign_in.set(String::new());
         ops.run("calendar_disconnect", NoArgs {}, show);
     };
+    // Redraw the calendar rows from the stored roles, so a select whose
+    // change was not saved goes back to what is saved.
+    let restore_roles = move || status.update(|_| {});
     let set_role = move |id: String, value: String| {
-        let Some(role) = role_of(&value) else { return };
-        ops.run("calendar_set_role", RoleArgs { id, role }, show);
+        let Some(role) = role_of(&value) else {
+            restore_roles();
+            return;
+        };
+        if !ops.begin() {
+            restore_roles();
+            return;
+        }
+        spawn_local(async move {
+            match invoke::<Status>("calendar_set_role", &RoleArgs { id, role }).await {
+                Ok(s) => show(s),
+                Err(e) => {
+                    ops.error.set(e);
+                    restore_roles();
+                }
+            }
+            ops.busy.set(false);
+        });
     };
 
     // A memo: the client fields are drawn again only when this flips.
-    let client_saved =
-        Memo::new(move |_| status.with(|s| s.as_ref().is_some_and(|s| s.client_saved)));
+    // `None` until a status has arrived: no form is drawn before then.
+    let client_saved = Memo::new(move |_| status.with(|s| s.as_ref().map(|s| s.client_saved)));
     let waiting = Signal::derive(move || busy.get());
 
     let client_form = move || {
@@ -230,17 +266,15 @@ pub fn CalendarCard() -> impl IntoView {
     view! {
         <Card>
             <CardTitle level=Heading::H2>"Google Calendar"</CardTitle>
-            {move || {
-                if client_saved.get() {
-                    view! {
-                        <Disclosure class=cn([DETAILS, "mt-4"]) summary_class=SUMMARY summary="Change the Google client">
-                            {client_form()}
-                        </Disclosure>
-                    }
-                        .into_any()
-                } else {
-                    client_form().into_any()
+            {move || match client_saved.get() {
+                Some(true) => view! {
+                    <Disclosure class=cn([DETAILS, "mt-4"]) summary_class=SUMMARY summary="Change the Google client">
+                        {client_form()}
+                    </Disclosure>
                 }
+                    .into_any(),
+                Some(false) => client_form().into_any(),
+                None => ().into_any(),
             }}
             <div class="mt-4">{connection}</div>
             {move || {
@@ -261,6 +295,13 @@ pub fn CalendarCard() -> impl IntoView {
             {move || {
                 let e = ops.error.get();
                 (!e.is_empty()).then(|| view! { <p role="alert" class=cn([ERROR, "mt-4"])>{e}</p> })
+            }}
+            {move || {
+                load_failed.get().then(|| view! {
+                    <div class=cn([ACTION_BAR, "mt-4"])>
+                        <Button variant=Variant::Secondary on_click=Callback::new(try_again)>"Try again"</Button>
+                    </div>
+                })
             }}
             {move || {
                 let n = ops.notice.get();
