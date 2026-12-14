@@ -440,11 +440,7 @@ impl Parts<'_> {
 
     /// The refresh token saved and the error cleared, under the sync lock;
     /// the first sync is answered, to run after.
-    fn signed_in(
-        &self,
-        google: Box<dyn Google + Send>,
-        refresh_token: String,
-    ) -> Res<FirstSync> {
+    fn signed_in(&self, google: Box<dyn Google + Send>, refresh_token: String) -> Res<FirstSync> {
         let refresh_token = Secret::new(refresh_token);
         let _syncing = syncing();
         secrets::set(Item::GoogleRefreshToken, &refresh_token).map_err(|e| e.to_string())?;
@@ -1112,7 +1108,11 @@ mod tests {
         assert!(read_status().connected);
         let after = call("calendar_disconnect", json!({})).unwrap();
         assert!(!after.to_string().contains("refresh-1"));
-        assert_eq!(revoked_now(), ["refresh-1"], "Google's grant is revoked once");
+        assert_eq!(
+            revoked_now(),
+            ["refresh-1"],
+            "Google's grant is revoked once"
+        );
         assert!(ids(&s).is_empty());
         assert!(secrets::get(Item::GoogleRefreshToken).unwrap().is_none());
         let status = read_status();

@@ -255,7 +255,10 @@ mod tests {
 
     #[test]
     fn a_form_body_is_encoded() {
-        assert_eq!(form_body(&[("token", "1/a b+c&d")]), "token=1%2Fa+b%2Bc%26d");
+        assert_eq!(
+            form_body(&[("token", "1/a b+c&d")]),
+            "token=1%2Fa+b%2Bc%26d"
+        );
     }
 
     #[test]
