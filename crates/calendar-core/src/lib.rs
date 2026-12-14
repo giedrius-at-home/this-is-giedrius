@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 use calendar_types::{CalendarInfo, Role};
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub(crate) type Res<T> = Result<T, String>;
+pub type Res<T> = Result<T, String>;
 
 pub(crate) fn db<T>(result: rusqlite::Result<T>) -> Res<T> {
     result.map_err(|e| format!("The calendar data could not be read or written ({e})."))
