@@ -523,6 +523,7 @@ fn calendar_parts(app: &App) -> Result<calendar_commands::Parts<'_>, String> {
     Ok(calendar_commands::Parts {
         calendar: calendar(app)?,
         states: &app.states,
+        revoke: &calendar_commands::revoke_live,
     })
 }
 

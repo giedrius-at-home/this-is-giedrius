@@ -19,6 +19,7 @@ pub const STATE_LIVES: Duration = Duration::from_secs(600);
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 
 /// The `state` values issued and not yet taken.
 pub struct States(Mutex<Vec<(String, Instant)>>);
@@ -131,24 +132,45 @@ pub fn parse_token(status: u16, json: &str) -> Result<(String, Option<String>), 
     }
 }
 
-fn post(http: &Client, form: &[(&str, &str)]) -> Result<(String, Option<String>), TokenError> {
-    // The transport's own error can carry the address, not the form, but it
-    // is dropped anyway: only a fixed text goes out.
+/// `form` as an `application/x-www-form-urlencoded` body.
+fn form_body(form: &[(&str, &str)]) -> String {
     // `reqwest`'s `form` needs a feature the workspace does not enable.
     let mut body = Url::parse("https://form.invalid/").expect("a constant address");
     body.query_pairs_mut().extend_pairs(form);
-    let body = body.query().unwrap_or_default().to_owned();
+    body.query().unwrap_or_default().to_owned()
+}
+
+/// POST `form` to `url`: the HTTP status and the body. The errors are fixed
+/// texts and the status only, never the form.
+fn send_form(http: &Client, url: &str, form: &[(&str, &str)]) -> Result<(u16, String), String> {
+    // The transport's own error can carry the address, not the form, but it
+    // is dropped anyway: only a fixed text goes out.
     let response = http
-        .post(TOKEN_URL)
+        .post(url)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(body)
+        .body(form_body(form))
         .send()
-        .map_err(|_| TokenError::Other("Google could not be reached".into()))?;
+        .map_err(|_| "Google could not be reached".to_owned())?;
     let status = response.status().as_u16();
-    let body = response
-        .text()
-        .map_err(|_| TokenError::Other(format!("HTTP {status}")))?;
+    let body = response.text().map_err(|_| format!("HTTP {status}"))?;
+    Ok((status, body))
+}
+
+fn post(http: &Client, form: &[(&str, &str)]) -> Result<(String, Option<String>), TokenError> {
+    let (status, body) = send_form(http, TOKEN_URL, form).map_err(TokenError::Other)?;
     parse_token(status, &body)
+}
+
+/// Ask Google to end the grant behind `token` (a refresh token), so that
+/// the app no longer has access. The error is the HTTP status or a fixed
+/// text, never the token.
+pub fn revoke(http: &Client, token: &str) -> Result<(), String> {
+    let (status, _) = send_form(http, REVOKE_URL, &[("token", token)])?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("HTTP {status}"))
+    }
 }
 
 /// Trade the code Google sent back for tokens.
@@ -229,6 +251,11 @@ mod tests {
         assert!(!states.take("other"));
         assert!(states.take(&state));
         assert!(!states.take(&state));
+    }
+
+    #[test]
+    fn a_form_body_is_encoded() {
+        assert_eq!(form_body(&[("token", "1/a b+c&d")]), "token=1%2Fa+b%2Bc%26d");
     }
 
     #[test]

@@ -229,12 +229,31 @@ fn worth_telling(before: &str, now: &str) -> bool {
     before != now
 }
 
+/// Ends the grant behind a refresh token at Google ([`revoke_live`] on the
+/// server). Its error never carries the token.
+pub type Revoke<'a> = dyn Fn(&str) -> Result<(), String> + Sync + 'a;
+
+/// Asks Google itself to end the grant behind `refresh_token`.
+pub fn revoke_live(refresh_token: &str) -> Result<(), String> {
+    oauth::revoke(&google::client()?, refresh_token)
+}
+
 /// What the server's commands need besides Calendar's file: the sign-in
-/// states it issued.
-#[derive(Debug)]
+/// states it issued, and how a disconnect ends the grant at Google.
+#[derive(Clone, Copy)]
 pub struct Parts<'a> {
     pub calendar: &'a Service,
     pub states: &'a oauth::States,
+    pub revoke: &'a Revoke<'a>,
+}
+
+impl std::fmt::Debug for Parts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parts")
+            .field("calendar", self.calendar)
+            .field("states", self.states)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Parts<'_> {
@@ -292,11 +311,17 @@ impl Parts<'_> {
         ))
     }
 
-    /// Google's own entries are marked removed, the refresh token deleted
-    /// and the last sync and error cleared; the client stays. Waits for a
-    /// sync that is running.
+    /// Google is asked to end the grant (a failure is logged, and the
+    /// disconnect goes on), Google's own entries are marked removed, the
+    /// refresh token deleted and the last sync and error cleared; the
+    /// client stays. Waits for a sync that is running.
     fn disconnect(&self) -> Res<()> {
         let _syncing = syncing();
+        if let Some(refresh_token) = secret(Item::GoogleRefreshToken)?
+            && let Err(why) = (self.revoke)(refresh_token.expose())
+        {
+            eprintln!("calendar: Google's access could not be revoked ({why})");
+        }
         secrets::delete(Item::GoogleRefreshToken).map_err(|e| e.to_string())?;
         self.calendar.remove_google_entries()?;
         self.calendar.set_setting("last_sync", "")?;
@@ -867,10 +892,22 @@ mod tests {
         let temp = Temp::new("secret-cases");
         let s = service(&temp);
         let states = oauth::States::new();
+        let revoked = std::sync::Mutex::new(Vec::<String>::new());
+        let revoke_fails = std::sync::atomic::AtomicBool::new(false);
+        let revoke = |token: &str| {
+            revoked.lock().unwrap().push(token.to_owned());
+            if revoke_fails.load(Ordering::Relaxed) {
+                Err("HTTP 400".to_owned())
+            } else {
+                Ok(())
+            }
+        };
         let parts = Parts {
             calendar: &s,
             states: &states,
+            revoke: &revoke,
         };
+        let revoked_now = || std::mem::take(&mut *revoked.lock().unwrap());
         let call = |cmd: &str, args: serde_json::Value| parts.run(cmd, args, "2026-12-14").unwrap();
         let read_status = || -> Status {
             serde_json::from_value(call("calendar_status", json!({})).unwrap()).unwrap()
@@ -953,8 +990,10 @@ mod tests {
 
         // Another client id: the old refresh token is no use to it, so the
         // sign-in and Google's entries go, as on disconnect.
+        assert!(revoked_now().is_empty(), "the same client revokes nothing");
         let changed = call("calendar_save_client", draft("id-2", "https://home.test")).unwrap();
         assert!(!changed.to_string().contains("refresh-1"));
+        assert_eq!(revoked_now(), ["refresh-1"]);
         assert!(secrets::get(Item::GoogleRefreshToken).unwrap().is_none());
         assert!(ids(&s).is_empty());
         let status = read_status();
@@ -976,11 +1015,29 @@ mod tests {
         assert!(read_status().connected);
         let after = call("calendar_disconnect", json!({})).unwrap();
         assert!(!after.to_string().contains("refresh-1"));
+        assert_eq!(revoked_now(), ["refresh-1"], "Google's grant is revoked once");
         assert!(ids(&s).is_empty());
         assert!(secrets::get(Item::GoogleRefreshToken).unwrap().is_none());
         let status = read_status();
         assert!(status.client_saved && !status.connected);
         assert!(status.coming_up.is_empty());
+        assert_eq!((status.last_sync, status.error.as_str()), (None, ""));
+
+        // Nothing to revoke when not connected.
+        call("calendar_disconnect", json!({})).unwrap();
+        assert!(revoked_now().is_empty());
+
+        // A failed revoke still disconnects, and its error carries no token.
+        sync(&s, &three(), TODAY, NOW).unwrap();
+        secrets::set(Item::GoogleRefreshToken, &Secret::new("refresh-2".into())).unwrap();
+        revoke_fails.store(true, Ordering::Relaxed);
+        let after = call("calendar_disconnect", json!({})).unwrap();
+        assert!(!after.to_string().contains("refresh-2"));
+        assert_eq!(revoked_now(), ["refresh-2"]);
+        assert!(ids(&s).is_empty());
+        assert!(secrets::get(Item::GoogleRefreshToken).unwrap().is_none());
+        let status = read_status();
+        assert!(!status.connected);
         assert_eq!((status.last_sync, status.error.as_str()), (None, ""));
     }
 
