@@ -5475,6 +5475,8 @@ dependencies = [
 name = "this-is-giedrius-app"
 version = "0.4.0"
 dependencies = [
+ "calendar-commands",
+ "calendar-core",
  "jiff",
  "learn-commands",
  "move-commands",
@@ -5540,6 +5542,8 @@ name = "this-is-giedrius-devserver"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "calendar-core",
+ "jiff",
  "learn-core",
  "move-core",
  "serde_json",
@@ -5605,6 +5609,8 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "base64 0.23.1",
+ "calendar-commands",
+ "calendar-core",
  "jiff",
  "learn-commands",
  "learn-core",

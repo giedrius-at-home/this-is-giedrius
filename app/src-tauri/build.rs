@@ -122,6 +122,22 @@ fn moves() -> Vec<&'static str> {
         .collect()
 }
 
+// Calendar's command names (`PLAIN`, `SERVER_ONLY`), in a module of their
+// own, as Move's.
+mod calendar {
+    include!("../../crates/calendar-commands/src/names.rs");
+}
+
+/// Calendar's commands, all of them: the server-only ones too, so that
+/// server mode can forward them.
+fn calendar() -> Vec<&'static str> {
+    calendar::PLAIN
+        .iter()
+        .chain(calendar::SERVER_ONLY.iter())
+        .copied()
+        .collect()
+}
+
 /// The capability that lets the main window call one part's commands,
 /// written from its names: `capabilities/<part>.json`. Rewritten only when
 /// it changes, so it does not make the next build run again.
@@ -143,6 +159,7 @@ fn capability(part: &str, title: &str, source: &str, names: &[&str]) {
 fn main() {
     println!("cargo:rerun-if-changed=../../crates/learn-commands/src/names.rs");
     println!("cargo:rerun-if-changed=../../crates/move-commands/src/names.rs");
+    println!("cargo:rerun-if-changed=../../crates/calendar-commands/src/names.rs");
     let learn = learn();
     capability(
         "learn",
@@ -152,7 +169,20 @@ fn main() {
     );
     let moves = moves();
     capability("move", "Move", "crates/move-commands/src/names.rs", &moves);
-    let commands: Vec<&'static str> = COMMANDS.iter().copied().chain(learn).chain(moves).collect();
+    let calendar = calendar();
+    capability(
+        "calendar",
+        "Calendar",
+        "crates/calendar-commands/src/names.rs",
+        &calendar,
+    );
+    let commands: Vec<&'static str> = COMMANDS
+        .iter()
+        .copied()
+        .chain(learn)
+        .chain(moves)
+        .chain(calendar)
+        .collect();
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(Vec::leak(commands))),

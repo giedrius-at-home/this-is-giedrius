@@ -13,9 +13,11 @@ this-is-giedrius-core.workspace = true
 this-is-giedrius-server.workspace = true
 move-core.workspace = true
 learn-core.workspace = true
+calendar-core.workspace = true
 this-is-giedrius-storage.workspace = true
 this-is-giedrius-types.workspace = true
 anyhow.workspace = true
+jiff = "0.2.38"
 serde_json.workspace = true
 
 [lints]

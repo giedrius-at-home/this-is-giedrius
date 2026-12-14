@@ -16,6 +16,8 @@
 //!   when the owner has downloaded them, in `food-tables/` beside it.
 //! - `LEARN_DB` (optional): Learn's progress; default
 //!   `<data dir>/Finance/learn.sqlite3`.
+//! - `CALENDAR_DB` (optional): Calendar's data; default
+//!   `<data dir>/Finance/calendar.sqlite3`.
 //! - `FINANCE_MODEL_DIR` (optional): the TimesFM weights; default
 //!   `<data dir>/Finance/models/timesfm-3.0`.
 
@@ -32,6 +34,7 @@ use this_is_giedrius_bank::{Credentials, Syncer};
 use this_is_giedrius_core::daily::SeriesForecaster;
 use this_is_giedrius_core::forecast_model::ForecastModel;
 use this_is_giedrius_core::service::Service;
+use this_is_giedrius_core::spending_email::html::escape;
 use this_is_giedrius_core::spending_email::{Message, Sender, Smtp};
 use this_is_giedrius_notify::giphy::{self, Giphy};
 use this_is_giedrius_notify::push::{self, Http, PushAlerts, PushMessage, Pusher, Vapid};
@@ -40,6 +43,7 @@ use this_is_giedrius_notify::{EmailAlerts, Fanout, Mailer, MistralBrief, Mistral
 use this_is_giedrius_secrets::{Item, Secret};
 use this_is_giedrius_server::access::{self, Access};
 use this_is_giedrius_server::auth;
+use this_is_giedrius_server::calendar_commands::{self, oauth};
 use this_is_giedrius_server::commands::{self, arg, ok};
 use this_is_giedrius_server::http::{self, Request, respond, respond_with};
 use this_is_giedrius_server::learn_commands;
@@ -86,6 +90,10 @@ struct App {
     learn: Option<learn_core::Service>,
     /// How often the tutor may ask a model.
     tutor_limit: learn_commands::Limiter,
+    /// Calendar's data; `None` when it could not be opened.
+    calendar: Option<calendar_core::Service>,
+    /// The Google sign-ins asked for and not yet come back.
+    states: oauth::States,
     syncer: Syncer,
     assistant: Assistant,
     token: Secret,
@@ -140,6 +148,11 @@ fn main() -> Result<()> {
             .inspect_err(|e| eprintln!("learn: off ({e})"))
             .ok(),
         tutor_limit: learn_commands::Limiter::default(),
+        calendar: calendar_commands::db_path()
+            .and_then(|path| calendar_core::Service::open(&path))
+            .inspect_err(|e| eprintln!("calendar: off ({e})"))
+            .ok(),
+        states: oauth::States::new(),
         syncer: Syncer::default(),
         assistant: Assistant::default(),
         token,
@@ -241,6 +254,11 @@ fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
             )
         };
     }
+    // Google sends the owner back here after the sign-in: only a browser
+    // already signed in to the server gets this far.
+    if request.method == "GET" && route == oauth::CALLBACK {
+        return google_callback(stream, app, &request);
+    }
     if request.method == "GET"
         && let Some(date) = route
             .strip_prefix("/brief/audio/")
@@ -280,6 +298,46 @@ fn handle(stream: &mut TcpStream, app: &App) -> Result<()> {
         };
     }
     http::serve_file(stream, &app.dist, route)
+}
+
+/// Google's return from the sign-in: on success to Settings, where Calendar
+/// shows what the first sync read; otherwise a short page that says why.
+/// The query (the state and the code) is never echoed.
+fn google_callback(stream: &mut TcpStream, app: &App, request: &Request) -> Result<()> {
+    let query = request.path.split_once('?').map_or("", |(_, q)| q);
+    match calendar_parts(app).and_then(|parts| parts.callback(query)) {
+        Ok(()) => respond_with(
+            stream,
+            "303 See Other",
+            "text/plain",
+            &[("Location", "/#settings")],
+            b"",
+        ),
+        Err(why) => {
+            eprintln!("calendar: sign-in failed ({why})");
+            respond(
+                stream,
+                "400 Bad Request",
+                "text/html; charset=utf-8",
+                callback_page(&why).as_bytes(),
+            )
+        }
+    }
+}
+
+/// The page a failed Google sign-in shows, `why` escaped.
+fn callback_page(why: &str) -> String {
+    format!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This is Giedrius</title>
+<style>body{{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}}main{{width:min(420px,90vw)}}</style>
+</head><body><main>
+<p>Google Calendar is not connected: {}</p>
+<p>Sign in to Google again from Settings. <a href="/#settings">Open Settings</a></p>
+</main></body></html>"#,
+        escape(why)
+    )
 }
 
 /// A delivery from the phone's health app (`move_core::hook`): kept when
@@ -433,6 +491,25 @@ fn moves(app: &App) -> Result<&move_core::Service, String> {
         .ok_or_else(|| "Move's data could not be opened on the server.".to_owned())
 }
 
+fn calendar(app: &App) -> Result<&calendar_core::Service, String> {
+    app.calendar
+        .as_ref()
+        .ok_or_else(|| "Calendar's data could not be opened on the server.".to_owned())
+}
+
+/// Calendar's commands, the sign-in and the sync (`calendar-commands`).
+fn calendar_parts(app: &App) -> Result<calendar_commands::Parts<'_>, String> {
+    Ok(calendar_commands::Parts {
+        calendar: calendar(app)?,
+        states: &app.states,
+    })
+}
+
+/// The server's date today, `YYYY-MM-DD`.
+fn today() -> String {
+    jiff::Zoned::now().date().to_string()
+}
+
 /// Move's model and web commands with the server's Mistral key and Money's
 /// ledger (`move-commands`).
 fn move_parts(app: &App) -> Result<move_commands::Parts<'_>, String> {
@@ -544,6 +621,11 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             return done;
         }
         return learn_commands::run(learn, cmd, args)
+            .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
+    }
+    if cmd.starts_with("calendar_") {
+        return calendar_parts(app)?
+            .run(cmd, args, &today())
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if cmd.starts_with("move_") {
@@ -1363,6 +1445,17 @@ fn schedule(app: &'static App) {
         }
     });
     std::thread::spawn(move || {
+        // Only the server syncs Google Calendar; without its file, nothing.
+        let Ok(parts) = calendar_parts(app) else {
+            return;
+        };
+        std::thread::sleep(FIRST);
+        loop {
+            parts.tick();
+            std::thread::sleep(calendar_commands::SYNC_EVERY);
+        }
+    });
+    std::thread::spawn(move || {
         app.assistant.wait(FIRST);
         loop {
             match app.assistant.tick(&app.service) {
@@ -1379,4 +1472,113 @@ fn schedule(app: &'static App) {
             app.assistant.wait(AI_EVERY);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::PathBuf;
+
+    use super::*;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// A folder of its own under the system's temporary folder, removed
+    /// when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(what: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "this-is-giedrius-server-{}-{what}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The server with its files in `temp`, nothing configured, and
+    /// [`TOKEN`] as its token.
+    fn app(temp: &Temp) -> App {
+        App {
+            service: Service::new(temp.0.join("finance.sqlite3")),
+            moves: None,
+            learn: None,
+            tutor_limit: learn_commands::Limiter::default(),
+            calendar: calendar_core::Service::open(&temp.0.join("calendar.sqlite3")).ok(),
+            states: oauth::States::new(),
+            syncer: Syncer::default(),
+            assistant: Assistant::new(false),
+            token: Secret::new(TOKEN.to_owned()),
+            access: None,
+            dist: temp.0.clone(),
+            model_dir: temp.0.join("models"),
+            pusher: None,
+            telegram: None,
+            giphy: None,
+        }
+    }
+
+    /// `request` sent to `handle`, and its whole answer.
+    fn ask(app: &App, request: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let (mut stream, _) = listener.accept().unwrap();
+                handle(&mut stream, app).unwrap();
+            });
+            let mut client = TcpStream::connect(address).unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            answer
+        })
+    }
+
+    #[test]
+    fn the_google_callback_is_only_for_a_signed_in_browser() {
+        let temp = Temp::new("callback");
+        let app = app(&temp);
+        let get = "GET /google/callback?state=nope&code=x HTTP/1.1\r\nHost: s.test\r\n";
+
+        let stranger = ask(&app, &format!("{get}\r\n"));
+        assert!(
+            stranger.starts_with("HTTP/1.1 303 See Other\r\n")
+                && stranger.contains("\r\nLocation: /login\r\n"),
+            "{stranger}"
+        );
+        assert!(!stranger.contains("Sign in to Google"), "{stranger}");
+
+        let owner = ask(&app, &format!("{get}Authorization: Bearer {TOKEN}\r\n\r\n"));
+        assert!(owner.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{owner}");
+        assert!(owner.contains("text/html"), "{owner}");
+        assert!(
+            owner.contains("Sign in to Google again from Settings"),
+            "{owner}"
+        );
+        assert!(
+            !owner.contains("nope") && !owner.contains("code=x"),
+            "{owner}"
+        );
+    }
+
+    #[test]
+    fn the_callback_page_escapes_the_error() {
+        let page = callback_page("<b>\"x\" & 'y'</b>");
+        assert!(
+            page.contains("&lt;b&gt;&quot;x&quot; &amp; &#x27;y&#x27;&lt;/b&gt;"),
+            "{page}"
+        );
+        assert!(page.contains("Sign in to Google again from Settings"));
+    }
 }

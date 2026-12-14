@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod auth;
+pub mod calendar_commands;
 pub mod commands;
 pub mod http;
 pub mod learn_commands;

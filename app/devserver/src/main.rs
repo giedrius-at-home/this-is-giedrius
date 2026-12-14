@@ -12,6 +12,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::Value;
 use this_is_giedrius_core::service::Service;
+use this_is_giedrius_server::calendar_commands;
 use this_is_giedrius_server::commands::{self, ok};
 use this_is_giedrius_server::http::{self, respond};
 use this_is_giedrius_server::learn_commands;
@@ -101,6 +102,12 @@ static LEARN: std::sync::LazyLock<Result<learn_core::Service, String>> =
         learn_commands::db_path().and_then(|path| learn_core::Service::open(&path))
     });
 
+/// Calendar's data: `CALENDAR_DB`, or the real file beside the ledger.
+static CALENDAR: std::sync::LazyLock<Result<calendar_core::Service, String>> =
+    std::sync::LazyLock::new(|| {
+        calendar_commands::db_path().and_then(|path| calendar_core::Service::open(&path))
+    });
+
 fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
     if learn_commands::ASKS_A_MODEL.contains(&cmd) {
         return Err("The tutor is asked on the server only.".to_owned());
@@ -111,6 +118,15 @@ fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
     }
     if move_commands::ASKS_A_MODEL.contains(&cmd) || move_commands::SERVER_ONLY.contains(&cmd) {
         return Err("Mistral, the web and Telegram are asked on the server only.".to_owned());
+    }
+    // The Google secrets, the sign-in and the sync are the server's.
+    if calendar_commands::SERVER_ONLY.contains(&cmd) {
+        return Err(calendar_commands::NEEDS_SERVER.to_owned());
+    }
+    if cmd.starts_with("calendar_") {
+        let today = jiff::Zoned::now().date().to_string();
+        return calendar_commands::run(CALENDAR.as_ref().map_err(Clone::clone)?, cmd, args, &today)
+            .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if cmd.starts_with("move_") {
         return move_commands::run(MOVES.as_ref().map_err(Clone::clone)?, cmd, args)
