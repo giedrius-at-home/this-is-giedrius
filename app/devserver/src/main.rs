@@ -104,14 +104,37 @@ static LEARN: std::sync::LazyLock<Result<learn_core::Service, String>> =
         learn_commands::db_path().and_then(|path| learn_core::Service::open(&path))
     });
 
-/// Calendar's data: `CALENDAR_DB`, or the real file beside the ledger.
-/// Shared with Money's Service, which matches its events with the entries.
+/// Calendar's data (see [`calendar_file`]). Shared with Money's Service,
+/// which matches its events with the entries, so the panel shows what the
+/// reconcile sees.
 static CALENDAR: std::sync::LazyLock<Result<Arc<calendar_core::Service>, String>> =
     std::sync::LazyLock::new(|| {
-        calendar_commands::db_path()
-            .and_then(|path| calendar_core::Service::open(&path))
-            .map(Arc::new)
+        calendar_file(
+            std::env::var_os("CALENDAR_DB").map(PathBuf::from),
+            std::env::var_os("DEV_DB").map(PathBuf::from),
+            calendar_commands::db_path,
+        )
+        .and_then(|path| calendar_core::Service::open(&path))
+        .map(Arc::new)
     });
+
+/// Calendar's file: `calendar_db` (`CALENDAR_DB`) when set; else, when the
+/// ledger is a copy (`dev_db`, `DEV_DB`), `calendar.sqlite3` beside that
+/// copy, never the real one; else `real` (the data folder's).
+fn calendar_file(
+    calendar_db: Option<PathBuf>,
+    dev_db: Option<PathBuf>,
+    real: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    match (calendar_db, dev_db) {
+        (Some(path), _) => Ok(path),
+        (None, Some(ledger)) => Ok(ledger
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join("calendar.sqlite3")),
+        (None, None) => real(),
+    }
+}
 
 fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
     if learn_commands::ASKS_A_MODEL.contains(&cmd) {
@@ -188,5 +211,31 @@ fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
         }
         _ => commands::run(service, &ASSISTANT, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn real() -> Result<PathBuf, String> {
+        Ok(PathBuf::from("/data/calendar.sqlite3"))
+    }
+
+    #[test]
+    fn the_calendar_file_follows_the_ledger_copy() {
+        let set = |p: &str| Some(PathBuf::from(p));
+        assert_eq!(
+            calendar_file(set("/c/cal.sqlite3"), set("/s/finance.sqlite3"), real),
+            Ok(PathBuf::from("/c/cal.sqlite3"))
+        );
+        assert_eq!(
+            calendar_file(None, set("/s/finance.sqlite3"), real),
+            Ok(PathBuf::from("/s/calendar.sqlite3"))
+        );
+        assert_eq!(
+            calendar_file(None, None, real),
+            Ok(PathBuf::from("/data/calendar.sqlite3"))
+        );
     }
 }

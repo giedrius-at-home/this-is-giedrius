@@ -86,6 +86,8 @@ To look at the UI in a browser against the real data:
 
 The development server writes too. Point it at a copy, never the real file,
 when trying edits: `DEV_DB=/path/to/copy.sqlite3 cargo run --release -p this-is-giedrius-devserver …`.
+With `DEV_DB` set and no `CALENDAR_DB`, Calendar's file is `calendar.sqlite3`
+beside the copy: to see calendar entries on a copy, copy `calendar.sqlite3` beside it too.
 
 Before the first write of each session the app saves a copy of the database
 to `~/Library/Application Support/this-is-giedrius/backups/` (the last ten are kept).

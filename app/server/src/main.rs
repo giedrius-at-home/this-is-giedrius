@@ -33,7 +33,7 @@ use this_is_giedrius_ai::Assistant;
 use this_is_giedrius_bank::{Credentials, Syncer};
 use this_is_giedrius_core::daily::SeriesForecaster;
 use this_is_giedrius_core::forecast_model::ForecastModel;
-use this_is_giedrius_core::service::Service;
+use this_is_giedrius_core::service::{Reconciled, Service};
 use this_is_giedrius_core::spending_email::html::escape;
 use this_is_giedrius_core::spending_email::{Message, Sender, Smtp};
 use this_is_giedrius_notify::giphy::{self, Giphy};
@@ -562,13 +562,20 @@ fn after_calendar(app: &App, cmd: &str, answer: &Result<Value, String>) {
 /// well (or once at start). What changed is logged as counts; a failure is
 /// logged in fixed words and fails nothing else.
 fn reconcile(app: &App) {
-    match app.service.reconcile_calendar() {
-        Ok(done) if !done.is_nothing() => eprintln!(
+    reconcile_with(|| app.service.reconcile_calendar());
+}
+
+/// [`reconcile`] with the reconcile as `run`: a panic in it is caught and
+/// logged, so the calendar thread goes on.
+fn reconcile_with(run: impl FnOnce() -> Result<Reconciled, String>) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(Ok(done)) if !done.is_nothing() => eprintln!(
             "calendar: events matched (created {}, followed {}, deleted {}, flagged {}, entries {})",
             done.created, done.followed, done.deleted, done.flagged, done.entries
         ),
-        Ok(_) => {}
-        Err(_) => eprintln!("calendar: events could not be matched with the entries"),
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => eprintln!("calendar: events could not be matched with the entries"),
+        Err(_) => eprintln!("calendar: matching the events with the entries stopped"),
     }
 }
 
@@ -1731,6 +1738,18 @@ mod tests {
         ] {
             assert!(!reconciles_after(c), "{c}");
         }
+    }
+
+    #[test]
+    fn a_reconcile_that_panics_does_not_stop_the_caller() {
+        let mut ran = 0;
+        for _ in 0..2 {
+            reconcile_with(|| panic!("inside the reconcile"));
+            ran += 1;
+        }
+        reconcile_with(|| Err("no".into()));
+        reconcile_with(|| Ok(Reconciled::default()));
+        assert_eq!(ran, 2, "the loop goes on after a panic");
     }
 
     /// Core's small test ledger in the app's file, so Money has data.
