@@ -30,6 +30,8 @@ pub const WISH_PLAN_PREFIX: &str = "wish-";
 pub const RECURRING_PLAN_PREFIX: &str = "recurring-";
 /// An owner-entered plan may be paid early, but never long before it is due.
 pub const EARLY_PAYMENT_LIMIT_DAYS: i64 = 21;
+/// Money paying back a purchase (an insurer, a shop) often comes late.
+pub const REIMBURSEMENT_LATE_DAYS: i64 = 45;
 
 /// Saved planned payments plus recurring salary, matched to the build's
 /// transactions (Python `planned_payment_views_for`).
@@ -183,6 +185,13 @@ impl<'a> Reconciler<'a> {
             return !wanted.is_empty()
                 && format!(" {description} ").contains(&format!(" {wanted} "));
         }
+        if plan.reimbursement_for.is_some() {
+            // Linked to the purchase it pays back: the money received is
+            // rarely booked in that purchase's category (an insurer's
+            // payout lands as income or uncategorised). Account, amount
+            // and date are the evidence.
+            return true;
+        }
         let target = casefold(plan.match_category.trim());
         let original = self
             .original_categories
@@ -234,9 +243,14 @@ impl<'a> Reconciler<'a> {
                 .unwrap_or(due)
                 .max(start.min(created));
         }
-        let end = due
-            .checked_add(days(if plan.pending { 14 } else { 7 }))
-            .unwrap_or(due);
+        let late = if plan.reimbursement_for.is_some() {
+            REIMBURSEMENT_LATE_DAYS
+        } else if plan.pending {
+            14
+        } else {
+            7
+        };
+        let end = due.checked_add(days(late)).unwrap_or(due);
         (early, start, end)
     }
 
@@ -594,6 +608,49 @@ mod tests {
         );
         let shared = reconcile(&[first, plan("second")], &[insurance("a")]);
         assert!(shared.iter().all(|v| v.status == PlanStatus::NeedsReview));
+    }
+
+    #[test]
+    fn reimbursement_plan_matches_money_back_in_any_category_and_late() {
+        let mut back = plan("back");
+        back.name = "Insurance pays back".into();
+        back.direction = Direction::Inflow;
+        back.reimbursement_for = Some("purchase".into());
+        back.due_on = "2026-08-20".into();
+        back.created_at = "2026-08-01T12:00:00Z".into();
+        back.account_id = Some("bank".into());
+        // Booked as income, a month after it was expected.
+        let money = tx(
+            "payout",
+            Some("Income"),
+            "49.90",
+            "2026-09-19",
+            Kind::Inflow,
+        );
+        let paid = &reconcile(std::slice::from_ref(&back), std::slice::from_ref(&money))[0];
+        assert_eq!(paid.status, PlanStatus::Paid);
+        assert_eq!(paid.transaction_id.as_deref(), Some("payout"));
+        let mut elsewhere = money.clone();
+        elsewhere.account_id = "savings".into();
+        let mut other_amount = money;
+        other_amount.amount = "12".parse().unwrap();
+        assert_eq!(
+            reconcile(std::slice::from_ref(&back), &[elsewhere, other_amount])[0].status,
+            PlanStatus::Overdue
+        );
+        // A plain income plan still wants its category.
+        back.reimbursement_for = None;
+        let income = tx(
+            "payout",
+            Some("Income"),
+            "49.90",
+            "2026-08-20",
+            Kind::Inflow,
+        );
+        assert_eq!(
+            reconcile(std::slice::from_ref(&back), &[income])[0].status,
+            PlanStatus::Overdue
+        );
     }
 
     #[test]
