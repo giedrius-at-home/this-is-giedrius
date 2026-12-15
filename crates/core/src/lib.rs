@@ -10,6 +10,7 @@ pub mod bank_sync;
 pub mod bill_forecast;
 pub mod brief;
 pub mod budget;
+pub mod calendar_events;
 pub mod cash;
 pub mod catalog;
 pub mod closure;
