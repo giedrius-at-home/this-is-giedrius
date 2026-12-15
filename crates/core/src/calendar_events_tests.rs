@@ -1125,6 +1125,140 @@ fn a_delete_takes_the_dropped_parts() {
     assert_eq!(after.len(), 5);
 }
 
+/// A hand-made event that holds `entry_id`.
+fn app_event(id: &str, name: &str, entry_id: &str, link: EventLink) -> Wish {
+    let mut wish = event_wish(id, name, "2026-12-24", "2026-12-26", link);
+    wish.amount = amount("300");
+    details(&mut wish).entry_id = Some(entry_id.into());
+    wish
+}
+
+/// A Google-made event that holds `entry_id`.
+fn google_event(id: &str, name: &str, entry_id: &str, link: EventLink) -> Wish {
+    let mut wish = event_wish(id, name, "2026-12-20", "2026-12-20", link);
+    details(&mut wish).entry_id = Some(entry_id.into());
+    details(&mut wish).unpriced = true;
+    wish
+}
+
+#[test]
+fn a_google_event_whose_id_now_names_an_app_entry_is_not_followed() {
+    // A new calendar file: entry 2 is now the app entry of Christmas.
+    let calendars = calendars();
+    let entries = vec![app_entry("2", "Christmas", "2026-12-24", "2026-12-26")];
+    let christmas = app_event("c", "Christmas", "2", EventLink::App);
+    for link in [EventLink::Google, EventLink::Removed] {
+        let luca = google_event("l", "Luca", "2", link);
+        let wishes = vec![luca, christmas.clone()];
+        let plan = super::plan(&wishes, &state(&entries, &calendars), today());
+        assert!(plan.is_empty(), "{link:?}: {plan:?}");
+        let (after, _) = settle(&wishes, entries.clone(), &calendars, true, today());
+        let luca = after.iter().find(|w| w.wish_id == "l").unwrap();
+        assert_eq!(luca.name, "Luca");
+        assert_eq!(luca.event.as_ref().unwrap().starts_on, "2026-12-20");
+        assert_eq!(luca.event.as_ref().unwrap().link, link);
+    }
+    // Removed in the app's file: still not a deletion of Luca.
+    let mut gone = entries.clone();
+    gone[0].removed = true;
+    let wishes = vec![google_event("l", "Luca", "2", EventLink::Google)];
+    let plan = super::plan(&wishes, &state(&gone, &calendars), today());
+    assert!(plan.events.is_empty(), "{plan:?}");
+}
+
+#[test]
+fn an_app_event_whose_id_names_a_google_entry_gets_a_fresh_app_entry() {
+    let calendars = calendars();
+    let entries = entries();
+    // Christmas's old app entry id is now "In Lithuania" from Google.
+    let christmas = app_event("c", "Christmas", "1", EventLink::App);
+    let kept = app_event("k", "Kept", "3", EventLink::Kept);
+    let wishes = vec![christmas, kept];
+    let plan = super::plan(&wishes, &state(&entries, &calendars), today());
+    let made: Vec<&str> = plan
+        .entries
+        .iter()
+        .map(|c| match c {
+            EntryChange::CreateApp { wish_id, .. } => wish_id.as_str(),
+            other => panic!("only creates: {other:?}"),
+        })
+        .collect();
+    assert_eq!(made, vec!["c", "k"]);
+    // The Google entries are untouched and become events of their own.
+    let entry_ids: Vec<&str> = created(&plan).into_iter().map(|(id, _)| id).collect();
+    assert!(
+        entry_ids.contains(&"1") && entry_ids.contains(&"3"),
+        "{entry_ids:?}"
+    );
+    let (after, entries_after) = settle(&wishes, entries.clone(), &calendars, true, today());
+    let google: Vec<&Entry> = entries_after
+        .iter()
+        .filter(|e| e.origin == Origin::Google)
+        .collect();
+    assert_eq!(google, entries.iter().collect::<Vec<_>>());
+    let christmas = after.iter().find(|w| w.wish_id == "c").unwrap();
+    assert_eq!(christmas.name, "Christmas");
+    assert_eq!(christmas.event.as_ref().unwrap().link, EventLink::App);
+    assert_ne!(
+        christmas.event.as_ref().unwrap().entry_id.as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
+fn an_empty_new_calendar_file_deletes_and_flags_nothing() {
+    let calendars = calendars();
+    let wishes = vec![
+        google_event("g", "Luca", "2", EventLink::Google),
+        google_event("r", "Sanne", "3", EventLink::Removed),
+        app_event("a", "Christmas", "4", EventLink::App),
+        app_event("k", "Kept", "5", EventLink::Kept),
+    ];
+    let cal = CalendarState {
+        synced: false,
+        ..state(&[], &calendars)
+    };
+    let plan = super::plan(&wishes, &cal, today());
+    assert!(plan.events.is_empty(), "{plan:?}");
+    let made: Vec<&str> = plan
+        .entries
+        .iter()
+        .map(|c| match c {
+            EntryChange::CreateApp { wish_id, .. } => wish_id.as_str(),
+            other => panic!("only creates: {other:?}"),
+        })
+        .collect();
+    assert_eq!(made, vec!["a", "k"]);
+    let (after, app) = settle(&wishes, Vec::new(), &calendars, false, today());
+    assert_eq!(after.len(), 4);
+    // Then a sync reads Google again; the new ids collide with the app's.
+    let mut read: Vec<Entry> = app;
+    let first = read.len();
+    read.extend(entries().into_iter().enumerate().map(|(n, e)| Entry {
+        id: format!("app-{}", first + n + 1),
+        ..e
+    }));
+    let collide = |w: &mut Wish, id: &str| details(w).entry_id = Some(id.into());
+    let mut after = after;
+    // The Google events' old ids now name the app's entries.
+    collide(
+        after.iter_mut().find(|w| w.wish_id == "g").unwrap(),
+        "app-1",
+    );
+    collide(
+        after.iter_mut().find(|w| w.wish_id == "r").unwrap(),
+        "app-2",
+    );
+    let plan = super::plan(&after, &state(&read, &calendars), today());
+    assert!(
+        plan.events
+            .iter()
+            .all(|c| matches!(c, EventChange::Create { .. })),
+        "{plan:?}"
+    );
+    assert!(plan.entries.is_empty(), "{plan:?}");
+}
+
 /// The reconcile through the Service: a ledger built from the writes'
 /// fixture and a calendar file beside it.
 mod service {
@@ -1331,6 +1465,47 @@ mod service {
             event: wish.event.clone(),
             zero_typed: amount.is_zero(),
         }
+    }
+
+    #[test]
+    fn a_failing_create_does_not_stop_the_removals() {
+        let f = fixture("failing-create");
+        let orphan = f
+            .calendar
+            .create_app_entry("Orphan", "2026-12-20", "2026-12-21", false)
+            .unwrap();
+        // From now on the calendar file takes no entry for Parents.
+        rusqlite::Connection::open(f.dir.join("calendar.sqlite3"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_parents BEFORE INSERT ON entries
+                 WHEN NEW.title = 'Parents in NL'
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        f.service.save_wish(parents_draft("400")).unwrap();
+        let christmas = WishDraft {
+            name: "Christmas".into(),
+            ..parents_draft("300")
+        };
+        f.service.save_wish(christmas).unwrap();
+        let err = f
+            .service
+            .reconcile_calendar_on(date(TODAY.0, TODAY.1, TODAY.2))
+            .unwrap_err();
+        assert!(!err.is_empty());
+        // The orphan went all the same; Parents holds no entry it never
+        // got, Christmas the one it did.
+        let entries = app_entries(&f);
+        assert!(entries.iter().all(|e| e.id != orphan.id), "{entries:?}");
+        let wishes = wishes(&f);
+        assert_eq!(entry_of(named(&wishes, "Parents in NL")[0]), None);
+        let christmas = entry_of(named(&wishes, "Christmas")[0]).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.id == christmas && e.title == "Christmas")
+        );
     }
 
     #[test]

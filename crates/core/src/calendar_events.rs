@@ -259,6 +259,20 @@ fn entry_of(wish: &Wish) -> Option<&str> {
     wish.event.as_ref()?.entry_id.as_deref()
 }
 
+/// Whether `entry` can be `wish`'s: a Google-made event's (linked or
+/// removed) is from Google, an app-made or kept one's is the app's. The
+/// link is a row id of the calendar file, so a new file beside an old
+/// ledger hands the same ids to other entries; one of the other origin
+/// counts as not there.
+fn is_its_entry(wish: &Wish, entry: &Entry) -> bool {
+    let origin = match wish.event.as_ref().map(|e| e.link) {
+        Some(EventLink::Google | EventLink::Removed) => Origin::Google,
+        Some(EventLink::App | EventLink::Kept) => Origin::App,
+        None => return false,
+    };
+    entry.origin == origin
+}
+
 /// The `Follow` that makes a Google-made event match its entry, if any.
 fn follow(wish: &Wish, event: &EventDetails, entry: &Entry) -> Option<EventChange> {
     let picked_only = !owns_days(entry);
@@ -280,7 +294,11 @@ pub fn plan(wishes: &[Wish], cal: &CalendarState<'_>, today: Date) -> Plan {
     let (month, horizon) = window(today);
     let calendars = Calendars::new(cal);
     let entries: HashMap<&str, &Entry> = cal.entries.iter().map(|e| (e.id.as_str(), e)).collect();
-    let entry_for = |wish: &Wish| entry_of(wish).and_then(|id| entries.get(id).copied());
+    let entry_for = |wish: &Wish| {
+        entry_of(wish)
+            .and_then(|id| entries.get(id).copied())
+            .filter(|e| is_its_entry(wish, e))
+    };
     let planned: Vec<&Wish> = wishes.iter().filter(|w| is_planned_event(w)).collect();
 
     // 2, 3 and 5: what Google says of the events it made, per event.
@@ -327,7 +345,11 @@ pub fn plan(wishes: &[Wish], cal: &CalendarState<'_>, today: Date) -> Plan {
     };
     let followed = applied(wishes, &so_far, &HashMap::new(), &mut String::new, "");
     // A dropped Google event keeps its entry taken.
-    let taken: HashSet<&str> = wishes.iter().filter_map(entry_of).collect();
+    let taken: HashSet<&str> = wishes
+        .iter()
+        .filter_map(entry_for)
+        .map(|e| e.id.as_str())
+        .collect();
     let new_entries: Vec<&Entry> = cal
         .entries
         .iter()

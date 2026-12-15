@@ -155,6 +155,21 @@ impl Service {
         Ok(())
     }
 
+    /// A disconnect: Google's entries marked removed and the last sync
+    /// cleared in one transaction, so a reconcile never reads the entries
+    /// removed while a sync still counts (that would read as deletions).
+    pub fn forget_google(&self) -> Res<()> {
+        let mut conn = self.conn();
+        let tx = db(conn.transaction())?;
+        db(tx.execute("UPDATE entries SET removed = 1 WHERE origin = 'google'", []))?;
+        db(tx.execute(
+            "INSERT INTO settings (key, value) VALUES ('last_sync', '')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
+        ))?;
+        db(tx.commit())
+    }
+
     /// A new all-day entry the app made: no calendar, no Google id.
     pub fn create_app_entry(
         &self,

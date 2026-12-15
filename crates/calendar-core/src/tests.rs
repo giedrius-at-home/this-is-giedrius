@@ -266,6 +266,35 @@ fn removing_google_entries_leaves_the_apps_own() {
 }
 
 #[test]
+fn a_disconnect_removes_googles_entries_and_the_last_sync_at_once() {
+    let (s, _dir) = service();
+    s.set_calendars(&[("activities".into(), "Activities".into(), false, true)])
+        .unwrap();
+    s.store_window(
+        "activities",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    s.set_setting("last_sync", "2026-12-15T08:00:00Z").unwrap();
+    // The last sync cannot be cleared: nothing is marked removed either.
+    s.conn()
+        .execute_batch(
+            "CREATE TRIGGER stuck BEFORE UPDATE ON settings
+             BEGIN SELECT RAISE(ABORT, 'stuck'); END;",
+        )
+        .unwrap();
+    assert!(s.forget_google().is_err());
+    let kept = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(titles(&kept), ["Dinner"]);
+    s.conn().execute_batch("DROP TRIGGER stuck").unwrap();
+    s.forget_google().unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    assert_eq!(s.setting("last_sync").unwrap().as_deref(), Some(""));
+}
+
+#[test]
 fn settings_are_kept() {
     let (s, _dir) = service();
     assert_eq!(s.setting("k").unwrap(), None);

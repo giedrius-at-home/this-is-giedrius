@@ -323,8 +323,9 @@ impl Parts<'_> {
             eprintln!("calendar: Google's access could not be revoked ({why})");
         }
         secrets::delete(Item::GoogleRefreshToken).map_err(|e| e.to_string())?;
-        self.calendar.remove_google_entries()?;
-        self.calendar.set_setting("last_sync", "")?;
+        // One transaction: a reconcile in between would read the removed
+        // entries as deleted in Google.
+        self.calendar.forget_google()?;
         self.calendar.set_setting("error", "")
     }
 

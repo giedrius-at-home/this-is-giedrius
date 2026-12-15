@@ -160,35 +160,42 @@ impl CalendarData {
 }
 
 /// Make the calendar's side of `plan`; answers the entry each `CreateApp`
-/// made, by wish id.
+/// made, by wish id, and the first change that failed. A failed change
+/// does not stop the rest, so the removals still run.
 fn apply_entries(
     calendar: &calendar_core::Service,
     plan: &Plan,
-) -> Result<HashMap<String, String>, String> {
+) -> (HashMap<String, String>, Option<String>) {
     let mut made = HashMap::new();
+    let mut failed = None;
     for change in &plan.entries {
-        match change {
+        let done = match change {
             EntryChange::CreateApp {
                 wish_id,
                 title,
                 first_day,
                 last_day,
                 plain,
-            } => {
-                let entry = calendar.create_app_entry(title, first_day, last_day, *plain)?;
-                made.insert(wish_id.clone(), entry.id);
-            }
+            } => calendar
+                .create_app_entry(title, first_day, last_day, *plain)
+                .map(|entry| {
+                    made.insert(wish_id.clone(), entry.id);
+                }),
             EntryChange::UpdateApp {
                 entry_id,
                 title,
                 first_day,
                 last_day,
-            } => calendar.update_app_entry(entry_id, title, first_day, last_day)?,
-            EntryChange::SetPlain { entry_id, plain } => calendar.set_plain(entry_id, *plain)?,
-            EntryChange::RemoveApp { entry_id } => calendar.remove_app_entry(entry_id)?,
+            } => calendar.update_app_entry(entry_id, title, first_day, last_day),
+            EntryChange::SetPlain { entry_id, plain } => calendar.set_plain(entry_id, *plain),
+            EntryChange::RemoveApp { entry_id } => calendar.remove_app_entry(entry_id),
+        };
+        if let Err(why) = done {
+            eprintln!("calendar: an entry change failed, the rest go on");
+            failed.get_or_insert(why);
         }
     }
-    Ok(made)
+    (made, failed)
 }
 
 #[derive(Debug)]
@@ -278,17 +285,22 @@ impl Service {
         if first.is_empty() {
             return Ok(Reconciled::default());
         }
-        let made = apply_entries(&calendar, &first)?;
+        let (made, failed) = apply_entries(&calendar, &first);
         let entries = first.entries.len();
         if first.events.is_empty() && made.is_empty() {
             // Only the calendar changed: the ledger is not opened for
             // writing. An owner's write since reconciles on its own.
-            return Ok(Reconciled {
-                entries,
-                ..Reconciled::default()
-            });
+            return match failed {
+                Some(why) => Err(why),
+                None => Ok(Reconciled {
+                    entries,
+                    ..Reconciled::default()
+                }),
+            };
         }
-        self.write_if_changed(|w, _| {
+        // The ledger's part runs whatever failed: it records only the
+        // entries really made. The first failure is answered after it.
+        let done = self.write_if_changed(|w, _| {
             let before = crate::wishes::store::load_wishes(&w.tx)?;
             let again = calendar_events::plan(&before, &data.state(), today);
             // An entry goes to the wish only while it still wants one.
@@ -333,7 +345,11 @@ impl Service {
             );
             crate::writes::calendar::apply(w, &before, &after)?;
             Ok(done)
-        })
+        })?;
+        match failed {
+            Some(why) => Err(why),
+            None => Ok(done),
+        }
     }
 
     /// An owner's write that touches an event, then the reconcile, so its

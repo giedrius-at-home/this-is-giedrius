@@ -119,12 +119,14 @@ pub fn claims(wishes: &[Wish]) -> Vec<EventClaim> {
 
 /// Whether the owner typed anything on an event: an amount (€0 included),
 /// a part not dropped, a payment picked in or taken out, money saved, a
-/// note, or the day it was closed on.
+/// note, the day it was closed on, Must, or "on top".
 pub fn holds_owners(event: &Wish, wishes: &[Wish]) -> bool {
     let Some(details) = event.event.as_ref() else {
         return false;
     };
     !details.unpriced
+        || event.must
+        || details.on_top
         || wishes.iter().any(|p| {
             p.parent_id.as_deref() == Some(&event.wish_id) && p.status != WishStatus::Dropped
         })
@@ -155,7 +157,8 @@ pub fn recent(claims: &[EventClaim], today: Date) -> Vec<&EventClaim> {
 }
 
 /// The event a transaction belongs to: one that picked it by hand, else
-/// the first whose days hold it when it is day-to-day spending. Money back
+/// the first whose days hold it when it is day-to-day spending, a priced
+/// one before one with no budget yet. Money back
 /// (`money_back`) counts to the planned last day, even of an event closed
 /// early. An event that excluded it never owns it; one that owns only what
 /// is picked holds nothing by date, and one at €0 holds nothing at all.
@@ -175,10 +178,16 @@ pub fn owner<'a>(
         .filter(open)
         .find(|c| c.picked.contains(transaction_id) || c.tied.contains_key(transaction_id))
         .or_else(|| {
-            claims.iter().filter(open).find(|c| {
-                let last = if money_back { c.planned_ends } else { c.ends };
-                c.owns == Owns::Days && day_to_day && c.starts <= on && on <= last
-            })
+            // An event with no budget yet never takes a priced one's days;
+            // among events of a kind the earliest start (then id) wins.
+            claims
+                .iter()
+                .filter(open)
+                .filter(|c| {
+                    let last = if money_back { c.planned_ends } else { c.ends };
+                    c.owns == Owns::Days && day_to_day && c.starts <= on && on <= last
+                })
+                .min_by_key(|c| c.unpriced)
         })
 }
 
@@ -778,6 +787,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn by_days_a_priced_event_wins_over_an_unpriced_one() {
+        let owner_of = |claims: &[EventClaim], on: Date| {
+            owner(claims, "t", on, &eur(), true, false).map(|c| c.wish_id.clone())
+        };
+        // A Google trip starting earlier, overlapping his hand-made trip.
+        let google = EventClaim {
+            wish_id: "a".into(),
+            unpriced: true,
+            ..claim("2026-11-28", "2026-12-03")
+        };
+        let trip = EventClaim {
+            wish_id: "b".into(),
+            ..claim("2026-12-01", "2026-12-05")
+        };
+        let both = vec![google.clone(), trip.clone()];
+        assert_eq!(owner_of(&both, date(2026, 12, 2)).as_deref(), Some("b"));
+        // The unpriced one keeps its days the priced one does not hold.
+        assert_eq!(owner_of(&both, date(2026, 11, 29)).as_deref(), Some("a"));
+        // The same first day: priced wins whatever the ids.
+        for (u, p) in [("a", "z"), ("z", "a")] {
+            let unpriced = EventClaim {
+                wish_id: u.into(),
+                unpriced: true,
+                ..claim("2026-12-01", "2026-12-05")
+            };
+            let priced = EventClaim {
+                wish_id: p.into(),
+                ..claim("2026-12-01", "2026-12-05")
+            };
+            let mut list = vec![unpriced, priced];
+            list.sort_by(|a, b| (a.starts, &a.wish_id).cmp(&(b.starts, &b.wish_id)));
+            assert_eq!(owner_of(&list, date(2026, 12, 3)).as_deref(), Some(p));
+        }
+        // A payment picked into the unpriced one stays its own.
+        let mut picked = google;
+        picked.picked.insert("t".into());
+        let list = vec![picked, trip.clone()];
+        assert_eq!(owner_of(&list, date(2026, 12, 2)).as_deref(), Some("a"));
+        // Two priced: the earlier start, as before.
+        let earlier = EventClaim {
+            wish_id: "z".into(),
+            ..claim("2026-11-28", "2026-12-03")
+        };
+        let list = vec![earlier, trip];
+        assert_eq!(owner_of(&list, date(2026, 12, 2)).as_deref(), Some("z"));
+    }
+
+    #[test]
     fn pace_is_on_the_money_for_the_days() {
         // Two days of six gone: €133.33 of €400 allowed.
         assert_eq!(pace(d("400"), d("100"), 2, 6, false), Pace::OnTrack);
@@ -956,6 +1013,20 @@ pub(crate) mod tests {
         assert!(holds_owners(&noted, &[]));
         let closed = with_details(empty, |d| d.closed_on = Some("2026-12-23".into()));
         assert!(holds_owners(&closed, &[]));
+    }
+
+    #[test]
+    fn must_and_on_top_are_the_owners_too() {
+        let empty = with_details(event("e", "0", "2026-12-22", "2027-01-10"), |d| {
+            d.unpriced = true;
+        });
+        let must = Wish {
+            must: true,
+            ..empty.clone()
+        };
+        assert!(holds_owners(&must, &[]));
+        let on_top = with_details(empty, |d| d.on_top = true);
+        assert!(holds_owners(&on_top, &[]));
     }
 
     #[test]
