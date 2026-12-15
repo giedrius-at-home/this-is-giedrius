@@ -273,3 +273,111 @@ fn settings_are_kept() {
     s.set_setting("k", "2").unwrap();
     assert_eq!(s.setting("k").unwrap().as_deref(), Some("2"));
 }
+
+#[test]
+fn an_app_entry_is_all_day_with_no_calendar() {
+    let (s, _dir) = service();
+    let made = s
+        .create_app_entry("Parents in NL", "2026-11-30", "2026-12-05", false)
+        .unwrap();
+    let found = s.entries_on("2026-12-01").unwrap();
+    assert_eq!(found, [made]);
+    let e = &found[0];
+    assert_eq!(e.origin, Origin::App);
+    assert_eq!(e.calendar_id, "");
+    assert_eq!(e.google_id, None);
+    assert!(e.all_day && !e.repeating && !e.removed && !e.plain);
+    assert_eq!((e.starts_at.clone(), e.ends_at.clone()), (None, None));
+}
+
+#[test]
+fn an_app_entry_outlives_a_sync_and_a_disconnect() {
+    let (s, _dir) = service();
+    s.set_calendars(&[("activities".into(), "Activities".into(), false, true)])
+        .unwrap();
+    s.create_app_entry("Trip", "2026-12-01", "2026-12-02", true)
+        .unwrap();
+    s.store_window("activities", "2026-11-01", "2027-12-31", &[])
+        .unwrap();
+    s.remove_google_entries().unwrap();
+    assert_eq!(
+        titles(&s.entries_between("2026-12-01", "2026-12-01").unwrap()),
+        ["Trip"]
+    );
+}
+
+#[test]
+fn an_app_entry_is_updated_and_removed() {
+    let (s, _dir) = service();
+    let made = s
+        .create_app_entry("Trip", "2026-12-01", "2026-12-02", false)
+        .unwrap();
+    s.update_app_entry(&made.id, "Longer trip", "2026-12-01", "2026-12-09")
+        .unwrap();
+    let found = s.entries_on("2026-12-09").unwrap();
+    assert_eq!(titles(&found), ["Longer trip"]);
+    s.remove_app_entry(&made.id).unwrap();
+    assert!(
+        s.entries_between("2026-12-01", "2026-12-31")
+            .unwrap()
+            .is_empty()
+    );
+    let all = s.all_entries().unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].removed);
+    s.update_app_entry(&made.id, "Back", "2026-12-03", "2026-12-04")
+        .unwrap();
+    let all = s.all_entries().unwrap();
+    assert!(!all[0].removed);
+    assert_eq!(all[0].first_day, "2026-12-03");
+}
+
+#[test]
+fn a_google_entry_takes_plain_but_no_app_change() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [all_day("g", "Udipta's Defence", "2026-12-10", "2026-12-10")];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let id = s.all_entries().unwrap()[0].id.clone();
+    let wording = "An entry from Google is changed in Google Calendar.";
+    assert_eq!(
+        s.update_app_entry(&id, "x", "2026-12-10", "2026-12-10"),
+        Err(wording.to_owned())
+    );
+    assert_eq!(s.remove_app_entry(&id), Err(wording.to_owned()));
+    s.set_plain(&id, true).unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let e = &s.all_entries().unwrap()[0];
+    assert!(e.plain && !e.removed);
+}
+
+#[test]
+fn an_unknown_entry_is_an_error() {
+    let (s, _dir) = service();
+    let wording = Err("That calendar entry is not known.".to_owned());
+    assert_eq!(s.set_plain("999", true), wording);
+    assert_eq!(s.remove_app_entry("999"), wording);
+    assert_eq!(
+        s.update_app_entry("999", "x", "2026-12-01", "2026-12-01"),
+        wording
+    );
+    assert!(s.set_plain("abc", true).is_err());
+}
+
+#[test]
+fn all_entries_come_by_first_day_then_start_then_id() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("t", "Dinner", "2026-12-05")],
+    )
+    .unwrap();
+    s.create_app_entry("B", "2026-12-05", "2026-12-05", false)
+        .unwrap();
+    s.create_app_entry("A", "2026-12-01", "2026-12-01", false)
+        .unwrap();
+    assert_eq!(titles(&s.all_entries().unwrap()), ["A", "B", "Dinner"]);
+}

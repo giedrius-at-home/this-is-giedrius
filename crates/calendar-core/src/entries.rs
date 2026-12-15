@@ -33,6 +33,24 @@ fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
     })
 }
 
+const UNKNOWN: &str = "That calendar entry is not known.";
+
+/// The row id of an entry the app made; an error for an unknown one or one
+/// from Google.
+fn app_entry(conn: &Connection, id: &str) -> Res<i64> {
+    let id: i64 = id.parse().map_err(|_| UNKNOWN.to_owned())?;
+    let origin: Option<String> = db(conn
+        .query_row("SELECT origin FROM entries WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional())?;
+    match origin.as_deref() {
+        None => Err(UNKNOWN.to_owned()),
+        Some("app") => Ok(id),
+        Some(_) => Err("An entry from Google is changed in Google Calendar.".to_owned()),
+    }
+}
+
 fn between(conn: &Connection, from: &str, to: &str, removed_too: bool) -> Res<Vec<Entry>> {
     let mut stmt = db(conn.prepare(&format!(
         "SELECT {COLUMNS} FROM entries
@@ -134,5 +152,81 @@ impl Service {
             .conn()
             .execute("UPDATE entries SET removed = 1 WHERE origin = 'google'", []))?;
         Ok(())
+    }
+
+    /// A new all-day entry the app made: no calendar, no Google id.
+    pub fn create_app_entry(
+        &self,
+        title: &str,
+        first_day: &str,
+        last_day: &str,
+        plain: bool,
+    ) -> Res<Entry> {
+        let conn = self.conn();
+        db(conn.execute(
+            "INSERT INTO entries (calendar_id, google_id, title, all_day, first_day,
+               last_day, repeating, origin, plain)
+             VALUES ('', NULL, ?1, 1, ?2, ?3, 0, 'app', ?4)",
+            params![title, first_day, last_day, plain],
+        ))?;
+        db(conn.query_row(
+            &format!("SELECT {COLUMNS} FROM entries WHERE id = ?1"),
+            [conn.last_insert_rowid()],
+            entry,
+        ))
+    }
+
+    /// A new title and new days for an entry the app made; also clears
+    /// `removed`.
+    pub fn update_app_entry(
+        &self,
+        id: &str,
+        title: &str,
+        first_day: &str,
+        last_day: &str,
+    ) -> Res<()> {
+        let conn = self.conn();
+        let id = app_entry(&conn, id)?;
+        db(conn.execute(
+            "UPDATE entries SET title = ?2, first_day = ?3, last_day = ?4, removed = 0
+             WHERE id = ?1",
+            params![id, title, first_day, last_day],
+        ))?;
+        Ok(())
+    }
+
+    /// Any entry, Google's too; `store_window` never changes it.
+    pub fn set_plain(&self, id: &str, plain: bool) -> Res<()> {
+        let conn = self.conn();
+        let changed = match id.parse::<i64>() {
+            Ok(id) => db(conn.execute(
+                "UPDATE entries SET plain = ?2 WHERE id = ?1",
+                params![id, plain],
+            ))?,
+            Err(_) => 0,
+        };
+        if changed == 0 {
+            return Err(UNKNOWN.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Marks an entry the app made removed.
+    pub fn remove_app_entry(&self, id: &str) -> Res<()> {
+        let conn = self.conn();
+        let id = app_entry(&conn, id)?;
+        db(conn.execute("UPDATE entries SET removed = 1 WHERE id = ?1", [id]))?;
+        Ok(())
+    }
+
+    /// Every stored entry, removed ones too, by first day, then start, then
+    /// id.
+    pub fn all_entries(&self) -> Res<Vec<Entry>> {
+        let conn = self.conn();
+        let mut stmt = db(conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM entries ORDER BY first_day, starts_at, id"
+        )))?;
+        let rows = db(stmt.query_map([], entry))?;
+        db(rows.collect())
     }
 }
