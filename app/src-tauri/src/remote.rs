@@ -116,9 +116,16 @@ impl Remote {
         let resolver = invoke.resolver;
         std::thread::spawn(move || match self.call(&cmd, &args) {
             Ok(value) => {
-                // The server has no browser: open the bank's approval page here.
-                if cmd == "bank_link_start"
-                    && let Some(address) = value.as_str().filter(|a| a.starts_with("https://"))
+                // The server has no browser: open the bank's approval page
+                // here, and Google's sign-in (it returns to the server's own
+                // address, where this browser is signed in).
+                let opens = match cmd.as_str() {
+                    "bank_link_start" => "https://",
+                    "calendar_connect" => "https://accounts.google.com/",
+                    _ => "",
+                };
+                if !opens.is_empty()
+                    && let Some(address) = value.as_str().filter(|a| a.starts_with(opens))
                 {
                     let _ = std::process::Command::new("/usr/bin/open")
                         .arg(address)

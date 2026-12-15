@@ -61,6 +61,15 @@ export function picked_picture(input, max) {
   });
 }
 export function local_hour() { return new Date().getHours(); }
+// An RFC 3339 time on this device's clock, `YYYY-MM-DDTHH:MM`; empty when
+// it cannot be read.
+export function local_moment(at) {
+  const d = new Date(at);
+  if (isNaN(d)) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+    + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
 // A small note kept on this device (what was already said today); '' when
 // there is none or the browser keeps nothing.
 export function remembered(key) {
@@ -124,6 +133,9 @@ extern "C" {
     pub fn local_today() -> String;
     /// The hour on this device's clock, 0 to 23.
     pub fn local_hour() -> u8;
+    /// An RFC 3339 time on this device's clock, `YYYY-MM-DDTHH:MM`; empty
+    /// when it cannot be read.
+    pub fn local_moment(at: &str) -> String;
     #[wasm_bindgen(catch)]
     pub async fn picked_picture(
         input: &web_sys::HtmlInputElement,
