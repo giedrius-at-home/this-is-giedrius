@@ -52,13 +52,13 @@ fn clock(at: &str) -> &str {
 }
 
 /// A day, or a day and a time, of a timed entry's `starts_at`/`ends_at`.
-fn moment(at: &str) -> String {
+pub(crate) fn moment(at: &str) -> String {
     format!("{}, {}", day_label(at.get(..10).unwrap_or(at)), clock(at))
 }
 
 /// `at` on this device's clock: Google answers in the calendar's own time
 /// zone, which need not be where the owner is. As it came when unreadable.
-fn here(at: &str) -> String {
+pub(crate) fn here(at: &str) -> String {
     let local = browser::local_moment(at);
     if local.is_empty() {
         at.to_owned()
