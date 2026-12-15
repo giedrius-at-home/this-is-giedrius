@@ -311,7 +311,7 @@ fn mode_text(mode: Mode, rung: Option<Rung>, place: &Place) -> String {
             ladder::instruction(rung)
         ),
         (Mode::Check, _) => "Mode: CHECK. The learner has written their own reasoning: an explanation in their own words, or a prediction of what will happen and then what did. Judge the REASONING against the lesson's fixed text: set \"verdict\" to \"right\", \"partly\" or \"wrong\", say in one or two sentences what holds, and ask one question about the part that does not. Do not supply the corrected explanation in full; point to the lesson step that has it.".to_owned(),
-        _ => "Mode: EXPLAIN. Explain what the learner asks about the step in front of them another way than the lesson does (an example, a picture in words, a comparison), and point to the lesson step that carries it. End by asking them to say it back in their own words. \"verdict\" is \"none\".".to_owned(),
+        _ => "Mode: EXPLAIN. First, in one or two sentences, state what the learner seems to believe (from what they wrote, a wrong answer or what was said here before) and why it is wrong; if nothing shows a belief, say what they seem to be stuck on. Only then explain what the learner asks about the step in front of them another way than the lesson does (an example, a picture in words, a comparison), and point to the lesson step that carries it. End by asking them to say it back in their own words. \"verdict\" is \"none\".".to_owned(),
     };
     if place.is_build() {
         text.push_str("\nThis is a build: the learner writes every line themselves. Hints only: never code, never the shape of a solution, never what a reference solution would do. You have not seen one and must not guess one.");
