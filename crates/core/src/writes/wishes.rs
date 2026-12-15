@@ -90,8 +90,9 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
     });
     let name = draft.name.trim().to_owned();
     let name = name.as_str();
-    // Google's title is taken as it is, however long.
-    let google_title = from_google.is_some_and(|(x, _)| x.name.trim() == name);
+    // Google's title is taken as it is, however long. A name of the
+    // owner's own is checked as any he types.
+    let google_title = from_google.is_some_and(|(x, e)| !e.own_name && x.name.trim() == name);
     if !google_title && (name.is_empty() || name.chars().count() > 128) {
         return Err(invalid("wish needs a name"));
     }
@@ -183,7 +184,13 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                 let moved = draft.event.as_ref().is_some_and(|new| {
                     new.starts_on != kept.starts_on || new.ends_on != kept.ends_on
                 });
-                if name != old.name.trim() || moved {
+                // An event with its own name may be renamed; its days are
+                // still the calendar's.
+                if kept.own_name {
+                    if moved {
+                        return Err(invalid(IN_GOOGLE_DAYS));
+                    }
+                } else if name != old.name.trim() || moved {
                     return Err(invalid(IN_GOOGLE_DATES));
                 }
             }
@@ -261,6 +268,7 @@ fn kept_unpriced(kept: Option<&EventDetails>, draft: &WishDraft) -> bool {
 const MUST_PARENT: &str = "only parts of a must wish can be must";
 const EVENT_KIND: &str = "only a one-off wish that is not a part can be an event";
 const IN_GOOGLE_DATES: &str = "change the name and dates in Google Calendar";
+const IN_GOOGLE_DAYS: &str = "change the dates in Google Calendar";
 const IN_GOOGLE: &str = "this event is in Google Calendar";
 const NOT_REMOVED: &str = "this event was not removed from the calendar";
 const NOT_LINKABLE: &str = "these two cannot be linked";
@@ -313,7 +321,11 @@ pub fn plan_as_event(
     if let Some(kept) = wish.event.as_ref().filter(|e| e.link == EventLink::Google)
         && (kept.starts_on != starts_on || kept.ends_on != ends_on)
     {
-        return Err(invalid(IN_GOOGLE_DATES));
+        return Err(invalid(if kept.own_name {
+            IN_GOOGLE_DAYS
+        } else {
+            IN_GOOGLE_DATES
+        }));
     }
     let event = Wish {
         due_on: starts_on.to_owned(),
@@ -377,7 +389,8 @@ pub fn keep_event(w: &Writer<'_>, wish_id: &str) -> Result<Wish> {
 }
 
 /// Make a calendar event and a wish of the owner's one: `into_id` takes the
-/// entry and its dates, and the calendar event's row goes. `into_id` is a
+/// entry and its dates but keeps its own name, and the calendar event's row
+/// goes. `into_id` is a
 /// planned one-off wish that is not a part and no event yet, or a planned
 /// event made in the app. The calendar event must hold nothing of the
 /// owner's.
@@ -405,6 +418,7 @@ pub fn link_calendar_event(w: &Writer<'_>, event_id: &str, into_id: &str) -> Res
             entry_id: from.entry_id.clone(),
             link: EventLink::Google,
             picked_only: from.picked_only,
+            own_name: true,
             ..EventDetails::default()
         },
         Some(kept) if kept.link == EventLink::App => EventDetails {
@@ -413,6 +427,7 @@ pub fn link_calendar_event(w: &Writer<'_>, event_id: &str, into_id: &str) -> Res
             entry_id: from.entry_id.clone(),
             link: EventLink::Google,
             picked_only: from.picked_only,
+            own_name: true,
             ..kept
         },
         _ => return Err(invalid(NOT_LINKABLE)),
@@ -1622,12 +1637,99 @@ mod tests {
         details.link = EventLink::Google;
         details.entry_id = Some("42".into());
         details.picked_only = true;
+        details.own_name = true;
         let saved = db.write(|w, s| save_wish(w, s, forged)).unwrap();
         let details = saved.event.unwrap();
         assert_eq!(
-            (details.link, details.entry_id, details.picked_only),
-            (EventLink::App, None, false)
+            (
+                details.link,
+                details.entry_id,
+                details.picked_only,
+                details.own_name
+            ),
+            (EventLink::App, None, false, false)
         );
+        // Nor give a calendar event its own name.
+        let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        let mut forged = edit_of(&stored, 0);
+        forged.event.as_mut().unwrap().own_name = true;
+        let saved = db.write(|w, s| save_wish(w, s, forged)).unwrap();
+        assert!(!saved.event.unwrap().own_name);
+        let renamed = WishDraft {
+            name: "Vilnius".into(),
+            ..edit_of(&stored, 0)
+        };
+        assert_eq!(
+            message(db.write(|w, s| save_wish(w, s, renamed))),
+            "change the name and dates in Google Calendar"
+        );
+    }
+
+    #[test]
+    fn a_linked_event_keeps_the_owners_name_and_follows_the_days() {
+        let mut db = db();
+        let sanne = WishDraft {
+            amount: Decimal::from(60),
+            ..draft("Sanne")
+        };
+        let sanne = db.write(|w, s| save_wish(w, s, sanne)).unwrap();
+        put(
+            &mut db,
+            &calendar_event("wish-cal", "sanne", "7", "2026-12-27", "2026-12-27"),
+        );
+        let linked = db
+            .write(|w, _| link_calendar_event(w, "wish-cal", &sanne.wish_id))
+            .unwrap();
+        assert!(linked.event.as_ref().unwrap().own_name);
+        // The owner may rename it, within the hand-made limit.
+        let renamed = WishDraft {
+            name: " Sanne's birthday ".into(),
+            ..edit_of(&linked, 60)
+        };
+        let renamed = db.write(|w, s| save_wish(w, s, renamed)).unwrap();
+        assert_eq!(renamed.name, "Sanne's birthday");
+        let too_long = WishDraft {
+            name: "x".repeat(129),
+            ..edit_of(&renamed, 60)
+        };
+        assert_eq!(
+            message(db.write(|w, s| save_wish(w, s, too_long))),
+            "wish needs a name"
+        );
+        // The client cannot take the flag away.
+        let mut cleared = edit_of(&renamed, 70);
+        cleared.event.as_mut().unwrap().own_name = false;
+        let cleared = db.write(|w, s| save_wish(w, s, cleared)).unwrap();
+        let event = cleared.event.clone().unwrap();
+        assert!(event.own_name);
+        assert_eq!(
+            (event.link, event.entry_id.as_deref()),
+            (EventLink::Google, Some("7"))
+        );
+        // Its days stay the calendar's.
+        let mut moved = edit_of(&cleared, 70);
+        moved.event.as_mut().unwrap().ends_on = "2026-12-28".into();
+        assert_eq!(
+            message(db.write(|w, s| save_wish(w, s, moved))),
+            "change the dates in Google Calendar"
+        );
+        assert_eq!(
+            message(db.write(|w, _| plan_as_event(
+                w,
+                &cleared.wish_id,
+                "2026-12-28",
+                "2026-12-28"
+            ))),
+            "change the dates in Google Calendar"
+        );
+        // Removed and then kept, it still has its own name.
+        set_link(&mut db, &cleared.wish_id, EventLink::Removed);
+        let kept = db.write(|w, _| keep_event(w, &cleared.wish_id)).unwrap();
+        let event = kept.event.unwrap();
+        assert_eq!(event.link, EventLink::Kept);
+        assert!(event.own_name);
+        assert_eq!(kept.name, "Sanne's birthday");
     }
 
     #[test]

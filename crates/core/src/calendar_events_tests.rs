@@ -442,6 +442,56 @@ fn a_rename_and_new_dates_follow_google() {
 }
 
 #[test]
+fn an_event_with_its_own_name_follows_only_the_dates() {
+    let mut wishes = first_run();
+    let trip = holding_mut(&mut wishes, "1");
+    trip.name = "Parents in NL".into();
+    details(trip).own_name = true;
+    let wish_id = trip.wish_id.clone();
+    let calendars = calendars();
+    // Only the title differs: nothing to do.
+    let entries_now = entries();
+    let plan = super::plan(&wishes, &state(&entries_now, &calendars), today());
+    assert!(plan.is_empty(), "{plan:?}");
+    let mut entries = entries();
+    entries[0].title = "In Lithuania and Riga".into();
+    entries[0].last_day = "2027-01-12".into();
+    let plan = super::plan(&wishes, &state(&entries, &calendars), today());
+    assert_eq!(
+        plan.events,
+        vec![EventChange::Follow {
+            wish_id,
+            name: "Parents in NL".into(),
+            starts_on: "2026-12-22".into(),
+            ends_on: "2027-01-12".into(),
+            picked_only: false,
+        }]
+    );
+    let (after, _) = settle(&wishes, entries, &calendars, true, today());
+    let trip = holding(&after, "1");
+    assert_eq!(trip.name, "Parents in NL");
+    let event = trip.event.as_ref().unwrap();
+    assert_eq!(event.ends_on, "2027-01-12");
+    assert!(event.own_name);
+    // Kept after its entry went, its app entry carries the owner's name.
+    let mut kept = after.clone();
+    let trip = holding_mut(&mut kept, "1");
+    trip.amount = amount("400");
+    details(trip).unpriced = false;
+    details(trip).link = EventLink::Kept;
+    let mut gone = self::entries();
+    gone[0].removed = true;
+    let plan = super::plan(&kept, &state(&gone, &calendars), today());
+    assert!(
+        plan.entries.iter().any(|c| matches!(
+            c,
+            EntryChange::CreateApp { title, .. } if title == "Parents in NL"
+        )),
+        "{plan:?}"
+    );
+}
+
+#[test]
 fn all_day_to_timed_changes_what_it_owns() {
     let wishes = first_run();
     let mut entries = entries();
@@ -1887,13 +1937,26 @@ mod service {
             .link_calendar_event(&sanne.wish_id, &parents.wish_id)
             .unwrap();
         assert!(app_entries(&f).is_empty());
-        // The calendar's row is gone; the owner's event holds the entry
-        // and, linked to Google, takes its title.
+        // The calendar's row is gone; the owner's event holds the entry,
+        // takes its days and keeps the owner's name (his decision).
         let after = wishes(&f);
         assert!(after.iter().all(|w| w.wish_id != sanne.wish_id));
         let linked = after.iter().find(|w| w.wish_id == parents.wish_id).unwrap();
         assert_eq!(entry_of(linked), Some(google_entry.as_str()));
-        assert_eq!(linked.name, "Sanne");
+        assert_eq!(linked.name, "Parents in NL");
+        let event = linked.event.as_ref().unwrap();
+        assert!(event.own_name);
+        assert_eq!(
+            (event.starts_on.as_str(), event.ends_on.as_str()),
+            (
+                sanne.event.as_ref().unwrap().starts_on.as_str(),
+                sanne.event.as_ref().unwrap().ends_on.as_str()
+            )
+        );
+        reconcile(&f);
+        let again = wishes(&f);
+        let linked = again.iter().find(|w| w.wish_id == parents.wish_id).unwrap();
+        assert_eq!(linked.name, "Parents in NL");
         assert_settled(&f);
     }
 

@@ -89,7 +89,8 @@ pub enum EventChange {
         ends_on: String,
         picked_only: bool,
     },
-    /// A Google-made event takes its entry's name and dates.
+    /// A Google-made event takes its entry's name and dates; one with its
+    /// own name is named as it was.
     Follow {
         wish_id: String,
         name: String,
@@ -273,16 +274,22 @@ fn is_its_entry(wish: &Wish, entry: &Entry) -> bool {
     entry.origin == origin
 }
 
-/// The `Follow` that makes a Google-made event match its entry, if any.
+/// The `Follow` that makes a Google-made event match its entry, if any. An
+/// event with its own name keeps it and follows the days alone.
 fn follow(wish: &Wish, event: &EventDetails, entry: &Entry) -> Option<EventChange> {
     let picked_only = !owns_days(entry);
-    let same = wish.name == entry.title
+    let name = if event.own_name {
+        &wish.name
+    } else {
+        &entry.title
+    };
+    let same = wish.name == *name
         && event.starts_on == entry.first_day
         && event.ends_on == entry.last_day
         && event.picked_only == picked_only;
     (!same).then(|| EventChange::Follow {
         wish_id: wish.wish_id.clone(),
-        name: entry.title.clone(),
+        name: name.clone(),
         starts_on: entry.first_day.clone(),
         ends_on: entry.last_day.clone(),
         picked_only,

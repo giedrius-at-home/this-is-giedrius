@@ -146,6 +146,9 @@ pub fn detail_when(line: &EventDetailLine) -> String {
 pub struct Actions {
     /// The label of the button that opens the change form.
     pub change: &'static str,
+    /// The change form has a Name box: a calendar event the owner linked to
+    /// his own keeps his name.
+    pub name: bool,
     /// The change form has the dates (Google's are changed in Google).
     pub dates: bool,
     /// `Back to wishes`.
@@ -157,12 +160,16 @@ pub struct Actions {
 pub fn actions(e: &EventRow) -> Actions {
     let link = link(e);
     let google = link == EventLink::Google;
+    let name = google && own_name(&e.row.wish);
     Actions {
-        change: if google {
+        change: if name {
+            "Change name, amount or note"
+        } else if google {
             "Change amount or note"
         } else {
             "Change dates, amount or note"
         },
+        name,
         dates: !google,
         back: e.phase == EventPhase::Upcoming
             && shows_money(e)
@@ -196,13 +203,42 @@ pub fn same_offer(e: &EventRow) -> Option<Same> {
     })
 }
 
-/// What the link asks before it merges: it cannot be undone, and the
-/// owner's event takes the calendar's name.
+/// Whether the event keeps the owner's name over its calendar entry's.
+fn own_name(wish: &Wish) -> bool {
+    wish.event.as_ref().is_some_and(|d| d.own_name)
+}
+
+/// What the change form shows and does not change: Google's facts, and the
+/// plain line under them. `None` when every field is typed.
+pub fn read_only(e: &EventRow) -> Option<(Vec<Fact>, &'static str)> {
+    let offers = actions(e);
+    if offers.dates {
+        return None;
+    }
+    let details = e.row.wish.event.clone().unwrap_or_default();
+    let mut facts = Vec::new();
+    if !offers.name {
+        facts.push(("Name".to_owned(), e.row.wish.name.clone()));
+    }
+    facts.push(("From".to_owned(), format::date(&details.starts_on)));
+    facts.push(("Until".to_owned(), format::date(&details.ends_on)));
+    Some((
+        facts,
+        if offers.name {
+            "The dates follow Google Calendar. Change them there."
+        } else {
+            "The name and the dates follow Google Calendar. Change them there."
+        },
+    ))
+}
+
+/// What the link asks before it merges: the owner's event keeps its name
+/// and takes the calendar's days, and it cannot be undone.
 pub fn link_question(e: &EventRow) -> Option<String> {
     let same = e.same_as.as_ref()?;
     Some(format!(
-        "Link {owner} with {calendar}? {owner} takes the calendar's name, and the two \
-         become one event. This cannot be undone.",
+        "Link {owner} with {calendar}? {owner} keeps its name. It takes the days from \
+         the calendar. The two become one event. This cannot be undone.",
         owner = same.name,
         calendar = e.row.wish.name,
     ))
@@ -252,12 +288,20 @@ pub struct ChangeForm {
     /// The amount is on top of the parts.
     pub extra: bool,
     pub note: String,
+    /// Sent only for a calendar event with the owner's own name.
+    pub name: String,
 }
 
 /// The draft the change form saves, over what is stored of the event;
-/// `None` when the amount cannot be read. Google's dates stay as stored.
+/// `None` when the amount cannot be read. Google's dates stay as stored, and
+/// so does the name unless it is the owner's own.
 pub(crate) fn change_draft(stored: &Wish, form: &ChangeForm) -> Option<Draft> {
     let details = stored.event.clone().unwrap_or_default();
+    let name = if details.link == EventLink::Google && details.own_name {
+        form.name.clone()
+    } else {
+        stored.name.clone()
+    };
     let (value, zero_typed) = typed_amount(&form.amount, details.unpriced)?;
     let (starts, ends) = if details.link == EventLink::Google {
         (details.starts_on.clone(), details.ends_on.clone())
@@ -267,7 +311,7 @@ pub(crate) fn change_draft(stored: &Wish, form: &ChangeForm) -> Option<Draft> {
     Some(Draft {
         wish_id: Some(stored.wish_id.clone()),
         parent_id: None,
-        name: stored.name.clone(),
+        name,
         amount: value,
         currency: stored.currency.clone(),
         due_on: starts.clone(),
@@ -421,6 +465,7 @@ struct Own {
     part_name: RwSignal<String>,
     part_amount: RwSignal<String>,
     part_on: RwSignal<String>,
+    new_name: RwSignal<String>,
     new_starts: RwSignal<String>,
     new_ends: RwSignal<String>,
     new_amount: RwSignal<String>,
@@ -446,6 +491,7 @@ impl Own {
             part_name: text(),
             part_amount: text(),
             part_on: text(),
+            new_name: text(),
             new_starts: text(),
             new_ends: text(),
             new_amount: text(),
@@ -1153,6 +1199,7 @@ fn event_block(
             ends: own.new_ends.get_untracked(),
             extra: own.new_mode.get_untracked() == "extra",
             note: own.new_note.get_untracked(),
+            name: own.new_name.get_untracked(),
         };
         let Some(draft) = kept.with_value(|stored| change_draft(stored, &form)) else {
             ui.set_message(&dates_target, "Enter what you want to spend.", true);
@@ -1198,18 +1245,15 @@ fn event_block(
     let planned_amount = amount_text(&wish);
     let no_budget = details.unpriced;
     let extra = details.on_top;
-    // Google's name and dates, shown and not changed here.
-    let google_facts = (!offers.dates).then(|| {
-        vec![
-            ("Name".to_owned(), wish.name.clone()),
-            ("From".to_owned(), format::date(&details.starts_on)),
-            ("Until".to_owned(), format::date(&details.ends_on)),
-        ]
-    });
+    // What Google keeps, shown and not changed here.
+    let google_facts = read_only(event);
+    let name_box = offers.name;
     let open_dates = {
         let (starts, ends) = (details.starts_on.clone(), details.ends_on.clone());
         let note = details.note.clone();
+        let name = wish.name.clone();
         move |_| {
+            own.new_name.set(name.clone());
             own.new_starts.set(starts.clone());
             own.new_ends.set(ends.clone());
             own.new_amount.set(planned_amount.clone());
@@ -1308,11 +1352,14 @@ fn event_block(
                     class=EVENT_FORM_ROW
                     on:submit=move |ev: SubmitEvent| save_dates.with_value(|f| f(ev))
                 >
+                    {name_box.then(|| view! {
+                        <Field label="Name" id=field_id("new-name")>{text_input(field_id("new-name"), own.new_name, "text")}</Field>
+                    })}
                     {match google_facts.clone() {
-                        Some(rows) => view! {
+                        Some((rows, line)) => view! {
                             <div class="sm:col-span-full">
                                 <FactsRow rows=rows />
-                                <p class=cn([MUTED, "mt-1"])>"The name and the dates follow Google Calendar. Change them there."</p>
+                                <p class=cn([MUTED, "mt-1"])>{line}</p>
                             </div>
                         }
                         .into_any(),
@@ -1617,6 +1664,20 @@ mod tests {
             google,
             Actions {
                 change: "Change amount or note",
+                name: false,
+                dates: false,
+                back: false,
+                keep_or_drop: false,
+            }
+        );
+        // Linked by the owner: the name is his, the dates are Google's.
+        let mut own = calendar_event(EventPhase::Upcoming, EventLink::Google, false);
+        own.row.wish.event.as_mut().unwrap().own_name = true;
+        assert_eq!(
+            actions(&own),
+            Actions {
+                change: "Change name, amount or note",
+                name: true,
                 dates: false,
                 back: false,
                 keep_or_drop: false,
@@ -1631,6 +1692,7 @@ mod tests {
             removed,
             Actions {
                 change: "Change dates, amount or note",
+                name: false,
                 dates: true,
                 back: false,
                 keep_or_drop: true,
@@ -1647,6 +1709,7 @@ mod tests {
                 actions(&e),
                 Actions {
                     change: "Change dates, amount or note",
+                    name: false,
                     dates: true,
                     back: true,
                     keep_or_drop: false,
@@ -1705,8 +1768,9 @@ mod tests {
         assert_eq!(
             link_question(&e).as_deref(),
             Some(
-                "Link Christmas in Kaunas with Kaunas trip? Christmas in Kaunas takes the \
-                 calendar's name, and the two become one event. This cannot be undone."
+                "Link Christmas in Kaunas with Kaunas trip? Christmas in Kaunas keeps its \
+                 name. It takes the days from the calendar. The two become one event. This \
+                 cannot be undone."
             )
         );
     }
@@ -1740,7 +1804,53 @@ mod tests {
             ends: "2026-12-28".into(),
             extra: false,
             note: "With Sanne".into(),
+            name: "Sanne's birthday".into(),
         }
+    }
+
+    #[test]
+    fn the_change_form_shows_what_google_keeps() {
+        let google = calendar_event(EventPhase::Upcoming, EventLink::Google, true);
+        let (facts, line) = read_only(&google).unwrap();
+        assert_eq!(labels(&facts), ["Name", "From", "Until"]);
+        assert_eq!(facts[0].1, "Parents");
+        assert_eq!(
+            line,
+            "The name and the dates follow Google Calendar. Change them there."
+        );
+        // Linked by the owner: only the dates are read-only.
+        let mut own = google.clone();
+        own.row.wish.event.as_mut().unwrap().own_name = true;
+        let (facts, line) = read_only(&own).unwrap();
+        assert_eq!(labels(&facts), ["From", "Until"]);
+        assert_eq!(line, "The dates follow Google Calendar. Change them there.");
+        // Made, kept or removed in the app: everything is typed.
+        for link in [EventLink::App, EventLink::Kept, EventLink::Removed] {
+            let mut e = calendar_event(EventPhase::Upcoming, link, false);
+            e.row.wish.event.as_mut().unwrap().own_name = true;
+            assert_eq!(read_only(&e), None, "{link:?}");
+        }
+    }
+
+    #[test]
+    fn an_event_with_its_own_name_sends_the_typed_name_and_googles_dates() {
+        let mut own = calendar_event(EventPhase::Upcoming, EventLink::Google, false)
+            .row
+            .wish;
+        own.event.as_mut().unwrap().own_name = true;
+        let draft = change_draft(&own, &form("100")).unwrap();
+        assert_eq!(draft.name, "Sanne's birthday");
+        let event = draft.event.unwrap();
+        assert_eq!(
+            (event.starts_on.as_str(), event.ends_on.as_str()),
+            ("2026-12-22", "2026-12-27")
+        );
+        assert!(event.own_name);
+        // Without its own name the stored one goes back, whatever is typed.
+        let google = calendar_event(EventPhase::Upcoming, EventLink::Google, false)
+            .row
+            .wish;
+        assert_eq!(change_draft(&google, &form("100")).unwrap().name, "Parents");
     }
 
     #[test]
