@@ -499,6 +499,14 @@ impl Service {
         self.write(|w, _| crate::writes::wishes::back_from_event(w, wish_id))
     }
 
+    pub fn keep_event(&self, wish_id: &str) -> Result<Wish, String> {
+        self.write(|w, _| crate::writes::wishes::keep_event(w, wish_id))
+    }
+
+    pub fn link_calendar_event(&self, event_id: &str, into_id: &str) -> Result<Wish, String> {
+        self.write(|w, _| crate::writes::wishes::link_calendar_event(w, event_id, into_id))
+    }
+
     pub fn close_event(&self, wish_id: &str, close: bool) -> Result<Wish, String> {
         self.write(|w, _| crate::writes::wishes::close_event(w, wish_id, close))
     }

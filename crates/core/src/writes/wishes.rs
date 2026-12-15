@@ -3,9 +3,9 @@
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use this_is_giedrius_types::gateway::{
-    BillCreateRequest, BillEditRequest, BillRef, CardCharge, Direction, EventDetails, EventPick,
-    MAX_EVENT_NOTE, PlannedPayment, Repeat, Wish, WishDraft, WishKind, WishPurchase, WishSettings,
-    WishSource, WishStatus,
+    BillCreateRequest, BillEditRequest, BillRef, CardCharge, Direction, EventDetails, EventLink,
+    EventPick, MAX_EVENT_NOTE, PlannedPayment, Repeat, Wish, WishDraft, WishKind, WishPurchase,
+    WishSettings, WishSource, WishStatus,
 };
 use this_is_giedrius_types::report::wishes::Cut;
 use this_is_giedrius_types::report::{Currency, UnitMoney};
@@ -83,10 +83,21 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
     if name.is_empty() || name.chars().count() > 128 {
         return Err(invalid("wish needs a name"));
     }
+    let wishes = load_wishes(&w.tx)?;
+    // An event may cost nothing; an edit that leaves its dates out is one too.
+    let event = draft.event.is_some()
+        || draft
+            .wish_id
+            .as_deref()
+            .is_some_and(|id| wishes.iter().any(|x| x.wish_id == id && x.event.is_some()));
     if matches!(draft.kind, WishKind::BillChange { .. }) {
         // A new amount of 0 cancels the bill.
         if draft.amount < Decimal::ZERO {
             return Err(invalid("the new amount cannot be negative"));
+        }
+    } else if event {
+        if draft.amount < Decimal::ZERO {
+            return Err(invalid("the event amount cannot be negative"));
         }
     } else if draft.amount <= Decimal::ZERO {
         return Err(invalid("wish amount must be positive"));
@@ -111,7 +122,6 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
     {
         return Err(invalid("wish account is unknown"));
     }
-    let wishes = load_wishes(&w.tx)?;
     if draft.kind != WishKind::OneOff {
         if draft.parent_id.is_some() {
             return Err(invalid("recurring wishes cannot be part of another wish"));
@@ -155,10 +165,24 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
             {
                 return Err(invalid(EVENT_KIND));
             }
+            if let Some(kept) = old.event.as_ref().filter(|e| e.link == EventLink::Google) {
+                let moved = draft.event.as_ref().is_some_and(|new| {
+                    new.starts_on != kept.starts_on || new.ends_on != kept.ends_on
+                });
+                if name != old.name.trim() || moved {
+                    return Err(invalid(IN_GOOGLE_DATES));
+                }
+            }
+            // Unpriced stays only while the amount is 0 and the owner leaves
+            // it so: €0 is an amount.
+            let unpriced =
+                |kept: &EventDetails, asked: bool| kept.unpriced && asked && draft.amount.is_zero();
             Wish {
-                // New dates keep the payments picked in or taken out.
+                // New dates keep the payments picked in or taken out, and the
+                // calendar entry.
                 event: match (draft.event, old.event.clone()) {
                     (Some(new), Some(kept)) => Some(EventDetails {
+                        unpriced: unpriced(&kept, new.unpriced),
                         starts_on: new.starts_on,
                         ends_on: new.ends_on,
                         on_top: new.on_top,
@@ -166,7 +190,11 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                         ..kept
                     }),
                     (Some(new), None) => Some(new_event(&new)),
-                    (None, kept) => kept,
+                    (None, Some(kept)) => Some(EventDetails {
+                        unpriced: unpriced(&kept, true),
+                        ..kept
+                    }),
+                    (None, None) => None,
                 },
                 must: draft.must,
                 parent_id: draft.parent_id,
@@ -211,6 +239,10 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
 
 const MUST_PARENT: &str = "only parts of a must wish can be must";
 const EVENT_KIND: &str = "only a one-off wish that is not a part can be an event";
+const IN_GOOGLE_DATES: &str = "change the name and dates in Google Calendar";
+const IN_GOOGLE: &str = "this event is in Google Calendar";
+const NOT_REMOVED: &str = "this event was not removed from the calendar";
+const NOT_LINKABLE: &str = "these two cannot be linked";
 
 fn event_dates(starts_on: &str, ends_on: &str) -> Result<(Date, Date)> {
     let (Ok(starts), Ok(ends)) = (starts_on.parse::<Date>(), ends_on.parse::<Date>()) else {
@@ -257,6 +289,11 @@ pub fn plan_as_event(
     if wish.kind != WishKind::OneOff || wish.parent_id.is_some() {
         return Err(invalid(EVENT_KIND));
     }
+    if let Some(kept) = wish.event.as_ref().filter(|e| e.link == EventLink::Google)
+        && (kept.starts_on != starts_on || kept.ends_on != ends_on)
+    {
+        return Err(invalid(IN_GOOGLE_DATES));
+    }
     let event = Wish {
         due_on: starts_on.to_owned(),
         event: Some(EventDetails {
@@ -273,6 +310,13 @@ pub fn plan_as_event(
 /// Make an event that has not started a plain wish again.
 pub fn back_from_event(w: &Writer<'_>, wish_id: &str) -> Result<Wish> {
     let wish = event_wish(&load_wishes(&w.tx)?, wish_id)?;
+    if wish
+        .event
+        .as_ref()
+        .is_some_and(|e| matches!(e.link, EventLink::Google | EventLink::Removed))
+    {
+        return Err(invalid(IN_GOOGLE));
+    }
     let started = wish
         .event
         .as_ref()
@@ -287,6 +331,82 @@ pub fn back_from_event(w: &Writer<'_>, wish_id: &str) -> Result<Wish> {
     };
     store(w, &back)?;
     Ok(back)
+}
+
+/// Keep an event whose Google entry was deleted: it stays in the app only.
+pub fn keep_event(w: &Writer<'_>, wish_id: &str) -> Result<Wish> {
+    let mut wish = find(&load_wishes(&w.tx)?, wish_id)?;
+    let removed = wish.status == WishStatus::Planned
+        && wish
+            .event
+            .as_ref()
+            .is_some_and(|e| e.link == EventLink::Removed);
+    if !removed {
+        return Err(invalid(NOT_REMOVED));
+    }
+    if let Some(event) = &mut wish.event {
+        event.link = EventLink::Kept;
+    }
+    store(w, &wish)?;
+    Ok(wish)
+}
+
+/// Make a calendar event and a wish of the owner's one: `into_id` takes the
+/// entry and its dates, and the calendar event's row goes. `into_id` is a
+/// planned one-off wish that is not a part and no event yet, or a planned
+/// event made in the app. The calendar event must hold nothing of the
+/// owner's.
+pub fn link_calendar_event(w: &Writer<'_>, event_id: &str, into_id: &str) -> Result<Wish> {
+    let wishes = load_wishes(&w.tx)?;
+    let calendar = find(&wishes, event_id)?;
+    let into = find(&wishes, into_id)?;
+    let Some(from) = calendar
+        .event
+        .as_ref()
+        .filter(|e| e.link == EventLink::Google && calendar.status == WishStatus::Planned)
+    else {
+        return Err(invalid(NOT_LINKABLE));
+    };
+    if event_id == into_id
+        || crate::events::holds_owners(&calendar, &wishes)
+        || into.status != WishStatus::Planned
+    {
+        return Err(invalid(NOT_LINKABLE));
+    }
+    let event = match into.event.clone() {
+        None if into.kind == WishKind::OneOff && into.parent_id.is_none() => EventDetails {
+            starts_on: from.starts_on.clone(),
+            ends_on: from.ends_on.clone(),
+            entry_id: from.entry_id.clone(),
+            link: EventLink::Google,
+            picked_only: from.picked_only,
+            ..EventDetails::default()
+        },
+        Some(kept) if kept.link == EventLink::App => EventDetails {
+            starts_on: from.starts_on.clone(),
+            ends_on: from.ends_on.clone(),
+            entry_id: from.entry_id.clone(),
+            link: EventLink::Google,
+            picked_only: from.picked_only,
+            ..kept
+        },
+        _ => return Err(invalid(NOT_LINKABLE)),
+    };
+    let linked = Wish {
+        // An event is due the day it starts.
+        due_on: event.starts_on.clone(),
+        event: Some(event),
+        ..into
+    };
+    store(w, &linked)?;
+    delete_wish(w, event_id)?;
+    Ok(linked)
+}
+
+/// Remove a wish's row for good.
+pub(crate) fn delete_wish(w: &Writer<'_>, wish_id: &str) -> Result<()> {
+    w.tx.execute("DELETE FROM wishes WHERE wish_id = ?1", [wish_id])?;
+    Ok(())
 }
 
 /// Close an event by hand (`close`), or open it again. Closed, it owns
@@ -911,7 +1031,7 @@ mod tests {
     use super::*;
     use crate::writes::fixture::{Db, db};
     use this_is_giedrius_types::gateway::{
-        BudgetGroup, BudgetPlan, CardSettings, EventDetails, Repeat, WishKind,
+        BudgetGroup, BudgetPlan, CardSettings, EventDetails, EventLink, Repeat, WishKind,
     };
     use this_is_giedrius_types::report::Currency;
 
@@ -1295,6 +1415,276 @@ mod tests {
         };
         let refused = db.write(|w, s| mark_bought(w, s, &other.wish_id, twice, &[]));
         assert_eq!(message(refused), "That payment already pays Zoo.");
+    }
+
+    /// An event made from a Google entry, stored as the sync would.
+    fn calendar_event(id: &str, name: &str, entry: &str, starts: &str, ends: &str) -> Wish {
+        Wish {
+            wish_id: id.into(),
+            parent_id: None,
+            name: name.into(),
+            amount: Decimal::ZERO,
+            currency: Currency::new("EUR"),
+            due_on: starts.into(),
+            source: WishSource::Card,
+            saved: Decimal::ZERO,
+            saved_month: None,
+            status: WishStatus::Planned,
+            bought: None,
+            kind: WishKind::OneOff,
+            must: false,
+            event: Some(EventDetails {
+                entry_id: Some(entry.into()),
+                link: EventLink::Google,
+                unpriced: true,
+                ..dates(starts, ends).unwrap()
+            }),
+            created_at: "2026-10-20T10:00:00Z".into(),
+        }
+    }
+
+    fn put(db: &mut Db, wish: &Wish) {
+        db.write(|w, _| store(w, wish)).unwrap();
+    }
+
+    fn set_link(db: &mut Db, id: &str, link: EventLink) {
+        let mut wish = find(&load_wishes(db.store.connection()).unwrap(), id).unwrap();
+        wish.event.as_mut().unwrap().link = link;
+        put(db, &wish);
+    }
+
+    /// The owner's edit of a stored wish: its own fields, with `amount`.
+    fn edit_of(wish: &Wish, amount: i64) -> WishDraft {
+        WishDraft {
+            wish_id: Some(wish.wish_id.clone()),
+            parent_id: wish.parent_id.clone(),
+            name: wish.name.clone(),
+            amount: Decimal::from(amount),
+            currency: wish.currency.clone(),
+            due_on: wish.due_on.clone(),
+            source: wish.source.clone(),
+            kind: wish.kind.clone(),
+            must: wish.must,
+            event: wish.event.clone(),
+        }
+    }
+
+    #[test]
+    fn zero_is_an_amount_for_events_only() {
+        let mut db = db();
+        let event = WishDraft {
+            amount: Decimal::ZERO,
+            event: dates("2026-11-30", "2026-12-05"),
+            ..draft("Dinner")
+        };
+        let saved = db.write(|w, s| save_wish(w, s, event)).unwrap();
+        assert_eq!(saved.amount, Decimal::ZERO);
+        assert!(!saved.event.unwrap().unpriced);
+        let plain = WishDraft {
+            amount: Decimal::ZERO,
+            ..draft("Bike")
+        };
+        assert_eq!(
+            message(db.write(|w, s| save_wish(w, s, plain))),
+            "wish amount must be positive"
+        );
+    }
+
+    #[test]
+    fn an_amount_clears_unpriced_and_zero_keeps_it_only_when_asked() {
+        let mut db = db();
+        let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        let with = |amount: i64, unpriced: bool, note: &str| {
+            let mut edit = edit_of(&stored, amount);
+            let event = edit.event.as_mut().unwrap();
+            event.unpriced = unpriced;
+            event.note = note.into();
+            edit
+        };
+        let noted = db
+            .write(|w, s| save_wish(w, s, with(0, true, "with mum")))
+            .unwrap();
+        let event = noted.event.unwrap();
+        assert!(event.unpriced);
+        assert_eq!(event.note, "with mum");
+        assert_eq!(
+            (event.entry_id.as_deref(), event.link),
+            (Some("5"), EventLink::Google)
+        );
+        let zero = db
+            .write(|w, s| save_wish(w, s, with(0, false, "with mum")))
+            .unwrap();
+        assert!(!zero.event.unwrap().unpriced);
+        put(&mut db, &stored);
+        let priced = db
+            .write(|w, s| save_wish(w, s, with(40, true, "")))
+            .unwrap();
+        assert_eq!(priced.amount, Decimal::from(40));
+        assert!(!priced.event.unwrap().unpriced);
+        // A new event is never unpriced, whatever the draft says.
+        let new = WishDraft {
+            amount: Decimal::ZERO,
+            event: Some(EventDetails {
+                unpriced: true,
+                ..dates("2026-11-30", "2026-12-05").unwrap()
+            }),
+            ..draft("Dinner")
+        };
+        let new = db.write(|w, s| save_wish(w, s, new)).unwrap();
+        assert!(!new.event.unwrap().unpriced);
+    }
+
+    #[test]
+    fn a_google_event_keeps_its_name_and_dates() {
+        let mut db = db();
+        let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        let renamed = WishDraft {
+            name: "Vilnius".into(),
+            ..edit_of(&stored, 0)
+        };
+        let refused = message(db.write(|w, s| save_wish(w, s, renamed.clone())));
+        assert!(refused.contains("Google Calendar"), "{refused}");
+        let mut longer = edit_of(&stored, 0);
+        longer.event.as_mut().unwrap().ends_on = "2027-01-12".into();
+        assert_eq!(
+            message(db.write(|w, s| save_wish(w, s, longer))),
+            "change the name and dates in Google Calendar"
+        );
+        let priced = db
+            .write(|w, s| save_wish(w, s, edit_of(&stored, 120)))
+            .unwrap();
+        assert_eq!(priced.amount, Decimal::from(120));
+        assert_eq!(
+            message(db.write(|w, _| plan_as_event(w, "wish-lt", "2026-12-23", "2027-01-10"))),
+            "change the name and dates in Google Calendar"
+        );
+        assert_eq!(
+            message(db.write(|w, _| back_from_event(w, "wish-lt"))),
+            "this event is in Google Calendar"
+        );
+        // Gone from Google, it may be renamed but still not turned back.
+        set_link(&mut db, "wish-lt", EventLink::Removed);
+        let renamed = db.write(|w, s| save_wish(w, s, renamed)).unwrap();
+        assert_eq!(renamed.name, "Vilnius");
+        assert_eq!(
+            message(db.write(|w, _| back_from_event(w, "wish-lt"))),
+            "this event is in Google Calendar"
+        );
+    }
+
+    #[test]
+    fn keep_turns_removed_into_kept() {
+        let mut db = db();
+        let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        set_link(&mut db, "wish-lt", EventLink::Removed);
+        let kept = db.write(|w, _| keep_event(w, "wish-lt")).unwrap();
+        let event = kept.event.unwrap();
+        assert_eq!(
+            (event.link, event.entry_id.as_deref()),
+            (EventLink::Kept, Some("5"))
+        );
+        let app = WishDraft {
+            event: dates("2026-11-30", "2026-12-05"),
+            ..draft("Parents")
+        };
+        let app = db.write(|w, s| save_wish(w, s, app)).unwrap();
+        assert_eq!(
+            message(db.write(|w, _| keep_event(w, &app.wish_id))),
+            "this event was not removed from the calendar"
+        );
+    }
+
+    #[test]
+    fn a_calendar_event_is_linked_into_a_wish() {
+        let mut db = db();
+        let sanne = WishDraft {
+            amount: Decimal::from(60),
+            ..draft("Sanne")
+        };
+        let sanne = db.write(|w, s| save_wish(w, s, sanne)).unwrap();
+        put(
+            &mut db,
+            &calendar_event("wish-cal", "sanne", "7", "2026-12-27", "2026-12-27"),
+        );
+        let linked = db
+            .write(|w, _| link_calendar_event(w, "wish-cal", &sanne.wish_id))
+            .unwrap();
+        let event = linked.event.clone().unwrap();
+        assert_eq!(
+            (event.starts_on.as_str(), event.ends_on.as_str()),
+            ("2026-12-27", "2026-12-27")
+        );
+        assert_eq!(
+            (event.entry_id.as_deref(), event.link),
+            (Some("7"), EventLink::Google)
+        );
+        assert_eq!(linked.amount, Decimal::from(60));
+        assert!(!event.unpriced);
+        assert_eq!(linked.due_on, "2026-12-27");
+        let wishes = load_wishes(db.store.connection()).unwrap();
+        assert!(!wishes.iter().any(|w| w.wish_id == "wish-cal"));
+        assert_eq!(find(&wishes, &sanne.wish_id).unwrap(), linked);
+    }
+
+    #[test]
+    fn a_calendar_event_is_linked_into_an_app_event() {
+        let mut db = db();
+        let parents = WishDraft {
+            event: dates("2026-12-22", "2027-01-10"),
+            ..draft("Parents")
+        };
+        let mut parents = db.write(|w, s| save_wish(w, s, parents)).unwrap();
+        // Written to the calendar by the app (part 1).
+        parents.event.as_mut().unwrap().entry_id = Some("3".into());
+        put(&mut db, &parents);
+        put(
+            &mut db,
+            &calendar_event("wish-cal", "Parents", "9", "2026-12-22", "2027-01-10"),
+        );
+        let linked = db
+            .write(|w, _| link_calendar_event(w, "wish-cal", &parents.wish_id))
+            .unwrap();
+        let event = linked.event.unwrap();
+        assert_eq!(
+            (event.entry_id.as_deref(), event.link),
+            (Some("9"), EventLink::Google)
+        );
+        assert_eq!(linked.amount, Decimal::from(900));
+        let wishes = load_wishes(db.store.connection()).unwrap();
+        assert!(!wishes.iter().any(|w| w.wish_id == "wish-cal"));
+    }
+
+    #[test]
+    fn linking_refuses_what_the_owner_typed_on() {
+        let mut db = db();
+        let bike = db.write(|w, s| save_wish(w, s, draft("Bike"))).unwrap();
+        let mut noted = calendar_event("wish-cal", "sanne", "7", "2026-12-27", "2026-12-27");
+        noted.event.as_mut().unwrap().note = "her birthday".into();
+        put(&mut db, &noted);
+        assert_eq!(
+            message(db.write(|w, _| link_calendar_event(w, "wish-cal", &bike.wish_id))),
+            "these two cannot be linked"
+        );
+        put(
+            &mut db,
+            &calendar_event("wish-cal", "sanne", "7", "2026-12-27", "2026-12-27"),
+        );
+        db.write(|w, _| drop_wish(w, &bike.wish_id)).unwrap();
+        assert_eq!(
+            message(db.write(|w, _| link_calendar_event(w, "wish-cal", &bike.wish_id))),
+            "these two cannot be linked"
+        );
+        // Nor a calendar event into itself.
+        assert_eq!(
+            message(db.write(|w, _| link_calendar_event(w, "wish-cal", "wish-cal"))),
+            "these two cannot be linked"
+        );
+        // Both are still there.
+        let wishes = load_wishes(db.store.connection()).unwrap();
+        assert!(wishes.iter().any(|w| w.wish_id == "wish-cal"));
     }
 
     fn message<T>(result: Result<T>) -> String {
