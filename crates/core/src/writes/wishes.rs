@@ -78,12 +78,23 @@ fn check_kind(snap: &Snapshot, kind: &WishKind, due_on: Date) -> Result<()> {
 
 /// Create a wish, or edit a planned one (keeping its progress).
 pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Result<Wish> {
+    let wishes = load_wishes(&w.tx)?;
+    let stored = (draft.wish_id.as_deref()).and_then(|id| wishes.iter().find(|x| x.wish_id == id));
+    // An event whose name and dates come from Google, or came until its
+    // entry was deleted.
+    let from_google = stored.and_then(|x| {
+        x.event
+            .as_ref()
+            .filter(|e| matches!(e.link, EventLink::Google | EventLink::Removed))
+            .map(|e| (x, e))
+    });
     let name = draft.name.trim().to_owned();
     let name = name.as_str();
-    if name.is_empty() || name.chars().count() > 128 {
+    // Google's title is taken as it is, however long.
+    let google_title = from_google.is_some_and(|(x, _)| x.name.trim() == name);
+    if !google_title && (name.is_empty() || name.chars().count() > 128) {
         return Err(invalid("wish needs a name"));
     }
-    let wishes = load_wishes(&w.tx)?;
     // An event may cost nothing; an edit that leaves its dates out is one too.
     let event = draft.event.is_some()
         || draft
@@ -111,6 +122,9 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
             return Err(invalid(EVENT_KIND));
         }
         // An event is due the day it starts.
+        draft.due_on = event.starts_on.clone();
+    } else if let Some((_, event)) = from_google {
+        // So is one from Google when the edit leaves its dates out.
         draft.due_on = event.starts_on.clone();
     }
     let Ok(due_on) = draft.due_on.parse::<Date>() else {
@@ -173,16 +187,15 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                     return Err(invalid(IN_GOOGLE_DATES));
                 }
             }
-            // Unpriced stays only while the amount is 0 and the owner leaves
-            // it so: €0 is an amount.
-            let unpriced =
-                |kept: &EventDetails, asked: bool| kept.unpriced && asked && draft.amount.is_zero();
+            // Unpriced stays while the amount is 0, until the owner types 0 on
+            // purpose: €0 is an amount. What the client says of it is ignored.
+            let unpriced = kept_unpriced(old.event.as_ref(), &draft);
             Wish {
                 // New dates keep the payments picked in or taken out, and the
                 // calendar entry.
                 event: match (draft.event, old.event.clone()) {
                     (Some(new), Some(kept)) => Some(EventDetails {
-                        unpriced: unpriced(&kept, new.unpriced),
+                        unpriced,
                         starts_on: new.starts_on,
                         ends_on: new.ends_on,
                         on_top: new.on_top,
@@ -190,10 +203,7 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                         ..kept
                     }),
                     (Some(new), None) => Some(new_event(&new)),
-                    (None, Some(kept)) => Some(EventDetails {
-                        unpriced: unpriced(&kept, true),
-                        ..kept
-                    }),
+                    (None, Some(kept)) => Some(EventDetails { unpriced, ..kept }),
                     (None, None) => None,
                 },
                 must: draft.must,
@@ -235,6 +245,11 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
         unmust_children(w, &wishes, &wish.wish_id)?;
     }
     Ok(wish)
+}
+
+/// Whether an edit leaves a stored event unpriced.
+fn kept_unpriced(kept: Option<&EventDetails>, draft: &WishDraft) -> bool {
+    kept.is_some_and(|e| e.unpriced) && draft.amount.is_zero() && !draft.zero_typed
 }
 
 const MUST_PARENT: &str = "only parts of a must wish can be must";
@@ -316,6 +331,10 @@ pub fn back_from_event(w: &Writer<'_>, wish_id: &str) -> Result<Wish> {
         .is_some_and(|e| matches!(e.link, EventLink::Google | EventLink::Removed))
     {
         return Err(invalid(IN_GOOGLE));
+    }
+    // A plain wish is never at 0.
+    if wish.amount.is_zero() {
+        return Err(invalid("Give the event an amount first."));
     }
     let started = wish
         .event
@@ -403,8 +422,15 @@ pub fn link_calendar_event(w: &Writer<'_>, event_id: &str, into_id: &str) -> Res
     Ok(linked)
 }
 
-/// Remove a wish's row for good.
+/// Remove a wish's row for good, with the dropped parts it leaves behind.
+/// Called only on a wish that has no other parts.
 pub(crate) fn delete_wish(w: &Writer<'_>, wish_id: &str) -> Result<()> {
+    for part in load_wishes(&w.tx)?
+        .iter()
+        .filter(|x| x.parent_id.as_deref() == Some(wish_id) && x.status == WishStatus::Dropped)
+    {
+        w.tx.execute("DELETE FROM wishes WHERE wish_id = ?1", [&part.wish_id])?;
+    }
     w.tx.execute("DELETE FROM wishes WHERE wish_id = ?1", [wish_id])?;
     Ok(())
 }
@@ -1047,6 +1073,7 @@ mod tests {
             kind: Default::default(),
             must: false,
             event: None,
+            zero_typed: false,
         }
     }
 
@@ -1466,6 +1493,7 @@ mod tests {
             kind: wish.kind.clone(),
             must: wish.must,
             event: wish.event.clone(),
+            zero_typed: false,
         }
     }
 
@@ -1495,15 +1523,17 @@ mod tests {
         let mut db = db();
         let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
         put(&mut db, &stored);
-        let with = |amount: i64, unpriced: bool, note: &str| {
+        // What the client says of `unpriced` is ignored: here it says false,
+        // as a form that leaves the field out does.
+        let with = |amount: i64, zero_typed: bool, note: &str| {
             let mut edit = edit_of(&stored, amount);
             let event = edit.event.as_mut().unwrap();
-            event.unpriced = unpriced;
+            event.unpriced = false;
             event.note = note.into();
-            edit
+            WishDraft { zero_typed, ..edit }
         };
         let noted = db
-            .write(|w, s| save_wish(w, s, with(0, true, "with mum")))
+            .write(|w, s| save_wish(w, s, with(0, false, "with mum")))
             .unwrap();
         let event = noted.event.unwrap();
         assert!(event.unpriced);
@@ -1512,13 +1542,27 @@ mod tests {
             (event.entry_id.as_deref(), event.link),
             (Some("5"), EventLink::Google)
         );
+        // An edit that leaves the event out keeps it unpriced too.
+        let plain = WishDraft {
+            event: None,
+            ..with(0, false, "")
+        };
+        let kept = db.write(|w, s| save_wish(w, s, plain)).unwrap();
+        assert!(kept.event.unwrap().unpriced);
+        // 0 typed on purpose makes it a €0 event, for good.
         let zero = db
-            .write(|w, s| save_wish(w, s, with(0, false, "with mum")))
+            .write(|w, s| save_wish(w, s, with(0, true, "with mum")))
             .unwrap();
+        assert_eq!(zero.amount, Decimal::ZERO);
         assert!(!zero.event.unwrap().unpriced);
+        let mut again = with(0, false, "with mum");
+        again.event.as_mut().unwrap().unpriced = true;
+        let again = db.write(|w, s| save_wish(w, s, again)).unwrap();
+        assert!(!again.event.unwrap().unpriced);
+        // An amount prices it.
         put(&mut db, &stored);
         let priced = db
-            .write(|w, s| save_wish(w, s, with(40, true, "")))
+            .write(|w, s| save_wish(w, s, with(40, false, "")))
             .unwrap();
         assert_eq!(priced.amount, Decimal::from(40));
         assert!(!priced.event.unwrap().unpriced);
@@ -1533,6 +1577,124 @@ mod tests {
         };
         let new = db.write(|w, s| save_wish(w, s, new)).unwrap();
         assert!(!new.event.unwrap().unpriced);
+    }
+
+    #[test]
+    fn an_event_at_zero_does_not_go_back_to_a_wish() {
+        let mut db = db();
+        let free = WishDraft {
+            amount: Decimal::ZERO,
+            event: dates("2026-11-30", "2026-12-05"),
+            ..draft("Dinner")
+        };
+        let free = db.write(|w, s| save_wish(w, s, free)).unwrap();
+        put(
+            &mut db,
+            &calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10"),
+        );
+        set_link(&mut db, "wish-lt", EventLink::Kept);
+        let before = load_wishes(db.store.connection()).unwrap();
+        for id in [free.wish_id.as_str(), "wish-lt"] {
+            assert_eq!(
+                message(db.write(|w, _| back_from_event(w, id))),
+                "Give the event an amount first."
+            );
+        }
+        assert_eq!(load_wishes(db.store.connection()).unwrap(), before);
+    }
+
+    #[test]
+    fn an_edit_cannot_forge_a_calendar_link() {
+        let mut db = db();
+        let new = WishDraft {
+            event: dates("2026-11-30", "2026-12-05"),
+            ..draft("Parents")
+        };
+        let event = db.write(|w, s| save_wish(w, s, new)).unwrap();
+        let mut forged = edit_of(&event, 900);
+        let details = forged.event.as_mut().unwrap();
+        details.link = EventLink::Google;
+        details.entry_id = Some("42".into());
+        details.picked_only = true;
+        let saved = db.write(|w, s| save_wish(w, s, forged)).unwrap();
+        let details = saved.event.unwrap();
+        assert_eq!(
+            (details.link, details.entry_id, details.picked_only),
+            (EventLink::App, None, false)
+        );
+    }
+
+    #[test]
+    fn a_kept_event_may_be_renamed() {
+        let mut db = db();
+        let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        set_link(&mut db, "wish-lt", EventLink::Kept);
+        let renamed = WishDraft {
+            name: "Vilnius".into(),
+            ..edit_of(&stored, 0)
+        };
+        let renamed = db.write(|w, s| save_wish(w, s, renamed)).unwrap();
+        assert_eq!(renamed.name, "Vilnius");
+    }
+
+    #[test]
+    fn a_google_event_stays_due_on_its_first_day() {
+        let mut db = db();
+        let stored = calendar_event("wish-lt", "In Lithuania", "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        let drifted = |wish: &Wish| WishDraft {
+            due_on: "2026-12-30".into(),
+            event: None,
+            ..edit_of(wish, 50)
+        };
+        for link in [EventLink::Google, EventLink::Removed] {
+            set_link(&mut db, "wish-lt", link);
+            let saved = db.write(|w, s| save_wish(w, s, drifted(&stored))).unwrap();
+            assert_eq!(saved.due_on, "2026-12-22");
+        }
+        // One made or kept in the app follows the form, as before.
+        set_link(&mut db, "wish-lt", EventLink::Kept);
+        let saved = db.write(|w, s| save_wish(w, s, drifted(&stored))).unwrap();
+        assert_eq!(saved.due_on, "2026-12-30");
+    }
+
+    #[test]
+    fn a_long_google_title_does_not_lock_the_event() {
+        let mut db = db();
+        let title = "x".repeat(200);
+        let stored = calendar_event("wish-lt", &title, "5", "2026-12-22", "2027-01-10");
+        put(&mut db, &stored);
+        let priced = db
+            .write(|w, s| save_wish(w, s, edit_of(&stored, 75)))
+            .unwrap();
+        assert_eq!((priced.amount, priced.name), (Decimal::from(75), title));
+        // A hand-made wish still cannot take such a name.
+        assert_eq!(
+            message(db.write(|w, s| save_wish(w, s, draft(&"x".repeat(200))))),
+            "wish needs a name"
+        );
+    }
+
+    #[test]
+    fn a_linked_calendar_event_takes_its_dropped_parts_with_it() {
+        let mut db = db();
+        let bike = db.write(|w, s| save_wish(w, s, draft("Bike"))).unwrap();
+        put(
+            &mut db,
+            &calendar_event("wish-cal", "sanne", "7", "2026-12-27", "2026-12-27"),
+        );
+        let part = WishDraft {
+            parent_id: Some("wish-cal".into()),
+            ..draft("Flowers")
+        };
+        let part = db.write(|w, s| save_wish(w, s, part)).unwrap();
+        db.write(|w, _| drop_wish(w, &part.wish_id)).unwrap();
+        db.write(|w, _| link_calendar_event(w, "wish-cal", &bike.wish_id))
+            .unwrap();
+        let wishes = load_wishes(db.store.connection()).unwrap();
+        let ids: Vec<&str> = wishes.iter().map(|w| w.wish_id.as_str()).collect();
+        assert_eq!(ids, [bike.wish_id.as_str()]);
     }
 
     #[test]

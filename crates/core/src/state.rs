@@ -446,6 +446,7 @@ mod tests {
             kind: WishKind::OneOff,
             must: false,
             event,
+            zero_typed: false,
         };
         let parents = EventDetails {
             starts_on: "2026-10-20".into(),

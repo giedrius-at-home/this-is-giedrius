@@ -640,6 +640,10 @@ pub struct WishDraft {
     /// The event's dates; the id lists are kept as stored.
     #[serde(default)]
     pub event: Option<EventDetails>,
+    /// The owner typed 0 on purpose: an event with no budget yet becomes a
+    /// €0 event.
+    #[serde(default)]
+    pub zero_typed: bool,
 }
 
 /// One credit card the wishes may lean on.
