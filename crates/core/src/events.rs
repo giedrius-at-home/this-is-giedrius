@@ -54,6 +54,8 @@ pub struct EventClaim {
     pub rest: Decimal,
     pub saved: Decimal,
     pub owns: Owns,
+    /// Made from the calendar with no amount yet: it gets no verdict.
+    pub unpriced: bool,
 }
 
 /// Planned event wishes, earliest start first, then by wish id.
@@ -107,6 +109,7 @@ pub fn claims(wishes: &[Wish]) -> Vec<EventClaim> {
                 } else {
                     Owns::Days
                 },
+                unpriced: event.unpriced,
             })
         })
         .collect();
@@ -136,12 +139,14 @@ pub fn holds_owners(event: &Wish, wishes: &[Wish]) -> bool {
 const RECENT_DAYS: i32 = 7;
 
 /// The events that explain the money of `today`: on now, or over this
-/// calendar month or in the last week; the latest to end first.
+/// calendar month or in the last week; the latest to end first. An event
+/// at €0 explains nothing.
 pub fn recent(claims: &[EventClaim], today: Date) -> Vec<&EventClaim> {
     let mut out: Vec<&EventClaim> = claims
         .iter()
         .filter(|c| {
-            c.starts <= today
+            c.owns != Owns::Nothing
+                && c.starts <= today
                 && (c.ends >= today.first_of_month() || (today - c.ends).get_days() <= RECENT_DAYS)
         })
         .collect();
@@ -340,7 +345,12 @@ pub fn facts(
         .collect();
     let picked_ahead = picked_ahead(spend);
     let on_days = spent_on_days(spend);
-    let left = claim.rest - picked_ahead - on_days;
+    // Unpriced: no plan to be over or under, so nothing is left or over.
+    let left = if claim.unpriced {
+        Decimal::ZERO
+    } else {
+        claim.rest - picked_ahead - on_days
+    };
     let days = days(claim);
     let (phase, days_left, days_gone) = if today < claim.starts {
         (EventPhase::Upcoming, 0, 0)
@@ -369,7 +379,11 @@ pub fn facts(
         days,
         days_left,
         per_day,
-        pace: pace(money, on_days, days_gone, days, left < -SLACK),
+        pace: if claim.unpriced {
+            Pace::OnTrack
+        } else {
+            pace(money, on_days, days_gone, days, left < -SLACK)
+        },
         months,
     }
 }
@@ -406,8 +420,16 @@ pub fn months(claim: &EventClaim) -> Vec<Date> {
 }
 
 /// `days_money` split over the months by the event's days in each; the
-/// last month takes the rounding.
+/// last month takes the rounding. An event that does not own its days has
+/// all its money in the month of its first day.
 pub fn shares(claim: &EventClaim, days_money: Decimal) -> Vec<(Date, Decimal)> {
+    if claim.owns != Owns::Days {
+        return months(claim)
+            .into_iter()
+            .enumerate()
+            .map(|(i, month)| (month, if i == 0 { days_money } else { Decimal::ZERO }))
+            .collect();
+    }
     let total = Decimal::from(days(claim).max(1));
     let months = months(claim);
     let mut left = days_money;
@@ -483,6 +505,7 @@ pub(crate) mod tests {
             rest: d("400"),
             saved: Decimal::ZERO,
             owns: Owns::Days,
+            unpriced: false,
         }
     }
 
@@ -933,6 +956,65 @@ pub(crate) mod tests {
         assert!(holds_owners(&noted, &[]));
         let closed = with_details(empty, |d| d.closed_on = Some("2026-12-23".into()));
         assert!(holds_owners(&closed, &[]));
+    }
+
+    #[test]
+    fn a_picked_event_across_a_month_end_is_planned_in_its_first_month() {
+        // A party from 31 December 21:00 to 1 January 02:00.
+        let party = with_details(event("e", "120", "2026-12-31", "2027-01-01"), |d| {
+            d.picked_only = true;
+        });
+        let claims = claims(std::slice::from_ref(&party));
+        let (dec, jan) = (date(2026, 12, 1), date(2027, 1, 1));
+        assert_eq!(
+            shares(&claims[0], d("120")),
+            vec![(dec, d("120")), (jan, d("0"))]
+        );
+        assert_eq!(
+            need(&claims[0], None, &[], dec, date(2026, 12, 15)).months,
+            vec![(dec, d("120")), (jan, d("0"))]
+        );
+        // An event that owns its days still splits by them.
+        let days = claim("2026-12-31", "2027-01-01");
+        assert_eq!(
+            shares(&days, d("120")),
+            vec![(dec, d("60")), (jan, d("60"))]
+        );
+    }
+
+    #[test]
+    fn an_unpriced_event_with_spending_is_never_over() {
+        let trip = with_details(event("e", "0", "2026-12-22", "2027-01-10"), |d| {
+            d.unpriced = true;
+        });
+        let claims = claims(std::slice::from_ref(&trip));
+        assert!(claims[0].unpriced);
+        let s = spend("0", &[("2026-12-01", "250")]);
+        let f = facts(&claims[0], Some(&s), Decimal::ZERO, &[], date(2026, 12, 28));
+        assert_eq!(f.phase, EventPhase::Running);
+        assert_eq!(f.spent, d("250"));
+        assert_eq!((f.left, f.pace, f.per_day), (d("0"), Pace::OnTrack, d("0")));
+        // A priced event is still over.
+        let priced = facts(
+            &claim("2026-12-22", "2027-01-10"),
+            Some(&spend("0", &[("2026-12-01", "500")])),
+            Decimal::ZERO,
+            &[],
+            date(2026, 12, 28),
+        );
+        assert_eq!(priced.pace, Pace::Over);
+    }
+
+    #[test]
+    fn a_zero_event_explains_no_money() {
+        let birthday = event("b", "0", "2026-12-17", "2026-12-17");
+        let parents = event("e", "400", "2026-12-10", "2026-12-20");
+        let claims = claims(&[birthday, parents]);
+        let ids: Vec<&str> = recent(&claims, date(2026, 12, 18))
+            .iter()
+            .map(|c| c.wish_id.as_str())
+            .collect();
+        assert_eq!(ids, ["e"]);
     }
 
     #[test]
