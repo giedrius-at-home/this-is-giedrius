@@ -21,8 +21,8 @@ use crate::api::{NoArgs, load};
 use crate::dates::day_label;
 use crate::ds::patterns::{
     BADGE_TIGHT, BOARD_SECTION, BOARD_TITLE, CARD_NAME, CHECK_LABEL_START, DATE, EVENT_FORM_ROW,
-    FIGURE, LEGEND_ITEM, LINE_LIST, METER, METER_BLOCK, METER_SCALE, MUTED, NAME_ROW, PAYMENT_ROW,
-    SKELETON_CARD, SKELETON_HEADER, STACK, TRUNCATE,
+    FIGURE, INLINE_TOOLS, LEGEND_ITEM, LINE_LIST, METER, METER_BLOCK, METER_SCALE, MUTED, NAME_ROW,
+    PAYMENT_ROW, SKELETON_CARD, SKELETON_HEADER, STACK, TRUNCATE,
 };
 use crate::ds::{
     BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Checkbox, Eyebrow, Facts,
@@ -165,6 +165,7 @@ pub fn actions(e: &EventRow) -> Actions {
         },
         dates: !google,
         back: e.phase == EventPhase::Upcoming
+            && shows_money(e)
             && !matches!(link, EventLink::Google | EventLink::Removed),
         keep_or_drop: link == EventLink::Removed,
     }
@@ -193,6 +194,34 @@ pub fn same_offer(e: &EventRow) -> Option<Same> {
             button: format!("Same as the wish {}", same.name),
         }
     })
+}
+
+/// What the link asks before it merges: it cannot be undone, and the
+/// owner's event takes the calendar's name.
+pub fn link_question(e: &EventRow) -> Option<String> {
+    let same = e.same_as.as_ref()?;
+    Some(format!(
+        "Link {owner} with {calendar}? {owner} takes the calendar's name, and the two \
+         become one event. This cannot be undone.",
+        owner = same.name,
+        calendar = e.row.wish.name,
+    ))
+}
+
+/// The event the popup shows: the one picked, or, once a link has merged
+/// it away, the event it became.
+pub fn shown_event<'a>(
+    events: &'a [EventRow],
+    selected: &str,
+    follow: Option<&str>,
+) -> Option<&'a EventRow> {
+    let find = |id: &str| events.iter().find(|e| e.row.wish.wish_id == id);
+    find(selected).or_else(|| follow.and_then(find))
+}
+
+/// Whether a box lists its parts' prices: not on an event at €0.
+pub fn part_prices(e: &EventRow) -> bool {
+    !e.row.wish.is_plain_event()
 }
 
 /// The amount box read: `(amount, typed 0)`. Empty is no amount yet for an
@@ -384,8 +413,11 @@ struct Own {
     starts: RwSignal<String>,
     ends: RwSignal<String>,
     must: RwSignal<bool>,
-    /// The event whose form is open, and which: `part` or `dates`.
+    /// The event whose form is open, and which: `part`, `dates` or `link`.
     open: RwSignal<Option<(String, &'static str)>>,
+    /// The event a link merged the open one into, shown once the refreshed
+    /// view has it.
+    follow: RwSignal<Option<String>>,
     part_name: RwSignal<String>,
     part_amount: RwSignal<String>,
     part_on: RwSignal<String>,
@@ -410,6 +442,7 @@ impl Own {
             ends: text(),
             must: RwSignal::new(false),
             open: RwSignal::new(None),
+            follow: RwSignal::new(None),
             part_name: text(),
             part_amount: text(),
             part_on: text(),
@@ -561,16 +594,32 @@ pub fn Events() -> impl IntoView {
     provide_context(ui);
     provide_context(own);
     provide_context(data);
+    // A link merged the open event away: once the refreshed view has the
+    // event it became, that one is the picked one.
+    Effect::new(move |_| {
+        let Some(follow) = own.follow.get() else {
+            return;
+        };
+        let arrived = data.with(|d| {
+            d.as_ref().is_some_and(|d| {
+                d.view.events.iter().any(|e| e.row.wish.wish_id == follow)
+                    && ui.selected.with_untracked(|s| {
+                        s.as_deref()
+                            .is_none_or(|s| !d.view.events.iter().any(|e| e.row.wish.wish_id == s))
+                    })
+            })
+        });
+        if arrived {
+            own.follow.set(None);
+            ui.selected.set(Some(follow));
+        }
+    });
     let picked = move || {
         let id = ui.selected.get()?;
+        let follow = own.follow.get();
         let (event, months, ctx, currency) = data.with(|d| {
             let d = d.as_ref()?;
-            let event = d
-                .view
-                .events
-                .iter()
-                .find(|e| e.row.wish.wish_id == id)
-                .cloned()?;
+            let event = shown_event(&d.view.events, &id, follow.as_deref()).cloned()?;
             Some((
                 event,
                 d.view.months.clone(),
@@ -582,6 +631,7 @@ pub fn Events() -> impl IntoView {
         let close = Callback::new(move |()| {
             ui.close_forms();
             own.open.set(None);
+            own.follow.set(None);
             ui.selected.set(None);
         });
         let block = event_block(
@@ -713,6 +763,7 @@ fn event_box(ui: Ui, event: &EventRow, code: &str) -> impl IntoView + use<> {
     let facts = box_facts(event, code);
     let percent = used_percent(event);
     let used = m(event.spent);
+    let prices = part_prices(event);
     let parts = (!event.row.children.is_empty()).then(|| {
         let boxes = event
             .row
@@ -726,7 +777,7 @@ fn event_box(ui: Ui, event: &EventRow, code: &str) -> impl IntoView + use<> {
                         <span class=cn([TRUNCATE, if bought { "text-fg-muted" } else { "" }])>
                             {if bought { "\u{2713} " } else { "" }}{part.wish.name.clone()}
                         </span>
-                        <span class=FIGURE>{m(cost)}</span>
+                        {prices.then(|| view! { <span class=FIGURE>{m(cost)}</span> })}
                     </li>
                 }
             })
@@ -891,7 +942,9 @@ fn event_block(
         .collect_view();
     let has_calendar_lines = !event.details.is_empty();
 
-    // The wish or app-made event this one may be: merged into it on a click.
+    // The wish or app-made event this one may be: merged into it once the
+    // owner has said yes to what that does.
+    let question = link_question(event).unwrap_or_default();
     let same = same_offer(event).map(|offer| {
         let (into_id, button, facts) = match offer {
             Same::Wish { into_id, button } => (into_id, button, None),
@@ -910,23 +963,42 @@ fn event_block(
                 },
                 "Linked.",
                 move || {
-                    // This event is merged away: open the one it became.
+                    // This event is merged away: the one it became opens
+                    // once the refreshed view has it.
+                    own.open.set(None);
                     ui.set_message(&into_target, "Linked.", false);
-                    ui.selected.set(Some(into_id));
+                    own.follow.set(Some(into_id));
                 },
             );
         };
+        let ask = move |_| {
+            ui.close_forms();
+            id.with_value(|id| own.toggle(id, "link"));
+        };
+        let asking = move || id.with_value(|id| own.is_open(id, "link"));
         view! {
             <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
                 {facts.map(|rows| view! { <FactsRow rows=rows /> })}
-                <Button size=Size::Sm variant=Variant::Secondary disabled=Signal::derive(move || ui.busy.get()) on_click=Callback::new(link)>
+                <Button size=Size::Sm variant=Variant::Secondary on_click=Callback::new(ask)>
                     {button}
                 </Button>
             </div>
+            <Show when=asking>
+                <div class=INLINE_TOOLS>
+                    <span>{question.clone()}</span>
+                    <Button size=Size::Sm variant=Variant::Danger disabled=Signal::derive(move || ui.busy.get()) on_click=Callback::new(link.clone())>
+                        "Link"
+                    </Button>
+                    <Button size=Size::Sm variant=Variant::Secondary on_click=Callback::new(move |_| own.open.set(None))>
+                        "Cancel"
+                    </Button>
+                </div>
+            </Show>
         }
     });
 
-    // Its calendar entry is gone: kept in the app only, or dropped.
+    // Its calendar entry is gone: kept in the app only, or dropped through
+    // the wish row's own confirm.
     let keep_target = target.clone();
     let keep = move |_| {
         ui.write(
@@ -939,20 +1011,10 @@ fn event_block(
             || {},
         );
     };
-    let drop_target = target.clone();
     let drop_event = move |_| {
-        ui.write(
-            drop_target.clone(),
-            "drop_wish",
-            WishIdArgs {
-                wish_id: id.get_value(),
-            },
-            "Event dropped.",
-            move || {
-                own.open.set(None);
-                ui.selected.set(None);
-            },
-        );
+        ui.close_forms();
+        own.open.set(None);
+        ui.dropping.set(Some(id.get_value()));
     };
     let details = wish.event.clone().unwrap_or_default();
     let running = event.phase == EventPhase::Running;
@@ -1206,7 +1268,7 @@ fn event_block(
                 </Button>
                 {offers.keep_or_drop.then(|| view! {
                     <Button size=Size::Sm variant=Variant::Secondary disabled=Signal::derive(move || ui.busy.get()) on_click=Callback::new(keep)>
-                        "Keep"
+                        "Keep in the app"
                     </Button>
                     <Button size=Size::Sm variant=Variant::Ghost disabled=Signal::derive(move || ui.busy.get()) on_click=Callback::new(drop_event)>
                         "Drop"
@@ -1496,7 +1558,13 @@ mod tests {
             assert_eq!(box_chip(&e), None);
             assert!(box_facts(&e, "EUR").is_empty());
             assert!(!shows_money(&e));
+            assert!(!part_prices(&e), "no part prices on a €0 card");
         }
+        assert!(part_prices(&calendar_event(
+            EventPhase::Upcoming,
+            EventLink::Google,
+            true
+        )));
         // A priced event keeps its numbers and its chip.
         let priced = event(EventPhase::Upcoming);
         assert!(shows_money(&priced));
@@ -1569,7 +1637,12 @@ mod tests {
             }
         );
         for link in [EventLink::App, EventLink::Kept] {
-            let e = calendar_event(EventPhase::Upcoming, link, false);
+            let mut e = calendar_event(EventPhase::Upcoming, link, false);
+            // No amount, none to take back to the wishes: the server refuses.
+            assert!(!actions(&e).back, "€0 {link:?}");
+            let unpriced = calendar_event(EventPhase::Upcoming, link, true);
+            assert!(!actions(&unpriced).back, "no budget yet {link:?}");
+            e.row.wish.amount = d("400");
             assert_eq!(
                 actions(&e),
                 Actions {
@@ -1619,6 +1692,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_link_asks_first_and_says_what_it_does() {
+        let mut e = calendar_event(EventPhase::Upcoming, EventLink::Google, true);
+        e.row.wish.name = "Kaunas trip".into();
+        assert_eq!(link_question(&e), None);
+        e.same_as = Some(SameAs {
+            wish_id: "w1".into(),
+            name: "Christmas in Kaunas".into(),
+            event: true,
+        });
+        assert_eq!(
+            link_question(&e).as_deref(),
+            Some(
+                "Link Christmas in Kaunas with Kaunas trip? Christmas in Kaunas takes the \
+                 calendar's name, and the two become one event. This cannot be undone."
+            )
+        );
+    }
+
+    #[test]
+    fn after_a_link_the_popup_shows_the_merged_event() {
+        let mut merged = event(EventPhase::Upcoming);
+        merged.row.wish.wish_id = "e1".into();
+        let calendar = calendar_event(EventPhase::Upcoming, EventLink::Google, true);
+        let before = vec![calendar.clone(), merged.clone()];
+        let after = vec![merged];
+        let id = |e: Option<&EventRow>| e.map(|e| e.row.wish.wish_id.clone());
+        // Until the refreshed view comes, the calendar event stays open.
+        assert_eq!(
+            id(shown_event(&before, "Parents", Some("e1"))).as_deref(),
+            Some("Parents")
+        );
+        // Then the event it became, without closing in between.
+        assert_eq!(
+            id(shown_event(&after, "Parents", Some("e1"))).as_deref(),
+            Some("e1")
+        );
+        assert_eq!(id(shown_event(&after, "Parents", None)), None);
+        assert_eq!(id(shown_event(&after, "e1", None)).as_deref(), Some("e1"));
+    }
+
     fn form(amount: &str) -> ChangeForm {
         ChangeForm {
             amount: amount.into(),
@@ -1657,6 +1771,15 @@ mod tests {
         assert_eq!((zero.amount, zero.zero_typed), (Decimal::ZERO, true));
         assert_eq!(typed_amount("0", false), Some((Decimal::ZERO, true)));
         assert_eq!(typed_amount("", false), None);
+        // A priced Google event whose box was cleared: an error, not €0.
+        let mut google = calendar_event(EventPhase::Upcoming, EventLink::Google, false)
+            .row
+            .wish;
+        google.amount = d("300");
+        assert_eq!(amount_text(&google), "300");
+        assert!(change_draft(&google, &form("")).is_none());
+        // Something unreadable on an unpriced event: an error, not empty.
+        assert!(change_draft(&unpriced, &form("lots")).is_none());
     }
 
     #[test]

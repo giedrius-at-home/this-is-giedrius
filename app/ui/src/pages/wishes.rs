@@ -2077,8 +2077,10 @@ pub(crate) fn wish_row(
     let parent = !row.children.is_empty();
     let parent_must = row.wish.must;
     let in_event = row.wish.event.is_some();
+    // No budget yet or €0: no cap, rest or saving to show.
+    let money = priced(&row.wish);
     let family =
-        parent.then(|| {
+        (parent && money).then(|| {
             let over = row.over_cap.then(|| view! {
             <span role="status"><Badge tone=Tone::Warning>"Parts exceed the cap"</Badge></span>
         });
@@ -2092,25 +2094,28 @@ pub(crate) fn wish_row(
                 </div>
             }
         });
-    let set_aside = months.with_value(|m| saving(&row, m)).map(|s| {
-        let unit = Currency::new(&code);
-        let this_month = crate::ds::money(s.this_month, &unit);
-        let (label, when) = match &s.unsaved {
-            Some((_, due)) => ("Still unsaved in", format::month_long(due)),
-            None => ("Saved up by", format::month_long(&s.saved_by)),
-        };
-        let gap = s.unsaved.as_ref().map(|(n, _)| {
-            let n = crate::ds::money(*n, &unit);
-            view! { <Stat label="Unsaved">{n}</Stat> }
+    let set_aside = months
+        .with_value(|m| saving(&row, m))
+        .filter(|_| money)
+        .map(|s| {
+            let unit = Currency::new(&code);
+            let this_month = crate::ds::money(s.this_month, &unit);
+            let (label, when) = match &s.unsaved {
+                Some((_, due)) => ("Still unsaved in", format::month_long(due)),
+                None => ("Saved up by", format::month_long(&s.saved_by)),
+            };
+            let gap = s.unsaved.as_ref().map(|(n, _)| {
+                let n = crate::ds::money(*n, &unit);
+                view! { <Stat label="Unsaved">{n}</Stat> }
+            });
+            view! {
+                <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <Stat label="Put aside this month">{this_month}</Stat>
+                    <Stat label=label>{when}</Stat>
+                    {gap}
+                </div>
+            }
         });
-        view! {
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Stat label="Put aside this month">{this_month}</Stat>
-                <Stat label=label>{when}</Stat>
-                {gap}
-            </div>
-        }
-    });
     let children = row
         .children
         .iter()
