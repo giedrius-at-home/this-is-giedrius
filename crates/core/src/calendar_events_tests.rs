@@ -126,6 +126,7 @@ fn state<'a>(entries: &'a [Entry], calendars: &'a [CalendarInfo]) -> CalendarSta
         entries,
         calendars,
         synced: true,
+        unread: &[],
     }
 }
 
@@ -259,6 +260,7 @@ fn settle(
         entries: &entries,
         calendars,
         synced,
+        unread: &[],
     };
     let plan = super::plan(wishes, &cal, on);
     let made = apply_entries(&mut entries, &plan);
@@ -273,6 +275,7 @@ fn settle(
         entries: &entries,
         calendars,
         synced,
+        unread: &[],
     };
     let again = super::plan(&after, &cal, on);
     assert!(again.is_empty(), "planned again: {again:?}");
@@ -1012,17 +1015,127 @@ fn same_as_a_wish_or_an_app_event() {
     assert_eq!(same_as(&wishes).len(), 1);
 }
 
+#[test]
+fn a_calendar_not_read_again_yet_deletes_nothing() {
+    let wishes = after_deletions().0;
+    let calendars = calendars();
+    let unread = [ACTIVITIES.to_owned()];
+    // Read again as Events after Not read, before a sync read it: every
+    // entry still removed.
+    let mut all_removed = entries();
+    for e in all_removed
+        .iter_mut()
+        .filter(|e| e.calendar_id == ACTIVITIES)
+    {
+        e.removed = true;
+    }
+    let cal = CalendarState {
+        unread: &unread,
+        ..state(&all_removed, &calendars)
+    };
+    assert!(super::plan(&wishes, &cal, today()).is_empty());
+
+    // The sync read it: everything back, nothing to do.
+    let back = entries();
+    assert!(super::plan(&wishes, &state(&back, &calendars), today()).is_empty());
+
+    // The sync read it and one entry is still gone: that is a deletion.
+    let mut one_gone = entries();
+    one_gone[1].removed = true;
+    let plan = super::plan(&wishes, &state(&one_gone, &calendars), today());
+    assert_eq!(
+        plan.events,
+        vec![EventChange::Delete {
+            wish_id: holding(&wishes, "2").wish_id.clone()
+        }]
+    );
+    settle(&wishes, one_gone, &calendars, true, today());
+}
+
+#[test]
+fn a_title_with_a_trailing_space_settles_in_one_run() {
+    let mut entries = entries();
+    entries[1].title = "Luca ".into();
+    let calendars = calendars();
+    let (after, _) = settle(&[], entries, &calendars, true, today());
+    assert_eq!(holding(&after, "2").name, "Luca ");
+}
+
+#[test]
+fn a_removed_event_emptied_whose_entry_returns_inside_a_trip_goes_in_one_run() {
+    let mut wishes = first_run();
+    let mut dinner = event_wish(
+        "dinner",
+        "Kaunas dinner",
+        "2026-12-28",
+        "2026-12-28",
+        EventLink::Removed,
+    );
+    details(&mut dinner).entry_id = Some("11".into());
+    details(&mut dinner).unpriced = true;
+    details(&mut dinner).picked_only = true;
+    wishes.push(dinner);
+    let (entries, calendars) = (entries(), calendars());
+    let plan = super::plan(&wishes, &state(&entries, &calendars), today());
+    assert_eq!(
+        plan.events,
+        vec![EventChange::Delete {
+            wish_id: "dinner".into()
+        }]
+    );
+    let (after, _) = settle(&wishes, entries, &calendars, true, today());
+    assert!(after.iter().all(|w| w.wish_id != "dinner"));
+}
+
+#[test]
+fn a_bought_event_keeps_its_app_entry() {
+    let mut wishes = first_run();
+    let mut bought = parents("400");
+    bought.status = WishStatus::Bought;
+    details(&mut bought).entry_id = Some("app-1".into());
+    wishes.push(bought);
+    let mut entries = entries();
+    entries.push(app_entry(
+        "app-1",
+        "Parents in NL",
+        "2026-11-30",
+        "2026-12-05",
+    ));
+    let calendars = calendars();
+    assert!(super::plan(&wishes, &state(&entries, &calendars), today()).is_empty());
+    settle(&wishes, entries, &calendars, true, today());
+}
+
+#[test]
+fn a_delete_takes_the_dropped_parts() {
+    let (mut wishes, entries) = after_deletions();
+    let luca_id = holding(&wishes, "2").wish_id.clone();
+    let mut part = plain_wish("cake", "Cake", "20");
+    part.parent_id = Some(luca_id.clone());
+    part.status = WishStatus::Dropped;
+    wishes.push(part);
+    let calendars = calendars();
+    let plan = super::plan(&wishes, &state(&entries, &calendars), today());
+    assert!(
+        plan.events
+            .contains(&EventChange::Delete { wish_id: luca_id })
+    );
+    let (after, _) = settle(&wishes, entries, &calendars, true, today());
+    assert!(after.iter().all(|w| w.wish_id != "cake"));
+    assert_eq!(after.len(), 5);
+}
+
 /// The reconcile through the Service: a ledger built from the writes'
 /// fixture and a calendar file beside it.
 mod service {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use calendar_types::{Entry, Origin, Read};
+    use calendar_types::{Entry, Origin, Read, Role};
     use jiff::civil::date;
     use rust_decimal::Decimal;
     use this_is_giedrius_types::gateway::{
-        EventDetails, Wish, WishDraft, WishKind, WishSource, WishStatus,
+        EventDetails, EventLink, Wish, WishDraft, WishKind, WishSource, WishStatus,
     };
     use this_is_giedrius_types::report::Currency;
     use this_is_giedrius_types::report::events::Became;
@@ -1090,30 +1203,31 @@ mod service {
     }
 
     /// Entries 1, 2, 3, 7 and 8 of the fixture, read by a sync.
-    fn synced(f: &Fixture) {
+    /// What Activities holds: entries 1, 2, 3 and 7 of the fixture.
+    fn activities() -> Vec<Read> {
+        vec![
+            read("g1", "In Lithuania", "2026-12-22", "2027-01-10"),
+            read("g2", "Luca", "2026-12-20", "2026-12-20"),
+            read("g3", "Sanne", "2026-12-27", "2026-12-27"),
+            timed_read(
+                "g7",
+                "Udipta's Defence",
+                "2026-12-17T14:00:00+01:00",
+                "2026-12-17T16:00:00+01:00",
+            ),
+        ]
+    }
+
+    /// A sync that read `activities` in Activities.
+    fn sync(f: &Fixture, activities: &[Read]) {
         let cal = &f.calendar;
         cal.set_calendars(&[
             ("activities".into(), "Activities".into(), false, true),
             ("core".into(), "Core".into(), true, true),
         ])
         .unwrap();
-        cal.store_window(
-            "activities",
-            "2026-12-01",
-            "2027-03-31",
-            &[
-                read("g1", "In Lithuania", "2026-12-22", "2027-01-10"),
-                read("g2", "Luca", "2026-12-20", "2026-12-20"),
-                read("g3", "Sanne", "2026-12-27", "2026-12-27"),
-                timed_read(
-                    "g7",
-                    "Udipta's Defence",
-                    "2026-12-17T14:00:00+01:00",
-                    "2026-12-17T16:00:00+01:00",
-                ),
-            ],
-        )
-        .unwrap();
+        cal.store_window("activities", "2026-12-01", "2027-03-31", activities)
+            .unwrap();
         cal.store_window(
             "core",
             "2026-12-01",
@@ -1128,6 +1242,34 @@ mod service {
         .unwrap();
         cal.set_setting("last_sync", "2026-12-15T08:00:00Z")
             .unwrap();
+    }
+
+    /// Entries 1, 2, 3, 7 and 8 of the fixture, read by a sync.
+    fn synced(f: &Fixture) {
+        sync(f, &activities());
+    }
+
+    const TODAY: (i16, i8, i8) = (2026, 12, 15);
+
+    fn reconcile(f: &Fixture) -> Reconciled {
+        f.service
+            .reconcile_calendar_on(date(TODAY.0, TODAY.1, TODAY.2))
+            .unwrap()
+    }
+
+    /// Planning again against the real ledger and calendar plans nothing.
+    fn assert_settled(f: &Fixture) {
+        let entries = f.calendar.all_entries().unwrap();
+        let calendars = f.calendar.calendars().unwrap();
+        let unread = f.calendar.unread_calendars().unwrap();
+        let cal = crate::calendar_events::CalendarState {
+            entries: &entries,
+            calendars: &calendars,
+            synced: true,
+            unread: &unread,
+        };
+        let again = crate::calendar_events::plan(&wishes(f), &cal, date(TODAY.0, TODAY.1, TODAY.2));
+        assert!(again.is_empty(), "planned again: {again:?}");
     }
 
     fn wishes(f: &Fixture) -> Vec<Wish> {
@@ -1231,6 +1373,7 @@ mod service {
         assert_eq!(on_day.len(), 1, "{on_day:?}");
         assert!(on_day[0].plain);
 
+        assert_settled(&f);
         f.service.drop_wish(&saved.wish_id).unwrap();
         assert!(
             f.calendar
@@ -1309,12 +1452,133 @@ mod service {
         assert!(apps[0].id != left.id && apps[0].id != ghost.id);
         let stored = &named(&wishes(&f), "Parents in NL")[0].clone();
         assert_eq!(entry_of(stored), Some(apps[0].id.as_str()));
+        assert_settled(&f);
         assert!(
             f.service
                 .reconcile_calendar_on(date(2026, 12, 15))
                 .unwrap()
                 .is_nothing()
         );
+    }
+
+    #[test]
+    fn a_role_flip_then_a_save_then_a_sync_loses_nothing() {
+        let f = fixture("flip");
+        synced(&f);
+        reconcile(&f);
+        let before = wishes(&f);
+        // Not read marks every Activities entry removed; Events again
+        // before the next sync read it.
+        f.calendar.set_role("activities", Role::NotRead).unwrap();
+        f.calendar.set_role("activities", Role::Events).unwrap();
+        f.service.save_wish(parents_draft("400")).unwrap();
+        let done = reconcile(&f);
+        assert_eq!((done.deleted, done.flagged), (0, 0), "{done:?}");
+        synced(&f);
+        assert!(reconcile(&f).is_nothing());
+        let after = wishes(&f);
+        for wish in &before {
+            let now = after.iter().find(|w| w.wish_id == wish.wish_id);
+            assert_eq!(now, Some(wish), "{}", wish.name);
+        }
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn a_rename_new_dates_and_a_timed_entry_turned_all_day_are_followed() {
+        let f = fixture("follow");
+        synced(&f);
+        reconcile(&f);
+        let mut moved = activities();
+        moved[0] = read("g1", "In Lithuania and Latvia", "2026-12-21", "2027-01-11");
+        moved[3] = read("g7", "Udipta's Defence", "2026-12-17", "2026-12-17");
+        sync(&f, &moved);
+        let done = reconcile(&f);
+        assert_eq!(done.followed, 2, "{done:?}");
+        assert_settled(&f);
+        let wishes = wishes(&f);
+        let trip = named(&wishes, "In Lithuania and Latvia")[0];
+        let event = trip.event.as_ref().unwrap();
+        assert_eq!(
+            (
+                event.starts_on.as_str(),
+                event.ends_on.as_str(),
+                trip.due_on.as_str()
+            ),
+            ("2026-12-21", "2027-01-11", "2026-12-21")
+        );
+        let defence = named(&wishes, "Udipta's Defence")[0];
+        assert!(!defence.event.as_ref().unwrap().picked_only);
+    }
+
+    #[test]
+    fn deletions_in_google_delete_flag_and_relink() {
+        let f = fixture("deletions");
+        synced(&f);
+        reconcile(&f);
+        let luca = named(&wishes(&f), "Luca")[0].clone();
+        let part = f
+            .service
+            .save_wish(WishDraft {
+                parent_id: Some(luca.wish_id.clone()),
+                name: "Cake".into(),
+                amount: "20".parse().unwrap(),
+                due_on: "2026-12-20".into(),
+                event: None,
+                ..parents_draft("20")
+            })
+            .unwrap();
+        f.service.drop_wish(&part.wish_id).unwrap();
+        let sanne = named(&wishes(&f), "Sanne")[0].clone();
+        f.service
+            .save_wish(edit(&sanne, "80".parse().unwrap()))
+            .unwrap();
+
+        let without: Vec<Read> = activities()
+            .into_iter()
+            .filter(|r| r.google_id != "g2" && r.google_id != "g3")
+            .collect();
+        sync(&f, &without);
+        let done = reconcile(&f);
+        assert_eq!((done.deleted, done.flagged), (1, 1), "{done:?}");
+        assert_settled(&f);
+        let after = wishes(&f);
+        assert!(named(&after, "Luca").is_empty());
+        assert!(named(&after, "Cake").is_empty());
+        let flagged = named(&after, "Sanne")[0];
+        assert_eq!(flagged.event.as_ref().unwrap().link, EventLink::Removed);
+
+        // Sanne is back in Google.
+        let back: Vec<Read> = activities()
+            .into_iter()
+            .filter(|r| r.google_id != "g2")
+            .collect();
+        sync(&f, &back);
+        let done = reconcile(&f);
+        assert_eq!(done.followed, 1, "{done:?}");
+        assert_settled(&f);
+        let relinked = named(&wishes(&f), "Sanne")[0].clone();
+        assert_eq!(relinked.event.as_ref().unwrap().link, EventLink::Google);
+        assert_eq!(relinked.wish_id, sanne.wish_id);
+    }
+
+    #[test]
+    fn a_google_title_with_a_trailing_space_is_kept_through_an_edit() {
+        let f = fixture("title");
+        let mut spaced = activities();
+        spaced[1].title = "Luca ".into();
+        sync(&f, &spaced);
+        reconcile(&f);
+        assert_settled(&f);
+        let luca = named(&wishes(&f), "Luca ")[0].clone();
+        // The edit itself keeps Google's title as it is.
+        let saved = f
+            .service
+            .save_wish(edit(&luca, "30".parse().unwrap()))
+            .unwrap();
+        assert_eq!(saved.name, "Luca ");
+        assert!(reconcile(&f).is_nothing());
+        assert_eq!(named(&wishes(&f), "Luca ").len(), 1);
     }
 
     #[test]

@@ -124,6 +124,7 @@ impl Service {
                 db(tx.execute("UPDATE entries SET removed = 1 WHERE id = ?1", [id]))?;
             }
         }
+        crate::mark_read(&tx, calendar_id)?;
         db(tx.commit())
     }
 

@@ -381,3 +381,34 @@ fn all_entries_come_by_first_day_then_start_then_id() {
         .unwrap();
     assert_eq!(titles(&s.all_entries().unwrap()), ["A", "B", "Dinner"]);
 }
+
+#[test]
+fn a_calendar_is_unread_until_a_window_of_it_is_stored() {
+    let (s, _dir) = service();
+    // Added: unread until its first window.
+    with_calendar(&s);
+    assert_eq!(s.unread_calendars().unwrap(), ["work"]);
+    s.store_window("work", WINDOW.0, WINDOW.1, &[]).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+
+    // Events → Details is still read: no marker.
+    s.set_role("work", Role::Details).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+    s.set_role("work", Role::Events).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+
+    // Not read → Events: unread again until the next window.
+    s.set_role("work", Role::NotRead).unwrap();
+    s.set_role("work", Role::Events).unwrap();
+    assert_eq!(s.unread_calendars().unwrap(), ["work"]);
+    s.store_window("work", WINDOW.0, WINDOW.1, &[]).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+
+    // A known calendar seen again stays read; one that vanished and came
+    // back is unread.
+    with_calendar(&s);
+    assert!(s.unread_calendars().unwrap().is_empty());
+    s.set_calendars(&[]).unwrap();
+    with_calendar(&s);
+    assert_eq!(s.unread_calendars().unwrap(), ["work"]);
+}

@@ -208,7 +208,13 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                 },
                 must: draft.must,
                 parent_id: draft.parent_id,
-                name: name.to_owned(),
+                // Google's title stays byte for byte, or the next reconcile
+                // would follow it back.
+                name: if google_title {
+                    old.name.clone()
+                } else {
+                    name.to_owned()
+                },
                 amount: draft.amount,
                 currency: draft.currency,
                 due_on: draft.due_on,

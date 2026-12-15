@@ -134,6 +134,7 @@ struct CalendarData {
     entries: Vec<Entry>,
     calendars: Vec<CalendarInfo>,
     synced: bool,
+    unread: Vec<String>,
 }
 
 impl CalendarData {
@@ -144,6 +145,7 @@ impl CalendarData {
             synced: calendar
                 .setting("last_sync")?
                 .is_some_and(|s| !s.is_empty()),
+            unread: calendar.unread_calendars()?,
         })
     }
 
@@ -152,6 +154,7 @@ impl CalendarData {
             entries: &self.entries,
             calendars: &self.calendars,
             synced: self.synced,
+            unread: &self.unread,
         }
     }
 }

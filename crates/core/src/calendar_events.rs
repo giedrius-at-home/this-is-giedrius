@@ -34,6 +34,9 @@ pub struct CalendarState<'a> {
     pub calendars: &'a [CalendarInfo],
     /// The `last_sync` setting is non-empty.
     pub synced: bool,
+    /// The calendars not read since they became readable
+    /// (`unread_calendars`): their removed entries are not deletions yet.
+    pub unread: &'a [String],
 }
 
 /// The changes that make the events and the entries match.
@@ -242,12 +245,14 @@ fn holder<'b>(
     }
 }
 
+/// A one-off event that is not a part.
+fn is_event(wish: &Wish) -> bool {
+    wish.kind == WishKind::OneOff && wish.parent_id.is_none() && wish.event.is_some()
+}
+
 /// A planned one-off event that is not a part.
 fn is_planned_event(wish: &Wish) -> bool {
-    wish.status == WishStatus::Planned
-        && wish.kind == WishKind::OneOff
-        && wish.parent_id.is_none()
-        && wish.event.is_some()
+    wish.status == WishStatus::Planned && is_event(wish)
 }
 
 fn entry_of(wish: &Wish) -> Option<&str> {
@@ -289,9 +294,13 @@ pub fn plan(wishes: &[Wish], cal: &CalendarState<'_>, today: Date) -> Plan {
         let mut changes = Vec::new();
         match (event.link, entry_for(wish)) {
             // Deleted in Google, seen by a read of a calendar still read as
-            // Events: not Not read, a Disconnect or a vanished calendar.
+            // Events: not Not read, a Disconnect or a vanished calendar,
+            // nor one read again whose entries no sync has read since.
             (EventLink::Google, Some(e)) if current && e.removed => {
-                if cal.synced && calendars.role(e) == Some(Role::Events) {
+                if cal.synced
+                    && calendars.role(e) == Some(Role::Events)
+                    && !cal.unread.contains(&e.calendar_id)
+                {
                     changes.push(if events::holds_owners(wish, wishes) {
                         EventChange::MarkRemoved { wish_id: id() }
                     } else {
@@ -348,10 +357,13 @@ pub fn plan(wishes: &[Wish], cal: &CalendarState<'_>, today: Date) -> Plan {
     }
 
     // 4. An empty Google-made event whose entry is now a detail goes;
-    // otherwise it stays an event.
+    // otherwise it stays an event. Judged as Google's changes leave it, so
+    // a relinked event goes in the same run.
+    let now: HashMap<&str, &Wish> = followed.iter().map(|w| (w.wish_id.as_str(), w)).collect();
     let mut deleted: HashSet<&str> = HashSet::new();
     for (wish, mut changes) in google {
-        let detail = wish.event.as_ref().is_some_and(|e| {
+        let current = now.get(wish.wish_id.as_str()).copied().unwrap_or(wish);
+        let detail = current.event.as_ref().is_some_and(|e| {
             e.link == EventLink::Google
                 && day_of(&e.ends_on).is_some_and(|ends| ends >= month)
                 && entry_for(wish).is_some_and(|entry| {
@@ -372,11 +384,12 @@ pub fn plan(wishes: &[Wish], cal: &CalendarState<'_>, today: Date) -> Plan {
         plan.events.extend(changes);
     }
 
+    // 6 and 7 hold for every event not dropped: a bought one keeps its
+    // entry too.
     let mut held: HashSet<&str> = HashSet::new();
-    for wish in planned
-        .into_iter()
-        .filter(|w| !deleted.contains(w.wish_id.as_str()))
-    {
+    for wish in wishes.iter().filter(|w| {
+        is_event(w) && w.status != WishStatus::Dropped && !deleted.contains(w.wish_id.as_str())
+    }) {
         let Some(event) = wish.event.as_ref() else {
             continue;
         };
@@ -427,7 +440,7 @@ pub fn plan(wishes: &[Wish], cal: &CalendarState<'_>, today: Date) -> Plan {
         }
     }
 
-    // 8. App entries no planned event holds.
+    // 8. App entries no event that is not dropped holds.
     for entry in cal.entries {
         if entry.origin == Origin::App && !entry.removed && !held.contains(entry.id.as_str()) {
             plan.entries.push(EntryChange::RemoveApp {
