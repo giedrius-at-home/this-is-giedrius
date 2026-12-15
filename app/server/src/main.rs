@@ -33,7 +33,7 @@ use this_is_giedrius_ai::Assistant;
 use this_is_giedrius_bank::{Credentials, Syncer};
 use this_is_giedrius_core::daily::SeriesForecaster;
 use this_is_giedrius_core::forecast_model::ForecastModel;
-use this_is_giedrius_core::service::Service;
+use this_is_giedrius_core::service::{Reconciled, Service};
 use this_is_giedrius_core::spending_email::html::escape;
 use this_is_giedrius_core::spending_email::{Message, Sender, Smtp};
 use this_is_giedrius_notify::giphy::{self, Giphy};
@@ -90,8 +90,9 @@ struct App {
     learn: Option<learn_core::Service>,
     /// How often the tutor may ask a model.
     tutor_limit: learn_commands::Limiter,
-    /// Calendar's data; `None` when it could not be opened.
-    calendar: Option<calendar_core::Service>,
+    /// Calendar's data; `None` when it could not be opened. Shared with
+    /// Money's Service, which matches its events with the entries.
+    calendar: Option<Arc<calendar_core::Service>>,
     /// The Google sign-ins asked for and not yet come back.
     states: oauth::States,
     syncer: Syncer,
@@ -151,7 +152,8 @@ fn main() -> Result<()> {
         calendar: calendar_commands::db_path()
             .and_then(|path| calendar_core::Service::open(&path))
             .inspect_err(|e| eprintln!("calendar: off ({e})"))
-            .ok(),
+            .ok()
+            .map(Arc::new),
         states: oauth::States::new(),
         syncer: Syncer::default(),
         assistant: Assistant::default(),
@@ -165,6 +167,9 @@ fn main() -> Result<()> {
             .ok(),
         giphy: Giphy::new().inspect_err(|e| eprintln!("giphy: {e}")).ok(),
     }));
+    // Money's events follow Calendar's entries; without its file, Money
+    // runs as before.
+    app.service.set_calendar(app.calendar.clone());
     // Notifications are signed by the owner's persona (Gisel or Rafael).
     this_is_giedrius_core::rafael::set_persona(app.service.persona_name());
     install_model(app);
@@ -317,7 +322,14 @@ fn google_callback(stream: &mut TcpStream, app: &'static App, request: &Request)
         calendar_parts(app).and_then(|parts| parts.callback(query).map(|first| (parts, first)));
     match signed_in {
         Ok((parts, first)) => {
-            first.spawn(parts);
+            let handle = first.spawn(parts);
+            // Once the first sync is done and its lock released; only when
+            // it went well.
+            std::thread::spawn(move || {
+                if matches!(handle.join(), Ok(true)) {
+                    reconcile(app);
+                }
+            });
             respond_with(
                 stream,
                 "303 See Other",
@@ -519,7 +531,7 @@ fn moves(app: &App) -> Result<&move_core::Service, String> {
 
 fn calendar(app: &App) -> Result<&calendar_core::Service, String> {
     app.calendar
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| "Calendar's data could not be opened on the server.".to_owned())
 }
 
@@ -530,6 +542,41 @@ fn calendar_parts(app: &App) -> Result<calendar_commands::Parts<'_>, String> {
         states: &app.states,
         revoke: &calendar_commands::revoke_live,
     })
+}
+
+/// The Calendar commands after which Money's events are matched with the
+/// entries, when they answered Ok: only the owner's sync. A role change or
+/// a disconnect alone never matches them; the next good sync does.
+fn reconciles_after(cmd: &str) -> bool {
+    cmd == "calendar_sync_now"
+}
+
+/// After `cmd`, one of Calendar's, answered `answer`.
+fn after_calendar(app: &App, cmd: &str, answer: &Result<Value, String>) {
+    if answer.is_ok() && reconciles_after(cmd) {
+        reconcile(app);
+    }
+}
+
+/// Money's events matched with Calendar's entries, after a sync that went
+/// well (or once at start). What changed is logged as counts; a failure is
+/// logged in fixed words and fails nothing else.
+fn reconcile(app: &App) {
+    reconcile_with(|| app.service.reconcile_calendar());
+}
+
+/// [`reconcile`] with the reconcile as `run`: a panic in it is caught and
+/// logged, so the calendar thread goes on.
+fn reconcile_with(run: impl FnOnce() -> Result<Reconciled, String>) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(Ok(done)) if !done.is_nothing() => eprintln!(
+            "calendar: events matched (created {}, followed {}, deleted {}, flagged {}, entries {})",
+            done.created, done.followed, done.deleted, done.flagged, done.entries
+        ),
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => eprintln!("calendar: events could not be matched with the entries"),
+        Err(_) => eprintln!("calendar: matching the events with the entries stopped"),
+    }
 }
 
 /// The server's date today, `YYYY-MM-DD`.
@@ -651,9 +698,12 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if cmd.starts_with("calendar_") {
-        return calendar_parts(app)?
+        let answer = calendar_parts(app)?
             .run(cmd, args, &today())
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
+        // The sync's lock is released by now.
+        after_calendar(app, cmd, &answer);
+        return answer;
     }
     if cmd.starts_with("move_") {
         return move_parts(app)?
@@ -1520,9 +1570,15 @@ fn schedule(app: &'static App) {
         let Ok(parts) = calendar_parts(app) else {
             return;
         };
+        // Once at start, so hand-made events get their entries even when
+        // Google is never connected.
+        reconcile(app);
         std::thread::sleep(FIRST);
         loop {
-            parts.tick();
+            // Only after a sync that went well, its lock released.
+            if parts.tick() {
+                reconcile(app);
+            }
             std::thread::sleep(calendar_commands::SYNC_EVERY);
         }
     });
@@ -1580,12 +1636,14 @@ mod tests {
     /// The server with its files in `temp`, nothing configured, and
     /// [`TOKEN`] as its token.
     fn app(temp: &Temp) -> App {
-        App {
+        let app = App {
             service: Service::new(temp.0.join("finance.sqlite3")),
             moves: None,
             learn: None,
             tutor_limit: learn_commands::Limiter::default(),
-            calendar: calendar_core::Service::open(&temp.0.join("calendar.sqlite3")).ok(),
+            calendar: calendar_core::Service::open(&temp.0.join("calendar.sqlite3"))
+                .ok()
+                .map(Arc::new),
             states: oauth::States::new(),
             syncer: Syncer::default(),
             assistant: Assistant::new(false),
@@ -1596,7 +1654,9 @@ mod tests {
             pusher: None,
             telegram: None,
             giphy: None,
-        }
+        };
+        app.service.set_calendar(app.calendar.clone());
+        app
     }
 
     /// `request` sent to `handle`, and its whole answer.
@@ -1660,6 +1720,153 @@ mod tests {
         assert!(owner.starts_with("HTTP/1.1 200 OK\r\n"), "{owner}");
         assert!(owner.contains("text/html"), "{owner}");
         assert!(owner.contains("Google Calendar"), "{owner}");
+    }
+
+    #[test]
+    fn the_calendar_writes_reconcile_after() {
+        // Only the owner's sync: a role change or a disconnect alone never
+        // matches the events, the next sync that goes well does.
+        assert!(reconciles_after("calendar_sync_now"));
+        for c in [
+            "calendar_set_role",
+            "calendar_disconnect",
+            "calendar_status",
+            "calendar_entries",
+            "calendar_connect",
+            "calendar_save_client",
+            "save_wish",
+        ] {
+            assert!(!reconciles_after(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_reconcile_that_panics_does_not_stop_the_caller() {
+        let mut ran = 0;
+        for _ in 0..2 {
+            reconcile_with(|| panic!("inside the reconcile"));
+            ran += 1;
+        }
+        reconcile_with(|| Err("no".into()));
+        reconcile_with(|| Ok(Reconciled::default()));
+        assert_eq!(ran, 2, "the loop goes on after a panic");
+    }
+
+    /// Core's small test ledger in the app's file, so Money has data.
+    fn with_ledger(temp: &Temp) {
+        let store = this_is_giedrius_storage::Store::open(&temp.0.join("finance.sqlite3")).unwrap();
+        store
+            .connection()
+            .execute_batch(include_str!(
+                "../../../crates/core/src/writes/test_fixture.sql"
+            ))
+            .unwrap();
+    }
+
+    /// A hand-made event, saved while the calendar was not attached, so
+    /// that it has no app entry yet.
+    fn event_without_entry(app: &App) -> String {
+        let start = jiff::Zoned::now().date() + jiff::Span::new().days(30);
+        let end = start + jiff::Span::new().days(2);
+        app.service.set_calendar(None);
+        let draft = serde_json::json!({"draft": {
+            "name": "Parents in NL",
+            "amount": "400",
+            "currency": {"code": "EUR", "minor_unit": 2},
+            "due_on": start.to_string(),
+            "source": {"kind": "card"},
+            "event": {"starts_on": start.to_string(), "ends_on": end.to_string()},
+        }});
+        let saved = run(app, "save_wish", draft).unwrap();
+        app.service.set_calendar(app.calendar.clone());
+        saved["wish_id"].as_str().unwrap().to_owned()
+    }
+
+    fn entries(app: &App) -> usize {
+        calendar(app).unwrap().all_entries().unwrap().len()
+    }
+
+    #[test]
+    fn only_a_sync_that_answered_ok_matches_the_events() {
+        let temp = Temp::new("after-sync");
+        with_ledger(&temp);
+        let app = app(&temp);
+        event_without_entry(&app);
+        assert_eq!(entries(&app), 0);
+
+        // A failed sync matches nothing: here Google is not connected.
+        let failed = run(&app, "calendar_sync_now", Value::Null);
+        assert!(failed.is_err(), "{failed:?}");
+        assert_eq!(entries(&app), 0);
+        after_calendar(&app, "calendar_sync_now", &Err("HTTP 500".into()));
+        assert_eq!(entries(&app), 0);
+
+        // Another calendar command that answered Ok matches nothing.
+        after_calendar(&app, "calendar_set_role", &Ok(Value::Null));
+        assert_eq!(entries(&app), 0);
+
+        // A sync that answered Ok does: the event gets its app entry.
+        after_calendar(&app, "calendar_sync_now", &Ok(Value::Null));
+        assert_eq!(entries(&app), 1);
+    }
+
+    #[test]
+    fn money_answers_the_calendar_commands_of_its_events() {
+        let temp = Temp::new("money-calendar");
+        with_ledger(&temp);
+        let app = app(&temp);
+        let wish_id = event_without_entry(&app);
+        assert_eq!(
+            run(&app, "event_imports", Value::Null),
+            Ok(serde_json::json!([]))
+        );
+        // The Service answers: a hand-made event has nothing to keep.
+        let kept = run(&app, "keep_event", serde_json::json!({"wish_id": wish_id}));
+        assert_eq!(
+            kept,
+            Err("this event was not removed from the calendar".to_owned())
+        );
+        assert!(run(&app, "keep_event", serde_json::json!({"wish_id": "nope"})).is_err());
+        assert!(run(&app, "keep_event", Value::Null).is_err());
+        assert!(
+            run(
+                &app,
+                "link_calendar_event",
+                serde_json::json!({"event_id": "nope", "into_id": wish_id})
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                &app,
+                "link_calendar_event",
+                serde_json::json!({"event_id": "nope"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn money_runs_without_the_calendar() {
+        let temp = Temp::new("no-calendar");
+        with_ledger(&temp);
+        let mut app = app(&temp);
+        app.calendar = None;
+        app.service.set_calendar(None);
+        let wish_id = event_without_entry(&app);
+        assert_eq!(
+            run(&app, "event_imports", Value::Null),
+            Ok(serde_json::json!([]))
+        );
+        let kept = run(&app, "keep_event", serde_json::json!({"wish_id": wish_id}));
+        assert_eq!(
+            kept,
+            Err("this event was not removed from the calendar".to_owned())
+        );
+        assert_eq!(
+            run(&app, "calendar_status", Value::Null),
+            Err("Calendar's data could not be opened on the server.".to_owned())
+        );
     }
 
     #[test]

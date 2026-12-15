@@ -86,6 +86,8 @@ To look at the UI in a browser against the real data:
 
 The development server writes too. Point it at a copy, never the real file,
 when trying edits: `DEV_DB=/path/to/copy.sqlite3 cargo run --release -p this-is-giedrius-devserver …`.
+With `DEV_DB` set and no `CALENDAR_DB`, Calendar's file is `calendar.sqlite3`
+beside the copy: to see calendar entries on a copy, copy `calendar.sqlite3` beside it too.
 
 Before the first write of each session the app saves a copy of the database
 to `~/Library/Application Support/this-is-giedrius/backups/` (the last ten are kept).
@@ -556,7 +558,19 @@ Then open `http://127.0.0.1:1430/#learn`.
 The owner's Google Calendar, read into the app's own file `calendar.sqlite3`
 beside the others. Only the server syncs, every five minutes, and the server
 serves the sign-in's return at `GET /google/callback`. The desktop app in
-local mode and the devserver have no sync and show an empty calendar.
+local mode and the devserver have no sync: each reads the calendar file
+beside its ledger (the devserver's beside its ledger copy), which holds
+nothing from Google unless a synced file was copied there.
+
+- **Money's events**: each entry of an Events calendar becomes an event in
+  Money. An all-day or multi-day entry owns its days (their day-to-day
+  spending is the event's); a timed or repeating one owns only the payments
+  picked into it. A new event has no budget yet, which is not €0: €0 means
+  it is not a money event. When an entry is deleted in Google, an event with
+  nothing of the owner's in it goes; one that holds anything of his is
+  flagged "Removed from the calendar", to keep in the app or drop. Settings
+  lists what was read and what each entry became. Nothing is written to
+  Google.
 
 - **What is read and kept**: the title, the times and the location of each
   entry; never the descriptions or the guests. The window runs from the

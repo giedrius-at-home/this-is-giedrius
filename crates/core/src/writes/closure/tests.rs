@@ -843,6 +843,7 @@ fn wish_db(amount: &str) -> (crate::writes::fixture::Db, String) {
         kind: Default::default(),
         must: false,
         event: None,
+        zero_typed: false,
     };
     let wish = db
         .write(|w, snap| crate::writes::wishes::save_wish(w, snap, draft))

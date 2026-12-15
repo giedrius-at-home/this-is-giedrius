@@ -59,6 +59,12 @@ struct MoveWishArgs {
 }
 
 #[derive(Deserialize)]
+struct LinkEventArgs {
+    event_id: String,
+    into_id: String,
+}
+
+#[derive(Deserialize)]
 struct WishIdArgs {
     wish_id: String,
 }
@@ -216,6 +222,10 @@ pub fn run(
         "close_event" => {
             parse::<CloseEventArgs>(args).and_then(|a| ok(service.close_event(&a.wish_id, a.close)))
         }
+        "keep_event" => parse::<WishIdArgs>(args).and_then(|a| ok(service.keep_event(&a.wish_id))),
+        "link_calendar_event" => parse::<LinkEventArgs>(args)
+            .and_then(|a| ok(service.link_calendar_event(&a.event_id, &a.into_id))),
+        "event_imports" => ok(service.event_imports()),
         "move_wish" => parse::<MoveWishArgs>(args)
             .and_then(|a| ok(service.move_wish(&a.wish_id, a.event_id.as_deref()))),
         "set_event_transaction" => parse::<EventTransactionArgs>(args)

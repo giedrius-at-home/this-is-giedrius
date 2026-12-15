@@ -489,6 +489,7 @@ pub fn monthly_budget(
             expected: Vec::new(),
             to_events: Vec::new(),
             week: None,
+            unpriced: false,
         }
     };
 
@@ -510,7 +511,12 @@ pub fn monthly_budget(
         .map(|g| row(&g.id, &g.name, g.amount, extra_pending))
         .collect();
     let mut event_rows = Vec::new();
-    for claim in inputs.events.iter().filter(|c| c.currency == plan.currency) {
+    // An event at €0 owns nothing and has no row.
+    for claim in inputs
+        .events
+        .iter()
+        .filter(|c| c.currency == plan.currency && c.owns != events::Owns::Nothing)
+    {
         let ahead = picked_ahead
             .get(claim.key.as_str())
             .copied()
@@ -540,6 +546,7 @@ pub fn monthly_budget(
         );
         event_row.reserved = Decimal::ZERO;
         event_row.scheduled = Decimal::ZERO;
+        event_row.unpriced = claim.unpriced;
         // The running month's groups hand over what they usually spend on
         // the event's days: those days are not theirs.
         if let (Some(share), true) = (share, month == current_month) {
@@ -1423,6 +1430,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_zero_event_has_no_budget_row() {
+        let zero = EventClaim {
+            rest: d(0),
+            owns: crate::events::Owns::Nothing,
+            ..parents()
+        };
+        let transactions = [tx("groceries", "50")];
+        let view = report_with_events(None, &transactions, &[], &[], &[zero]);
+        assert!(view.events.is_empty(), "{:?}", view.events);
+        assert_eq!(view.groups[0].spent, d(50));
+    }
+
+    #[test]
     fn an_events_days_leave_the_groups_and_the_month_total_stays_whole() {
         let transactions = [tx("groceries", "50")];
         let plain = report(None, &transactions, &[], &[]);
@@ -1553,6 +1573,18 @@ pub(crate) mod tests {
         // €300 for the days plus the €100 already paid: not over.
         assert_eq!((row.planned, row.spent), (d(400), d(100)));
         assert_eq!(row.remaining, d(300));
+    }
+
+    #[test]
+    fn an_unpriced_events_row_says_so() {
+        let mut claim = parents();
+        claim.rest = Decimal::ZERO;
+        claim.unpriced = true;
+        let transactions = [on(tx("dinner", "40"), "2026-09-10")];
+        let view = report_with_events(None, &transactions, &[], &[], &[claim]);
+        assert!(view.events[0].unpriced);
+        let view = report_with_events(None, &transactions, &[], &[], &[parents()]);
+        assert!(!view.events[0].unpriced);
     }
 
     fn extra_group(id: &str, amount: i64) -> BudgetGroup {

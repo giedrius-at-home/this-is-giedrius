@@ -323,8 +323,9 @@ impl Parts<'_> {
             eprintln!("calendar: Google's access could not be revoked ({why})");
         }
         secrets::delete(Item::GoogleRefreshToken).map_err(|e| e.to_string())?;
-        self.calendar.remove_google_entries()?;
-        self.calendar.set_setting("last_sync", "")?;
+        // One transaction: a reconcile in between would read the removed
+        // entries as deleted in Google.
+        self.calendar.forget_google()?;
         self.calendar.set_setting("error", "")
     }
 
@@ -363,30 +364,35 @@ impl Parts<'_> {
     /// One sync when Google is connected, every [`SYNC_EVERY`]; what fails
     /// is left in the status. While the owner must sign in again Google is
     /// not asked at all, and a failure is logged only when it differs from
-    /// the last one.
-    pub fn tick(&self) {
+    /// the last one. Answers whether a sync ran and went well; the sync
+    /// lock is released by then.
+    pub fn tick(&self) -> bool {
         match secret(Item::GoogleRefreshToken) {
             Ok(Some(_)) => {}
-            Ok(None) => return,
+            Ok(None) => return false,
             Err(why) => {
                 eprintln!("calendar: {why}");
-                return;
+                return false;
             }
         }
         let before = match self.calendar.setting("error") {
             Ok(error) => error.unwrap_or_default(),
             Err(why) => {
                 eprintln!("calendar: {why}");
-                return;
+                return false;
             }
         };
         if !tick_wanted(&before) {
-            return;
+            return false;
         }
-        if let Err(why) = self.sync_live()
-            && worth_telling(&before, &why)
-        {
-            eprintln!("calendar: sync failed ({why})");
+        match self.sync_live() {
+            Ok(()) => true,
+            Err(why) => {
+                if worth_telling(&before, &why) {
+                    eprintln!("calendar: sync failed ({why})");
+                }
+                false
+            }
         }
     }
 
@@ -470,25 +476,30 @@ impl std::fmt::Debug for FirstSync {
 }
 
 impl FirstSync {
-    /// Run it on a thread of its own.
-    pub fn spawn(self, parts: Parts<'static>) -> std::thread::JoinHandle<()> {
+    /// Run it on a thread of its own; the thread answers whether the sync
+    /// ran and went well, once the sync lock is released.
+    pub fn spawn(self, parts: Parts<'static>) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || self.run_on(&parts, jiff::Zoned::now().date(), &now()))
     }
 
     /// Under the sync lock, as a tick; what fails is left in the status and
-    /// logged.
-    fn run_on(self, parts: &Parts<'_>, today: Date, now: &str) {
+    /// logged. Answers whether the sync ran and went well.
+    fn run_on(self, parts: &Parts<'_>, today: Date, now: &str) -> bool {
         let _syncing = syncing();
         match secret(Item::GoogleRefreshToken) {
             Ok(Some(saved)) if saved.expose() == self.refresh_token.expose() => {}
-            Ok(_) => return,
+            Ok(_) => return false,
             Err(why) => {
                 eprintln!("calendar: {why}");
-                return;
+                return false;
             }
         }
-        if let Err(why) = sync(parts.calendar, self.google.as_ref(), today, now) {
-            eprintln!("calendar: the first sync failed ({why})");
+        match sync(parts.calendar, self.google.as_ref(), today, now) {
+            Ok(()) => true,
+            Err(why) => {
+                eprintln!("calendar: the first sync failed ({why})");
+                false
+            }
         }
     }
 }
@@ -1036,7 +1047,10 @@ mod tests {
         assert_eq!(read_status().error, "");
         assert!(ids(&s).is_empty(), "nothing is read before the first sync");
         assert!(!format!("{first:?}").contains("refresh-0"));
-        first.run_on(&parts, TODAY, NOW);
+        assert!(
+            first.run_on(&parts, TODAY, NOW),
+            "a first sync that went well says so"
+        );
         assert_eq!(ids(&s), ["a1", "a2", "c1"]);
         assert_eq!(read_status().last_sync.as_deref(), Some(NOW));
 
@@ -1046,7 +1060,10 @@ mod tests {
             .unwrap();
         call("calendar_disconnect", json!({})).unwrap();
         assert_eq!(revoked_now(), ["refresh-0"]);
-        first.run_on(&parts, TODAY, LATER);
+        assert!(
+            !first.run_on(&parts, TODAY, LATER),
+            "a skipped first sync says so"
+        );
         assert!(ids(&s).is_empty());
         assert_eq!(read_status().last_sync, None);
 
@@ -1060,9 +1077,22 @@ mod tests {
         let first = spawned
             .signed_in(Box::new(Fake::default()), "refresh-s".into())
             .unwrap();
-        first.spawn(spawned).join().unwrap();
+        assert!(first.spawn(spawned).join().unwrap());
         assert!(spawned.calendar.setting("last_sync").unwrap().is_some());
+
+        // A first sync that fails says so.
+        let failing = Fake {
+            list_fails: Some("HTTP 500".into()),
+            ..Fake::default()
+        };
+        let first = spawned
+            .signed_in(Box::new(failing), "refresh-s".into())
+            .unwrap();
+        assert!(!first.spawn(spawned).join().unwrap());
         secrets::delete(Item::GoogleRefreshToken).unwrap();
+
+        // A tick with Google not connected syncs nothing, and says so.
+        assert!(!spawned.tick());
 
         // Roles.
         sync(&s, &three(), TODAY, NOW).unwrap();

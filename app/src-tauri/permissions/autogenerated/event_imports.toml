@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-event-imports"
+description = "Enables the event_imports command without any pre-configured scope."
+commands.allow = ["event_imports"]
+
+[[permission]]
+identifier = "deny-event-imports"
+description = "Denies the event_imports command without any pre-configured scope."
+commands.deny = ["event_imports"]

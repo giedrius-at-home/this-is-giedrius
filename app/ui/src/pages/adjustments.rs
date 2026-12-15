@@ -829,6 +829,7 @@ mod tests {
                 expected: Vec::new(),
                 to_events: Vec::new(),
                 week: None,
+                unpriced: false,
             },
             budgeted,
             group: (!budgeted).then(|| "Shopping".into()),
