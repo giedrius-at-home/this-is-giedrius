@@ -995,6 +995,7 @@ pub fn fallback_tab(tabs: &[TabView], gone: &str) -> String {
 fn main() {
     console_error_panic_hook::set_once();
     api::keep_details_open();
+    api::watch_connection();
     leptos::mount::mount_to_body(App);
 }
 
