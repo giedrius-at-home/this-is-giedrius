@@ -26,7 +26,7 @@ use this_is_giedrius_types::plot::{PlotData, PlotSpec};
 use this_is_giedrius_types::report::closure::{
     AccountRoleDraft, ClosureAction, ClosureView, UnclassifiedAccounts,
 };
-use this_is_giedrius_types::report::events::EventsView;
+use this_is_giedrius_types::report::events::{CalendarImport, EventsView};
 use this_is_giedrius_types::report::review::{TransactionSearchQuery, TransactionSearchResult};
 use this_is_giedrius_types::report::wishes::WishesView;
 use this_is_giedrius_types::report::{Dashboard, ReviewReport};
@@ -232,6 +232,28 @@ fn wish_back_from_event(service: State<'_, Service>, wish_id: String) -> Result<
 #[tauri::command(async, rename_all = "snake_case")]
 fn close_event(service: State<'_, Service>, wish_id: String, close: bool) -> Result<Wish, String> {
     traced("close_event", service.close_event(&wish_id, close))
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+fn keep_event(service: State<'_, Service>, wish_id: String) -> Result<Wish, String> {
+    traced("keep_event", service.keep_event(&wish_id))
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+fn link_calendar_event(
+    service: State<'_, Service>,
+    event_id: String,
+    into_id: String,
+) -> Result<Wish, String> {
+    traced(
+        "link_calendar_event",
+        service.link_calendar_event(&event_id, &into_id),
+    )
+}
+
+#[tauri::command(async, rename_all = "snake_case")]
+fn event_imports(service: State<'_, Service>) -> Result<Vec<CalendarImport>, String> {
+    traced("event_imports", service.event_imports())
 }
 
 #[tauri::command(async, rename_all = "snake_case")]
@@ -639,6 +661,9 @@ fn main() {
             plan_wish_as_event,
             wish_back_from_event,
             close_event,
+            keep_event,
+            link_calendar_event,
+            event_imports,
             move_wish,
             set_event_transaction,
             drop_wish,
@@ -725,6 +750,11 @@ fn main() {
             _ => local(invoke),
         })
         .setup(move |app| {
+            // Local mode: Money's events follow Calendar's entries; without
+            // its file, Money runs as before.
+            if let Some(calendar) = calendar {
+                app.state::<Service>().set_calendar(calendar.shared());
+            }
             update::schedule(app.handle().clone());
             if remote.is_none() {
                 bank::schedule(app.handle().clone());

@@ -5,15 +5,27 @@
 //! Calendar is the server's, as every other command (`remote.rs`), and
 //! nothing here runs.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 use tauri::ipc::{Invoke, InvokeBody};
 
 /// Calendar's file, or why it could not be opened.
-pub struct Local(Result<calendar_core::Service, String>);
+pub struct Local(Result<Arc<calendar_core::Service>, String>);
 
 impl Local {
     pub fn open() -> Self {
-        Self(calendar_commands::db_path().and_then(|path| calendar_core::Service::open(&path)))
+        Self(
+            calendar_commands::db_path()
+                .and_then(|path| calendar_core::Service::open(&path))
+                .map(Arc::new),
+        )
+    }
+
+    /// Calendar's file for Money's Service, which matches its events with
+    /// the entries; `None` when it could not be opened.
+    pub fn shared(&self) -> Option<Arc<calendar_core::Service>> {
+        self.0.as_ref().ok().cloned()
     }
 
     fn answer(&self, cmd: &str, args: Value) -> Result<Value, String> {

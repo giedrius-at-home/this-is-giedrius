@@ -34,6 +34,8 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or(this_is_giedrius_storage::default_db_path()?);
     let store = Arc::new(Service::new(db));
+    // Without Calendar's file, Money runs as before.
+    store.set_calendar(CALENDAR.as_ref().ok().cloned());
     let dist = Arc::new(dist);
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))?;
     eprintln!("finance-devserver on http://127.0.0.1:{port}");
@@ -103,9 +105,12 @@ static LEARN: std::sync::LazyLock<Result<learn_core::Service, String>> =
     });
 
 /// Calendar's data: `CALENDAR_DB`, or the real file beside the ledger.
-static CALENDAR: std::sync::LazyLock<Result<calendar_core::Service, String>> =
+/// Shared with Money's Service, which matches its events with the entries.
+static CALENDAR: std::sync::LazyLock<Result<Arc<calendar_core::Service>, String>> =
     std::sync::LazyLock::new(|| {
-        calendar_commands::db_path().and_then(|path| calendar_core::Service::open(&path))
+        calendar_commands::db_path()
+            .and_then(|path| calendar_core::Service::open(&path))
+            .map(Arc::new)
     });
 
 fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
