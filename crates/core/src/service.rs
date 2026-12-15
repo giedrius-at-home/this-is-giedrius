@@ -2,10 +2,13 @@
 //! snapshot between refreshes and runs every read and write the screens ask
 //! for. The Tauri commands and the development server are thin wrappers.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use calendar_types::{CalendarInfo, Entry};
 use jiff::Zoned;
+use jiff::civil::Date;
 use rust_decimal::Decimal;
 use this_is_giedrius_storage::Store;
 use this_is_giedrius_types::DataStatus;
@@ -13,7 +16,7 @@ use this_is_giedrius_types::gateway::{EventPick, Wish, WishDraft, WishPurchase, 
 use this_is_giedrius_types::report::closure::{
     AccountRoleDraft, ClosureAction, ClosureView, UnclassifiedAccounts,
 };
-use this_is_giedrius_types::report::events::EventsView;
+use this_is_giedrius_types::report::events::{CalendarImport, EventsView};
 use this_is_giedrius_types::report::review::{
     self as rv, TransactionSearchQuery, TransactionSearchResult,
 };
@@ -21,6 +24,7 @@ use this_is_giedrius_types::report::wishes::WishesView;
 use this_is_giedrius_types::report::{Dashboard, ReviewReport};
 
 use crate::alerts::{Notification, Notifier, Outcome};
+use crate::calendar_events::{self, CalendarState, EntryChange, EventChange, Plan};
 use crate::daily::SeriesForecaster;
 use crate::forecast_model::{ForecastModel, ModelRunner, RunStatus};
 use crate::writes::Writer;
@@ -100,6 +104,90 @@ impl std::fmt::Debug for AlertSink {
     }
 }
 
+/// One calendar reconcile at a time in this process: a sync tick and an
+/// owner's save that reconcile at once must not both make an event or an
+/// entry.
+static RECONCILING: Mutex<()> = Mutex::new(());
+
+/// What a calendar reconcile changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reconciled {
+    /// Events made from entries.
+    pub created: usize,
+    /// Events that took their entry's name and dates, or got it back.
+    pub followed: usize,
+    pub deleted: usize,
+    /// Events marked removed from the calendar.
+    pub flagged: usize,
+    /// Changes to the calendar's entries.
+    pub entries: usize,
+}
+
+impl Reconciled {
+    pub fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What the planner reads of the calendar, owned.
+struct CalendarData {
+    entries: Vec<Entry>,
+    calendars: Vec<CalendarInfo>,
+    synced: bool,
+}
+
+impl CalendarData {
+    fn read(calendar: &calendar_core::Service) -> Result<Self, String> {
+        Ok(Self {
+            entries: calendar.all_entries()?,
+            calendars: calendar.calendars()?,
+            synced: calendar
+                .setting("last_sync")?
+                .is_some_and(|s| !s.is_empty()),
+        })
+    }
+
+    fn state(&self) -> CalendarState<'_> {
+        CalendarState {
+            entries: &self.entries,
+            calendars: &self.calendars,
+            synced: self.synced,
+        }
+    }
+}
+
+/// Make the calendar's side of `plan`; answers the entry each `CreateApp`
+/// made, by wish id.
+fn apply_entries(
+    calendar: &calendar_core::Service,
+    plan: &Plan,
+) -> Result<HashMap<String, String>, String> {
+    let mut made = HashMap::new();
+    for change in &plan.entries {
+        match change {
+            EntryChange::CreateApp {
+                wish_id,
+                title,
+                first_day,
+                last_day,
+                plain,
+            } => {
+                let entry = calendar.create_app_entry(title, first_day, last_day, *plain)?;
+                made.insert(wish_id.clone(), entry.id);
+            }
+            EntryChange::UpdateApp {
+                entry_id,
+                title,
+                first_day,
+                last_day,
+            } => calendar.update_app_entry(entry_id, title, first_day, last_day)?,
+            EntryChange::SetPlain { entry_id, plain } => calendar.set_plain(entry_id, *plain)?,
+            EntryChange::RemoveApp { entry_id } => calendar.remove_app_entry(entry_id)?,
+        }
+    }
+    Ok(made)
+}
+
 #[derive(Debug)]
 pub struct Service {
     path: PathBuf,
@@ -109,6 +197,8 @@ pub struct Service {
     alerts: AlertSink,
     /// The daily forecast's model (TimesFM), when the app has one.
     model: Mutex<Option<Arc<ModelRunner>>>,
+    /// The calendar Money's events follow, when the app has one.
+    calendar: Mutex<Option<Arc<calendar_core::Service>>>,
 }
 
 impl Service {
@@ -119,7 +209,128 @@ impl Service {
             writer: Mutex::new(None),
             alerts: AlertSink::default(),
             model: Mutex::new(None),
+            calendar: Mutex::new(None),
         }
+    }
+
+    /// Follow `calendar` from now on (`None`: events have no entries).
+    pub fn set_calendar(&self, calendar: Option<Arc<calendar_core::Service>>) {
+        if let Ok(mut slot) = self.calendar.lock() {
+            *slot = calendar;
+        }
+    }
+
+    fn calendar(&self) -> Option<Arc<calendar_core::Service>> {
+        self.calendar.lock().ok().and_then(|c| c.clone())
+    }
+
+    /// Today in the data's time zone.
+    fn today(&self) -> Result<Date, String> {
+        self.read_snapshot(|snap| Zoned::now().with_time_zone(snap.zone.clone()).date())
+    }
+
+    /// Make the events and the calendar's entries match, for today in the
+    /// data's zone. Nothing happens with no calendar attached.
+    pub fn reconcile_calendar(&self) -> Result<Reconciled, String> {
+        if self.calendar().is_none() {
+            return Ok(Reconciled::default());
+        }
+        self.reconcile_calendar_on(self.today()?)
+    }
+
+    /// [`Service::reconcile_calendar`] on `today`. The calendar's changes
+    /// are made first, then the ledger's in one write that plans again on
+    /// the wishes as they then stand, so a save made in between is kept. An
+    /// entry made for a wish that is then gone is swept by the next run.
+    pub fn reconcile_calendar_on(&self, today: Date) -> Result<Reconciled, String> {
+        let Some(calendar) = self.calendar() else {
+            return Ok(Reconciled::default());
+        };
+        let _one = RECONCILING.lock().unwrap_or_else(|e| e.into_inner());
+        let data = CalendarData::read(&calendar)?;
+        let wishes = self.read_store(crate::wishes::store::load_wishes)?;
+        let first = calendar_events::plan(&wishes, &data.state(), today);
+        if first.is_empty() {
+            return Ok(Reconciled::default());
+        }
+        let made = apply_entries(&calendar, &first)?;
+        let entries = first.entries.len();
+        self.write_if_changed(|w, _| {
+            let before = crate::wishes::store::load_wishes(&w.tx)?;
+            let again = calendar_events::plan(&before, &data.state(), today);
+            // An entry goes to the wish only while it still wants one.
+            let made: HashMap<String, String> = again
+                .entries
+                .iter()
+                .filter_map(|c| match c {
+                    EntryChange::CreateApp { wish_id, .. } => {
+                        made.get(wish_id).map(|id| (wish_id.clone(), id.clone()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let events = Plan {
+                entries: Vec::new(),
+                events: again.events,
+            };
+            let count = |f: fn(&EventChange) -> bool| events.events.iter().filter(|c| f(c)).count();
+            let done = Reconciled {
+                created: count(|c| matches!(c, EventChange::Create { .. })),
+                followed: count(|c| {
+                    matches!(c, EventChange::Follow { .. } | EventChange::Relink { .. })
+                }),
+                deleted: count(|c| matches!(c, EventChange::Delete { .. })),
+                flagged: count(|c| matches!(c, EventChange::MarkRemoved { .. })),
+                entries,
+            };
+            let mut ids = Vec::new();
+            for _ in 0..done.created {
+                // uuid4().hex, as `save_wish` names a wish.
+                let id: String =
+                    w.tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+                ids.push(format!("wish-{id}"));
+            }
+            let mut ids = ids.into_iter();
+            let after = calendar_events::applied(
+                &before,
+                &events,
+                &made,
+                &mut || ids.next().unwrap_or_default(),
+                &w.stamp(),
+            );
+            crate::writes::calendar::apply(w, &before, &after)?;
+            Ok(done)
+        })
+    }
+
+    /// After an owner's write that touched an event: its entry follows. A
+    /// failed reconcile is logged; the write stands.
+    fn reconciled<T>(&self, written: Result<T, String>) -> Result<T, String> {
+        if written.is_ok()
+            && let Err(why) = self.reconcile_calendar()
+        {
+            eprintln!("calendar: events not matched ({why})");
+        }
+        written
+    }
+
+    /// Every entry read and what it became, for today in the data's zone;
+    /// empty with no calendar attached.
+    pub fn event_imports(&self) -> Result<Vec<CalendarImport>, String> {
+        if self.calendar().is_none() {
+            return Ok(Vec::new());
+        }
+        self.event_imports_on(self.today()?)
+    }
+
+    /// [`Service::event_imports`] on `today`.
+    pub fn event_imports_on(&self, today: Date) -> Result<Vec<CalendarImport>, String> {
+        let Some(calendar) = self.calendar() else {
+            return Ok(Vec::new());
+        };
+        let data = CalendarData::read(&calendar)?;
+        let wishes = self.read_store(crate::wishes::store::load_wishes)?;
+        Ok(calendar_events::imports(&wishes, &data.state(), today))
     }
 
     /// Deliver alerts through `notifier` from now on (the app registers its
@@ -463,7 +674,8 @@ impl Service {
     }
 
     pub fn save_wish(&self, draft: WishDraft) -> Result<Wish, String> {
-        self.write(|w, snap| crate::writes::wishes::save_wish(w, snap, draft))
+        let saved = self.write(|w, snap| crate::writes::wishes::save_wish(w, snap, draft));
+        self.reconciled(saved)
     }
 
     pub fn record_wish_saved(&self, wish_id: &str, saved: Decimal) -> Result<Wish, String> {
@@ -472,16 +684,28 @@ impl Service {
 
     /// The events screen: wishes with dates, judged and tracked.
     pub fn events(&self) -> Result<EventsView, String> {
+        // Without the calendar's entries the events list no details.
+        let calendar = self.calendar().and_then(|c| {
+            CalendarData::read(&c)
+                .inspect_err(|why| eprintln!("calendar: details not read ({why})"))
+                .ok()
+        });
         self.read_forecast(|store, snap, now, model| {
             let dash = dashboard::dashboard(store, snap, now, model)?;
             let wishes = crate::wishes::store::load_wishes(store.connection())?;
             let settings = crate::wishes::store::load_wish_settings(store.connection())?;
+            let details = calendar
+                .as_ref()
+                .map(|c| calendar_events::details_of(&wishes, &c.state()))
+                .unwrap_or_default();
             Ok(crate::wishes::events_view(
                 &dash,
                 &snap.budget_plans,
                 &snap.bills,
                 &wishes,
                 &settings,
+                &details,
+                &calendar_events::same_as(&wishes),
             ))
         })
     }
@@ -492,19 +716,25 @@ impl Service {
         starts_on: &str,
         ends_on: &str,
     ) -> Result<Wish, String> {
-        self.write(|w, _| crate::writes::wishes::plan_as_event(w, wish_id, starts_on, ends_on))
+        let planned =
+            self.write(|w, _| crate::writes::wishes::plan_as_event(w, wish_id, starts_on, ends_on));
+        self.reconciled(planned)
     }
 
     pub fn wish_back_from_event(&self, wish_id: &str) -> Result<Wish, String> {
-        self.write(|w, _| crate::writes::wishes::back_from_event(w, wish_id))
+        let back = self.write(|w, _| crate::writes::wishes::back_from_event(w, wish_id));
+        self.reconciled(back)
     }
 
     pub fn keep_event(&self, wish_id: &str) -> Result<Wish, String> {
-        self.write(|w, _| crate::writes::wishes::keep_event(w, wish_id))
+        let kept = self.write(|w, _| crate::writes::wishes::keep_event(w, wish_id));
+        self.reconciled(kept)
     }
 
     pub fn link_calendar_event(&self, event_id: &str, into_id: &str) -> Result<Wish, String> {
-        self.write(|w, _| crate::writes::wishes::link_calendar_event(w, event_id, into_id))
+        let linked =
+            self.write(|w, _| crate::writes::wishes::link_calendar_event(w, event_id, into_id));
+        self.reconciled(linked)
     }
 
     pub fn close_event(&self, wish_id: &str, close: bool) -> Result<Wish, String> {
@@ -531,7 +761,8 @@ impl Service {
     }
 
     pub fn drop_wish(&self, wish_id: &str) -> Result<(), String> {
-        self.write(|w, _| crate::writes::wishes::drop_wish(w, wish_id))
+        let dropped = self.write(|w, _| crate::writes::wishes::drop_wish(w, wish_id));
+        self.reconciled(dropped)
     }
 
     /// Buys a wish, recording the cuts its unsaved gap needs this month. The

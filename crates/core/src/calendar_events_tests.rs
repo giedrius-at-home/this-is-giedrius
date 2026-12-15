@@ -1011,3 +1011,375 @@ fn same_as_a_wish_or_an_app_event() {
     );
     assert_eq!(same_as(&wishes).len(), 1);
 }
+
+/// The reconcile through the Service: a ledger built from the writes'
+/// fixture and a calendar file beside it.
+mod service {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use calendar_types::{Entry, Origin, Read};
+    use jiff::civil::date;
+    use rust_decimal::Decimal;
+    use this_is_giedrius_types::gateway::{
+        EventDetails, Wish, WishDraft, WishKind, WishSource, WishStatus,
+    };
+    use this_is_giedrius_types::report::Currency;
+    use this_is_giedrius_types::report::events::Became;
+
+    use crate::service::{Reconciled, Service};
+
+    struct Fixture {
+        service: Service,
+        calendar: Arc<calendar_core::Service>,
+        dir: PathBuf,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A ledger and an attached calendar with Activities (Events) and Core
+    /// (Details), nothing stored in it yet.
+    fn fixture(name: &str) -> Fixture {
+        let dir =
+            std::env::temp_dir().join(format!("finance-calendar-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("finance.sqlite3");
+        let store = this_is_giedrius_storage::Store::open(&path).unwrap();
+        store
+            .connection()
+            .execute_batch(include_str!("writes/test_fixture.sql"))
+            .unwrap();
+        drop(store);
+        let calendar =
+            Arc::new(calendar_core::Service::open(&dir.join("calendar.sqlite3")).unwrap());
+        let service = Service::new(path);
+        service.set_calendar(Some(calendar.clone()));
+        Fixture {
+            service,
+            calendar,
+            dir,
+        }
+    }
+
+    fn read(google_id: &str, title: &str, first: &str, last: &str) -> Read {
+        Read {
+            google_id: google_id.into(),
+            title: title.into(),
+            location: String::new(),
+            all_day: true,
+            first_day: first.into(),
+            last_day: last.into(),
+            starts_at: None,
+            ends_at: None,
+            repeating: false,
+        }
+    }
+
+    fn timed_read(google_id: &str, title: &str, starts: &str, ends: &str) -> Read {
+        Read {
+            all_day: false,
+            starts_at: Some(starts.into()),
+            ends_at: Some(ends.into()),
+            ..read(google_id, title, &starts[..10], &ends[..10])
+        }
+    }
+
+    /// Entries 1, 2, 3, 7 and 8 of the fixture, read by a sync.
+    fn synced(f: &Fixture) {
+        let cal = &f.calendar;
+        cal.set_calendars(&[
+            ("activities".into(), "Activities".into(), false, true),
+            ("core".into(), "Core".into(), true, true),
+        ])
+        .unwrap();
+        cal.store_window(
+            "activities",
+            "2026-12-01",
+            "2027-03-31",
+            &[
+                read("g1", "In Lithuania", "2026-12-22", "2027-01-10"),
+                read("g2", "Luca", "2026-12-20", "2026-12-20"),
+                read("g3", "Sanne", "2026-12-27", "2026-12-27"),
+                timed_read(
+                    "g7",
+                    "Udipta's Defence",
+                    "2026-12-17T14:00:00+01:00",
+                    "2026-12-17T16:00:00+01:00",
+                ),
+            ],
+        )
+        .unwrap();
+        cal.store_window(
+            "core",
+            "2026-12-01",
+            "2027-03-31",
+            &[timed_read(
+                "g8",
+                "Flight to Kaunas (FR 938)",
+                "2026-12-22T18:15:00+01:00",
+                "2026-12-22T21:30:00+02:00",
+            )],
+        )
+        .unwrap();
+        cal.set_setting("last_sync", "2026-12-15T08:00:00Z")
+            .unwrap();
+    }
+
+    fn wishes(f: &Fixture) -> Vec<Wish> {
+        f.service
+            .read_store(crate::wishes::store::load_wishes)
+            .unwrap()
+    }
+
+    fn named<'a>(wishes: &'a [Wish], name: &str) -> Vec<&'a Wish> {
+        wishes.iter().filter(|w| w.name == name).collect()
+    }
+
+    fn app_entries(f: &Fixture) -> Vec<Entry> {
+        f.calendar
+            .all_entries()
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.origin == Origin::App && !e.removed)
+            .collect()
+    }
+
+    fn entry_of(wish: &Wish) -> Option<&str> {
+        wish.event.as_ref()?.entry_id.as_deref()
+    }
+
+    fn parents_draft(amount: &str) -> WishDraft {
+        WishDraft {
+            wish_id: None,
+            parent_id: None,
+            name: "Parents in NL".into(),
+            amount: amount.parse().unwrap(),
+            currency: Currency::eur(),
+            due_on: "2026-12-22".into(),
+            source: WishSource::Card,
+            kind: WishKind::OneOff,
+            must: false,
+            event: Some(EventDetails {
+                starts_on: "2026-12-22".into(),
+                ends_on: "2027-01-10".into(),
+                ..EventDetails::default()
+            }),
+            zero_typed: false,
+        }
+    }
+
+    fn edit(wish: &Wish, amount: Decimal) -> WishDraft {
+        WishDraft {
+            wish_id: Some(wish.wish_id.clone()),
+            parent_id: wish.parent_id.clone(),
+            name: wish.name.clone(),
+            amount,
+            currency: wish.currency.clone(),
+            due_on: wish.due_on.clone(),
+            source: wish.source.clone(),
+            kind: wish.kind.clone(),
+            must: wish.must,
+            event: wish.event.clone(),
+            zero_typed: amount.is_zero(),
+        }
+    }
+
+    #[test]
+    fn a_sync_then_two_reconciles_make_each_event_once() {
+        let f = fixture("twice");
+        synced(&f);
+        let first = f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap();
+        assert_eq!(first.created, 4, "{first:?}");
+        let again = f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap();
+        assert!(again.is_nothing(), "{again:?}");
+        let wishes = wishes(&f);
+        assert_eq!(named(&wishes, "In Lithuania").len(), 1);
+        assert!(named(&wishes, "Flight to Kaunas (FR 938)").is_empty());
+        let defence = named(&wishes, "Udipta's Defence")[0];
+        assert!(defence.event.as_ref().unwrap().picked_only);
+        assert!(defence.event.as_ref().unwrap().unpriced);
+        assert!(defence.amount.is_zero());
+        assert!(app_entries(&f).is_empty());
+    }
+
+    #[test]
+    fn a_hand_made_event_gets_an_entry_without_google() {
+        let f = fixture("hand");
+        let saved = f.service.save_wish(parents_draft("400")).unwrap();
+        let on_day = f
+            .calendar
+            .entries_between("2026-12-22", "2026-12-22")
+            .unwrap();
+        assert_eq!(on_day.len(), 1, "{on_day:?}");
+        assert_eq!(on_day[0].origin, Origin::App);
+        assert_eq!(on_day[0].title, "Parents in NL");
+        assert_eq!(on_day[0].last_day, "2027-01-10");
+        assert!(!on_day[0].plain);
+        let stored = &named(&wishes(&f), "Parents in NL")[0].clone();
+        assert_eq!(entry_of(stored), Some(on_day[0].id.as_str()));
+
+        f.service.save_wish(edit(stored, Decimal::ZERO)).unwrap();
+        let on_day = f
+            .calendar
+            .entries_between("2026-12-22", "2026-12-22")
+            .unwrap();
+        assert_eq!(on_day.len(), 1, "{on_day:?}");
+        assert!(on_day[0].plain);
+
+        f.service.drop_wish(&saved.wish_id).unwrap();
+        assert!(
+            f.calendar
+                .entries_between("2026-12-22", "2026-12-22")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(f.service.reconcile_calendar().unwrap().is_nothing());
+    }
+
+    #[test]
+    fn without_a_calendar_nothing_happens() {
+        let f = fixture("none");
+        f.service.set_calendar(None);
+        f.service.save_wish(parents_draft("400")).unwrap();
+        assert_eq!(f.service.reconcile_calendar(), Ok(Reconciled::default()));
+        assert!(f.calendar.all_entries().unwrap().is_empty());
+        assert!(f.service.event_imports().unwrap().is_empty());
+        let stored = &named(&wishes(&f), "Parents in NL")[0].clone();
+        assert_eq!(entry_of(stored), None);
+    }
+
+    #[test]
+    fn two_reconciles_at_once_make_one_event_each() {
+        let f = fixture("at-once");
+        synced(&f);
+        f.service.set_calendar(None);
+        f.service.save_wish(parents_draft("400")).unwrap();
+        f.service.set_calendar(Some(f.calendar.clone()));
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap());
+            }
+        });
+        let wishes = wishes(&f);
+        for entry in f.calendar.all_entries().unwrap() {
+            let holders = wishes
+                .iter()
+                .filter(|w| entry_of(w) == Some(entry.id.as_str()))
+                .count();
+            let expected = usize::from(entry.title != "Flight to Kaunas (FR 938)");
+            assert_eq!(holders, expected, "{entry:?}");
+        }
+        assert_eq!(named(&wishes, "In Lithuania").len(), 1);
+        let apps = app_entries(&f);
+        assert_eq!(apps.len(), 1, "{apps:?}");
+        assert_eq!(apps[0].title, "Parents in NL");
+        assert!(
+            f.service
+                .reconcile_calendar_on(date(2026, 12, 15))
+                .unwrap()
+                .is_nothing()
+        );
+    }
+
+    #[test]
+    fn an_orphan_app_entry_is_swept() {
+        let f = fixture("orphan");
+        // The event was saved, then the entry made for it was left behind
+        // by a ledger write that failed.
+        f.service.set_calendar(None);
+        f.service.save_wish(parents_draft("400")).unwrap();
+        f.service.set_calendar(Some(f.calendar.clone()));
+        let left = f
+            .calendar
+            .create_app_entry("Parents in NL", "2026-12-22", "2027-01-10", false)
+            .unwrap();
+        let ghost = f
+            .calendar
+            .create_app_entry("Ghost", "2026-12-24", "2026-12-24", false)
+            .unwrap();
+        let done = f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap();
+        assert_eq!(done.entries, 3, "{done:?}");
+        let apps = app_entries(&f);
+        assert_eq!(apps.len(), 1, "{apps:?}");
+        assert!(apps[0].id != left.id && apps[0].id != ghost.id);
+        let stored = &named(&wishes(&f), "Parents in NL")[0].clone();
+        assert_eq!(entry_of(stored), Some(apps[0].id.as_str()));
+        assert!(
+            f.service
+                .reconcile_calendar_on(date(2026, 12, 15))
+                .unwrap()
+                .is_nothing()
+        );
+    }
+
+    #[test]
+    fn the_events_screen_lists_the_flight_under_the_trip() {
+        let f = fixture("screen");
+        synced(&f);
+        f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap();
+        let view = f.service.events().unwrap();
+        let trip = view
+            .events
+            .iter()
+            .find(|e| e.row.wish.name == "In Lithuania")
+            .expect("the trip is listed");
+        let titles: Vec<&str> = trip.details.iter().map(|d| d.title.as_str()).collect();
+        assert_eq!(titles, ["Flight to Kaunas (FR 938)"]);
+    }
+
+    #[test]
+    fn the_events_screen_says_what_a_calendar_event_is_the_same_as() {
+        let f = fixture("same-as");
+        synced(&f);
+        f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap();
+        let sanne = f
+            .service
+            .save_wish(WishDraft {
+                name: "Sanne".into(),
+                amount: "60".parse().unwrap(),
+                due_on: "2027-01-31".into(),
+                event: None,
+                ..parents_draft("60")
+            })
+            .unwrap();
+        let view = f.service.events().unwrap();
+        let row = view
+            .events
+            .iter()
+            .find(|e| e.row.wish.name == "Sanne" && e.row.wish.event.is_some())
+            .expect("the calendar's Sanne is listed");
+        assert_eq!(
+            row.same_as.as_ref().map(|s| s.wish_id.as_str()),
+            Some(sanne.wish_id.as_str())
+        );
+    }
+
+    #[test]
+    fn imports_say_what_each_entry_became() {
+        let f = fixture("imports");
+        synced(&f);
+        f.service.reconcile_calendar_on(date(2026, 12, 15)).unwrap();
+        let imports = f.service.event_imports_on(date(2026, 12, 15)).unwrap();
+        let flight = imports
+            .iter()
+            .find(|i| i.title == "Flight to Kaunas (FR 938)")
+            .expect("the flight is listed");
+        let trip = named(&wishes(&f), "In Lithuania")[0].clone();
+        assert_eq!(
+            flight.became,
+            Became::Detail {
+                wish_id: trip.wish_id.clone(),
+                name: "In Lithuania".into()
+            }
+        );
+        let luca = imports.iter().find(|i| i.title == "Luca").unwrap();
+        assert!(matches!(&luca.became, Became::Event { name, .. } if name == "Luca"));
+        assert!(f.service.event_imports().is_ok());
+        assert!(wishes(&f).iter().all(|w| w.status == WishStatus::Planned));
+    }
+}

@@ -527,6 +527,8 @@ mod tests {
             &snap.bills,
             &wishes,
             &crate::wishes::store::load_wish_settings(db.store.connection()).unwrap(),
+            &Default::default(),
+            &Default::default(),
         )
         .events;
         assert_eq!(report.events.len(), 2);

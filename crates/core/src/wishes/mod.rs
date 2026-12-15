@@ -23,7 +23,9 @@ use this_is_giedrius_types::report::{Currency, Dashboard};
 use crate::events::{EventNeed, GroupUsual};
 use std::collections::HashMap;
 use this_is_giedrius_types::report::adjustments::Adjustments;
-use this_is_giedrius_types::report::events::{EventPhase, EventRow, EventSpend, EventsView};
+use this_is_giedrius_types::report::events::{
+    EventDetailLine, EventPhase, EventRow, EventSpend, EventsView, SameAs,
+};
 
 use crate::load::Bill;
 
@@ -164,13 +166,16 @@ pub fn fits_up_to(row: &WishRow, months: &[WishMonth], event_months: &[Date]) ->
     Some((row.wish.amount - found).max(Decimal::ZERO))
 }
 
-/// The events screen, judged with the wishes against the dashboard.
+/// The events screen, judged with the wishes against the dashboard;
+/// `details` and `same_as` are by wish id (`calendar_events`).
 pub fn events_view(
     dashboard: &Dashboard,
     stored_plans: &[BudgetPlan],
     bills: &[Bill],
     wishes: &[Wish],
     settings: &WishSettings,
+    details: &HashMap<String, Vec<EventDetailLine>>,
+    same_as: &HashMap<String, SameAs>,
 ) -> EventsView {
     let (plans, card_bills, bills) = dashboard_parts(dashboard, stored_plans, bills, settings);
     let alloc = allocation(dashboard);
@@ -271,8 +276,8 @@ pub fn events_view(
                 pace: facts.pace,
                 months: facts.months,
                 transactions: spend.map(|s| s.transactions.clone()).unwrap_or_default(),
-                details: Vec::new(),
-                same_as: None,
+                details: details.get(&claim.wish_id).cloned().unwrap_or_default(),
+                same_as: same_as.get(&claim.wish_id).cloned(),
             })
         })
         .collect();
@@ -1890,7 +1895,15 @@ mod tests {
             dated("birthday", "0", |_| {}),
             dated("party", "300", |_| {}),
         ];
-        let view = events_view(&dash, &snap.budget_plans, &snap.bills, &wishes, &settings());
+        let view = events_view(
+            &dash,
+            &snap.budget_plans,
+            &snap.bills,
+            &wishes,
+            &settings(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         let row = |id: &str| {
             view.events
                 .iter()

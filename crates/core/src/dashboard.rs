@@ -320,6 +320,9 @@ pub fn dashboard(
             &snap.bills,
             &wishes,
             &settings,
+            // The calendar's details and same-as are the Events screen's.
+            &Default::default(),
+            &Default::default(),
         )
         .events
         .into_iter()

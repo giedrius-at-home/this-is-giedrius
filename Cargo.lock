@@ -5549,6 +5549,7 @@ name = "this-is-giedrius-core"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "calendar-core",
  "calendar-types",
  "jiff",
  "regex",

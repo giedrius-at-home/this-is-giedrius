@@ -70,6 +70,7 @@ pub fn invalid(message: impl Into<String>) -> Error {
 
 pub mod bills;
 pub mod budget;
+pub mod calendar;
 pub mod closure;
 pub mod csv_import;
 #[cfg(test)]
