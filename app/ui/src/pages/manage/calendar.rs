@@ -1,18 +1,20 @@
 //! Settings → General → Google Calendar: the Google client, the sign-in,
-//! the last sync, what is read of each calendar and what comes up next.
+//! the last sync, what is read of each calendar, and every entry read with
+//! what it became in Money.
 //! The client secret goes to the server and never comes back.
 
-use calendar_types::{CalendarInfo, ClientDraft, Entry, Role, Status};
+use calendar_types::{CalendarInfo, ClientDraft, Role, Status};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
+use this_is_giedrius_types::report::events::{Became, CalendarImport};
 
 use super::ui::{DETAILS, ERROR, FEEDBACK, Ops, SUMMARY};
 use crate::api::{NoArgs, in_app, invoke, load};
 use crate::browser;
 use crate::dates::day_label;
 use crate::ds::patterns::{
-    ACTION_BAR, Disclosure, ITEM_TITLE, ROW_LIST, SETTINGS_GRID, SUB_ROW, SUBPANEL, TITLE,
+    ACTION_BAR, Disclosure, ITEM_TITLE, MUTED, ROW_LIST, SETTINGS_GRID, SUB_ROW, SUBPANEL, TITLE,
 };
 use crate::ds::{
     Badge, Button, Card, CardTitle, FactsRow, Field, Heading, Input, Select, Tone, Variant, cn,
@@ -67,17 +69,128 @@ pub(crate) fn here(at: &str) -> String {
     }
 }
 
-/// The `From`, `To` and `Where` of an entry.
-fn entry_facts(e: &Entry) -> Vec<(String, String)> {
-    let (from, to) = match (e.all_day, &e.starts_at, &e.ends_at) {
-        (false, Some(start), Some(end)) => (moment(&here(start)), moment(&here(end))),
-        _ => (day_label(&e.first_day), day_label(&e.last_day)),
-    };
-    let mut rows = vec![("From".to_owned(), from), ("To".to_owned(), to)];
-    if !e.location.is_empty() {
-        rows.push(("Where".to_owned(), e.location.clone()));
+fn fact(label: &str, value: impl Into<String>) -> (String, String) {
+    (label.to_owned(), value.into())
+}
+
+/// What an entry became, as the rows under it say it.
+fn became_facts(i: &CalendarImport) -> Vec<(String, String)> {
+    let became = |what: &str| fact("Became", what);
+    match &i.became {
+        Became::Event { name, .. } => vec![became("An event"), fact("Event", name)],
+        Became::Detail { name, .. } => vec![became("A detail"), fact("Event", name)],
+        Became::Context => vec![became("Context")],
+        Became::Later { from } => vec![
+            became("Not yet"),
+            fact("Why", "Repeats more than eight weeks ahead"),
+            fact("An event from", day_label(from)),
+        ],
+        Became::Dropped { name } => vec![became("Dropped in the app"), fact("Event", name)],
+        Became::Waiting => vec![became("At the next sync")],
     }
+}
+
+/// The `Calendar`, `From`, `To` and `Where` of an entry, then what it
+/// became past the `Became` its group's heading already says. `local` puts
+/// a timed entry's moment on this device's clock.
+fn import_facts(i: &CalendarImport, local: impl Fn(&str) -> String) -> Vec<(String, String)> {
+    let (from, to) = match (i.all_day, &i.starts_at, &i.ends_at) {
+        (false, Some(start), Some(end)) => (moment(&local(start)), moment(&local(end))),
+        _ => (day_label(&i.first_day), day_label(&i.last_day)),
+    };
+    let mut rows = vec![
+        fact("Calendar", i.calendar.as_str()),
+        fact("From", from),
+        fact("To", to),
+    ];
+    if !i.location.is_empty() {
+        rows.push(fact("Where", i.location.as_str()));
+    }
+    rows.extend(became_facts(i).into_iter().skip(1));
     rows
+}
+
+/// What entries became, in the order the list shows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Event,
+    Waiting,
+    Detail,
+    Later,
+    Context,
+    Dropped,
+}
+
+fn group_of(b: &Became) -> Group {
+    match b {
+        Became::Event { .. } => Group::Event,
+        Became::Waiting => Group::Waiting,
+        Became::Detail { .. } => Group::Detail,
+        Became::Later { .. } => Group::Later,
+        Became::Context => Group::Context,
+        Became::Dropped { .. } => Group::Dropped,
+    }
+}
+
+/// A group's heading with the number of entries in it.
+fn heading(g: Group, count: usize) -> String {
+    let name = match g {
+        Group::Event => "Events",
+        Group::Waiting => "Events at the next sync",
+        Group::Detail => "Details of an event",
+        Group::Later => "Not yet events",
+        Group::Context => "Context",
+        Group::Dropped => "Dropped in the app",
+    };
+    format!("{name} ({count})")
+}
+
+/// Every entry, under what it became, each group by day (all-day entries
+/// before the timed ones of their day); groups with nothing are left out.
+fn grouped(mut imports: Vec<CalendarImport>) -> Vec<(Group, Vec<CalendarImport>)> {
+    imports.sort_by(|a, b| {
+        (group_of(&a.became), &a.first_day, &a.starts_at, &a.title).cmp(&(
+            group_of(&b.became),
+            &b.first_day,
+            &b.starts_at,
+            &b.title,
+        ))
+    });
+    let mut groups: Vec<(Group, Vec<CalendarImport>)> = Vec::new();
+    for i in imports {
+        let g = group_of(&i.became);
+        match groups.last_mut() {
+            Some((last, list)) if *last == g => list.push(i),
+            _ => groups.push((g, vec![i])),
+        }
+    }
+    groups
+}
+
+/// The entries a group shows open.
+const SHOWN: usize = 10;
+
+/// How many of `count` entries show open, and the summary that folds the
+/// rest, when there is a rest.
+fn fold_at(count: usize) -> (usize, Option<String>) {
+    if count > SHOWN {
+        (SHOWN, Some(format!("{} more", count - SHOWN)))
+    } else {
+        (count, None)
+    }
+}
+
+/// The calendars whose entries are not read, so not stored and not listed.
+fn not_read(calendars: &[CalendarInfo]) -> Vec<String> {
+    calendars
+        .iter()
+        .filter(|c| c.role == Role::NotRead)
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+fn not_read_heading(count: usize) -> String {
+    format!("Calendars not read ({count})")
 }
 
 #[component]
@@ -117,7 +230,17 @@ pub fn CalendarCard() -> impl IntoView {
         load_failed.set(false);
         reload.update(|n| *n += 1);
     };
-    let show = move |s: Status| status.set(Some(s));
+    // Bumped by every answer that may change what was read.
+    let read_again = RwSignal::new(0_u32);
+    let imports = load::<Vec<CalendarImport>, _>("event_imports", move || {
+        reload.track();
+        read_again.track();
+        NoArgs {}
+    });
+    let show = move |s: Status| {
+        status.set(Some(s));
+        read_again.update(|n| *n += 1);
+    };
     // The sign-in happened in the browser: load what the server now says.
     let signed_in = move |_| {
         sign_in.set(String::new());
@@ -254,28 +377,21 @@ pub fn CalendarCard() -> impl IntoView {
         )
     };
 
-    let coming_up = move || {
-        let entries = status.with(|s| s.as_ref().map(|s| s.coming_up.clone()))?;
-        (!entries.is_empty()).then(|| {
+    // A memo: the folded list is drawn again (and folds) only when this
+    // flips, not at every answer.
+    let connected = Memo::new(move |_| status.with(|s| s.as_ref().is_some_and(|s| s.connected)));
+    let what_was_read = move || {
+        connected.get().then(|| {
             view! {
-                <div class=SUBPANEL>
-                    <h3 class=TITLE>"Coming up"</h3>
-                    <div class=ROW_LIST>
-                        {entries
-                            .into_iter()
-                            .take(10)
-                            .map(|e| {
-                                let facts = entry_facts(&e);
-                                view! {
-                                    <div class=SUB_ROW>
-                                        <span class=ITEM_TITLE>{e.title}</span>
-                                        <FactsRow rows=facts />
-                                    </div>
-                                }
-                            })
-                            .collect_view()}
-                    </div>
-                </div>
+                <Disclosure class=cn([DETAILS, "mt-4"]) summary_class=SUMMARY summary="What was read">
+                    {move || {
+                        let off = status.with(|s| s.as_ref().map(|s| not_read(&s.calendars)).unwrap_or_default());
+                        view! {
+                            {read_list(imports.data.get(), imports.loading.get())}
+                            {not_read_list(off)}
+                        }
+                    }}
+                </Disclosure>
             }
         })
     };
@@ -310,7 +426,7 @@ pub fn CalendarCard() -> impl IntoView {
                     </div>
                 })
             }}
-            {coming_up}
+            {what_was_read}
             {move || {
                 let e = ops.error.get();
                 (!e.is_empty()).then(|| view! { <p role="alert" class=cn([ERROR, "mt-4"])>{e}</p> })
@@ -371,6 +487,76 @@ fn calendar_rows(
     })
 }
 
+/// Everything read from the calendar, under what it became: while it
+/// loads nothing of the last answer shows, and a failure shows in its place.
+fn read_list(answer: Option<Result<Vec<CalendarImport>, String>>, loading: bool) -> AnyView {
+    if loading {
+        return view! { <p role="status" class=cn([MUTED, "mt-4"])>"Loading…"</p> }.into_any();
+    }
+    match answer {
+        None => ().into_any(),
+        Some(Err(e)) => view! { <p role="alert" class=cn([ERROR, "mt-4"])>{e}</p> }.into_any(),
+        Some(Ok(imports)) if imports.is_empty() => {
+            view! { <p class=cn([MUTED, "mt-4"])>"Nothing read yet."</p> }.into_any()
+        }
+        Some(Ok(imports)) => {
+            let total = vec![fact("Entries read", imports.len().to_string())];
+            view! {
+                <FactsRow class="mt-4" rows=total />
+                {grouped(imports)
+                    .into_iter()
+                    .map(|(g, mut list)| {
+                        let title = heading(g, list.len());
+                        let (shown, more) = fold_at(list.len());
+                        let rest = list.split_off(shown);
+                        view! {
+                            <div class=SUBPANEL>
+                                <h3 class=TITLE>{title}</h3>
+                                <div class=ROW_LIST>{list.into_iter().map(import_row).collect_view()}</div>
+                                {more.map(|m| view! {
+                                    <Disclosure class="mt-3" summary_class="text-sm text-accent" summary=m>
+                                        <div class=cn([ROW_LIST, "mt-2"])>{rest.into_iter().map(import_row).collect_view()}</div>
+                                    </Disclosure>
+                                })}
+                            </div>
+                        }
+                    })
+                    .collect_view()}
+            }
+            .into_any()
+        }
+    }
+}
+
+/// One entry: its title over where it came from and what it became.
+fn import_row(i: CalendarImport) -> impl IntoView {
+    let facts = import_facts(&i, here);
+    view! {
+        <div class=SUB_ROW>
+            <span class=ITEM_TITLE>{i.title}</span>
+            <FactsRow rows=facts />
+        </div>
+    }
+}
+
+/// The calendars read as Not read: their entries are never stored, so
+/// they can only be named.
+fn not_read_list(names: Vec<String>) -> impl IntoView {
+    (!names.is_empty()).then(|| {
+        view! {
+            <div class=SUBPANEL>
+                <h3 class=TITLE>{not_read_heading(names.len())}</h3>
+                <div class=ROW_LIST>
+                    {names
+                        .into_iter()
+                        .map(|n| view! { <div class=SUB_ROW><span class=ITEM_TITLE>{n}</span></div> })
+                        .collect_view()}
+                </div>
+            </div>
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +573,194 @@ mod tests {
     fn a_timed_entry_shows_its_own_clock() {
         assert_eq!(clock("2026-12-15T09:30:00+01:00"), "09:30");
         assert_eq!(moment("2026-12-15T09:30:00+01:00"), "Tue 15 Dec, 09:30");
+    }
+
+    fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(l, v)| ((*l).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    fn import(title: &str, first_day: &str, became: Became) -> CalendarImport {
+        CalendarImport {
+            entry_id: format!("e-{title}"),
+            title: title.to_owned(),
+            calendar: "Activities".to_owned(),
+            all_day: true,
+            first_day: first_day.to_owned(),
+            last_day: first_day.to_owned(),
+            starts_at: None,
+            ends_at: None,
+            location: String::new(),
+            became,
+        }
+    }
+
+    fn event(name: &str) -> Became {
+        Became::Event {
+            wish_id: "w1".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn what_each_entry_became() {
+        let became = |b: Became| became_facts(&import("Entry", "2026-12-22", b));
+        assert_eq!(
+            became(event("In Lithuania")),
+            pairs(&[("Became", "An event"), ("Event", "In Lithuania")])
+        );
+        assert_eq!(
+            became(Became::Detail {
+                wish_id: "w1".to_owned(),
+                name: "In Lithuania".to_owned(),
+            }),
+            pairs(&[("Became", "A detail"), ("Event", "In Lithuania")])
+        );
+        assert_eq!(became(Became::Context), pairs(&[("Became", "Context")]));
+        assert_eq!(
+            became(Became::Later {
+                from: "2027-01-21".to_owned(),
+            }),
+            pairs(&[
+                ("Became", "Not yet"),
+                ("Why", "Repeats more than eight weeks ahead"),
+                ("An event from", "Thu 21 Jan"),
+            ])
+        );
+        assert_eq!(
+            became(Became::Dropped {
+                name: "Dentist".to_owned(),
+            }),
+            pairs(&[("Became", "Dropped in the app"), ("Event", "Dentist")])
+        );
+        assert_eq!(
+            became(Became::Waiting),
+            pairs(&[("Became", "At the next sync")])
+        );
+    }
+
+    #[test]
+    fn a_row_says_where_it_came_from_and_not_again_its_group() {
+        let mut flight = import("Flight", "2026-12-22", event("In Lithuania"));
+        flight.all_day = false;
+        flight.starts_at = Some("2026-12-22T07:05:00+01:00".to_owned());
+        flight.ends_at = Some("2026-12-22T10:40:00+02:00".to_owned());
+        flight.location = "Schiphol".to_owned();
+        assert_eq!(
+            import_facts(&flight, |at| at.get(..16).unwrap_or(at).to_owned()),
+            pairs(&[
+                ("Calendar", "Activities"),
+                ("From", "Tue 22 Dec, 07:05"),
+                ("To", "Tue 22 Dec, 10:40"),
+                ("Where", "Schiphol"),
+                ("Event", "In Lithuania"),
+            ])
+        );
+        let mut trip = import("Trip", "2026-12-22", Became::Context);
+        trip.last_day = "2026-12-28".to_owned();
+        assert_eq!(
+            import_facts(&trip, str::to_owned),
+            pairs(&[
+                ("Calendar", "Activities"),
+                ("From", "Tue 22 Dec"),
+                ("To", "Mon 28 Dec"),
+            ])
+        );
+    }
+
+    #[test]
+    fn entries_are_grouped_by_what_they_became_then_by_day() {
+        let later = Became::Later {
+            from: "2027-03-01".to_owned(),
+        };
+        let groups = grouped(vec![
+            import("Yoga", "2027-02-10", later.clone()),
+            import("Dinner", "2026-12-30", event("Dinner")),
+            import("Party", "2026-12-24", Became::Waiting),
+            import("Notes", "2026-12-20", Became::Context),
+            import(
+                "Gym",
+                "2026-12-18",
+                Became::Dropped {
+                    name: "Gym".to_owned(),
+                },
+            ),
+            import(
+                "Lunch",
+                "2026-12-23",
+                Became::Detail {
+                    wish_id: "w1".to_owned(),
+                    name: "Dinner".to_owned(),
+                },
+            ),
+            import("Concert", "2026-12-19", event("Concert")),
+            import("Bar", "2026-12-19", event("Bar")),
+        ]);
+        let shape: Vec<(String, Vec<&str>)> = groups
+            .iter()
+            .map(|(g, list)| {
+                (
+                    heading(*g, list.len()),
+                    list.iter().map(|i| i.title.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("Events (3)".to_owned(), vec!["Bar", "Concert", "Dinner"]),
+                ("Events at the next sync (1)".to_owned(), vec!["Party"]),
+                ("Details of an event (1)".to_owned(), vec!["Lunch"]),
+                ("Not yet events (1)".to_owned(), vec!["Yoga"]),
+                ("Context (1)".to_owned(), vec!["Notes"]),
+                ("Dropped in the app (1)".to_owned(), vec!["Gym"]),
+            ]
+        );
+        assert!(grouped(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn timed_entries_of_one_day_go_by_their_start() {
+        let at = |title: &str, start: &str| {
+            let mut i = import(title, "2026-12-22", Became::Context);
+            i.all_day = false;
+            i.starts_at = Some(start.to_owned());
+            i
+        };
+        let groups = grouped(vec![
+            at("Late", "2026-12-22T18:00:00+01:00"),
+            import("All day", "2026-12-22", Became::Context),
+            at("Early", "2026-12-22T07:00:00+01:00"),
+        ]);
+        let titles: Vec<&str> = groups[0].1.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, vec!["All day", "Early", "Late"]);
+    }
+
+    #[test]
+    fn a_long_group_folds_what_is_past_the_first_ten() {
+        assert_eq!(fold_at(3), (3, None));
+        assert_eq!(fold_at(10), (10, None));
+        assert_eq!(fold_at(11), (10, Some("1 more".to_owned())));
+        assert_eq!(fold_at(60), (10, Some("50 more".to_owned())));
+    }
+
+    #[test]
+    fn the_calendars_not_read_are_named_with_their_count() {
+        let cal = |name: &str, role: Role| CalendarInfo {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            primary: false,
+            owned: true,
+            role,
+        };
+        let names = not_read(&[
+            cal("Work", Role::NotRead),
+            cal("Activities", Role::Events),
+            cal("Birthdays", Role::NotRead),
+            cal("Core", Role::Details),
+        ]);
+        assert_eq!(names, vec!["Work", "Birthdays"]);
+        assert_eq!(not_read_heading(names.len()), "Calendars not read (2)");
     }
 }
