@@ -1172,6 +1172,8 @@ mod service {
             Arc::new(calendar_core::Service::open(&dir.join("calendar.sqlite3")).unwrap());
         let service = Service::new(path);
         service.set_calendar(Some(calendar.clone()));
+        // The reconcile after an owner's write runs on the fixture's day.
+        service.pin_today(date(TODAY.0, TODAY.1, TODAY.2));
         Fixture {
             service,
             calendar,
@@ -1579,6 +1581,158 @@ mod service {
         assert_eq!(saved.name, "Luca ");
         assert!(reconcile(&f).is_nothing());
         assert_eq!(named(&wishes(&f), "Luca ").len(), 1);
+    }
+
+    #[test]
+    fn a_google_event_that_turns_into_a_detail_goes() {
+        let f = fixture("rule-four");
+        synced(&f);
+        reconcile(&f);
+        // Sanne becomes a dinner in Kaunas, inside the trip.
+        let mut timed = activities();
+        timed[2] = timed_read(
+            "g3",
+            "Sanne",
+            "2026-12-27T19:00:00+02:00",
+            "2026-12-27T22:00:00+02:00",
+        );
+        sync(&f, &timed);
+        let done = reconcile(&f);
+        assert_eq!(done.deleted, 1, "{done:?}");
+        assert!(named(&wishes(&f), "Sanne").is_empty());
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn a_hand_made_event_renamed_and_moved_takes_its_entry_along() {
+        let f = fixture("rename");
+        let saved = f.service.save_wish(parents_draft("400")).unwrap();
+        let made = app_entries(&f);
+        let mut draft = edit(
+            &named(&wishes(&f), "Parents in NL")[0].clone(),
+            saved.amount,
+        );
+        draft.name = "Parents in Vilnius".into();
+        if let Some(event) = &mut draft.event {
+            event.starts_on = "2026-12-23".into();
+            event.ends_on = "2027-01-12".into();
+        }
+        f.service.save_wish(draft).unwrap();
+        let apps = app_entries(&f);
+        assert_eq!(apps.len(), 1, "{apps:?}");
+        assert_eq!(apps[0].id, made[0].id);
+        assert_eq!(
+            (
+                apps[0].title.as_str(),
+                apps[0].first_day.as_str(),
+                apps[0].last_day.as_str()
+            ),
+            ("Parents in Vilnius", "2026-12-23", "2027-01-12")
+        );
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn a_wish_planned_as_an_event_gets_an_entry() {
+        let f = fixture("as-event");
+        let museum = f
+            .service
+            .save_wish(WishDraft {
+                name: "Museum".into(),
+                amount: "50".parse().unwrap(),
+                due_on: "2027-01-02".into(),
+                event: None,
+                ..parents_draft("50")
+            })
+            .unwrap();
+        assert!(app_entries(&f).is_empty());
+        f.service
+            .plan_wish_as_event(&museum.wish_id, "2027-01-02", "2027-01-02")
+            .unwrap();
+        let apps = app_entries(&f);
+        assert_eq!(apps.len(), 1, "{apps:?}");
+        assert_eq!(apps[0].title, "Museum");
+        let stored = named(&wishes(&f), "Museum")[0].clone();
+        assert_eq!(entry_of(&stored), Some(apps[0].id.as_str()));
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn a_kept_event_gets_an_app_entry() {
+        let f = fixture("kept");
+        synced(&f);
+        reconcile(&f);
+        let sanne = named(&wishes(&f), "Sanne")[0].clone();
+        f.service
+            .save_wish(edit(&sanne, "80".parse().unwrap()))
+            .unwrap();
+        let without: Vec<Read> = activities()
+            .into_iter()
+            .filter(|r| r.google_id != "g3")
+            .collect();
+        sync(&f, &without);
+        assert_eq!(reconcile(&f).flagged, 1);
+        f.service.keep_event(&sanne.wish_id).unwrap();
+        let apps = app_entries(&f);
+        assert_eq!(apps.len(), 1, "{apps:?}");
+        assert_eq!(apps[0].title, "Sanne");
+        let kept = named(&wishes(&f), "Sanne")[0].clone();
+        assert_eq!(kept.event.as_ref().unwrap().link, EventLink::Kept);
+        assert_eq!(entry_of(&kept), Some(apps[0].id.as_str()));
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn an_event_back_to_a_wish_gives_up_its_entry() {
+        let f = fixture("back");
+        // Far ahead, so it has not started whenever this runs.
+        let mut draft = parents_draft("400");
+        draft.due_on = "2030-06-01".into();
+        if let Some(event) = &mut draft.event {
+            event.starts_on = "2030-06-01".into();
+            event.ends_on = "2030-06-05".into();
+        }
+        let saved = f.service.save_wish(draft).unwrap();
+        assert_eq!(app_entries(&f).len(), 1);
+        f.service.wish_back_from_event(&saved.wish_id).unwrap();
+        assert!(app_entries(&f).is_empty());
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn a_linked_event_drops_its_app_entry() {
+        let f = fixture("link");
+        synced(&f);
+        reconcile(&f);
+        let parents = f.service.save_wish(parents_draft("400")).unwrap();
+        assert_eq!(app_entries(&f).len(), 1);
+        let sanne = named(&wishes(&f), "Sanne")[0].clone();
+        let google_entry = entry_of(&sanne).unwrap().to_owned();
+        f.service
+            .link_calendar_event(&sanne.wish_id, &parents.wish_id)
+            .unwrap();
+        assert!(app_entries(&f).is_empty());
+        // The calendar's row is gone; the owner's event holds the entry
+        // and, linked to Google, takes its title.
+        let after = wishes(&f);
+        assert!(after.iter().all(|w| w.wish_id != sanne.wish_id));
+        let linked = after.iter().find(|w| w.wish_id == parents.wish_id).unwrap();
+        assert_eq!(entry_of(linked), Some(google_entry.as_str()));
+        assert_eq!(linked.name, "Sanne");
+        assert_settled(&f);
+    }
+
+    #[test]
+    fn entry_changes_alone_leave_the_ledger_unwritten() {
+        let f = fixture("no-write");
+        f.calendar
+            .create_app_entry("Ghost", "2026-12-24", "2026-12-24", false)
+            .unwrap();
+        let done = reconcile(&f);
+        assert_eq!(done.entries, 1, "{done:?}");
+        assert!(app_entries(&f).is_empty());
+        // The first ledger write of a session takes a backup: none was.
+        assert!(!f.dir.join("backups").exists());
     }
 
     #[test]

@@ -202,6 +202,9 @@ pub struct Service {
     model: Mutex<Option<Arc<ModelRunner>>>,
     /// The calendar Money's events follow, when the app has one.
     calendar: Mutex<Option<Arc<calendar_core::Service>>>,
+    /// Tests: the day the reconcile after an owner's write runs on.
+    #[cfg(test)]
+    pinned_today: Mutex<Option<Date>>,
 }
 
 impl Service {
@@ -213,6 +216,8 @@ impl Service {
             alerts: AlertSink::default(),
             model: Mutex::new(None),
             calendar: Mutex::new(None),
+            #[cfg(test)]
+            pinned_today: Mutex::new(None),
         }
     }
 
@@ -227,6 +232,14 @@ impl Service {
         self.calendar.lock().ok().and_then(|c| c.clone())
     }
 
+    /// Tests: reconcile after an owner's write as of `today`.
+    #[cfg(test)]
+    pub(crate) fn pin_today(&self, today: Date) {
+        if let Ok(mut slot) = self.pinned_today.lock() {
+            *slot = Some(today);
+        }
+    }
+
     /// Today in the data's time zone.
     fn today(&self) -> Result<Date, String> {
         self.read_snapshot(|snap| Zoned::now().with_time_zone(snap.zone.clone()).date())
@@ -234,6 +247,15 @@ impl Service {
 
     /// Make the events and the calendar's entries match, for today in the
     /// data's zone. Nothing happens with no calendar attached.
+    ///
+    /// Who calls it, and when: the Service itself after an owner's write to
+    /// an event; the server after a calendar sync that returned Ok (and
+    /// after the calendar writes that change what is read); at start-up.
+    /// Never after a sync that failed or was skipped, and not after a bare
+    /// role change: a removed entry counts as deleted in Google only once a
+    /// sync read it. `synced` (the `last_sync` setting) and the calendar's
+    /// unread marker guard that too, but they are the second line, not the
+    /// first.
     pub fn reconcile_calendar(&self) -> Result<Reconciled, String> {
         if self.calendar().is_none() {
             return Ok(Reconciled::default());
@@ -258,6 +280,14 @@ impl Service {
         }
         let made = apply_entries(&calendar, &first)?;
         let entries = first.entries.len();
+        if first.events.is_empty() && made.is_empty() {
+            // Only the calendar changed: the ledger is not opened for
+            // writing. An owner's write since reconciles on its own.
+            return Ok(Reconciled {
+                entries,
+                ..Reconciled::default()
+            });
+        }
         self.write_if_changed(|w, _| {
             let before = crate::wishes::store::load_wishes(&w.tx)?;
             let again = calendar_events::plan(&before, &data.state(), today);
@@ -306,15 +336,26 @@ impl Service {
         })
     }
 
-    /// After an owner's write that touched an event: its entry follows. A
-    /// failed reconcile is logged; the write stands.
-    fn reconciled<T>(&self, written: Result<T, String>) -> Result<T, String> {
-        if written.is_ok()
-            && let Err(why) = self.reconcile_calendar()
-        {
+    /// An owner's write that touches an event, then the reconcile, so its
+    /// entry follows. The reconcile runs on the write's own day (in the
+    /// data's zone), so no snapshot is loaded again to learn it. A failed
+    /// reconcile is logged; the write stands.
+    fn event_write<T>(
+        &self,
+        f: impl FnOnce(&Writer<'_>, &Snapshot) -> crate::Result<T>,
+    ) -> Result<T, String> {
+        let (value, today) = self.write(|w, snap| Ok((f(w, snap)?, w.now.date())))?;
+        #[cfg(test)]
+        let today = self
+            .pinned_today
+            .lock()
+            .ok()
+            .and_then(|d| *d)
+            .unwrap_or(today);
+        if let Err(why) = self.reconcile_calendar_on(today) {
             eprintln!("calendar: events not matched ({why})");
         }
-        written
+        Ok(value)
     }
 
     /// Every entry read and what it became, for today in the data's zone;
@@ -677,8 +718,7 @@ impl Service {
     }
 
     pub fn save_wish(&self, draft: WishDraft) -> Result<Wish, String> {
-        let saved = self.write(|w, snap| crate::writes::wishes::save_wish(w, snap, draft));
-        self.reconciled(saved)
+        self.event_write(|w, snap| crate::writes::wishes::save_wish(w, snap, draft))
     }
 
     pub fn record_wish_saved(&self, wish_id: &str, saved: Decimal) -> Result<Wish, String> {
@@ -719,25 +759,21 @@ impl Service {
         starts_on: &str,
         ends_on: &str,
     ) -> Result<Wish, String> {
-        let planned =
-            self.write(|w, _| crate::writes::wishes::plan_as_event(w, wish_id, starts_on, ends_on));
-        self.reconciled(planned)
+        self.event_write(|w, _| {
+            crate::writes::wishes::plan_as_event(w, wish_id, starts_on, ends_on)
+        })
     }
 
     pub fn wish_back_from_event(&self, wish_id: &str) -> Result<Wish, String> {
-        let back = self.write(|w, _| crate::writes::wishes::back_from_event(w, wish_id));
-        self.reconciled(back)
+        self.event_write(|w, _| crate::writes::wishes::back_from_event(w, wish_id))
     }
 
     pub fn keep_event(&self, wish_id: &str) -> Result<Wish, String> {
-        let kept = self.write(|w, _| crate::writes::wishes::keep_event(w, wish_id));
-        self.reconciled(kept)
+        self.event_write(|w, _| crate::writes::wishes::keep_event(w, wish_id))
     }
 
     pub fn link_calendar_event(&self, event_id: &str, into_id: &str) -> Result<Wish, String> {
-        let linked =
-            self.write(|w, _| crate::writes::wishes::link_calendar_event(w, event_id, into_id));
-        self.reconciled(linked)
+        self.event_write(|w, _| crate::writes::wishes::link_calendar_event(w, event_id, into_id))
     }
 
     pub fn close_event(&self, wish_id: &str, close: bool) -> Result<Wish, String> {
@@ -764,8 +800,7 @@ impl Service {
     }
 
     pub fn drop_wish(&self, wish_id: &str) -> Result<(), String> {
-        let dropped = self.write(|w, _| crate::writes::wishes::drop_wish(w, wish_id));
-        self.reconciled(dropped)
+        self.event_write(|w, _| crate::writes::wishes::drop_wish(w, wish_id))
     }
 
     /// Buys a wish, recording the cuts its unsaved gap needs this month. The
