@@ -46,7 +46,7 @@ fn role_of(value: &str) -> Option<Role> {
     Role::ALL.into_iter().find(|r| role_value(*r) == value)
 }
 
-/// `HH:MM` of an RFC 3339 time, in its own offset.
+/// `HH:MM` of a time written `YYYY-MM-DDTHH:MM…`.
 fn clock(at: &str) -> &str {
     at.get(11..16).unwrap_or("")
 }
@@ -56,10 +56,21 @@ fn moment(at: &str) -> String {
     format!("{}, {}", day_label(at.get(..10).unwrap_or(at)), clock(at))
 }
 
+/// `at` on this device's clock: Google answers in the calendar's own time
+/// zone, which need not be where the owner is. As it came when unreadable.
+fn here(at: &str) -> String {
+    let local = browser::local_moment(at);
+    if local.is_empty() {
+        at.to_owned()
+    } else {
+        local
+    }
+}
+
 /// The `From`, `To` and `Where` of an entry.
 fn entry_facts(e: &Entry) -> Vec<(String, String)> {
     let (from, to) = match (e.all_day, &e.starts_at, &e.ends_at) {
-        (false, Some(start), Some(end)) => (moment(start), moment(end)),
+        (false, Some(start), Some(end)) => (moment(&here(start)), moment(&here(end))),
         _ => (day_label(&e.first_day), day_label(&e.last_day)),
     };
     let mut rows = vec![("From".to_owned(), from), ("To".to_owned(), to)];
@@ -77,7 +88,7 @@ pub fn CalendarCard() -> impl IntoView {
     let client_id = RwSignal::new(String::new());
     let client_secret = RwSignal::new(String::new());
     let address = RwSignal::new(String::new());
-    // The sign-in address, shown as a link in the app window.
+    // The sign-in address the app opened in the browser, shown to copy.
     let sign_in = RwSignal::new(String::new());
     // Bumped by "Try again" to load the status once more.
     let reload = RwSignal::new(0_u32);
@@ -107,6 +118,12 @@ pub fn CalendarCard() -> impl IntoView {
         reload.update(|n| *n += 1);
     };
     let show = move |s: Status| status.set(Some(s));
+    // The sign-in happened in the browser: load what the server now says.
+    let signed_in = move |_| {
+        sign_in.set(String::new());
+        ops.error.set(String::new());
+        reload.update(|n| *n += 1);
+    };
 
     let save = move |_| {
         let draft = ClientDraft {
@@ -279,16 +296,18 @@ pub fn CalendarCard() -> impl IntoView {
             <div class="mt-4">{connection}</div>
             {move || {
                 let to = sign_in.get();
-                let href = to.clone();
                 (!to.is_empty()).then(|| view! {
-                    <a
-                        href=href
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="mt-4 block break-all text-sm underline decoration-border underline-offset-4 hover:decoration-accent"
-                    >
-                        {to}
-                    </a>
+                    <p role="status" class=cn([FEEDBACK, "mt-4"])>
+                        "Google's sign-in opened in your browser. Approve it there, then come back."
+                    </p>
+                    <div class="mt-4">
+                        <Field label="Sign-in address" id="calendar-sign-in">
+                            <Input id="calendar-sign-in" kind="url" value=sign_in />
+                        </Field>
+                    </div>
+                    <div class=cn([ACTION_BAR, "mt-4"])>
+                        <Button variant=Variant::Secondary on_click=Callback::new(signed_in)>"I have signed in"</Button>
+                    </div>
                 })
             }}
             {coming_up}
