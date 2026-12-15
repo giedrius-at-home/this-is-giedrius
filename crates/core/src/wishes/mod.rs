@@ -245,9 +245,19 @@ pub fn events_view(
             if facts.phase == EventPhase::Past || asks_nothing {
                 row.not_judged = None;
             }
+            // Unpriced or at €0: nothing to judge and nothing to fit.
+            let unjudged =
+                row.wish.is_plain_event() || row.wish.event.as_ref().is_some_and(|e| e.unpriced);
+            if unjudged {
+                row.not_judged = None;
+                row.short = Decimal::ZERO;
+                row.tradeoffs = false;
+            }
             let event_months = crate::events::months(claim);
             Some(EventRow {
-                fits_up_to: fits_up_to(&row, &months, &event_months),
+                fits_up_to: (!unjudged)
+                    .then(|| fits_up_to(&row, &months, &event_months))
+                    .flatten(),
                 row,
                 phase: facts.phase,
                 usual: facts.usual,
@@ -261,6 +271,8 @@ pub fn events_view(
                 pace: facts.pace,
                 months: facts.months,
                 transactions: spend.map(|s| s.transactions.clone()).unwrap_or_default(),
+                details: Vec::new(),
+                same_as: None,
             })
         })
         .collect();
@@ -1116,7 +1128,9 @@ mod tests {
     use super::baseline::tests::{alloc, d, plan, plan_group, row};
     use super::*;
     use jiff::civil::date;
-    use this_is_giedrius_types::gateway::{CardSettings, WishPurchase, WishSource, WishStatus};
+    use this_is_giedrius_types::gateway::{
+        CardSettings, EventDetails, WishPurchase, WishSource, WishStatus,
+    };
     use this_is_giedrius_types::report::Currency;
 
     #[test]
@@ -1851,6 +1865,55 @@ mod tests {
             fits_up_to(&rows[0], &months, &[date(2026, 11, 1), date(2026, 12, 1)]),
             Some(d("400") + free_after(&months))
         );
+    }
+
+    #[test]
+    fn an_unpriced_or_zero_event_gets_no_verdict_and_no_fit() {
+        let db = crate::writes::fixture::db();
+        let snap = db.snap();
+        let now = crate::writes::fixture::now();
+        let dash = crate::dashboard::dashboard(&db.store, &snap, &now, None).unwrap();
+        let dated = |id: &str, amount: &str, f: fn(&mut EventDetails)| {
+            let mut details = EventDetails {
+                starts_on: "2026-11-20".into(),
+                ends_on: "2026-11-24".into(),
+                ..EventDetails::default()
+            };
+            f(&mut details);
+            Wish {
+                event: Some(details),
+                ..wish(id, None, amount, "2026-11-20")
+            }
+        };
+        let wishes = [
+            dated("trip", "0", |e| e.unpriced = true),
+            dated("birthday", "0", |_| {}),
+            dated("party", "300", |_| {}),
+        ];
+        let view = events_view(&dash, &snap.budget_plans, &snap.bills, &wishes, &settings());
+        let row = |id: &str| {
+            view.events
+                .iter()
+                .find(|e| e.row.wish.wish_id == id)
+                .unwrap_or_else(|| panic!("{id} in {:?}", view.events))
+        };
+        for id in ["trip", "birthday"] {
+            let e = row(id);
+            assert_eq!(e.row.not_judged, None, "{id}");
+            assert_eq!(
+                (e.row.short, e.row.tradeoffs),
+                (Decimal::ZERO, false),
+                "{id}"
+            );
+            assert_eq!(e.fits_up_to, None, "{id}");
+            assert!(e.details.is_empty() && e.same_as.is_none(), "{id}");
+        }
+        // A priced event is judged as before.
+        assert!(row("party").fits_up_to.is_some());
+    }
+
+    fn settings() -> WishSettings {
+        WishSettings::default()
     }
 
     fn free_after(months: &[WishMonth]) -> Decimal {

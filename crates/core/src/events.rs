@@ -16,6 +16,18 @@ use crate::period::shift_month;
 /// The prefix of an event's row and ownership key: `event:<wish id>`.
 pub const KEY: &str = "event:";
 
+/// What an event owns of the money.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owns {
+    /// The day-to-day spending of its days, and what is picked in.
+    Days,
+    /// Only what is picked in or tied to a part: a timed or repeating
+    /// entry. Its whole amount is extra.
+    Picked,
+    /// Nothing at all: an event at €0.
+    Nothing,
+}
+
 /// An event as the budget sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventClaim {
@@ -41,6 +53,7 @@ pub struct EventClaim {
     /// the days themselves (and payments picked in ahead).
     pub rest: Decimal,
     pub saved: Decimal,
+    pub owns: Owns,
 }
 
 /// Planned event wishes, earliest start first, then by wish id.
@@ -87,11 +100,36 @@ pub fn claims(wishes: &[Wish]) -> Vec<EventClaim> {
                 tied,
                 rest: rest.max(Decimal::ZERO),
                 saved: w.saved,
+                owns: if w.is_plain_event() {
+                    Owns::Nothing
+                } else if event.picked_only {
+                    Owns::Picked
+                } else {
+                    Owns::Days
+                },
             })
         })
         .collect();
     out.sort_by(|a, b| (a.starts, &a.wish_id).cmp(&(b.starts, &b.wish_id)));
     out
+}
+
+/// Whether the owner typed anything on an event: an amount (€0 included),
+/// a part not dropped, a payment picked in or taken out, money saved, a
+/// note, or the day it was closed on.
+pub fn holds_owners(event: &Wish, wishes: &[Wish]) -> bool {
+    let Some(details) = event.event.as_ref() else {
+        return false;
+    };
+    !details.unpriced
+        || wishes.iter().any(|p| {
+            p.parent_id.as_deref() == Some(&event.wish_id) && p.status != WishStatus::Dropped
+        })
+        || !details.transaction_ids.is_empty()
+        || !details.excluded_ids.is_empty()
+        || event.saved > Decimal::ZERO
+        || !details.note.is_empty()
+        || details.closed_on.is_some()
 }
 
 /// Days after its end an event still explains the money, in a new month too.
@@ -114,7 +152,8 @@ pub fn recent(claims: &[EventClaim], today: Date) -> Vec<&EventClaim> {
 /// The event a transaction belongs to: one that picked it by hand, else
 /// the first whose days hold it when it is day-to-day spending. Money back
 /// (`money_back`) counts to the planned last day, even of an event closed
-/// early. An event that excluded it never owns it.
+/// early. An event that excluded it never owns it; one that owns only what
+/// is picked holds nothing by date, and one at €0 holds nothing at all.
 pub fn owner<'a>(
     claims: &'a [EventClaim],
     transaction_id: &str,
@@ -123,7 +162,9 @@ pub fn owner<'a>(
     day_to_day: bool,
     money_back: bool,
 ) -> Option<&'a EventClaim> {
-    let open = |c: &&EventClaim| c.currency == *currency && !c.excluded.contains(transaction_id);
+    let open = |c: &&EventClaim| {
+        c.owns != Owns::Nothing && c.currency == *currency && !c.excluded.contains(transaction_id)
+    };
     claims
         .iter()
         .filter(open)
@@ -131,7 +172,7 @@ pub fn owner<'a>(
         .or_else(|| {
             claims.iter().filter(open).find(|c| {
                 let last = if money_back { c.planned_ends } else { c.ends };
-                day_to_day && c.starts <= on && on <= last
+                c.owns == Owns::Days && day_to_day && c.starts <= on && on <= last
             })
         })
 }
@@ -342,8 +383,12 @@ pub fn days(claim: &EventClaim) -> u32 {
     span_days(claim.starts, claim.ends)
 }
 
-/// The event's days inside the calendar month starting on `month`.
+/// The event's days inside the calendar month starting on `month`; none
+/// when it does not own its days, so the groups hand it nothing.
 pub fn days_in(claim: &EventClaim, month: Date) -> u32 {
+    if claim.owns != Owns::Days {
+        return 0;
+    }
     let from = claim.starts.max(month.first_of_month());
     let to = claim.ends.min(month.last_of_month());
     if to < from { 0 } else { span_days(from, to) }
@@ -437,6 +482,7 @@ pub(crate) mod tests {
             tied: HashMap::new(),
             rest: d("400"),
             saved: Decimal::ZERO,
+            owns: Owns::Days,
         }
     }
 
@@ -759,6 +805,134 @@ pub(crate) mod tests {
         assert_eq!(top[0].rest, d("400"));
         assert_eq!(got[1].tied.get("n1").map(String::as_str), Some("naturalis"));
         assert_eq!(got[1].key, "event:e");
+    }
+
+    fn with_details(mut wish: Wish, f: impl FnOnce(&mut EventDetails)) -> Wish {
+        f(wish.event.as_mut().unwrap());
+        wish
+    }
+
+    #[test]
+    fn a_timed_or_repeating_event_owns_only_what_is_picked() {
+        let defence = Wish {
+            name: "Udipta's Defence".into(),
+            ..with_details(event("e", "30", "2026-12-17", "2026-12-17"), |d| {
+                d.picked_only = true;
+            })
+        };
+        let mut claims = claims(std::slice::from_ref(&defence));
+        assert_eq!(claims[0].owns, Owns::Picked);
+        let on = date(2026, 12, 17);
+        assert!(owner(&claims, "t", on, &eur(), true, false).is_none());
+        assert!(owner(&claims, "t", on, &eur(), true, true).is_none());
+        claims[0].picked.insert("t".into());
+        assert!(owner(&claims, "t", on, &eur(), true, false).is_some());
+        claims[0].tied.insert("p".into(), "part".into());
+        assert!(owner(&claims, "p", on, &eur(), false, false).is_some());
+        let dec = date(2026, 12, 1);
+        assert_eq!(days_in(&claims[0], dec), 0);
+        let f = facts(&claims[0], None, Decimal::ZERO, &[], date(2026, 12, 15));
+        assert_eq!((f.extra, f.usual), (d("30"), d("0")));
+        // The groups hand it nothing: no usual days to estimate.
+        let groups = [GroupUsual {
+            usual: d("310"),
+            limit: d("300"),
+        }];
+        assert_eq!(
+            need(
+                &claims[0],
+                None,
+                &groups,
+                date(2026, 11, 1),
+                date(2026, 11, 20)
+            )
+            .months,
+            vec![(dec, d("30"))]
+        );
+    }
+
+    #[test]
+    fn a_zero_event_owns_nothing_even_picked() {
+        let birthday = with_details(event("e", "0", "2026-12-17", "2026-12-17"), |d| {
+            d.transaction_ids = vec!["t".into()];
+        });
+        let claims = claims(std::slice::from_ref(&birthday));
+        assert_eq!(claims[0].owns, Owns::Nothing);
+        let on = date(2026, 12, 17);
+        assert!(owner(&claims, "t", on, &eur(), true, false).is_none());
+        assert!(owner(&claims, "u", on, &eur(), true, false).is_none());
+        assert_eq!(days_in(&claims[0], date(2026, 12, 1)), 0);
+        let n = need(&claims[0], None, &[], date(2026, 12, 1), date(2026, 12, 15));
+        assert!(n.months.iter().all(|(_, need)| need.is_zero()));
+        // Picked only and €0: still nothing.
+        let both = with_details(birthday, |d| d.picked_only = true);
+        assert_eq!(super::claims(&[both])[0].owns, Owns::Nothing);
+    }
+
+    #[test]
+    fn an_unpriced_trip_owns_its_days_and_asks_for_nothing() {
+        let trip = Wish {
+            name: "In Lithuania".into(),
+            ..with_details(event("e", "0", "2026-12-22", "2027-01-10"), |d| {
+                d.unpriced = true;
+            })
+        };
+        let claims = claims(std::slice::from_ref(&trip));
+        assert_eq!(claims[0].owns, Owns::Days);
+        assert!(owner(&claims, "t", date(2026, 12, 23), &eur(), true, false).is_some());
+        let dec = date(2026, 12, 1);
+        assert_eq!(days_in(&claims[0], dec), 10);
+        let groups = [GroupUsual {
+            usual: d("310"),
+            limit: d("300"),
+        }];
+        let n = need(&claims[0], None, &groups, dec, date(2026, 12, 15));
+        assert!(!n.months.is_empty());
+        assert!(n.months.iter().all(|(_, need)| need.is_zero()));
+        // Unpriced and picked only: what is picked, not its days.
+        let timed = with_details(trip, |d| d.picked_only = true);
+        assert_eq!(super::claims(&[timed])[0].owns, Owns::Picked);
+    }
+
+    #[test]
+    fn a_hand_made_event_owns_its_days_as_before() {
+        let parents = event("e", "400", "2026-11-30", "2026-12-05");
+        assert_eq!(claims(&[parents])[0].owns, Owns::Days);
+    }
+
+    #[test]
+    fn holding_the_owners_things() {
+        let empty = with_details(event("e", "0", "2026-12-22", "2027-01-10"), |d| {
+            d.unpriced = true;
+        });
+        assert!(!holds_owners(&empty, std::slice::from_ref(&empty)));
+        // A dropped part is not the owner's any more.
+        let dropped = Wish {
+            status: WishStatus::Dropped,
+            ..wish("gone", Some("e"), "10")
+        };
+        assert!(!holds_owners(&empty, &[empty.clone(), dropped]));
+        // An amount set by the owner, €0 included.
+        let priced = with_details(empty.clone(), |d| d.unpriced = false);
+        assert!(holds_owners(&priced, std::slice::from_ref(&priced)));
+        let part = wish("flight", Some("e"), "120");
+        assert!(holds_owners(&empty, &[empty.clone(), part]));
+        // Someone else's part does not count.
+        let other = wish("flight", Some("x"), "120");
+        assert!(!holds_owners(&empty, &[empty.clone(), other]));
+        let picked = with_details(empty.clone(), |d| d.transaction_ids = vec!["t".into()]);
+        assert!(holds_owners(&picked, &[]));
+        let excluded = with_details(empty.clone(), |d| d.excluded_ids = vec!["t".into()]);
+        assert!(holds_owners(&excluded, &[]));
+        let saved = Wish {
+            saved: d("1"),
+            ..empty.clone()
+        };
+        assert!(holds_owners(&saved, &[]));
+        let noted = with_details(empty.clone(), |d| d.note = "Kaunas".into());
+        assert!(holds_owners(&noted, &[]));
+        let closed = with_details(empty, |d| d.closed_on = Some("2026-12-23".into()));
+        assert!(holds_owners(&closed, &[]));
     }
 
     #[test]

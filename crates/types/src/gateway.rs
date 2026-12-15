@@ -501,6 +501,42 @@ pub struct EventDetails {
     /// for nearly everything"); empty when the name says enough.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The calendar entry it was made from or written to; `None` for an
+    /// event never on a calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_id: Option<String>,
+    /// How it stands with its calendar entry.
+    #[serde(default, skip_serializing_if = "EventLink::is_app")]
+    pub link: EventLink,
+    /// Made from the calendar with no amount yet. Not the same as €0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpriced: bool,
+    /// Owns no days by its dates, only what is picked in: a timed or
+    /// repeating entry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked_only: bool,
+}
+
+/// How an event stands with the calendar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventLink {
+    /// Made in the app.
+    #[default]
+    App,
+    /// Made from a Google entry; its name and dates follow Google.
+    Google,
+    /// Its Google entry was deleted while it held the owner's things: the
+    /// owner keeps or drops it.
+    Removed,
+    /// Kept after `Removed`: in the app only, never written to Google.
+    Kept,
+}
+
+impl EventLink {
+    pub fn is_app(&self) -> bool {
+        *self == Self::App
+    }
 }
 
 /// The longest note on an event, in characters.
@@ -575,6 +611,13 @@ pub struct Wish {
     #[serde(default)]
     pub event: Option<EventDetails>,
     pub created_at: String,
+}
+
+impl Wish {
+    /// An event with amount 0 that is not unpriced: it owns no spending.
+    pub fn is_plain_event(&self) -> bool {
+        self.amount.is_zero() && self.event.as_ref().is_some_and(|e| !e.unpriced)
+    }
 }
 
 /// What the owner submits to create or edit a wish (`wish_id` set: edit).
@@ -737,6 +780,10 @@ mod tests {
                 on_top: false,
                 closed_on: None,
                 note: String::new(),
+                entry_id: None,
+                link: EventLink::App,
+                unpriced: false,
+                picked_only: false,
             })
         );
         let kind: WishKind =
@@ -748,6 +795,63 @@ mod tests {
                 ends_on: None
             }
         );
+    }
+
+    #[test]
+    fn a_stored_event_reads_without_the_new_fields() {
+        let json = r#"{"starts_on":"2026-11-30","ends_on":"2026-12-05"}"#;
+        let event: EventDetails = serde_json::from_str(json).unwrap();
+        assert_eq!(event.entry_id, None);
+        assert_eq!(event.link, EventLink::App);
+        assert!(!event.unpriced && !event.picked_only);
+        let back = serde_json::to_string(&EventDetails::default()).unwrap();
+        for field in ["entry_id", "link", "unpriced", "picked_only"] {
+            assert!(!back.contains(field), "{field} in {back}");
+        }
+        // A whole stored event wish, as finance.sqlite3 holds it today.
+        let stored = r#"{"wish_id":"e","name":"Parents in NL","amount":"400","currency":{"code":"EUR","minor_unit":2},"due_on":"2026-11-30","source":{"kind":"card"},"event":{"starts_on":"2026-11-30","ends_on":"2026-12-05","transaction_ids":["t1"],"excluded_ids":["t2"],"on_top":true,"closed_on":"2026-12-04","note":"My mom visited"},"created_at":"x"}"#;
+        let wish: Wish = serde_json::from_str(stored).unwrap();
+        let event = wish.event.as_ref().unwrap();
+        assert_eq!(
+            (event.entry_id.as_deref(), event.link),
+            (None, EventLink::App)
+        );
+        assert!(!event.unpriced && !event.picked_only);
+        assert!(!wish.is_plain_event());
+        let again: Wish = serde_json::from_str(&serde_json::to_string(&wish).unwrap()).unwrap();
+        assert_eq!(again, wish);
+        // The new fields go out only when set, and come back.
+        let linked = EventDetails {
+            entry_id: Some("g1".into()),
+            link: EventLink::Google,
+            unpriced: true,
+            picked_only: true,
+            ..EventDetails::default()
+        };
+        let text = serde_json::to_string(&linked).unwrap();
+        assert!(text.contains(r#""link":"google""#), "{text}");
+        assert_eq!(serde_json::from_str::<EventDetails>(&text).unwrap(), linked);
+    }
+
+    #[test]
+    fn a_plain_event_is_zero_and_priced() {
+        let json = r#"{"wish_id":"w","name":"Birthday","amount":"0","currency":{"code":"EUR","minor_unit":2},"due_on":"2026-12-01","source":{"kind":"card"},"created_at":"x"}"#;
+        let plain: Wish = serde_json::from_str(json).unwrap();
+        assert!(!plain.is_plain_event(), "a wish without an event");
+        let with = |amount: i64, unpriced: bool| Wish {
+            amount: Decimal::from(amount),
+            event: Some(EventDetails {
+                starts_on: "2026-12-01".into(),
+                ends_on: "2026-12-01".into(),
+                unpriced,
+                ..EventDetails::default()
+            }),
+            ..plain.clone()
+        };
+        assert!(with(0, false).is_plain_event());
+        assert!(!with(0, true).is_plain_event());
+        assert!(!with(5, false).is_plain_event());
+        assert!(!with(5, true).is_plain_event());
     }
 
     #[test]

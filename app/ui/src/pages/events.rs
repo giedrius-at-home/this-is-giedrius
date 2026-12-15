@@ -989,6 +989,8 @@ mod tests {
             fits_up_to: Some(d("520")),
             months: Vec::new(),
             transactions: Vec::new(),
+            details: Vec::new(),
+            same_as: None,
         }
     }
 

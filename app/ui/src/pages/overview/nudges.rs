@@ -768,6 +768,8 @@ mod tests {
             fits_up_to: None,
             months: Vec::new(),
             transactions: Vec::new(),
+            details: Vec::new(),
+            same_as: None,
         }
     }
 
