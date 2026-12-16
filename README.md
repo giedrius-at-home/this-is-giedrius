@@ -465,6 +465,14 @@ MOVE_DB=/path/to/scratch/move.sqlite3 cargo run -p this-is-giedrius-devserver --
 
 Then open `http://127.0.0.1:1430/#move`.
 
+## Claude
+
+The server answers Claude at `/mcp` (the Model Context Protocol), so it can
+be asked about all of the platform: "what did I spend on groceries each
+month this year", "how has my bench press gone", "what should I have for
+dinner". It only reads. Setting it up, and what is out of reach:
+[app/server/README.md](app/server/README.md#claude-asking-questions-about-all-of-it).
+
 ## Learn
 
 A curriculum of about 800 hours in five stages (Foundation, Data systems,

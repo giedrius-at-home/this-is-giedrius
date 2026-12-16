@@ -137,6 +137,17 @@ pub struct DataStatus {
     pub source: Option<String>,
 }
 
+/// An AI assistant's way in (`POST /mcp` on the server, read only): whether
+/// a token exists, and the token itself only in the answer that made it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpAccess {
+    /// Where the server answers on the private network.
+    pub address: String,
+    pub token_set: bool,
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
 /// Per-account totals used to prove a migration copied everything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountCheck {

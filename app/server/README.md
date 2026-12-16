@@ -101,6 +101,45 @@ at once. The audio is kept in the ledger for two weeks and served to the
 signed-in app at `/brief/audio/<date>.mp3`. The server calls
 `api.mistral.ai` outbound over HTTPS.
 
+## Claude: asking questions about all of it
+
+`POST /mcp` is an MCP server (the protocol AI assistants use to read other
+systems): 25 tools over Money, Move, Learn and Calendar. It only reads. The
+commands it may ask are one fixed list (`READS` in `src/mcp/tools.rs`), so
+nothing can be saved, sent, synced or asked of a model through it, and
+secrets, settings screens and progress pictures are out of reach. What
+Claude reads to answer is sent to Anthropic. Each call is logged by the
+tool's name, never with what was asked or answered.
+
+**Claude Code** (on a computer with Tailscale, or on this server): Settings →
+General → Claude → "Make a token", and run the command it shows, once:
+
+```bash
+claude mcp add --transport http --scope user giedrius http://<tailnet ip>:8443/mcp --header "Authorization: Bearer <mcp-token>"
+```
+
+The token (`mcp-token` in the secret store) opens `/mcp` and nothing else,
+and the server token is refused there. "Stop access" deletes it.
+
+**claude.ai and the phone** reach the server from Anthropic's side, so they
+need a public address and a sign-in, which Cloudflare Access gives (Managed
+OAuth). Use an Access application of its own, not the app's: a connector
+signed in to the app's would hold a login to everything, writes included.
+
+1. Tunnel: add the public hostname `mcp.giedriusathome.com` →
+   `http://<tailnet ip>:8443`.
+2. Zero Trust → Access controls → Applications: a new self-hosted
+   application for `mcp.giedriusathome.com`, with the same policy as the app
+   (only the owner's email). Under Advanced settings turn on Managed OAuth
+   and allow the redirect address `https://claude.ai/api/mcp/auth_callback`.
+3. Put its AUD tag in `/etc/this-is-giedrius-access.env` as
+   `FINANCE_ACCESS_MCP_AUD=<AUD tag>` and restart the server.
+4. claude.ai → Settings → Connectors → Add custom connector:
+   `https://mcp.giedriusathome.com/mcp`, and sign in.
+
+A login to that application opens `/mcp` only, whichever path is asked for.
+This second way has not been tried against Cloudflare yet.
+
 ## Move
 
 Move is part of the same server and build; nothing else is installed.

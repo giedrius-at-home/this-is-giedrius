@@ -317,6 +317,17 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
+        id: "manage.general.assistant",
+        title: "Claude",
+        page: GENERAL,
+        movable: false,
+        initial: Initial::Folded,
+        half: false,
+        render: || super::assistant::AssistantCard().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
         id: "manage.settings.brief",
         title: "Daily voice brief",
         page: PAGE,
