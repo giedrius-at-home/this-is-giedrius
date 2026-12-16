@@ -49,6 +49,8 @@ the ledger and no bank secrets: syncs report `missing_config`.
 | `/var/lib/this-is-giedrius/secrets/` | `server-token`, later the bank and mail secrets, and Google's `google-client-id`, `google-client-secret` and `google-refresh-token` (0600; the last is written by the sign-in) |
 | `/etc/this-is-giedrius-server.env` | `FINANCE_LISTEN=<tailnet ip>:8443` |
 
+`calendar.sqlite3` moves together with the ledger file: Money's events name its entries by row id, so a new or older calendar file beside the ledger breaks their links.
+
 Logs: `journalctl -u this-is-giedrius-server`.
 
 Forecasts use TimesFM when its two files (`config.json`, `model.safetensors`,

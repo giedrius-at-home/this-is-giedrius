@@ -363,10 +363,13 @@ fn goals(report: &Dashboard, snap: &Snapshot) -> Vec<String> {
         .collect()
 }
 
+/// The events, without the unpriced ones: with no amount they have no
+/// plan to tell.
 fn events(report: &Dashboard) -> Vec<String> {
     report
         .events
         .iter()
+        .filter(|e| !e.row.wish.event.as_ref().is_some_and(|d| d.unpriced))
         .map(|e| {
             let w = &e.row.wish;
             let m = |v| say_money(v, &w.currency);
@@ -443,6 +446,7 @@ mod tests {
             kind: WishKind::OneOff,
             must: false,
             event,
+            zero_typed: false,
         };
         let parents = EventDetails {
             starts_on: "2026-10-20".into(),
@@ -480,5 +484,56 @@ mod tests {
         for account in &snap.accounts {
             assert!(!text.contains(&account.account_id), "{text}");
         }
+    }
+
+    #[test]
+    fn an_unpriced_event_is_not_told_to_the_ai() {
+        let db = db();
+        let snap = db.snap();
+        let mut report = crate::dashboard::dashboard(&db.store, &snap, &now(), None).unwrap();
+        let event = |id: &str, name: &str, unpriced: bool| Wish {
+            wish_id: id.into(),
+            parent_id: None,
+            name: name.into(),
+            amount: if unpriced {
+                Decimal::ZERO
+            } else {
+                Decimal::from(400)
+            },
+            currency: Currency::eur(),
+            due_on: "2026-10-20".into(),
+            source: WishSource::Card,
+            saved: Decimal::ZERO,
+            saved_month: None,
+            status: WishStatus::Planned,
+            bought: None,
+            kind: WishKind::OneOff,
+            must: false,
+            event: Some(EventDetails {
+                starts_on: "2026-10-20".into(),
+                ends_on: "2026-10-30".into(),
+                unpriced,
+                ..EventDetails::default()
+            }),
+            created_at: "x".into(),
+        };
+        let wishes = [
+            event("t", "In Lithuania", true),
+            event("p", "Parents in NL", false),
+        ];
+        report.events = crate::wishes::events_view(
+            &report,
+            &snap.budget_plans,
+            &snap.bills,
+            &wishes,
+            &crate::wishes::store::load_wish_settings(db.store.connection()).unwrap(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .events;
+        assert_eq!(report.events.len(), 2);
+        let lines = events(&report);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("Parents in NL"), "{lines:?}");
     }
 }

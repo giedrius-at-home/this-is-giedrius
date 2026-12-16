@@ -91,6 +91,78 @@ pub struct EventRow {
     pub months: Vec<EventMonth>,
     /// Newest first.
     pub transactions: Vec<EventTransaction>,
+    /// Calendar entries listed under the event: timed entries inside its
+    /// days and the entries of a Details calendar.
+    #[serde(default)]
+    pub details: Vec<EventDetailLine>,
+    /// A wish or app-made event this one may be the same as.
+    #[serde(default)]
+    pub same_as: Option<SameAs>,
+}
+
+/// A calendar entry listed under an event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventDetailLine {
+    pub entry_id: String,
+    pub title: String,
+    /// `YYYY-MM-DD`.
+    pub first_day: String,
+    /// When it starts, for a timed entry; `None` all day.
+    pub starts_at: Option<String>,
+    pub location: String,
+}
+
+/// What an event made from the calendar may be the same as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SameAs {
+    pub wish_id: String,
+    pub name: String,
+    /// An app-made event, not a wish.
+    pub event: bool,
+}
+
+/// What a calendar entry became in Money.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Became {
+    Event {
+        wish_id: String,
+        name: String,
+    },
+    /// Listed under the event `name`.
+    Detail {
+        wish_id: String,
+        name: String,
+    },
+    /// A Details entry inside no event's days.
+    Context,
+    /// Repeating, and starts more than eight weeks ahead: an event from
+    /// the day `from`.
+    Later {
+        from: String,
+    },
+    Dropped {
+        name: String,
+    },
+    /// The next reconcile makes it an event.
+    Waiting,
+}
+
+/// A calendar entry as read, and what it became.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarImport {
+    pub entry_id: String,
+    pub title: String,
+    pub calendar: String,
+    pub all_day: bool,
+    /// `YYYY-MM-DD`.
+    pub first_day: String,
+    /// `YYYY-MM-DD`.
+    pub last_day: String,
+    pub starts_at: Option<String>,
+    pub ends_at: Option<String>,
+    pub location: String,
+    pub became: Became,
 }
 
 /// The events screen.

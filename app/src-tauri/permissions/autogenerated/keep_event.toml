@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keep-event"
+description = "Enables the keep_event command without any pre-configured scope."
+commands.allow = ["keep_event"]
+
+[[permission]]
+identifier = "deny-keep-event"
+description = "Denies the keep_event command without any pre-configured scope."
+commands.deny = ["keep_event"]

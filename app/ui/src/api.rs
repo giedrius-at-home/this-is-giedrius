@@ -12,7 +12,14 @@ use wasm_bindgen::prelude::*;
 export function in_tauri() { return !!(window.__TAURI__ && window.__TAURI__.core); }
 export async function tauri_invoke(cmd, args) { return await window.__TAURI__.core.invoke(cmd, args); }
 export async function dev_invoke(cmd, args) {
-  const r = await fetch('/invoke/' + cmd, { method: 'POST', body: JSON.stringify(args) });
+  let r;
+  try {
+    r = await fetch('/invoke/' + cmd, { method: 'POST', body: JSON.stringify(args) });
+  } catch (e) {
+    // No answer at all (not a refusal): the connection or the server is down.
+    connectionLost();
+    throw e;
+  }
   const body = await r.json();
   if (!r.ok) throw body;
   return body;
@@ -43,6 +50,39 @@ export function keep_details_open() {
     }
   }).observe(document.body, { childList: true, subtree: true });
 }
+// When the connection drops and comes back, reload the page so every screen
+// is read afresh (the open page and typed drafts survive a reload). Down is
+// the browser going offline, or a request to the server getting no answer.
+// In a browser the server is then asked every few seconds; the first answer
+// that is not a server error reloads. The app window reads its data through
+// the backend, so there the browser coming back online is enough.
+let connectionDown = false;
+let connectionTimer = null;
+function connectionBack() {
+  if (!connectionDown) return;
+  connectionDown = false;
+  clearInterval(connectionTimer);
+  location.reload();
+}
+function connectionCheck() {
+  if (!connectionDown || !navigator.onLine) return;
+  if (in_tauri()) return connectionBack();
+  fetch(location.pathname, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' })
+    .then((r) => { if (r.status < 500) connectionBack(); })
+    .catch(() => {});
+}
+function connectionLost() {
+  if (connectionDown) return;
+  connectionDown = true;
+  connectionTimer = setInterval(connectionCheck, 5000);
+}
+export function watch_connection() {
+  window.addEventListener('offline', connectionLost);
+  window.addEventListener('online', connectionCheck);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') connectionCheck();
+  });
+}
 export function listen(event, callback) {
   if (window.__TAURI__ && window.__TAURI__.event) window.__TAURI__.event.listen(event, () => callback());
 }
@@ -51,6 +91,8 @@ extern "C" {
     fn in_tauri() -> bool;
     /// Keep open `<details>` open across re-renders (see the JS above).
     pub fn keep_details_open();
+    /// Reload the page once the connection comes back after dropping.
+    pub fn watch_connection();
     /// Run `callback` whenever the backend emits `event` (no-op in a browser).
     pub fn listen(event: &str, callback: &Closure<dyn FnMut()>);
     #[wasm_bindgen(catch)]

@@ -5,7 +5,7 @@ mod ai;
 mod assistant;
 mod banks;
 mod brief;
-mod calendar;
+pub(crate) mod calendar;
 mod email;
 mod import;
 mod nudges;

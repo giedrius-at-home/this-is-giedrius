@@ -806,6 +806,48 @@ enum Kind {
     Event,
 }
 
+/// The unplanned row has a plan only when the outlook estimates one; an
+/// event with no budget yet has none at all (never a €0 plan).
+fn has_plan(kind: Kind, row: &BudgetRow) -> bool {
+    match kind {
+        Kind::Unplanned => !row.expected.is_empty(),
+        Kind::Event => !row.unpriced,
+        _ => true,
+    }
+}
+
+/// An estimate is marked as one, never shown as a firm plan.
+fn is_estimate(kind: Kind, row: &BudgetRow) -> bool {
+    kind == Kind::Unplanned && has_plan(kind, row)
+}
+
+/// What the Planned and Remaining cells read.
+fn plan_cells(
+    kind: Kind,
+    row: &BudgetRow,
+    over: bool,
+    m: &dyn Fn(Decimal) -> String,
+) -> (String, String) {
+    if kind == Kind::Event && row.unpriced {
+        return ("No budget yet".to_owned(), "—".to_owned());
+    }
+    if !has_plan(kind, row) {
+        return ("—".to_owned(), "—".to_owned());
+    }
+    if is_estimate(kind, row) {
+        return (
+            format!("≈ {}", m(row.planned)),
+            format!("≈ {}", m(row.remaining)),
+        );
+    }
+    let remaining = if over {
+        format!("\u{2212}{}", m(row.remaining.abs()))
+    } else {
+        m(row.remaining)
+    };
+    (m(row.planned), remaining)
+}
+
 fn budget_row(budget: &MonthlyBudget, row: &BudgetRow, kind: Kind, s: PanelState) -> AnyView {
     let app = state();
     let plan = budget.plan.clone();
@@ -854,27 +896,9 @@ fn budget_row(budget: &MonthlyBudget, row: &BudgetRow, kind: Kind, s: PanelState
         },
     };
     let cell = "sm:text-right sm:tabular-nums before:mb-1 before:block before:text-xs before:font-normal before:text-fg-muted before:content-[attr(data-label)] sm:before:hidden";
-    // The unplanned row has a plan only when the outlook estimates one.
-    let no_plan = kind == Kind::Unplanned && row.expected.is_empty();
-    // An estimate is marked as one, never shown as a firm plan.
-    let estimate = kind == Kind::Unplanned && !no_plan;
-    let planned = if no_plan {
-        "—".to_owned()
-    } else if estimate {
-        format!("≈ {}", m(row.planned))
-    } else {
-        m(row.planned)
-    };
-    let remaining = if no_plan {
-        "—".to_owned()
-    } else if estimate {
-        format!("≈ {}", m(row.remaining))
-    } else if over {
-        format!("\u{2212}{}", m(row.remaining.abs()))
-    } else {
-        m(row.remaining)
-    };
-    let progress = (row.planned > Decimal::ZERO && !no_plan).then(|| {
+    let estimate = is_estimate(kind, row);
+    let (planned, remaining) = plan_cells(kind, row, over, &m);
+    let progress = (row.planned > Decimal::ZERO && has_plan(kind, row)).then(|| {
         let color = color.clone();
         view! {
             <span class="mt-2.5 block h-1 max-w-44 overflow-hidden rounded-pill bg-soft">
@@ -1409,5 +1433,66 @@ fn editor_form(
                 .into_any()
             }}
         </Show>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(planned: i64, spent: i64, unpriced: bool) -> BudgetRow {
+        BudgetRow {
+            id: "event:e".into(),
+            name: "In Lithuania".into(),
+            planned: Decimal::from(planned),
+            spent: Decimal::from(spent),
+            remaining: Decimal::from(planned - spent),
+            reserved: Decimal::ZERO,
+            scheduled: Decimal::ZERO,
+            categories: Vec::new(),
+            history: Vec::new(),
+            daily_spending: Vec::new(),
+            elapsed_days: 0,
+            expected: Vec::new(),
+            to_events: Vec::new(),
+            week: None,
+            unpriced,
+        }
+    }
+
+    fn euros(n: Decimal) -> String {
+        format!("€{n}")
+    }
+
+    #[test]
+    fn an_event_with_no_budget_yet_has_no_plan_and_nothing_remaining() {
+        let cells = plan_cells(Kind::Event, &row(0, 40, true), false, &euros);
+        assert_eq!(cells, ("No budget yet".to_owned(), "—".to_owned()));
+        // A priced event reads its share as before, €0 included.
+        let cells = plan_cells(Kind::Event, &row(300, 40, false), false, &euros);
+        assert_eq!(cells, ("€300".to_owned(), "€260".to_owned()));
+        let cells = plan_cells(Kind::Event, &row(0, 0, false), false, &euros);
+        assert_eq!(cells, ("€0".to_owned(), "€0".to_owned()));
+    }
+
+    #[test]
+    fn the_other_rows_read_as_before() {
+        let unplanned = row(0, 40, false);
+        assert_eq!(
+            plan_cells(Kind::Unplanned, &unplanned, false, &euros),
+            ("—".to_owned(), "—".to_owned())
+        );
+        let estimate = BudgetRow {
+            expected: vec![("Rest of the month".into(), Decimal::from(20))],
+            ..row(60, 40, false)
+        };
+        assert_eq!(
+            plan_cells(Kind::Unplanned, &estimate, false, &euros),
+            ("≈ €60".to_owned(), "≈ €20".to_owned())
+        );
+        assert_eq!(
+            plan_cells(Kind::Group, &row(100, 140, false), true, &euros),
+            ("€100".to_owned(), "\u{2212}€40".to_owned())
+        );
     }
 }

@@ -47,6 +47,10 @@ pub struct BudgetRow {
     /// This week's share of what is left (running month's plan groups).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub week: Option<WeekLimit>,
+    /// An event's row, the event made from the calendar with no budget
+    /// yet: its plan is not €0, it has none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpriced: bool,
 }
 
 /// What a budget line may spend this week: what was left when the week

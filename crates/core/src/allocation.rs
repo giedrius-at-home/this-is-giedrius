@@ -697,6 +697,7 @@ mod tests {
             expected: Vec::new(),
             to_events: Vec::new(),
             week: None,
+            unpriced: false,
         };
         let budget = |month: &str, reserved: i64| MonthlyBudget {
             plan: crate::budget::default_budget(month.parse().unwrap(), &Currency::eur()),

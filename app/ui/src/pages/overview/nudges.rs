@@ -158,6 +158,14 @@ fn allowance_facts(
     facts
 }
 
+/// A running event in this currency is a field; an unpriced one has no
+/// plan to stay inside, so it is not.
+pub fn shows_as_nudge(event: &EventRow, unit: &Currency) -> bool {
+    event.phase == EventPhase::Running
+        && event.row.wish.currency == *unit
+        && !event.row.wish.event.as_ref().is_some_and(|d| d.unpriced)
+}
+
 /// A running event as a field: what is left of it, how it is going, and
 /// what a day may still cost.
 pub fn event_nudge(event: &EventRow, unit: &Currency) -> Nudge {
@@ -452,7 +460,7 @@ pub fn nudges(report: &Dashboard) -> Vec<Nudge> {
     let events: Vec<Nudge> = report
         .events
         .iter()
-        .filter(|e| e.phase == EventPhase::Running && e.row.wish.currency == *unit)
+        .filter(|e| shows_as_nudge(e, unit))
         .map(|e| event_nudge(e, unit))
         .collect();
     let moves = report
@@ -768,6 +776,8 @@ mod tests {
             fits_up_to: None,
             months: Vec::new(),
             transactions: Vec::new(),
+            details: Vec::new(),
+            same_as: None,
         }
     }
 
@@ -788,6 +798,27 @@ mod tests {
         let n = event_nudge(&running("-20", Pace::Over), &unit);
         assert!(n.bad && n.value.starts_with("€20"));
         assert_eq!(n.facts.len(), 3);
+    }
+
+    #[test]
+    fn an_unpriced_event_is_no_field() {
+        let unit = Currency::new("EUR");
+        let priced = running("212.40", Pace::OnTrack);
+        assert!(shows_as_nudge(&priced, &unit));
+        let mut unpriced = running("0", Pace::OnTrack);
+        unpriced.row.wish.event = Some(this_is_giedrius_types::gateway::EventDetails {
+            starts_on: "2026-11-30".into(),
+            ends_on: "2026-12-05".into(),
+            unpriced: true,
+            ..Default::default()
+        });
+        assert!(!shows_as_nudge(&unpriced, &unit));
+        let upcoming = EventRow {
+            phase: EventPhase::Upcoming,
+            ..running("212.40", Pace::OnTrack)
+        };
+        assert!(!shows_as_nudge(&upcoming, &unit));
+        assert!(!shows_as_nudge(&priced, &Currency::new("USD")));
     }
 
     #[test]

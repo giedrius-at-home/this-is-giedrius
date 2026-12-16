@@ -45,6 +45,31 @@ fn role_of(text: &str) -> Role {
     }
 }
 
+/// The settings key that marks a calendar not read since it became
+/// readable: added, back in Google's list, or read again after Not read.
+/// Until a window of it is stored, its removed entries say nothing of
+/// what Google deleted.
+fn unread_key(calendar_id: &str) -> String {
+    format!("unread:{calendar_id}")
+}
+
+pub(crate) fn mark_unread(tx: &rusqlite::Transaction<'_>, calendar_id: &str) -> Res<()> {
+    db(tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [unread_key(calendar_id)],
+    ))?;
+    Ok(())
+}
+
+pub(crate) fn mark_read(tx: &rusqlite::Transaction<'_>, calendar_id: &str) -> Res<()> {
+    db(tx.execute(
+        "DELETE FROM settings WHERE key = ?1",
+        [unread_key(calendar_id)],
+    ))?;
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct Service {
     conn: Mutex<Connection>,
@@ -100,6 +125,14 @@ impl Service {
         let mut conn = self.conn();
         let tx = db(conn.transaction())?;
         for (id, name, primary, owned) in seen {
+            let known: bool = db(tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM calendars WHERE id = ?1)",
+                [id],
+                |r| r.get(0),
+            ))?;
+            if !known {
+                mark_unread(&tx, id)?;
+            }
             db(tx.execute(
                 "INSERT INTO calendars (id, name, is_primary, owned, role)
                  VALUES (?1, ?2, ?3, ?4, ?5)
@@ -136,6 +169,16 @@ impl Service {
     pub fn set_role(&self, calendar_id: &str, role: Role) -> Res<()> {
         let mut conn = self.conn();
         let tx = db(conn.transaction())?;
+        let was: Option<String> = db(tx
+            .query_row(
+                "SELECT role FROM calendars WHERE id = ?1",
+                [calendar_id],
+                |r| r.get(0),
+            )
+            .optional())?;
+        if was.is_some_and(|was| role_of(&was) == Role::NotRead) && role != Role::NotRead {
+            mark_unread(&tx, calendar_id)?;
+        }
         let changed = db(tx.execute(
             "UPDATE calendars SET role = ?2 WHERE id = ?1",
             params![calendar_id, role_text(role)],
@@ -150,6 +193,18 @@ impl Service {
             ))?;
         }
         db(tx.commit())
+    }
+
+    /// The calendars not read since they became readable (added, back in
+    /// Google's list, or read again after Not read): until a window of one
+    /// is stored, its removed entries are not deletions in Google.
+    pub fn unread_calendars(&self) -> Res<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = db(conn.prepare(
+            "SELECT substr(key, 8) FROM settings WHERE key LIKE 'unread:%' ORDER BY key",
+        ))?;
+        let rows = db(stmt.query_map([], |r| r.get(0)))?;
+        db(rows.collect())
     }
 
     pub fn setting(&self, key: &str) -> Res<Option<String>> {

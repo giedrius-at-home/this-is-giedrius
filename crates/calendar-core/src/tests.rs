@@ -266,10 +266,178 @@ fn removing_google_entries_leaves_the_apps_own() {
 }
 
 #[test]
+fn a_disconnect_removes_googles_entries_and_the_last_sync_at_once() {
+    let (s, _dir) = service();
+    s.set_calendars(&[("activities".into(), "Activities".into(), false, true)])
+        .unwrap();
+    s.store_window(
+        "activities",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("a", "Dinner", "2026-12-13")],
+    )
+    .unwrap();
+    s.set_setting("last_sync", "2026-12-15T08:00:00Z").unwrap();
+    // The last sync cannot be cleared: nothing is marked removed either.
+    s.conn()
+        .execute_batch(
+            "CREATE TRIGGER stuck BEFORE UPDATE ON settings
+             BEGIN SELECT RAISE(ABORT, 'stuck'); END;",
+        )
+        .unwrap();
+    assert!(s.forget_google().is_err());
+    let kept = s.entries_between(WINDOW.0, WINDOW.1).unwrap();
+    assert_eq!(titles(&kept), ["Dinner"]);
+    s.conn().execute_batch("DROP TRIGGER stuck").unwrap();
+    s.forget_google().unwrap();
+    assert!(s.entries_between(WINDOW.0, WINDOW.1).unwrap().is_empty());
+    assert_eq!(s.setting("last_sync").unwrap().as_deref(), Some(""));
+}
+
+#[test]
 fn settings_are_kept() {
     let (s, _dir) = service();
     assert_eq!(s.setting("k").unwrap(), None);
     s.set_setting("k", "1").unwrap();
     s.set_setting("k", "2").unwrap();
     assert_eq!(s.setting("k").unwrap().as_deref(), Some("2"));
+}
+
+#[test]
+fn an_app_entry_is_all_day_with_no_calendar() {
+    let (s, _dir) = service();
+    let made = s
+        .create_app_entry("Parents in NL", "2026-11-30", "2026-12-05", false)
+        .unwrap();
+    let found = s.entries_on("2026-12-01").unwrap();
+    assert_eq!(found, [made]);
+    let e = &found[0];
+    assert_eq!(e.origin, Origin::App);
+    assert_eq!(e.calendar_id, "");
+    assert_eq!(e.google_id, None);
+    assert!(e.all_day && !e.repeating && !e.removed && !e.plain);
+    assert_eq!((e.starts_at.clone(), e.ends_at.clone()), (None, None));
+}
+
+#[test]
+fn an_app_entry_outlives_a_sync_and_a_disconnect() {
+    let (s, _dir) = service();
+    s.set_calendars(&[("activities".into(), "Activities".into(), false, true)])
+        .unwrap();
+    s.create_app_entry("Trip", "2026-12-01", "2026-12-02", true)
+        .unwrap();
+    s.store_window("activities", "2026-11-01", "2027-12-31", &[])
+        .unwrap();
+    s.remove_google_entries().unwrap();
+    assert_eq!(
+        titles(&s.entries_between("2026-12-01", "2026-12-01").unwrap()),
+        ["Trip"]
+    );
+}
+
+#[test]
+fn an_app_entry_is_updated_and_removed() {
+    let (s, _dir) = service();
+    let made = s
+        .create_app_entry("Trip", "2026-12-01", "2026-12-02", false)
+        .unwrap();
+    s.update_app_entry(&made.id, "Longer trip", "2026-12-01", "2026-12-09")
+        .unwrap();
+    let found = s.entries_on("2026-12-09").unwrap();
+    assert_eq!(titles(&found), ["Longer trip"]);
+    s.remove_app_entry(&made.id).unwrap();
+    assert!(
+        s.entries_between("2026-12-01", "2026-12-31")
+            .unwrap()
+            .is_empty()
+    );
+    let all = s.all_entries().unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].removed);
+    s.update_app_entry(&made.id, "Back", "2026-12-03", "2026-12-04")
+        .unwrap();
+    let all = s.all_entries().unwrap();
+    assert!(!all[0].removed);
+    assert_eq!(all[0].first_day, "2026-12-03");
+}
+
+#[test]
+fn a_google_entry_takes_plain_but_no_app_change() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    let read = [all_day("g", "Udipta's Defence", "2026-12-10", "2026-12-10")];
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let id = s.all_entries().unwrap()[0].id.clone();
+    let wording = "An entry from Google is changed in Google Calendar.";
+    assert_eq!(
+        s.update_app_entry(&id, "x", "2026-12-10", "2026-12-10"),
+        Err(wording.to_owned())
+    );
+    assert_eq!(s.remove_app_entry(&id), Err(wording.to_owned()));
+    s.set_plain(&id, true).unwrap();
+    s.store_window("work", WINDOW.0, WINDOW.1, &read).unwrap();
+    let e = &s.all_entries().unwrap()[0];
+    assert!(e.plain && !e.removed);
+}
+
+#[test]
+fn an_unknown_entry_is_an_error() {
+    let (s, _dir) = service();
+    let wording = Err("That calendar entry is not known.".to_owned());
+    assert_eq!(s.set_plain("999", true), wording);
+    assert_eq!(s.remove_app_entry("999"), wording);
+    assert_eq!(
+        s.update_app_entry("999", "x", "2026-12-01", "2026-12-01"),
+        wording
+    );
+    assert!(s.set_plain("abc", true).is_err());
+}
+
+#[test]
+fn all_entries_come_by_first_day_then_start_then_id() {
+    let (s, _dir) = service();
+    with_calendar(&s);
+    s.store_window(
+        "work",
+        WINDOW.0,
+        WINDOW.1,
+        &[timed("t", "Dinner", "2026-12-05")],
+    )
+    .unwrap();
+    s.create_app_entry("B", "2026-12-05", "2026-12-05", false)
+        .unwrap();
+    s.create_app_entry("A", "2026-12-01", "2026-12-01", false)
+        .unwrap();
+    assert_eq!(titles(&s.all_entries().unwrap()), ["A", "B", "Dinner"]);
+}
+
+#[test]
+fn a_calendar_is_unread_until_a_window_of_it_is_stored() {
+    let (s, _dir) = service();
+    // Added: unread until its first window.
+    with_calendar(&s);
+    assert_eq!(s.unread_calendars().unwrap(), ["work"]);
+    s.store_window("work", WINDOW.0, WINDOW.1, &[]).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+
+    // Events → Details is still read: no marker.
+    s.set_role("work", Role::Details).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+    s.set_role("work", Role::Events).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+
+    // Not read → Events: unread again until the next window.
+    s.set_role("work", Role::NotRead).unwrap();
+    s.set_role("work", Role::Events).unwrap();
+    assert_eq!(s.unread_calendars().unwrap(), ["work"]);
+    s.store_window("work", WINDOW.0, WINDOW.1, &[]).unwrap();
+    assert!(s.unread_calendars().unwrap().is_empty());
+
+    // A known calendar seen again stays read; one that vanished and came
+    // back is unread.
+    with_calendar(&s);
+    assert!(s.unread_calendars().unwrap().is_empty());
+    s.set_calendars(&[]).unwrap();
+    with_calendar(&s);
+    assert_eq!(s.unread_calendars().unwrap(), ["work"]);
 }

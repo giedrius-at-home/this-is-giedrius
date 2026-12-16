@@ -10,8 +10,8 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use this_is_giedrius_types::gateway::{
-    CardCharge, CardSettings, EventDetails, Repeat, Wish, WishKind, WishPurchase, WishSettings,
-    WishSource, WishStatus,
+    CardCharge, CardSettings, EventDetails, EventLink, Repeat, Wish, WishKind, WishPurchase,
+    WishSettings, WishSource, WishStatus,
 };
 use this_is_giedrius_types::report::Currency;
 use this_is_giedrius_types::report::Dashboard;
@@ -560,6 +560,14 @@ pub(crate) struct Draft {
     pub(crate) must: bool,
     /// The event's dates, for a wish that is one.
     pub(crate) event: Option<EventDetails>,
+    /// The owner typed 0 himself: an event with no budget yet becomes €0.
+    pub(crate) zero_typed: bool,
+}
+
+/// Whether a wish carries money figures: not an event with no budget yet,
+/// nor one at €0.
+pub(crate) fn priced(wish: &Wish) -> bool {
+    !wish.is_plain_event() && !wish.event.as_ref().is_some_and(|e| e.unpriced)
 }
 
 #[derive(Serialize)]
@@ -1969,6 +1977,7 @@ fn add_form(
             kind,
             must: ui.must.get_untracked(),
             event: None,
+            zero_typed: false,
         };
         ui.write(
             "add".into(),
@@ -2068,8 +2077,10 @@ pub(crate) fn wish_row(
     let parent = !row.children.is_empty();
     let parent_must = row.wish.must;
     let in_event = row.wish.event.is_some();
+    // No budget yet or €0: no cap, rest or saving to show.
+    let money = priced(&row.wish);
     let family =
-        parent.then(|| {
+        (parent && money).then(|| {
             let over = row.over_cap.then(|| view! {
             <span role="status"><Badge tone=Tone::Warning>"Parts exceed the cap"</Badge></span>
         });
@@ -2083,25 +2094,28 @@ pub(crate) fn wish_row(
                 </div>
             }
         });
-    let set_aside = months.with_value(|m| saving(&row, m)).map(|s| {
-        let unit = Currency::new(&code);
-        let this_month = crate::ds::money(s.this_month, &unit);
-        let (label, when) = match &s.unsaved {
-            Some((_, due)) => ("Still unsaved in", format::month_long(due)),
-            None => ("Saved up by", format::month_long(&s.saved_by)),
-        };
-        let gap = s.unsaved.as_ref().map(|(n, _)| {
-            let n = crate::ds::money(*n, &unit);
-            view! { <Stat label="Unsaved">{n}</Stat> }
+    let set_aside = months
+        .with_value(|m| saving(&row, m))
+        .filter(|_| money)
+        .map(|s| {
+            let unit = Currency::new(&code);
+            let this_month = crate::ds::money(s.this_month, &unit);
+            let (label, when) = match &s.unsaved {
+                Some((_, due)) => ("Still unsaved in", format::month_long(due)),
+                None => ("Saved up by", format::month_long(&s.saved_by)),
+            };
+            let gap = s.unsaved.as_ref().map(|(n, _)| {
+                let n = crate::ds::money(*n, &unit);
+                view! { <Stat label="Unsaved">{n}</Stat> }
+            });
+            view! {
+                <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <Stat label="Put aside this month">{this_month}</Stat>
+                    <Stat label=label>{when}</Stat>
+                    {gap}
+                </div>
+            }
         });
-        view! {
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Stat label="Put aside this month">{this_month}</Stat>
-                <Stat label=label>{when}</Stat>
-                {gap}
-            </div>
-        }
-    });
     let children = row
         .children
         .iter()
@@ -2151,7 +2165,18 @@ fn wish_body(
     let sub = parent_must.is_some();
     let wish = row.wish.clone();
     let code = wish.currency.code.clone();
-    let facts = months.with_value(|m| verdict_facts(row, m));
+    // No budget yet or €0: no amount, verdict or saving to show.
+    let money = priced(&wish);
+    let facts = if money {
+        months.with_value(|m| verdict_facts(row, m))
+    } else {
+        Vec::new()
+    };
+    // A removed calendar event is kept or dropped from the event's own buttons.
+    let removed = wish
+        .event
+        .as_ref()
+        .is_some_and(|e| e.link == EventLink::Removed);
     let tone = if row.not_judged.is_some() {
         "text-fg-muted"
     } else if row.short > Decimal::ZERO {
@@ -2202,6 +2227,9 @@ fn wish_body(
     } = &wish.kind
     {
         detail.push(("Until".to_owned(), format::date(end)));
+    }
+    if !money {
+        detail.retain(|(label, _)| label != "Amount");
     }
     let (chip_tone, chip) = if row.not_judged.is_some() {
         (Tone::Outline, "Not judged")
@@ -2479,13 +2507,13 @@ fn wish_body(
                     {wish.name.clone()}
                     {(must || parent_must == Some(true)).then(|| view! { <Badge tone=Tone::Accent>"Must"</Badge> })}
                     {cooling.map(|hours| view! { <Badge tone=Tone::Warning>{format!("{hours} h of cooling off left")}</Badge> })}
-                    <Badge tone=chip_tone>{chip}</Badge>
+                    {money.then(|| view! { <Badge tone=chip_tone>{chip}</Badge> })}
                 </h3>
                 <FactsRow rows=detail />
             </div>
             <FactsRow rows=facts class=tone />
             <div class=FILTER_ROW>
-                {one_off.then(move || view! {
+                {(one_off && money).then(move || view! {
                 <form class="flex items-end gap-2" on:submit=save_saved>
                     <div class=COMPACT_FIELD>
                         <label for=saved_id.clone() class=HINT>
@@ -2525,6 +2553,7 @@ fn wish_body(
                     }
                     .into_any()
                 }}
+                {(!removed).then(|| view! {
                 <Button
                     size=Size::Sm
                     variant=Variant::Ghost
@@ -2535,6 +2564,7 @@ fn wish_body(
                 >
                     "Drop"
                 </Button>
+                })}
                 {(!sub).then(move || view! {
                 <Button
                     size=Size::Sm
@@ -3076,6 +3106,25 @@ mod tests {
             tradeoffs: false,
             not_judged: None,
         }
+    }
+
+    #[test]
+    fn an_event_with_no_budget_or_at_zero_has_no_money_to_show() {
+        let wish = row("w").wish;
+        assert!(priced(&wish), "a plain wish");
+        let event = |amount: Decimal, unpriced: bool| Wish {
+            amount,
+            event: Some(EventDetails {
+                starts_on: "2026-12-22".into(),
+                ends_on: "2026-12-27".into(),
+                unpriced,
+                ..EventDetails::default()
+            }),
+            ..wish.clone()
+        };
+        assert!(priced(&event(d(300, 0), false)));
+        assert!(!priced(&event(Decimal::ZERO, true)), "no budget yet");
+        assert!(!priced(&event(Decimal::ZERO, false)), "€0");
     }
 
     fn verdict(id: &str, amount: Decimal) -> Verdict {

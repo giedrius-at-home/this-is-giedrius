@@ -155,7 +155,7 @@ fn Player(lesson: Lesson) -> impl IntoView {
                 .into_any()
             }
         };
-        view! { <section id=format!("step-{at}") class="scroll-mt-24">{body}</section> }
+        view! { <section id=format!("step-{at}") class="scroll-mt-4">{body}</section> }
     };
     let course = StoredValue::new(lesson.course.clone());
     let next = StoredValue::new(lesson.next.clone());
@@ -179,7 +179,7 @@ fn Player(lesson: Lesson) -> impl IntoView {
             <h2 class=PAGE_TITLE>{lesson.title.clone()}</h2>
             <p class=MUTED>{lesson.summary.clone()}</p>
         </header>
-        <div class="glass-bar sticky top-[max(0.5rem,env(safe-area-inset-top))] z-20 -mx-1 rounded-pill px-1 py-1 [.glass_&]:top-10">
+        <div class="py-1">
             <div
                 role="progressbar"
                 aria-label="Steps done"
@@ -223,7 +223,7 @@ fn Player(lesson: Lesson) -> impl IntoView {
             // Practice the model writes, when the rules find this lesson a gap.
             <PracticeCard lesson=id.get_value() shown=shown />
             <Show when=move || finished.get()>
-                <div id="lesson-end" class="scroll-mt-24">
+                <div id="lesson-end" class="scroll-mt-4">
                     <Card tone=CardTone::Contrast class="grid gap-4">
                         <div class="grid gap-1">
                             <span class="text-eyebrow font-bold uppercase tracking-eyebrow opacity-75">"Lesson done"</span>
