@@ -2,6 +2,7 @@
 //! Money and General pages of the Settings app.
 
 mod ai;
+mod assistant;
 mod banks;
 mod brief;
 pub(crate) mod calendar;

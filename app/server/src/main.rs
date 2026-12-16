@@ -10,6 +10,8 @@
 //!   `server-token` and, once moved, the bank and mail secrets.
 //! - `FINANCE_ACCESS_TEAM`, `FINANCE_ACCESS_AUD`, `FINANCE_ACCESS_EMAIL`
 //!   (optional, all three): trust that Cloudflare Access login (`access.rs`).
+//! - `FINANCE_ACCESS_MCP_AUD` (optional): the Access application an AI
+//!   assistant's connector signs in to; it opens `/mcp` only.
 //! - `FINANCE_DB` (optional): the ledger; default `<data dir>/Finance/finance.sqlite3`.
 //! - `MOVE_DB` (optional): Move's data; default `<data dir>/Finance/move.sqlite3`,
 //!   with its pictures in `move-photos/` beside it, and RIVM's food tables,
@@ -47,8 +49,10 @@ use this_is_giedrius_server::calendar_commands::{self, oauth};
 use this_is_giedrius_server::commands::{self, arg, ok};
 use this_is_giedrius_server::http::{self, Request, respond, respond_with};
 use this_is_giedrius_server::learn_commands;
+use this_is_giedrius_server::mcp;
 use this_is_giedrius_server::move_commands;
 use this_is_giedrius_timesfm::{FILES, NAME, TimesFm};
+use this_is_giedrius_types::McpAccess;
 use this_is_giedrius_types::notify::{
     Brief, BriefPreview, BriefSettings, BriefStatus, DaySummary, EmailNews, EmailSettings,
     MoveNews, Persona, PushStatus, PushSubscription, StateTopic, VoiceOption,
@@ -217,6 +221,11 @@ fn handle(stream: &mut TcpStream, app: &'static App) -> Result<()> {
     if route == HEALTH_HOOK {
         return health_hook(stream, app, &request);
     }
+    // An AI assistant's door: its own token or its own Access application,
+    // and neither opens anything else.
+    if route == mcp::ROUTE {
+        return assistant(stream, app, &request);
+    }
     // Through the Cloudflare tunnel the Access login decides, alone: a
     // request that carries its header gets in on that or not at all, and is
     // never offered the token page.
@@ -359,7 +368,7 @@ const PRIVACY_PAGE: &str = r#"<!doctype html>
 <h1>Privacy</h1>
 <p>This is one person's own app, run on the owner's own server.</p>
 <p>When the owner connects Google Calendar, the app reads the title, the times and the location of the owner's calendar entries. It does not read descriptions or guests.</p>
-<p>What it reads is kept on the owner's own server and nowhere else. Nothing is shared with anyone.</p>
+<p>What it reads is kept on the owner's own server. The owner can connect their own AI assistant to the app: it then receives the entries the owner asks it about. Nothing is shared with anyone else.</p>
 <p>To remove access, choose Disconnect in the app's Settings, or remove the app under Third-party access in the Google Account.</p>
 </main></body></html>"#;
 
@@ -422,18 +431,92 @@ fn health_hook(stream: &mut TcpStream, app: &App, request: &Request) -> Result<(
     }
 }
 
+/// An AI assistant's question (`mcp`): answered when it carries the
+/// assistant's token as `Authorization: Bearer …`, or comes through the
+/// tunnel with the owner's login to the assistant's Access application. The
+/// server token and the app's own login are not accepted here.
+fn assistant(stream: &mut TcpStream, app: &App, request: &Request) -> Result<()> {
+    if !auth::same_origin(request) {
+        return respond(stream, "403 Forbidden", "text/plain", b"forbidden");
+    }
+    if let Some(login) = request.header(access::HEADER) {
+        if !app.access.as_ref().is_some_and(|a| a.allows_mcp(login)) {
+            return respond(stream, "403 Forbidden", "text/plain", b"forbidden");
+        }
+    } else {
+        let token = this_is_giedrius_secrets::get(Item::McpToken).ok().flatten();
+        let allowed = token.as_ref().is_some_and(|t| {
+            auth::valid_token(t.expose()) && auth::bearer_matches(request, t.expose())
+        });
+        if !allowed {
+            eprintln!("mcp refused: no or wrong token");
+            std::thread::sleep(WRONG_LOGIN);
+            return respond_with(
+                stream,
+                "401 Unauthorized",
+                "text/plain",
+                &[("WWW-Authenticate", "Bearer")],
+                b"wrong token",
+            );
+        }
+    }
+    let reply = mcp::answer(
+        request,
+        &mcp::tools::Platform {
+            command: &|cmd, args| run(app, cmd, args),
+            now: owners_now(app),
+        },
+    );
+    let body = reply.body.map(|b| b.to_string()).unwrap_or_default();
+    respond_with(
+        stream,
+        reply.status,
+        "application/json",
+        &[("Allow", "POST")],
+        body.as_bytes(),
+    )
+}
+
+/// Now on the owner's clock (Move's time zone; the server's without it):
+/// the machine itself may run on UTC.
+fn owners_now(app: &App) -> jiff::Zoned {
+    let now = jiff::Zoned::now();
+    app.moves
+        .as_ref()
+        .and_then(|m| m.settings().ok())
+        .and_then(|s| now.in_tz(&s.timezone).ok())
+        .unwrap_or(now)
+}
+
+/// A new token of 256 random bits, saved as `item`.
+fn new_token(item: Item) -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| "No token could be made.".to_owned())?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    this_is_giedrius_secrets::set(item, &Secret::new(token.clone())).map_err(|e| e.to_string())?;
+    Ok(token)
+}
+
+/// Where the assistant reaches this server, and whether it has a token;
+/// `token` is one just made, shown this once.
+fn mcp_access(token: Option<String>) -> Result<McpAccess, String> {
+    let listen = std::env::var("FINANCE_LISTEN").unwrap_or_default();
+    Ok(McpAccess {
+        address: format!("http://{listen}{}", mcp::ROUTE),
+        token_set: this_is_giedrius_secrets::get(Item::McpToken)
+            .map_err(|e| e.to_string())?
+            .is_some(),
+        token,
+    })
+}
+
 /// Whether the phone's token exists; with `renew`, a new one (the old one
 /// stops working), shown this once.
 fn hook_access(renew: bool) -> Result<move_types::HookAccess, String> {
     if renew {
-        let mut bytes = [0u8; 32];
-        aws_lc_rs::rand::fill(&mut bytes).map_err(|_| "No token could be made.".to_owned())?;
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        this_is_giedrius_secrets::set(Item::HealthHookToken, &Secret::new(token.clone()))
-            .map_err(|e| e.to_string())?;
         return Ok(move_types::HookAccess {
             token_set: true,
-            token: Some(token),
+            token: Some(new_token(Item::HealthHookToken)?),
         });
     }
     let stored = this_is_giedrius_secrets::get(Item::HealthHookToken).map_err(|e| e.to_string())?;
@@ -760,6 +843,11 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             .map_err(|e| e.to_string())
             .map(|()| Value::Null),
         "send_test_email" => ok(send_test_email(app)),
+        "mcp_access" => ok(mcp_access(None)),
+        "mcp_new_token" => ok(new_token(Item::McpToken).and_then(|t| mcp_access(Some(t)))),
+        "mcp_forget_token" => ok(this_is_giedrius_secrets::delete(Item::McpToken)
+            .map_err(|e| e.to_string())
+            .and_then(|()| mcp_access(None))),
         "push_status" => ok(push_status(app)),
         "push_subscribe" => arg::<PushSubscription>(args, "subscription").and_then(|s| {
             app.pusher

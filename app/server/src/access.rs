@@ -8,6 +8,10 @@
 //!
 //! Configured by `FINANCE_ACCESS_TEAM` (`<name>.cloudflareaccess.com`),
 //! `FINANCE_ACCESS_AUD` and `FINANCE_ACCESS_EMAIL`; all three or none.
+//!
+//! `FINANCE_ACCESS_MCP_AUD` (optional) is a second Access application, for an
+//! AI assistant's connector: a login to it opens `/mcp` (read only) and
+//! nothing else, and a login to the app does not open `/mcp`.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -134,6 +138,8 @@ struct Keys {
 #[derive(Debug)]
 pub struct Access {
     expect: Expect,
+    /// The assistant's own application, when there is one.
+    mcp: Option<Expect>,
     certs_url: String,
     http: reqwest::blocking::Client,
     keys: Mutex<Keys>,
@@ -161,16 +167,25 @@ impl Access {
         if !email.contains('@') {
             return Err("FINANCE_ACCESS_EMAIL is not an email address".into());
         }
+        let mcp_aud = var("FINANCE_ACCESS_MCP_AUD");
+        if mcp_aud.as_ref() == Some(&aud) {
+            return Err("FINANCE_ACCESS_MCP_AUD must be an Access application of its own: a connector signed in to the app's would hold a login to all of it".into());
+        }
         let http = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| e.to_string())?;
+        let expect = Expect {
+            issuer: format!("https://{team}"),
+            aud,
+            email,
+        };
         Ok(Some(Self {
-            expect: Expect {
-                issuer: format!("https://{team}"),
+            mcp: mcp_aud.map(|aud| Expect {
                 aud,
-                email,
-            },
+                ..expect.clone()
+            }),
+            expect,
             certs_url: format!("https://{team}/cdn-cgi/access/certs"),
             http,
             keys: Mutex::new(Keys::default()),
@@ -196,9 +211,21 @@ impl Access {
         )
     }
 
-    /// `token` (the header's value) is the owner's Access login. A refusal's
-    /// reason goes to the log, never the token.
+    /// `token` (the header's value) is the owner's Access login.
     pub fn allows(&self, token: &str) -> bool {
+        self.is_for(token, &self.expect)
+    }
+
+    /// `token` is the owner's login to the assistant's application.
+    pub fn allows_mcp(&self, token: &str) -> bool {
+        self.mcp
+            .as_ref()
+            .is_some_and(|expect| self.is_for(token, expect))
+    }
+
+    /// `token` is what `expect` says. A refusal's reason goes to the log,
+    /// never the token.
+    fn is_for(&self, token: &str, expect: &Expect) -> bool {
         let Some(kid) = key_id(token) else {
             eprintln!("access login refused: not an RS256 token");
             return false;
@@ -216,7 +243,7 @@ impl Access {
         match verify(
             token,
             &held.keys,
-            &self.expect,
+            expect,
             jiff::Timestamp::now().as_second(),
         ) {
             Ok(()) => true,

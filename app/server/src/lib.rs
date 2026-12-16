@@ -7,4 +7,5 @@ pub mod calendar_commands;
 pub mod commands;
 pub mod http;
 pub mod learn_commands;
+pub mod mcp;
 pub mod move_commands;

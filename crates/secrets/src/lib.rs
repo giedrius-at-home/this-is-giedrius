@@ -44,6 +44,9 @@ pub enum Item {
     /// The token the phone's health app sends with the watch's data. It
     /// opens that one door (`POST /move/health-hook`) and nothing else.
     HealthHookToken,
+    /// The token an AI assistant (Claude) reads the platform with. It opens
+    /// `POST /mcp`, which only reads, and nothing else.
+    McpToken,
     /// The Google OAuth client id Calendar signs in with.
     GoogleClientId,
     /// The Google OAuth client secret.
@@ -90,6 +93,7 @@ impl Item {
             Self::TelegramRafael => "telegram-bot-rafael",
             Self::GiphyApiKey => "giphy-api-key",
             Self::HealthHookToken => "health-hook-token",
+            Self::McpToken => "mcp-token",
             Self::GoogleClientId => "google-client-id",
             Self::GoogleClientSecret => "google-client-secret",
             Self::GoogleRefreshToken => "google-refresh-token",
