@@ -10,6 +10,7 @@ use crate::gateway::GroupMapping;
 /// Ordered human-facing alert level; serialized names sort the way the
 /// Python report listed them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AlertSeverity {
     None,
@@ -41,6 +42,7 @@ impl AlertSeverity {
 
 /// Progress of one savings goal against a linear schedule.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GoalEvaluation {
     pub goal_id: String,
     pub currency: Currency,
@@ -57,6 +59,7 @@ pub struct GoalEvaluation {
 
 /// Spending in one category during the week (refunds subtract).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeekCategory {
     pub category: String,
     pub amount: Decimal,
@@ -65,6 +68,7 @@ pub struct WeekCategory {
 
 /// Cash flow of one currency; never mixed with other currencies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CurrencyWeek {
     pub currency: Currency,
     pub income: Decimal,
@@ -75,12 +79,14 @@ pub struct CurrencyWeek {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CurrencyAmount {
     pub currency: Currency,
     pub amount: Decimal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AlertCount {
     pub severity: AlertSeverity,
     pub count: u64,
@@ -88,6 +94,7 @@ pub struct AlertCount {
 
 /// One local ISO week, Monday through today at most.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeeklyReport {
     pub report_version: String,
     pub basis: String,
@@ -103,6 +110,7 @@ pub struct WeeklyReport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NetWorthComponent {
     pub account_id: String,
     pub label: String,
@@ -119,6 +127,7 @@ pub struct NetWorthComponent {
 /// Every included account once; a combined total only when it is honest
 /// (one currency, nothing stale).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NetWorthReport {
     pub report_version: String,
     pub as_of: String,
@@ -130,6 +139,7 @@ pub struct NetWorthReport {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TaxonomySignal {
     Sparse,
@@ -139,6 +149,7 @@ pub enum TaxonomySignal {
 
 /// A review hint about the category vocabulary; never applied automatically.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TaxonomyRecommendation {
     pub signal: TaxonomySignal,
     pub categories: Vec<String>,
@@ -147,6 +158,7 @@ pub struct TaxonomyRecommendation {
 
 /// One category ("store") inside a spending group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StoreSpending {
     pub category: Option<String>,
     pub spending: Decimal,
@@ -158,6 +170,7 @@ pub struct StoreSpending {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupSpending {
     pub group: Option<String>,
     pub spending: Decimal,
@@ -166,6 +179,7 @@ pub struct GroupSpending {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CurrencySpending {
     pub currency: Currency,
     pub spending: Decimal,
@@ -180,6 +194,7 @@ pub struct CurrencySpending {
 /// This calendar month's spending by reviewed group, against the same days
 /// of last month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MonthlySpending {
     pub start: String,
     pub through: String,

@@ -10,6 +10,7 @@ use crate::gateway::OwnerSettings;
 
 /// An own account the CSV import and the salary setting can target.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ManagedAccount {
     /// The ledger id, as the import form submits it.
     pub id: String,
@@ -21,6 +22,7 @@ pub struct ManagedAccount {
 
 /// One applied settings change (`settings_history`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SettingsRevision {
     pub revision_id: i64,
     pub actor: String,
@@ -32,6 +34,7 @@ pub struct SettingsRevision {
 
 /// One row of `import_runs`: a ledger change and when it finished.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ImportRun {
     pub source: String,
     /// UTC, `YYYY-MM-DDTHH:MM:SSZ`.
@@ -42,6 +45,7 @@ pub struct ImportRun {
 /// What the Import, Status and Settings screens read (the site's
 /// `/api/finance/workspace`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ManageWorkspace {
     pub csv_enabled: bool,
     pub notifications_available: bool,
@@ -62,6 +66,7 @@ pub struct ManageWorkspace {
 
 /// The settings form as typed; validated into [`OwnerSettings`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SettingsForm {
     pub timezone: String,
     pub evaluation_hour: String,
@@ -88,6 +93,7 @@ pub struct SettingsForm {
 
 /// Before and after of a settings change; `token` binds both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SettingsPreview {
     pub token: String,
     pub before: OwnerSettings,
@@ -96,6 +102,7 @@ pub struct SettingsPreview {
 
 /// Apply exactly the previewed settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SettingsApply {
     pub token: String,
     pub settings: OwnerSettings,
@@ -103,6 +110,7 @@ pub struct SettingsApply {
 
 /// A bank export to preview: the decoded text of the chosen file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CsvUpload {
     /// A ledger account id, or `auto` to detect it from the file name.
     pub account_id: String,
@@ -111,6 +119,7 @@ pub struct CsvUpload {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CsvRowStatus {
     New,
@@ -130,6 +139,7 @@ impl CsvRowStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CsvPreviewRow {
     pub line_number: u32,
     pub booked_on: String,
@@ -141,6 +151,7 @@ pub struct CsvPreviewRow {
 
 /// A row that could not be read; never carries the row's values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CsvRejectedRow {
     pub line_number: u32,
     pub reason: String,
@@ -148,6 +159,7 @@ pub struct CsvRejectedRow {
 
 /// The review summary of a staged import; `preview_id` commits exactly it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CsvPreview {
     pub preview_id: String,
     pub bank_label: String,
@@ -164,12 +176,14 @@ pub struct CsvPreview {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CsvCommit {
     pub preview_id: String,
     pub skip_flagged: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CsvCommitResult {
     pub imported: u32,
     pub refreshed: bool,
@@ -177,6 +191,7 @@ pub struct CsvCommitResult {
 
 /// One own account on the Banks screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankAccount {
     pub account: AccountSummary,
     pub active: bool,
@@ -188,6 +203,7 @@ pub struct BankAccount {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BanksReport {
     pub accounts: Vec<BankAccount>,
     /// The latest whole-ledger import (not a CSV import).

@@ -8,6 +8,7 @@ use super::{Currency, UnitMoney};
 /// Bills due in one window: what they cost, which are paid, and which
 /// unlinked transactions look like their payments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SubscriptionReport {
     /// When the bills were last read from the bank import (RFC 3339).
     pub fetched_at: Option<String>,
@@ -27,6 +28,7 @@ pub struct SubscriptionReport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SubscriptionRow {
     pub bill_id: String,
     pub name: String,
@@ -54,6 +56,7 @@ pub struct SubscriptionRow {
 
 /// An unlinked transaction that names the bill (or uses its category).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BillLinkCandidate {
     /// The ledger id, without the `firefly:` prefix.
     pub transaction_id: String,
@@ -67,6 +70,7 @@ pub struct BillLinkCandidate {
 
 /// One expected bill payment and the day it was paid, if it was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScheduledBillPayment {
     pub bill_id: String,
     pub name: String,

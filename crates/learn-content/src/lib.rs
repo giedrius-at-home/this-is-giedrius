@@ -175,7 +175,30 @@ mod tests {
     fn every_lesson_holds_together() {
         let mut ids = BTreeSet::new();
         let mut questions = BTreeSet::new();
-        for lesson in lessons() {
+        let courses = map::stages().into_iter().flat_map(|s| s.courses);
+        for (course, lessons) in courses.map(|c| (c.id, (c.lessons)())) {
+            // `lesson` finds a lesson by the course its id names, then in
+            // that course's lessons: an id under its own course is found.
+            // Asking it for every lesson would build each course's lessons
+            // again for each of them (most of this test's time), so it is
+            // asked for the last of each course, the one found last.
+            if let Some(last) = lessons.last() {
+                let found = super::lesson(&last.id).expect("found");
+                assert_eq!((found.id.as_str(), found.next), (last.id.as_str(), None));
+            }
+            for lesson in lessons {
+                check_lesson(course, lesson, &mut ids, &mut questions);
+            }
+        }
+    }
+
+    fn check_lesson(
+        course: &str,
+        lesson: Lesson,
+        ids: &mut BTreeSet<String>,
+        questions: &mut BTreeSet<String>,
+    ) {
+        {
             assert!(
                 ids.insert(lesson.id.clone()),
                 "{} is there twice",
@@ -188,7 +211,12 @@ mod tests {
                 "{} does not open with text",
                 lesson.id
             );
-            assert!(super::lesson(&lesson.id).is_some());
+            assert_eq!(
+                lesson.id.split_once('.').map(|(c, _)| c),
+                Some(course),
+                "{} is not under its course",
+                lesson.id
+            );
             for step in &lesson.steps {
                 match step {
                     Step::Figure {

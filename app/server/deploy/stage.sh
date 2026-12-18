@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts a build where /usr/local/sbin/this-is-giedrius-deploy installs it from
-# (/home/dev/deploy). Used by deploy-here.sh and the CI deploy job.
+# (/home/dev/deploy). Used by deploy-here.sh and the Deploy workflow.
 # usage: stage.sh <this-is-giedrius-server binary> <ui dist folder>
 set -euo pipefail
 

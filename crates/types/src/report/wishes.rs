@@ -9,6 +9,7 @@ use crate::report::Currency;
 
 /// A budget group trimmed to afford a wish.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Cut {
     pub group_id: String,
     pub name: String,
@@ -18,6 +19,7 @@ pub struct Cut {
 
 /// How one purchase (or the previous month's card charge) is paid for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Verdict {
     /// `None` is the previous month's card charge ("Credit card") or a month
     /// that starts short ("Already short").
@@ -50,6 +52,7 @@ pub struct Verdict {
 
 /// What one card owes at the end of a month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardUsed {
     pub card_id: String,
     pub name: String,
@@ -62,6 +65,7 @@ pub struct CardUsed {
 
 /// One month of the schedule.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WishMonth {
     /// `YYYY-MM-01`.
     pub month: String,
@@ -82,6 +86,7 @@ pub struct WishMonth {
 
 /// A wish with its sub-wishes and how it fares.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WishRow {
     pub wish: Wish,
     /// Empty for sub-wishes.
@@ -107,6 +112,7 @@ pub struct WishRow {
 
 /// A bill whose schedule the judging knows, so a change to it can be judged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChangeableBill {
     pub bill_id: String,
     pub every: Repeat,
@@ -114,6 +120,7 @@ pub struct ChangeableBill {
 
 /// An event a wish can be put into.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventOption {
     pub wish_id: String,
     pub name: String,
@@ -124,6 +131,7 @@ pub struct EventOption {
 
 /// Everything the wishes screen shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WishesView {
     pub currency: Currency,
     pub settings: WishSettings,
@@ -152,6 +160,7 @@ pub struct WishesView {
 /// the same ladder on a habit scenario: every group costs what it usually
 /// does and nothing is cut.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GoalOutlook {
     /// What the coming months ask: each later purchase spread over the
     /// months until it is due, plus the planned repeating costs that stay.
@@ -184,6 +193,7 @@ pub struct GoalOutlook {
 /// the plain hourly rate (holiday pay is already in it, there is no
 /// premium) and taxed at the payslip's special rate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OvertimeOutlook {
     pub hourly_gross: Decimal,
     /// What is withheld from an extra hour, in percent.
@@ -200,6 +210,7 @@ pub struct OvertimeOutlook {
 
 /// The goals with this many extra hours worked every week.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OvertimeScenario {
     pub hours_week: u32,
     /// Net, in an average month (52 weeks over 12 months).
@@ -218,6 +229,7 @@ pub struct OvertimeScenario {
 
 /// One planned wish at current habits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GoalStatus {
     pub wish_id: String,
     pub name: String,
@@ -244,6 +256,7 @@ pub struct GoalStatus {
 
 /// What one spending group would give a month to close the gap.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HabitCut {
     pub group_id: String,
     pub name: String,
@@ -259,6 +272,7 @@ pub struct HabitCut {
 
 /// Months of bare living costs to hold; it takes what the wishes leave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmergencyFund {
     pub months: u32,
     /// Bills a month, with the planned changes that do not end.

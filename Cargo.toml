@@ -41,6 +41,7 @@ rusqlite = { version = "0.41.0", features = ["bundled"] }
 rust_decimal = { version = "1.43.0", features = ["serde-str"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+schemars = { version = "1.2.3", features = ["rust_decimal1"] }
 thiserror = "2.0.21"
 
 [workspace.lints.rust]
@@ -51,7 +52,19 @@ missing_debug_implementations = "warn"
 all = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 
+# Thin LTO in parallel codegen units: the release link was most of the
+# deploy's and the app's build time (fat LTO in one unit is one thread for
+# minutes). The binaries and the UI's wasm come out somewhat larger and may
+# run a little slower.
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
 strip = true
+
+# Learn's lessons are built from code, all of them for a route or a home
+# page: in an unoptimised build that took minutes of the tests' time. Its
+# crates are optimised a little even in a debug build.
+[profile.dev.package.learn-content]
+opt-level = 1
+
+[profile.dev.package.learn-core]
+opt-level = 1

@@ -7,6 +7,7 @@ pub const MAX_NAME: usize = 40;
 pub const MAX_PLOTS: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UiLayout {
     #[serde(default)]
     pub tabs: Vec<TabLayout>,
@@ -21,6 +22,7 @@ pub struct UiLayout {
 /// A plot the owner saved. `spec` is kept as JSON (a `PlotSpec` when readable)
 /// so one plot an older or newer build can't read cannot fail the layout.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavedPlot {
     #[serde(default)]
     pub id: String,
@@ -31,6 +33,7 @@ pub struct SavedPlot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TabLayout {
     pub id: String,
     pub name: String,
@@ -42,6 +45,7 @@ pub struct TabLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PageLayout {
     pub id: String,
     #[serde(default)]
@@ -51,6 +55,7 @@ pub struct PageLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PanelItem {
     pub panel: String,
     #[serde(default)]

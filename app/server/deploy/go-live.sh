@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes the staged build (stage.sh) live through dev's one root command.
-# Used by deploy-here.sh and the CI deploy job.
+# Used by deploy-here.sh and the Deploy workflow.
 set -euo pipefail
 
 if [ -x /usr/local/sbin/this-is-giedrius-deploy ]; then

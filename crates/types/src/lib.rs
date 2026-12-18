@@ -18,12 +18,14 @@ use serde::{Deserialize, Serialize};
 
 /// An exact amount in one currency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Money {
     pub amount: Decimal,
     pub currency: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AccountKind {
     Asset,
@@ -70,6 +72,7 @@ impl AccountKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TxKind {
     Withdrawal,
@@ -116,6 +119,7 @@ impl TxKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountSummary {
     pub id: i64,
     pub name: String,
@@ -129,6 +133,7 @@ pub struct AccountSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DataStatus {
     pub transactions: u64,
     pub first_date: Option<String>,
@@ -137,9 +142,10 @@ pub struct DataStatus {
     pub source: Option<String>,
 }
 
-/// An AI assistant's way in (`POST /mcp` on the server, read only): whether
+/// An AI assistant's way in (`POST /mcp` on the server, to read and save): whether
 /// a token exists, and the token itself only in the answer that made it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct McpAccess {
     /// Where the server answers on the private network.
     pub address: String,
@@ -150,6 +156,7 @@ pub struct McpAccess {
 
 /// Per-account totals used to prove a migration copied everything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountCheck {
     pub legacy_id: i64,
     pub postings: u64,
@@ -158,6 +165,7 @@ pub struct AccountCheck {
 
 /// A newer release the app can install.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AvailableUpdate {
     pub version: String,
     pub notes: Option<String>,
@@ -166,6 +174,7 @@ pub struct AvailableUpdate {
 
 /// The daily forecast's TimesFM model on this Mac.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ForecastModelStatus {
     /// The weights are on this Mac, so daily forecasts may use the model.
     pub available: bool,
@@ -186,6 +195,7 @@ pub struct ForecastModelStatus {
 
 /// What the app knows about updates right now.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UpdateStatus {
     pub current_version: String,
     /// A release token is stored in the secret store.

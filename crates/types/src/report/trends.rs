@@ -8,6 +8,7 @@ use super::Currency;
 
 /// Confirmed spending over the last six calendar months, never predictions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TimeTrends {
     pub start: String,
     pub through: String,
@@ -18,6 +19,7 @@ pub struct TimeTrends {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CurrencyTrends {
     pub currency: Currency,
     /// Income booked this calendar month through today.
@@ -33,6 +35,7 @@ pub struct CurrencyTrends {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MonthSpending {
     pub start: String,
     pub through: String,
@@ -43,6 +46,7 @@ pub struct MonthSpending {
 
 /// One reviewed group's net spending per month (oldest first).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupTrend {
     pub group: Option<String>,
     pub values: Vec<Option<Decimal>>,
@@ -57,6 +61,7 @@ pub struct GroupTrend {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryTrend {
     pub category: Option<String>,
     pub values: Vec<Option<Decimal>>,
@@ -69,6 +74,7 @@ pub struct CategoryTrend {
 
 /// Cumulative spending by day of month, this month against the last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailySpending {
     pub day: u8,
     pub current_on: String,
@@ -78,6 +84,7 @@ pub struct DailySpending {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeekdaySpending {
     pub label: String,
     pub spending: Option<Decimal>,
@@ -89,6 +96,7 @@ pub struct WeekdaySpending {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SpendingRisk {
     OverLimit,
@@ -99,6 +107,7 @@ pub enum SpendingRisk {
 
 /// How a saved group limit is doing this month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SpendingNudge {
     pub group: String,
     pub currency: Currency,
@@ -116,6 +125,7 @@ pub struct SpendingNudge {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ForecastMethod {
     /// TimesFM's daily forecast of the rest of the period.
@@ -126,6 +136,7 @@ pub enum ForecastMethod {
 
 /// A variable spending group's expected month-end total with a range.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SpendingForecast {
     pub group: String,
     pub currency: Currency,

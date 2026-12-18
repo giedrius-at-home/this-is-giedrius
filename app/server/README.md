@@ -106,10 +106,19 @@ signed-in app at `/brief/audio/<date>.mp3`. The server calls
 ## Claude: asking questions about all of it
 
 `POST /mcp` is an MCP server (the protocol AI assistants use to read other
-systems): 25 tools over Money, Move, Learn and Calendar. It only reads. The
-commands it may ask are one fixed list (`READS` in `src/mcp/tools.rs`), so
-nothing can be saved, sent, synced or asked of a model through it, and
-secrets, settings screens and progress pictures are out of reach. What
+systems): 90 tools over Money, Move, Learn and Calendar, to read and to
+change. The commands it may ask are two fixed lists: `READS` in
+`src/mcp/tools.rs` and `WRITES` in `src/mcp/writes.rs`. Through the writes
+Claude saves what the screens save: budget plans, spending groups, planned
+payments, bills, wishes and events, categories and review decisions, a
+month's closure, account roles; food, gym sessions, measurements, scans and
+Move's plan; answers, progress and builds in Learn. Each write tool's
+arguments are those of its command, with a JSON Schema made from the same
+Rust types (`schemars`, the `schema` feature of the types crates), and the
+tools that change something are marked so for the client (`readOnlyHint`,
+`destructiveHint` on deletes). Nothing can be sent, synced or asked of a
+model through it, and secrets, sign-ins, where messages go, the settings
+screen, imports and progress pictures are out of reach. What
 Claude reads to answer is sent to Anthropic. Each call is logged by the
 tool's name, never with what was asked or answered.
 
@@ -259,9 +268,9 @@ command is `/usr/local/sbin/this-is-giedrius-deploy`, which installs the build s
 in `~/deploy` (`stage.sh` puts it there), restarts the service and puts the
 previous build back if the new one does not stay up.
 
-Every push to `main` that passes `check` and `supply-chain` is deployed by
-the CI `deploy` job (built in the runner's workspace, never for pull
-requests). `app/server/deploy/deploy-here.sh` does the same by hand from
+Every push to `main` that passes CI is deployed by the Deploy workflow
+(`.github/workflows/deploy.yml`: built in the runner's workspace, never for
+pull requests), side by side with the macOS release. `app/server/deploy/deploy-here.sh` does the same by hand from
 `~/this-is-giedrius`. After changing `this-is-giedrius-deploy`, reinstall it as root:
 `sudo install -o root -g root -m 0755 app/server/deploy/this-is-giedrius-deploy /usr/local/sbin/`. Deployed code still runs with the ledger, so the
 separation guards against accidents, not against what gets merged.

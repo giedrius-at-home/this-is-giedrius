@@ -472,7 +472,8 @@ Then open `http://127.0.0.1:1430/#move`.
 The server answers Claude at `/mcp` (the Model Context Protocol), so it can
 be asked about all of the platform: "what did I spend on groceries each
 month this year", "how has my bench press gone", "what should I have for
-dinner". It only reads. Setting it up, and what is out of reach:
+dinner", and told to change it: "log 350 g of chicken curry for lunch",
+"move groceries into the Food group", "mark the bike bought". Setting it up, and what is out of reach:
 [app/server/README.md](app/server/README.md#claude-asking-questions-about-all-of-it).
 
 ## Learn

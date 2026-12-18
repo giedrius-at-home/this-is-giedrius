@@ -1,8 +1,9 @@
 name: Release
 
 # Builds, signs and publishes the app ("This is Giedrius") as a new release after every push
-# to main that passes CI (which also deploys the Oracle server), so the app
-# and the server stay in step. It can also be started by hand (Actions ->
+# to main that passes CI. The Oracle server is deployed from the same CI run
+# (deploy.yml), side by side with this, so the app and the server stay in
+# step, unless one of the two fails. It can also be started by hand (Actions ->
 # Release -> Run workflow, or `gh workflow run release.yml`).
 # The repository is public, so GitHub's macOS runners cost nothing. The
 # installed app finds a release through latest.json and verifies the update

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::Currency;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryEntry {
     pub name: String,
     pub count: u64,
@@ -13,6 +14,7 @@ pub struct CategoryEntry {
 
 /// A less-used spelling (`source`) that looks like a more-used one (`target`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryPair {
     pub source: String,
     pub target: String,
@@ -23,6 +25,7 @@ pub struct CategoryPair {
 /// A name that sits in two places of the spending groups or the budget, so
 /// only one of them ever counts it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupConflict {
     pub name: String,
     /// The groups (or budget lines) that each claim it.
@@ -32,6 +35,7 @@ pub struct GroupConflict {
 
 /// Bills for the same kind of thing (two cinema passes, two music apps).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SubscriptionOverlap {
     /// `cinema`, `video streaming`, …
     pub kind: String,
@@ -40,6 +44,7 @@ pub struct SubscriptionOverlap {
 
 /// The categories in use, and likely duplicates to consolidate.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryCatalog {
     pub entries: Vec<CategoryEntry>,
     pub similar: Vec<CategoryPair>,
@@ -56,6 +61,7 @@ pub struct CategoryCatalog {
 /// One owner-named bulk payment: the purchases it covers against the
 /// payments that settled it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BulkPaymentSummary {
     pub name: String,
     pub currency: Currency,

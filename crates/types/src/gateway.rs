@@ -13,6 +13,7 @@ fn default_true() -> bool {
 
 /// `owner_settings.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OwnerSettings {
     #[serde(default = "OwnerSettings::policy")]
     pub policy_version: String,
@@ -99,6 +100,7 @@ impl Default for OwnerSettings {
 
 /// One group in a month's budget plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BudgetGroup {
     pub id: String,
     pub name: String,
@@ -121,6 +123,7 @@ pub struct BudgetGroup {
 
 /// `monthly_budget_plans.payload_json`; `month` is the first day (`YYYY-MM-01`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BudgetPlan {
     pub month: String,
     pub currency: Currency,
@@ -131,6 +134,7 @@ pub struct BudgetPlan {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
     #[default]
@@ -140,6 +144,7 @@ pub enum Direction {
 
 /// `planned_payments.payload_json`: a one-off payment the owner expects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlannedPayment {
     pub plan_id: String,
     pub name: String,
@@ -165,6 +170,7 @@ pub struct PlannedPayment {
 
 /// `spending_group_history`: the reviewed group of one category.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupMapping {
     pub category: String,
     pub group: Option<String>,
@@ -173,6 +179,7 @@ pub struct GroupMapping {
 
 /// `spending_group_limits.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SpendingLimit {
     pub group: String,
     pub amount: UnitMoney,
@@ -183,6 +190,7 @@ pub struct SpendingLimit {
 
 /// `subscription_category_rules.payload_json`: categories that count as a bill's payment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SubscriptionCategoryRule {
     pub bill_id: String,
     #[serde(default)]
@@ -197,6 +205,7 @@ pub const BILL_FREQUENCIES: [&str; 5] = ["weekly", "monthly", "quarterly", "half
 /// A new recurring plan (Python `/subscriptions/create`): the bill plus the
 /// one category whose payments mark it paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BillCreateRequest {
     pub name: String,
     pub match_category: String,
@@ -217,6 +226,7 @@ pub struct BillCreateRequest {
 
 /// New settings for a bill (Python `/subscriptions/edit`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BillEditRequest {
     pub bill_id: String,
     pub name: String,
@@ -230,6 +240,7 @@ pub struct BillEditRequest {
 
 /// One bill (Python `/subscriptions/archive`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BillRef {
     pub bill_id: String,
 }
@@ -238,6 +249,7 @@ pub struct BillRef {
 /// `/subscriptions/categories`); `expected_revision` is the rule's revision
 /// the owner edited (0 when the bill had none).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SubscriptionCategoriesRequest {
     pub bill_id: String,
     pub categories: Vec<String>,
@@ -247,6 +259,7 @@ pub struct SubscriptionCategoriesRequest {
 /// A suggested bill payment the owner confirms or declines (Python
 /// `/subscriptions/link` and `/subscriptions/decline`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BillMatchRequest {
     pub bill_id: String,
     /// The ledger transaction id, as in `BillLinkCandidate::transaction_id`.
@@ -255,11 +268,13 @@ pub struct BillMatchRequest {
 
 /// The id of a bill just created.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BillSaved {
     pub bill_id: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OwnerTag {
     pub label: String,
     #[serde(default)]
@@ -268,6 +283,7 @@ pub struct OwnerTag {
 
 /// `transaction_details.payload_json`: the owner's notes on one transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OwnerDetails {
     #[serde(default)]
     pub tags: Vec<OwnerTag>,
@@ -300,6 +316,7 @@ pub struct OwnerDetails {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavedDetails {
     #[serde(default)]
     pub revision: u32,
@@ -309,6 +326,7 @@ pub struct SavedDetails {
 
 /// `daily_review_policy.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailyReviewPolicy {
     pub activated_at: String,
     pub timezone: String,
@@ -318,6 +336,7 @@ pub struct DailyReviewPolicy {
 
 /// `daily_review_entries.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailyReviewEntry {
     pub transaction_id: String,
     pub batch_date: String,
@@ -342,6 +361,7 @@ pub struct DailyReviewEntry {
 
 /// `account_roles.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountRole {
     pub account_id: String,
     /// "spending", "savings" or "ignored".
@@ -355,6 +375,7 @@ pub struct AccountRole {
 
 /// `pots.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PotRecord {
     pub pot_id: String,
     pub name: String,
@@ -367,6 +388,7 @@ pub struct PotRecord {
 
 /// `pot_entries.payload_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PotEntryRecord {
     pub entry_id: String,
     pub pot_id: String,
@@ -382,6 +404,7 @@ pub struct PotEntryRecord {
 
 /// `canonical_goals.payload_json` (a former Firefly piggy bank).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavingsGoalRecord {
     pub goal: SavingsGoal,
     pub priority: u32,
@@ -389,6 +412,7 @@ pub struct SavingsGoalRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavingsGoal {
     pub goal_id: String,
     pub name: String,
@@ -403,6 +427,7 @@ pub struct SavingsGoal {
 /// `/planned-payments/create`). `amount` stays text so its format can be
 /// checked exactly; empty optional strings count as absent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlannedPaymentRequest {
     pub name: String,
     pub match_category: String,
@@ -425,6 +450,7 @@ pub struct PlannedPaymentRequest {
 
 /// Where a wish is paid from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WishSource {
     Card,
@@ -433,6 +459,7 @@ pub enum WishSource {
 
 /// Where a wish stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WishStatus {
     #[default]
@@ -445,6 +472,7 @@ pub enum WishStatus {
 
 /// How often a recurring wish or bill repeats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Repeat {
     Weekly,
@@ -455,6 +483,7 @@ pub enum Repeat {
 
 /// What a wish is: a one-off purchase, a repeating cost, or a change to a bill.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WishKind {
     #[default]
@@ -478,6 +507,7 @@ pub enum WishKind {
 /// owner put in or took out by hand. All day-to-day spending inside the
 /// dates belongs to the event.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventDetails {
     /// `YYYY-MM-DD`.
     pub starts_on: String,
@@ -524,6 +554,7 @@ pub struct EventDetails {
 
 /// How an event stands with the calendar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventLink {
     /// Made in the app.
@@ -549,6 +580,7 @@ pub const MAX_EVENT_NOTE: usize = 300;
 
 /// What to do with a payment on an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventPick {
     /// Count it, whatever its date or group.
@@ -560,6 +592,7 @@ pub enum EventPick {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WishPurchase {
     pub amount: Decimal,
     /// `YYYY-MM-DD`.
@@ -579,6 +612,7 @@ pub struct WishPurchase {
 
 /// An amount charged to one credit card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardCharge {
     pub card_id: String,
     pub amount: Decimal,
@@ -587,6 +621,7 @@ pub struct CardCharge {
 /// `wishes.payload_json`: a planned purchase. A parent wish is a cap over
 /// its sub-wishes (`parent_id`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Wish {
     pub wish_id: String,
     #[serde(default)]
@@ -627,6 +662,7 @@ impl Wish {
 
 /// What the owner submits to create or edit a wish (`wish_id` set: edit).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WishDraft {
     #[serde(default)]
     pub wish_id: Option<String>,
@@ -653,6 +689,7 @@ pub struct WishDraft {
 
 /// One credit card the wishes may lean on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardSettings {
     pub card_id: String,
     pub name: String,
@@ -681,6 +718,7 @@ impl CardSettings {
 
 /// `wish_settings.payload_json`: the credit cards the wishes may lean on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(from = "WishSettingsJson")]
 pub struct WishSettings {
     pub cards: Vec<CardSettings>,
@@ -708,6 +746,7 @@ impl WishSettings {
 
 /// The stored shape: `cards`, or the single-card fields older rows have.
 #[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 struct WishSettingsJson {
     cards: Vec<CardSettings>,

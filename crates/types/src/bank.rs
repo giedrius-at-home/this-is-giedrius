@@ -21,6 +21,7 @@ pub fn bank_name(id: &str) -> &str {
 /// Outcome of the last sync or check of one bank (the statuses of the old
 /// importer's `status.json`, plus `missing_credentials`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SyncStatus {
     Verified,
@@ -69,6 +70,7 @@ impl SyncStatus {
 
 /// What the app stores per bank after each attempt (UTC RFC 3339 times).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankRun {
     pub status: Option<SyncStatus>,
     pub last_attempt: Option<String>,
@@ -92,6 +94,7 @@ pub struct BankRun {
 
 /// One synced account's balance at the bank and in the ledger.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountBalance {
     pub account_id: i64,
     pub account: String,
@@ -106,6 +109,7 @@ pub struct AccountBalance {
 
 /// One bank on the Banks screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankState {
     pub id: String,
     pub name: String,
@@ -123,6 +127,7 @@ pub struct BankState {
 
 /// The Banks screen: every bank plus what the app can do right now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankSyncReport {
     pub banks: Vec<BankState>,
     /// The Enable Banking application id and private key are stored.
@@ -137,6 +142,7 @@ pub struct BankSyncReport {
 
 /// The owner's Enable Banking application: id and PEM private key.
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankCredentials {
     pub app_id: String,
     pub private_key: String,
@@ -151,6 +157,7 @@ impl std::fmt::Debug for BankCredentials {
 /// A renewed consent: the importer configuration exported after the owner
 /// approved access at the bank.
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankConsent {
     pub bank: String,
     pub configuration: String,
@@ -166,6 +173,7 @@ impl std::fmt::Debug for BankConsent {
 
 /// The result of syncing one bank.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankSyncResult {
     pub bank: String,
     pub status: SyncStatus,
@@ -188,6 +196,7 @@ pub const DEFAULT_REDIRECT: &str = "https://localhost:8444/eb-callback";
 
 /// Start connecting `bank`: the owner approves at `url` in the browser.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankLinkStart {
     pub bank: String,
     pub redirect_url: String,
@@ -195,6 +204,7 @@ pub struct BankLinkStart {
 
 /// One bank account the approved session grants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankLinkAccount {
     pub uid: String,
     pub name: String,
@@ -206,6 +216,7 @@ pub struct BankLinkAccount {
 
 /// A ledger account a bank account may fill.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LedgerTarget {
     pub id: i64,
     pub name: String,
@@ -214,6 +225,7 @@ pub struct LedgerTarget {
 
 /// The approved session's accounts, for the owner to map.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankLinkProposal {
     pub bank: String,
     pub accounts: Vec<BankLinkAccount>,
@@ -224,6 +236,7 @@ pub struct BankLinkProposal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankLinkChoice {
     pub uid: String,
     /// `None`: do not import this bank account.
@@ -231,6 +244,7 @@ pub struct BankLinkChoice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankLinkConfirm {
     pub bank: String,
     pub choices: Vec<BankLinkChoice>,
@@ -239,6 +253,7 @@ pub struct BankLinkConfirm {
 /// When in the day the owner buys things, and the extra syncs it sets
 /// (Manage → Banks).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PurchaseTiming {
     /// Purchases per local hour 0–23, in tenths (estimated ones are spread
     /// over the hours they may have happened in).
