@@ -1,0 +1,80 @@
+name: Deploy
+
+# Every push to main that passes CI goes live on the Oracle server. A
+# workflow of its own, started by CI's end like Release, so the two run side
+# by side: the macOS release no longer waits the deploy's ten minutes. The
+# price: an app release can go out while the server's deploy failed and
+# rolled back; the next good push brings them in step again. It can also be
+# started by hand (Actions -> Deploy -> Run workflow).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # Every push to main that passes CI goes live on this server.
+    # Never for pull requests. Builds in the runner's workspace (not dev's
+    # ~/this-is-giedrius checkout, which may hold other work), stages the build in
+    # /home/dev/deploy and runs dev's one root command, this-is-giedrius-deploy,
+    # which installs it, restarts the service and rolls back if it does not
+    # stay up (app/server/README.md).
+    # Only a push to main whose CI passed; never a pull request's run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: [self-hosted, linux, ARM64]
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      CARGO_TARGET_DIR: /home/dev/deploy-target
+      TRUNK: 0.22.1
+    steps:
+      # The runner's disk is shared with dev's own builds; a full disk failed
+      # every job at checkout. Before anything else, drop this job's
+      # incremental cache, then its whole debug build (release stays warm), until 8 GiB are free.
+      - name: Free disk space
+        run: |
+          avail() { df --output=avail -B1G / | tail -1 | tr -d ' '; }
+          # The UI used to build into the shared folder; it has its own now.
+          rm -rf "$CARGO_TARGET_DIR/wasm32-unknown-unknown"
+          for dir in "$CARGO_TARGET_DIR/debug/incremental" "$CARGO_TARGET_DIR/debug"; do
+            [ "$(avail)" -ge 8 ] && break
+            echo "only $(avail) GiB free: removing $dir"
+            rm -rf "$dir"
+          done
+          echo "$(avail) GiB free"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit CI passed, not whatever main points at by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Toolchain from rust-toolchain.toml
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" show
+      - name: Trunk
+        run: |
+          trunk --version 2>/dev/null | grep -q "$TRUNK" || {
+            echo "trunk $TRUNK is not installed for dev: run app/server/deploy/deploy-here.sh once" >&2; exit 1; }
+      # The server and the UI each end in a long single-threaded link (fat
+      # LTO, one codegen unit): about 6 and 10 minutes one after the other.
+      # They build side by side; the UI in a target folder of its own, as
+      # two cargo runs in one folder wait for each other's lock.
+      - name: Build
+        run: |
+          (cd app/ui && CARGO_TARGET_DIR="$CARGO_TARGET_DIR/ui" trunk build --release) &
+          ui=$!
+          trap 'kill "$ui" 2>/dev/null || true' EXIT
+          cargo build --release --locked -p this-is-giedrius-server
+          wait "$ui"
+      - name: Deploy
+        run: |
+          app/server/deploy/stage.sh "$CARGO_TARGET_DIR/release/this-is-giedrius-server" app/ui/dist
+          app/server/deploy/go-live.sh

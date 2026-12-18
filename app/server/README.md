@@ -268,9 +268,9 @@ command is `/usr/local/sbin/this-is-giedrius-deploy`, which installs the build s
 in `~/deploy` (`stage.sh` puts it there), restarts the service and puts the
 previous build back if the new one does not stay up.
 
-Every push to `main` that passes `check` and `supply-chain` is deployed by
-the CI `deploy` job (built in the runner's workspace, never for pull
-requests). `app/server/deploy/deploy-here.sh` does the same by hand from
+Every push to `main` that passes CI is deployed by the Deploy workflow
+(`.github/workflows/deploy.yml`: built in the runner's workspace, never for
+pull requests), side by side with the macOS release. `app/server/deploy/deploy-here.sh` does the same by hand from
 `~/this-is-giedrius`. After changing `this-is-giedrius-deploy`, reinstall it as root:
 `sudo install -o root -g root -m 0755 app/server/deploy/this-is-giedrius-deploy /usr/local/sbin/`. Deployed code still runs with the ledger, so the
 separation guards against accidents, not against what gets merged.
