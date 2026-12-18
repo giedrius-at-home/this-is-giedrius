@@ -12,6 +12,7 @@ use crate::Reading;
 
 /// What the owner wants from the tutor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// Say it another way, pointing back into the lessons.
@@ -50,6 +51,7 @@ impl Mode {
 
 /// Where the owner is when they ask.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Spot {
     /// Step `step` (from 0) of a lesson.
@@ -93,6 +95,7 @@ impl Spot {
 /// A rung of the hint ladder, lowest first. Each request for a hint at
 /// one spot moves one rung up; none of them is the code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Rung {
     /// A question back, to find where the thinking stops.
@@ -135,6 +138,7 @@ impl Rung {
 /// Which model answers. The owner chooses it in Settings, with the keys
 /// (a shared setting, not Learn's); the server passes the choice on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     #[default]
@@ -147,6 +151,7 @@ pub enum Provider {
 /// model, its key and its name are in Settings. (Options saved with a
 /// `provider` read without it.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Options {
     /// The mode the panel opens in.
     pub default_mode: Mode,
@@ -176,6 +181,7 @@ impl Default for Options {
 
 /// A tool the model may ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
     /// Read a lesson's fixed text. Works everywhere.
@@ -228,6 +234,7 @@ impl Tool {
 
 /// Whether a tool can be used from where the tutor is running.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ToolState {
     pub tool: Tool,
     pub available: bool,
@@ -237,6 +244,7 @@ pub struct ToolState {
 
 /// One use of a tool while answering.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ToolRun {
     pub tool: Tool,
     /// What it was asked ("bits.cache", "cargo test m1").
@@ -251,6 +259,7 @@ pub struct ToolRun {
 
 /// A place in the fixed lessons a reply points back to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Source {
     pub lesson: String,
     pub lesson_title: String,
@@ -260,6 +269,7 @@ pub struct Source {
 
 /// How the tutor judged what the owner wrote in Check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     /// Nothing was judged.
@@ -297,6 +307,7 @@ impl Verdict {
 
 /// What the tutor wants from the owner before it says more.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Wants {
     #[default]
@@ -309,6 +320,7 @@ pub enum Wants {
 
 /// A question to the tutor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Ask {
     pub spot: Spot,
     pub mode: Mode,
@@ -322,6 +334,7 @@ pub struct Ask {
 
 /// The tutor's answer. Live, and not fact-checked.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Reply {
     pub mode: Mode,
     /// The words, in the lesson markup.
@@ -347,6 +360,7 @@ pub struct Reply {
 
 /// One exchange with the tutor, as kept in Learn's data.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Exchange {
     pub at: String,
     pub asked: String,
@@ -355,6 +369,7 @@ pub struct Exchange {
 
 /// What the tutor panel needs to draw itself at one spot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Panel {
     pub options: Options,
     pub tools: Vec<ToolState>,
@@ -375,6 +390,7 @@ pub struct Panel {
 
 /// What a line of the route asks the owner to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Move {
     /// Answer the questions that are due.
@@ -389,6 +405,7 @@ pub enum Move {
 
 /// One line of the route, with the rule's reason.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RouteItem {
     pub what: Move,
     /// The lesson or build meant; empty for a review.
@@ -402,12 +419,14 @@ pub struct RouteItem {
 
 /// What to do now, in order, worked out by rules from saved progress.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Route {
     pub items: Vec<RouteItem>,
 }
 
 /// Where a gap was seen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Evidence {
     /// A question of a lesson step, missed.
@@ -440,6 +459,7 @@ pub enum Evidence {
 
 /// What to do about a gap; the owner decides.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Proposal {
     /// Read outside the course: the course's own reading list.
@@ -450,6 +470,7 @@ pub enum Proposal {
 
 /// What the owner decided about a gap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     #[default]
@@ -480,6 +501,7 @@ impl Decision {
 
 /// Something the owner has not got hold of yet, with what shows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gap {
     /// The lesson it belongs to: also the gap's name.
     pub lesson: String,
@@ -500,6 +522,7 @@ pub struct Gap {
 /// Live and not fact-checked: answering it changes no progress, no review
 /// and no gap.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PracticeQuestion {
     pub prompt: String,
     /// Four, all different.
@@ -517,6 +540,7 @@ pub struct PracticeQuestion {
 /// The practice for one lesson: whether it is offered, and the latest set
 /// of questions with what was answered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Practice {
     pub lesson: String,
     pub lesson_title: String,

@@ -1,8 +1,13 @@
 //! The tools: what each is called, what it takes, and which of the
-//! platform's commands it reads.
+//! platform's commands it reads or writes. The tools that read are here;
+//! those that write are in `writes.rs`, with the reads that only they need
+//! (a preview before a change, a list to pick ids from).
 
 use jiff::{ToSpan, Zoned, civil::Date};
+use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
+
+pub use super::writes::WRITES;
 
 /// An answer may be this long; a longer one is sent as an outline or a page
 /// of itself. About 20,000 tokens: Claude's clients cut or refuse more.
@@ -28,10 +33,11 @@ impl std::fmt::Debug for Platform<'_> {
     }
 }
 
-/// Every command a tool may ask. Each one only reads. Left out on purpose:
-/// anything that saves, sends or asks a model, the settings screens, and
-/// the body's pictures (`move_photo`), which are never sent anywhere.
-pub const READS: [&str; 30] = [
+/// Every command a tool may read with. Each one only reads. Left out on
+/// purpose: anything that sends or asks a model, the settings screens and
+/// their secrets, and the body's pictures (`move_photo`), which are never
+/// sent anywhere. The commands that change something are [`WRITES`].
+pub const READS: [&str; 40] = [
     "status",
     "bank_sync_status",
     "dashboard",
@@ -62,56 +68,133 @@ pub const READS: [&str; 30] = [
     "learn_build",
     "calendar_status",
     "calendar_entries",
+    "avoidable_groups",
+    "latest_brief",
+    "unclassified_accounts",
+    "personal_transactions",
+    "preview_consolidation",
+    "event_imports",
+    "banks",
+    "learn_reviews",
+    "learn_practice",
+    "manage_workspace",
 ];
 
 impl Platform<'_> {
-    fn read(&self, command: &str, args: Value) -> Result<Value, String> {
+    pub(super) fn read(&self, command: &str, args: Value) -> Result<Value, String> {
         if !READS.contains(&command) {
             return Err(format!("{command} is not open to the assistant."));
         }
         (self.command)(command, args)
     }
 
-    fn today(&self) -> Date {
+    /// Change something, with one of [`WRITES`]. A command that answers
+    /// nothing is said to be done.
+    pub(super) fn write(&self, command: &str, args: Value) -> Result<Value, String> {
+        if !WRITES.contains(&command) {
+            return Err(format!("{command} is not open to the assistant."));
+        }
+        match (self.command)(command, args)? {
+            Value::Null => Ok(json!({"done": true})),
+            answer => Ok(answer),
+        }
+    }
+
+    pub(super) fn today(&self) -> Date {
         self.now.date()
     }
 }
 
-type Run = fn(&Args<'_>, &Platform<'_>) -> Result<Value, String>;
+pub(super) type Run = fn(&Args<'_>, &Platform<'_>) -> Result<Value, String>;
 
-/// One tool. `takes` is its arguments' JSON Schema properties.
+/// What a tool does to the platform, as its annotations tell the client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Only reads.
+    Read,
+    /// Saves or changes something; what was there may be overwritten.
+    Write,
+    /// Deletes, archives or drops something.
+    Delete,
+}
+
+/// One tool. `takes` is its arguments' JSON Schema properties; the types
+/// they name go to the generator, which lists them under `$defs`.
 #[derive(Debug)]
 pub struct Tool {
     pub name: &'static str,
-    title: &'static str,
-    description: &'static str,
-    takes: fn() -> Value,
-    required: &'static [&'static str],
-    run: Run,
+    pub(super) title: &'static str,
+    pub(super) description: &'static str,
+    pub kind: Kind,
+    pub(super) takes: fn(&mut SchemaGenerator) -> Value,
+    pub(super) required: &'static [&'static str],
+    pub(super) run: Run,
+}
+
+/// Every tool, the ones that read first.
+pub fn all() -> impl Iterator<Item = &'static Tool> {
+    TOOLS.iter().chain(super::writes::TOOLS)
+}
+
+/// The tool called `name`.
+pub fn find(name: &str) -> Option<&'static Tool> {
+    all().find(|t| t.name == name)
+}
+
+/// The schema of a `T`, described; what `T` is made of goes to `$defs`.
+pub(super) fn schema_of<T: JsonSchema>(generator: &mut SchemaGenerator, what: &str) -> Value {
+    let mut schema = generator.subschema_for::<T>().to_value();
+    if !what.is_empty()
+        && let Some(schema) = schema.as_object_mut()
+    {
+        schema.insert("description".into(), json!(what));
+    }
+    schema
+}
+
+fn generator() -> SchemaGenerator {
+    SchemaSettings::draft2020_12().into_generator()
 }
 
 /// The arguments of a call.
 #[derive(Debug)]
-struct Args<'a>(&'a Map<String, Value>);
+pub(super) struct Args<'a>(&'a Map<String, Value>);
 
 impl Args<'_> {
-    fn get(&self, name: &str) -> Option<&Value> {
+    /// The arguments as the command takes them: all but `path` and
+    /// `offset`, which are this layer's.
+    pub(super) fn passed(&self) -> Value {
+        let mut passed = self.0.clone();
+        passed.remove("path");
+        passed.remove("offset");
+        Value::Object(passed)
+    }
+
+    /// [`Self::passed`], with `today` the owner's today when not given.
+    pub(super) fn passed_today(&self, on: &Platform<'_>) -> Result<Value, String> {
+        let today = self.date_or("today", on.today())?;
+        let mut passed = self.passed();
+        passed["today"] = json!(today.to_string());
+        Ok(passed)
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Value> {
         self.0.get(name).filter(|v| !v.is_null())
     }
 
-    fn text(&self, name: &str) -> Result<Option<&str>, String> {
+    pub(super) fn text(&self, name: &str) -> Result<Option<&str>, String> {
         self.get(name)
             .map(|v| v.as_str().ok_or_else(|| format!("{name} must be text.")))
             .transpose()
     }
 
-    fn needed(&self, name: &str) -> Result<&str, String> {
+    pub(super) fn needed(&self, name: &str) -> Result<&str, String> {
         self.text(name)?
             .filter(|t| !t.trim().is_empty())
             .ok_or_else(|| format!("{name} is needed."))
     }
 
-    fn date(&self, name: &str) -> Result<Option<Date>, String> {
+    pub(super) fn date(&self, name: &str) -> Result<Option<Date>, String> {
         self.text(name)?
             .map(|t| {
                 t.parse()
@@ -120,7 +203,7 @@ impl Args<'_> {
             .transpose()
     }
 
-    fn date_or(&self, name: &str, otherwise: Date) -> Result<Date, String> {
+    pub(super) fn date_or(&self, name: &str, otherwise: Date) -> Result<Date, String> {
         Ok(self.date(name)?.unwrap_or(otherwise))
     }
 
@@ -135,15 +218,15 @@ impl Args<'_> {
     }
 }
 
-fn none() -> Value {
+fn none(_: &mut SchemaGenerator) -> Value {
     json!({})
 }
 
-fn date_property(what: &str) -> Value {
+pub(super) fn date_property(what: &str) -> Value {
     json!({"type": "string", "format": "date", "description": what})
 }
 
-fn a_day() -> Value {
+fn a_day(_: &mut SchemaGenerator) -> Value {
     json!({"date": date_property("The day, YYYY-MM-DD; today when left out.")})
 }
 
@@ -305,12 +388,13 @@ fn by_id(args: &Args<'_>, on: &Platform<'_>, command: &str) -> Result<Value, Str
     on.read(command, json!({"id": args.needed("id")?}))
 }
 
-/// Every tool, in the order it is listed.
+/// The tools that read, in the order they are listed.
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "platform_status",
         title: "Status",
         description: "The owner's date and time now, how far the bank transactions reach, when each bank and the calendar last synced, and what is not available. Ask this first.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: status,
@@ -319,6 +403,7 @@ pub const TOOLS: &[Tool] = &[
         name: "money_overview",
         title: "Money overview",
         description: "The whole money dashboard as of now: net worth, cash, this month's spending and budgets per group, bills and subscriptions, planned payments, trends, forecasts, savings outlook and the money plan. It is long: without `path` expect an outline, then ask for a part, such as \"/net_worth\", \"/monthly_budgets\", \"/subscriptions\", \"/savings_outlooks\" or \"/money_plan\".",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("dashboard", json!({})),
@@ -327,6 +412,7 @@ pub const TOOLS: &[Tool] = &[
         name: "money_today",
         title: "Spending today",
         description: "Today's purchases, what is left a day in each spending group, and what pushed the day over.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("day_summary", json!({})),
@@ -335,7 +421,8 @@ pub const TOOLS: &[Tool] = &[
         name: "money_search_transactions",
         title: "Search transactions",
         description: "Single payments, newest first, with the number of matches and the total in and out over all of them (transfers between own accounts are not in the totals). Also lists the accounts with their ids.",
-        takes: || {
+        kind: Kind::Read,
+        takes: |_| {
             json!({
                 "text": {"type": "string", "description": "Words that must all appear in the payment (name, description, category). Any case."},
                 "from": date_property("First day, YYYY-MM-DD."),
@@ -355,7 +442,8 @@ pub const TOOLS: &[Tool] = &[
         name: "money_analyse",
         title: "Analyse spending and income",
         description: "Money added up: one measure along one axis, over a period, filtered. Use it for questions like \"how much on groceries each month this year\" (by month, categories [\"Groceries\"]) or \"where did the money go last month\" (by category, period last_month). Category and group names are exact; find them with by=category or by=group first.",
-        takes: || {
+        kind: Kind::Read,
+        takes: |_| {
             let names = |what: &str| json!({"type": "array", "items": {"type": "string"}, "description": what});
             json!({
                 "measure": {"type": "string", "enum": ["spent", "income", "net", "count", "average", "largest", "average_per_day"], "default": "spent"},
@@ -376,9 +464,87 @@ pub const TOOLS: &[Tool] = &[
         run: analyse,
     },
     Tool {
+        name: "money_plot_query",
+        title: "Spending and income, every way to add it up",
+        description: "The full query behind money_analyse and the Plots screen: one to three measures, any axis, a split into series, the value as an amount or its change, running totals (cumulative), a comparison with the period before or the average of the three before (compare), calendar or budget months (period_basis), and every filter. Use money_analyse for simple questions; this when it cannot say it. Leave out what you do not need: every field has a default.",
+        kind: Kind::Read,
+        takes: |g| json!({"spec": schema_of::<this_is_giedrius_types::plot::PlotSpec>(g, "What to add up and how.")}),
+        required: &["spec"],
+        run: |args, on| {
+            let mut spec = args.get("spec").cloned().unwrap_or_else(|| json!({}));
+            if spec.get("chart").is_none() {
+                // Only the numbers are read; a table takes every combination.
+                spec["chart"] = json!("table");
+            }
+            on.read("plot_query", json!({"spec": spec}))
+        },
+    },
+    Tool {
+        name: "money_accounts",
+        title: "Accounts and banks",
+        description: "Every account with its id, bank, role and balance, how far its transactions reach, the last imports, and the accounts that still need a role (for money_save_account_role). Owner settings (payday, timezone) are under /workspace/settings.",
+        kind: Kind::Read,
+        takes: none,
+        required: &[],
+        run: |_, on| {
+            let mut workspace = or_error(on.read("manage_workspace", json!({})));
+            if let Some(workspace) = workspace.as_object_mut() {
+                // The settings screen's own history: nothing for the assistant.
+                workspace.remove("revisions");
+            }
+            Ok(json!({
+                "workspace": workspace,
+                "banks": or_error(on.read("banks", json!({}))),
+                "unclassified": or_error(on.read("unclassified_accounts", json!({}))),
+            }))
+        },
+    },
+    Tool {
+        name: "money_spending_groups",
+        title: "Spending groups",
+        description: "Each spending group, and whether it counts as avoidable (by default or set by the owner).",
+        kind: Kind::Read,
+        takes: none,
+        required: &[],
+        run: |_, on| on.read("avoidable_groups", json!({})),
+    },
+    Tool {
+        name: "money_latest_brief",
+        title: "The latest brief",
+        description: "The last money brief that was written for the owner.",
+        kind: Kind::Read,
+        takes: none,
+        required: &[],
+        run: |_, on| on.read("latest_brief", json!({})),
+    },
+    Tool {
+        name: "money_personal_transactions",
+        title: "Payments to mark personal or shared",
+        description: "Payments whose words match, with whether each is personal, shared or split, for money_save_personal_choice.",
+        kind: Kind::Read,
+        takes: |_| json!({"text": {"type": "string", "description": "Words in the payment; empty for the most recent."}}),
+        required: &[],
+        run: |args, on| {
+            on.read(
+                "personal_transactions",
+                json!({"query": args.text("text")?.unwrap_or("")}),
+            )
+        },
+    },
+    Tool {
+        name: "money_calendar_imports",
+        title: "Calendar entries that can become events",
+        description: "Calendar entries that could be turned into Money events, or linked to one (money_link_calendar_event).",
+        kind: Kind::Read,
+        takes: none,
+        required: &[],
+        run: |_, on| on.read("event_imports", json!({})),
+    },
+    Tool {
         name: "money_wishes",
         title: "Wishes",
         description: "What the owner wants to buy or start, what is saved for each, and whether and when it fits the plan.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("wishes", json!({})),
@@ -387,6 +553,7 @@ pub const TOOLS: &[Tool] = &[
         name: "money_events",
         title: "Events",
         description: "Planned and past events (trips, visits, parties) with their dates, budgets and what they have cost.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("events", json!({})),
@@ -395,7 +562,8 @@ pub const TOOLS: &[Tool] = &[
         name: "money_month_closure",
         title: "Month closure",
         description: "How one month was or can be closed: what came in, what each group spent against its plan, what is left and where it goes.",
-        takes: || json!({"month": {"type": "string", "pattern": "^\\d{4}-\\d{2}$", "description": "The month, YYYY-MM."}}),
+        kind: Kind::Read,
+        takes: |_| json!({"month": {"type": "string", "pattern": "^\\d{4}-\\d{2}$", "description": "The month, YYYY-MM."}}),
         required: &["month"],
         run: month_closure,
     },
@@ -403,6 +571,7 @@ pub const TOOLS: &[Tool] = &[
         name: "money_purchase_timing",
         title: "When purchases happen",
         description: "The hours and weekdays the owner buys on, from recent card payments.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("purchase_timing", json!({})),
@@ -411,6 +580,7 @@ pub const TOOLS: &[Tool] = &[
         name: "money_to_review",
         title: "Payments to review",
         description: "Payments that wait for the owner to confirm a category, with what is suggested.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("review", json!({})),
@@ -419,6 +589,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_today",
         title: "Move: a day at a glance",
         description: "Gym visits against the plan over twelve weeks, the last session, and the day's food and body figures.",
+        kind: Kind::Read,
         takes: a_day,
         required: &[],
         run: |args, on| on_day(args, on, "move_today"),
@@ -427,6 +598,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_workouts",
         title: "Gym sessions",
         description: "The last 120 gym sessions, newest first, with every exercise and set. With load \"assist\" the kilograms are help, so less is better.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("move_workouts", json!({})),
@@ -435,7 +607,8 @@ pub const TOOLS: &[Tool] = &[
         name: "move_exercise_progress",
         title: "Progress on an exercise",
         description: "Each day one exercise was done, with its sets and best weight. Without a name: every exercise done, and how often.",
-        takes: || json!({"name": {"type": "string", "description": "The exercise's name, as this tool lists it without one."}}),
+        kind: Kind::Read,
+        takes: |_| json!({"name": {"type": "string", "description": "The exercise's name, as this tool lists it without one."}}),
         required: &[],
         run: exercise,
     },
@@ -443,7 +616,8 @@ pub const TOOLS: &[Tool] = &[
         name: "move_food_log",
         title: "Food log",
         description: "What was eaten and drunk, food by food, with amounts and nutrients, over up to 31 days. For scores, targets and averages use move_food_day or move_nutrition.",
-        takes: || {
+        kind: Kind::Read,
+        takes: |_| {
             json!({
                 "from": date_property("First day; the same as `to` when left out."),
                 "to": date_property("Last day; today when left out."),
@@ -456,6 +630,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_food_day",
         title: "A day's food, scored",
         description: "One day's food with its score and the parts of it, its portions by kind, and the two weeks up to it.",
+        kind: Kind::Read,
         takes: a_day,
         required: &[],
         run: |args, on| {
@@ -472,6 +647,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_nutrition",
         title: "Nutrition and the goal",
         description: "What the owner needs for the goal (energy, protein, fat, carbohydrates, fibre), what the last two weeks gave, how the weight is moving, and what to change.",
+        kind: Kind::Read,
         takes: a_day,
         required: &[],
         run: |args, on| on_day(args, on, "move_nutrition"),
@@ -480,6 +656,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_day_so_far",
         title: "Today's food so far, and what to have next",
         description: "How today is going against a usual day at this hour, what is left of the targets, and ideas for the next meal from the owner's own log.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: day_so_far,
@@ -488,6 +665,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_body",
         title: "Body",
         description: "Weight, body fat and tape measurements over time with their source, body scans, and the days progress pictures were taken (the pictures themselves are not available).",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("move_body", json!({})),
@@ -496,6 +674,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_watch",
         title: "Watch",
         description: "What the watch recorded up to a day: steps, sleep and its stages, resting pulse, heart rate variability, energy, and exercise sessions over twelve weeks.",
+        kind: Kind::Read,
         takes: a_day,
         required: &[],
         run: |args, on| on_day(args, on, "move_watch"),
@@ -504,6 +683,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move_plan",
         title: "Move's plan",
         description: "The goal, the sessions and gym days planned a week, and the drinks limit.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: |_, on| on.read("move_settings", json!({})),
@@ -512,15 +692,45 @@ pub const TOOLS: &[Tool] = &[
         name: "learn_progress",
         title: "Learn: progress",
         description: "The map of courses with how far each is, what is due today, and the gaps that questions missed have shown.",
+        kind: Kind::Read,
         takes: none,
         required: &[],
         run: learn_progress,
     },
     Tool {
+        name: "learn_due",
+        title: "Learn: questions due",
+        description: "The review questions due on a day, with their ids, for learn_answer.",
+        kind: Kind::Read,
+        takes: |_| json!({"today": date_property("The day; today when left out.")}),
+        required: &[],
+        run: |args, on| {
+            on.read(
+                "learn_reviews",
+                json!({"today": args.date_or("today", on.today())?.to_string()}),
+            )
+        },
+    },
+    Tool {
+        name: "learn_practice",
+        title: "Learn: practice on a lesson",
+        description: "The practice questions offered on a lesson whose questions were missed, for learn_practice_answer.",
+        kind: Kind::Read,
+        takes: |_| json!({"lesson": {"type": "string", "description": "The lesson's id."}}),
+        required: &["lesson"],
+        run: |args, on| {
+            on.read(
+                "learn_practice",
+                json!({"lesson": args.needed("lesson")?, "today": on.today().to_string()}),
+            )
+        },
+    },
+    Tool {
         name: "learn_course",
         title: "A course",
         description: "One course: its lessons with their ids and progress, its labs, its build and its reading list.",
-        takes: || an_id("The course's id, from learn_progress."),
+        kind: Kind::Read,
+        takes: |_| an_id("The course's id, from learn_progress."),
         required: &["id"],
         run: |args, on| by_id(args, on, "learn_course"),
     },
@@ -528,7 +738,8 @@ pub const TOOLS: &[Tool] = &[
         name: "learn_lesson",
         title: "A lesson",
         description: "One lesson's text and questions, to explain it or quiz the owner on it.",
-        takes: || an_id("The lesson's id, from learn_course."),
+        kind: Kind::Read,
+        takes: |_| an_id("The lesson's id, from learn_course."),
         required: &["id"],
         run: |args, on| by_id(args, on, "learn_lesson"),
     },
@@ -536,7 +747,8 @@ pub const TOOLS: &[Tool] = &[
         name: "learn_build",
         title: "A build",
         description: "One build project: its spec, milestones reached and the measurements recorded.",
-        takes: || an_id("The build's id, from learn_course."),
+        kind: Kind::Read,
+        takes: |_| an_id("The build's id, from learn_course."),
         required: &["id"],
         run: |args, on| by_id(args, on, "learn_build"),
     },
@@ -544,7 +756,8 @@ pub const TOOLS: &[Tool] = &[
         name: "calendar_entries",
         title: "Calendar entries",
         description: "The owner's calendar between two days: titles, times and places. Guests and descriptions are never read.",
-        takes: || {
+        kind: Kind::Read,
+        takes: |_| {
             json!({
                 "from": date_property("First day; today when left out."),
                 "to": date_property("Last day; a week after `from` when left out."),
@@ -556,8 +769,8 @@ pub const TOOLS: &[Tool] = &[
 ];
 
 /// The arguments every tool takes besides its own.
-fn properties(tool: &Tool) -> Value {
-    let mut takes = (tool.takes)();
+fn properties(tool: &Tool, generator: &mut SchemaGenerator) -> Value {
+    let mut takes = (tool.takes)(generator);
     takes["path"] = json!({"type": "string", "description": "Only this part of the answer, as a JSON Pointer such as \"/net_worth\"."});
     takes["offset"] = json!({"type": "integer", "minimum": 0, "description": "Where to go on in a list that came in pages (its next_offset)."});
     takes
@@ -565,23 +778,29 @@ fn properties(tool: &Tool) -> Value {
 
 /// The tools as `tools/list` answers them.
 pub fn listed() -> Vec<Value> {
-    TOOLS
-        .iter()
+    all()
         .map(|tool| {
+            let mut generator = generator();
+            let properties = properties(tool, &mut generator);
+            let mut input = json!({
+                "type": "object",
+                "properties": properties,
+                "required": tool.required,
+                "additionalProperties": false,
+            });
+            let defs = generator.take_definitions(true);
+            if !defs.is_empty() {
+                input["$defs"] = Value::Object(defs);
+            }
             json!({
                 "name": tool.name,
                 "title": tool.title,
                 "description": tool.description,
-                "inputSchema": {
-                    "type": "object",
-                    "properties": properties(tool),
-                    "required": tool.required,
-                    "additionalProperties": false,
-                },
+                "inputSchema": input,
                 "annotations": {
-                    "readOnlyHint": true,
-                    "destructiveHint": false,
-                    "idempotentHint": true,
+                    "readOnlyHint": tool.kind == Kind::Read,
+                    "destructiveHint": tool.kind == Kind::Delete,
+                    "idempotentHint": tool.kind == Kind::Read,
                     "openWorldHint": false,
                 },
             })
@@ -599,7 +818,7 @@ pub fn call(tool: &Tool, arguments: &Value, on: &Platform<'_>) -> Result<String,
     };
     // A filter that is misspelled must not be dropped in silence: the
     // answer would look right and be about something else.
-    let takes = properties(tool);
+    let takes = properties(tool, &mut generator());
     if let Some(unknown) = given.keys().find(|k| takes.get(k.as_str()).is_none()) {
         let known: Vec<&str> = takes
             .as_object()

@@ -1,5 +1,5 @@
 //! Settings → General → Claude: the way in for an AI assistant. The server
-//! answers it at `/mcp`, read only, with a token made here and shown once.
+//! answers it at `/mcp`, to read and to save, with a token made here and shown once.
 
 use leptos::prelude::*;
 use this_is_giedrius_types::McpAccess;
@@ -59,7 +59,7 @@ pub fn AssistantCard() -> impl IntoView {
         view! {
             <div class=SUBPANEL>
                 <p class=MUTED>
-                    "Lets Claude answer questions from Money, Move, Learn and Calendar. It can only read: nothing can be changed, and your progress pictures and keys are out of reach. What it reads to answer you is sent to Anthropic."
+                    "Lets Claude answer questions from Money, Move, Learn and Calendar. It can read and save what the screens save (budgets, wishes, food, sessions, answers and the rest), but it cannot send anything, and your progress pictures, keys and settings are out of reach. What it reads to answer you is sent to Anthropic."
                 </p>
                 <p class=HINT>
                     {if set { "A token exists. A new one stops the old one working." } else { "No token yet: nothing can be read until you make one." }}

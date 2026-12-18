@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// What the weight of a set means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Load {
     /// Weight lifted or hung on: more is harder.
@@ -97,6 +98,7 @@ impl Load {
 /// One set: so many repetitions with so much weight (or help), or so long
 /// with [`Load::Time`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Set {
     /// 0 with [`Load::Time`].
     #[serde(default)]
@@ -145,6 +147,7 @@ pub fn time_text(secs: u32) -> String {
 
 /// An exercise done in a workout, as the owner typed it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Exercise {
     /// Empty for a new one.
     #[serde(default)]
@@ -208,6 +211,7 @@ pub fn number(value: f64) -> String {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Workout {
     pub id: String,
     pub date: String,
@@ -220,6 +224,7 @@ pub struct Workout {
 
 /// Adds an exercise to the day's workout (made when the day has none).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExerciseDraft {
     pub date: String,
     pub exercise: Exercise,
@@ -230,6 +235,7 @@ pub struct ExerciseDraft {
 
 /// The owner's answers to the gym questions, in their own words.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SessionAnswers {
     pub date: String,
     /// What kind of session: "Pull", "Legs", or the owner's own word.
@@ -246,6 +252,7 @@ pub struct SessionAnswers {
 /// A session logged by ticking exercises, each with its sets: nothing is
 /// left to read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct QuickSession {
     pub date: String,
     #[serde(default)]
@@ -270,6 +277,7 @@ pub const SESSION_KINDS: [&str; 7] = [
 
 /// An exercise the owner has done before, with what they did last time.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct KnownExercise {
     pub name: String,
     pub load: Load,
@@ -280,6 +288,7 @@ pub struct KnownExercise {
 
 /// One day an exercise was done: its best set and the work in total.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExerciseDay {
     pub date: String,
     pub load: Load,
@@ -293,6 +302,7 @@ pub struct ExerciseDay {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Food {
     /// Empty for a new one.
     #[serde(default)]
@@ -355,6 +365,7 @@ pub struct Food {
 /// A product from a food database, with what 100 g (or 100 ml) of it
 /// gives by its pack. A figure the database does not have is `None`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Product {
     /// Where it is from, by [`PRODUCT_SOURCES`] key.
     pub source: String,
@@ -576,6 +587,7 @@ pub fn food_kind_group(key: &str) -> &'static str {
 
 /// How often one kind of food was eaten.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FoodTrend {
     /// A [`FOOD_KINDS`] key.
     pub kind: String,
@@ -586,6 +598,7 @@ pub struct FoodTrend {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FoodDay {
     pub date: String,
     pub entries: Vec<Food>,
@@ -626,6 +639,7 @@ pub struct FoodDay {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FoodHistoryDay {
     pub date: String,
     pub logged: bool,
@@ -643,6 +657,7 @@ pub struct FoodHistoryDay {
 
 /// What a food, or all of a day, gives: as far as the log tells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DayGives {
     pub kcal: f64,
     pub protein: f64,
@@ -653,6 +668,7 @@ pub struct DayGives {
 
 /// Several foods eaten as one plate, as they were last logged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Dish {
     pub name: String,
     pub items: Vec<Food>,
@@ -660,6 +676,7 @@ pub struct Dish {
 
 /// A day's food as a score of 0 to 100 (`move_core::nutrition::day_score`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DayScore {
     pub score: u32,
     pub parts: Vec<ScorePart>,
@@ -667,6 +684,7 @@ pub struct DayScore {
 
 /// One part of a score: what it could give and what it gave.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScorePart {
     pub key: String,
     pub label: String,
@@ -677,6 +695,7 @@ pub struct ScorePart {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct KindPortion {
     /// A [`FOOD_KINDS`] key.
     pub kind: String,
@@ -685,6 +704,7 @@ pub struct KindPortion {
 
 /// Where the energy of some food comes from, in percent of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EnergyShares {
     pub protein: f64,
     pub carbs: f64,
@@ -694,6 +714,7 @@ pub struct EnergyShares {
 
 /// One food over some days.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FoodTotal {
     pub name: String,
     pub kinds: Vec<String>,
@@ -705,6 +726,7 @@ pub struct FoodTotal {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Measurement {
     #[serde(default)]
     pub id: String,
@@ -725,6 +747,7 @@ pub struct Measurement {
 
 /// The same kind on the same day from another source.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OtherSource {
     pub source: String,
     pub value: f64,
@@ -757,6 +780,7 @@ pub const KINDS: [(&str, &str); 8] = [
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Photo {
     pub id: String,
     pub date: String,
@@ -766,6 +790,7 @@ pub struct Photo {
 
 /// A picture as the UI sends it: base64 of a JPEG or PNG.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Picture {
     pub mime: String,
     pub data: String,
@@ -774,6 +799,7 @@ pub struct Picture {
 /// A body composition scan (InBody and the like). Every figure is optional:
 /// the reader fills what it finds and the owner corrects the rest.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Scan {
     #[serde(default)]
     pub id: String,
@@ -816,6 +842,7 @@ pub const SCAN_FIELDS: [(&str, &str, &str); 24] = [
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Body {
     /// Newest first.
     pub measurements: Vec<Measurement>,
@@ -827,6 +854,7 @@ pub struct Body {
 
 /// Several measurements taken on one day.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MeasurementsDraft {
     pub date: String,
     /// (kind, unit, value).
@@ -834,6 +862,7 @@ pub struct MeasurementsDraft {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Settings {
     /// IANA name; decides what "today" is for reminders.
     pub timezone: String,
@@ -949,6 +978,7 @@ impl Default for Settings {
 
 /// The sex the resting energy equation is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Sex {
     Female,
@@ -980,6 +1010,7 @@ impl Sex {
 /// What the owner wants of their body. Energy, protein and how strict the
 /// treats are follow from it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BodyGoal {
     LoseFat,
@@ -1014,6 +1045,7 @@ impl BodyGoal {
 
 /// How much of something the owner needs, in a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     Low,
@@ -1033,6 +1065,7 @@ impl Level {
 
 /// Whether something is where it should be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     OnTrack,
@@ -1052,6 +1085,7 @@ impl Verdict {
 
 /// The energy the owner spends in a day and should eat for their goal.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Energy {
     /// The weight the figures are worked out from, and its day.
     pub weight_kg: f64,
@@ -1072,6 +1106,7 @@ pub struct Energy {
 
 /// One nutrient: how much the owner needs, and what their food gives.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NutrientCheck {
     /// "protein", "carbs", "fat" or "fibre".
     pub key: String,
@@ -1094,6 +1129,7 @@ pub struct NutrientCheck {
 
 /// One kind of food (or alcohol) against how often it should be eaten.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct KindCheck {
     /// A [`FOOD_KINDS`] key.
     pub kind: String,
@@ -1111,6 +1147,7 @@ pub struct KindCheck {
 
 /// The weight's course against the goal.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeightCheck {
     /// Kilograms a week over the last four weeks (a fitted line).
     pub per_week: f64,
@@ -1126,6 +1163,7 @@ pub struct WeightCheck {
 /// itself: what the weight did over four weeks says how much more or less
 /// was eaten than was spent. No food is counted for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EnergyBalance {
     /// Kilocalories a day eaten, as the weight's course implies.
     pub eaten: f64,
@@ -1141,6 +1179,7 @@ pub struct EnergyBalance {
 
 /// Where the weight is heading (`move_core::forecast`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeightForecast {
     /// The day it was made, and the day it is for (four weeks on).
     pub made_on: String,
@@ -1160,6 +1199,7 @@ pub struct WeightForecast {
 /// kilocalories through what the weight says a usual day is
 /// ([`EnergyBalance::eaten`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DayPace {
     pub date: String,
     /// The local hour the pace is taken at; 24 for a day that is over.
@@ -1191,6 +1231,7 @@ pub struct DayPace {
 /// as the log tells: by the pack where a food has a product and a weight,
 /// by standard portions otherwise. An estimate, never a count.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DayMet {
     /// "energy", "protein", "carbs", "fat" or "fibre".
     pub key: String,
@@ -1207,6 +1248,7 @@ pub const MAIN_MEALS: [&str; 3] = ["Breakfast", "Lunch", "Dinner"];
 
 /// Something the day still asks for: what was had of it against the aim.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Left {
     /// "protein", "fibre" or "energy", or the key of a part of the day's
     /// score ("vegetables", "fruit", "whole_grains", "extras").
@@ -1229,6 +1271,7 @@ impl Left {
 /// pack where it has one and a weight, by a standard portion of each of
 /// its kinds otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gives {
     pub kcal: f64,
     /// Grams.
@@ -1238,6 +1281,7 @@ pub struct Gives {
 
 /// Why a food is offered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PickTag {
     /// What the owner mostly has at this meal.
@@ -1252,6 +1296,7 @@ pub enum PickTag {
 /// One thing to have next: a food (or a whole dish) with its amount, ready
 /// to be logged as it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MealPick {
     /// The entry to save: name, amount, kinds, product, and the meal to
     /// log it under. For a dish only its name and kinds count.
@@ -1271,6 +1316,7 @@ pub struct MealPick {
 
 /// The same food again and again at one meal.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MealHabit {
     pub name: String,
     /// The times it was had, of the last `of` times the meal was logged.
@@ -1283,6 +1329,7 @@ pub struct MealHabit {
 /// and foods of the owner's own that give it. Every figure is worked out
 /// by fixed formulas (`move_core::coach`); no model has a part in it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NextMeal {
     pub date: String,
     pub hour: u8,
@@ -1319,6 +1366,7 @@ pub struct NextMeal {
 /// at this meal, and a few foods that are not in the log. The model
 /// names the foods and says why; what they give is worked out here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MealAdvice {
     /// Empty when the model gave none that could be used.
     pub note: String,
@@ -1329,6 +1377,7 @@ pub struct MealAdvice {
 /// compares. Every number is worked out by fixed formulas and tables
 /// (`move_core::nutrition`); no model estimates any of it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Nutrition {
     pub date: String,
     pub goal: BodyGoal,
@@ -1364,6 +1413,7 @@ pub struct Nutrition {
 
 /// A day of watch data, as the phone sent it from Health Connect.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WatchDay {
     pub date: String,
     pub steps: Option<u32>,
@@ -1392,6 +1442,7 @@ pub struct WatchDay {
 
 /// An exercise session the watch recorded.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WatchSession {
     pub date: String,
     pub kind: String,
@@ -1407,6 +1458,7 @@ pub struct WatchSession {
 
 /// A week (from Monday) of what the watch recorded as exercise.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WatchWeek {
     /// The Monday.
     pub start: String,
@@ -1416,6 +1468,7 @@ pub struct WatchWeek {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Watch {
     /// Newest first.
     pub days: Vec<WatchDay>,
@@ -1433,6 +1486,7 @@ pub struct Watch {
 
 /// What one delivery from the phone held.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HookReport {
     /// Records kept (steps, sleep, weights…), new or replacing the same one.
     pub records: u32,
@@ -1446,6 +1500,7 @@ pub struct HookReport {
 /// The phone's own way in: whether a token exists, and the token itself
 /// only in the answer that made it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HookAccess {
     pub token_set: bool,
     #[serde(default)]
@@ -1454,6 +1509,7 @@ pub struct HookAccess {
 
 /// A week's gym visits against the plan.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Week {
     /// The Monday.
     pub start: String,
@@ -1461,6 +1517,7 @@ pub struct Week {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Today {
     pub date: String,
     /// `None` before the first workout.

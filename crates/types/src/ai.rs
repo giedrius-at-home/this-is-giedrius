@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// Which model proposes categories.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Classifier {
     /// No suggestions are made.
@@ -25,6 +26,7 @@ pub enum Classifier {
 /// Which model Learn's tutor asks: a shared AI setting, kept here with the
 /// keys and not in Learn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TutorModel {
     /// Mistral, with the key and the model above.
@@ -42,6 +44,7 @@ pub const DEFAULT_BATCH_SIZE: u32 = 20;
 
 /// `ai_settings.payload_json`. Never holds a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AiSettings {
     #[serde(default)]
     pub classifier: Classifier,
@@ -101,6 +104,7 @@ impl Default for AiSettings {
 
 /// The outcome of the last suggestion pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AiRun {
     /// RFC 3339.
     pub finished_at: String,
@@ -116,6 +120,7 @@ pub struct AiRun {
 
 /// The "AI suggestions" settings card.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AiStatus {
     pub settings: AiSettings,
     /// Whether a Mistral API key is stored.
@@ -129,6 +134,7 @@ pub struct AiStatus {
 
 /// A manual "Suggest categories" pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SuggestionPass {
     pub suggested: usize,
     pub applied: usize,
@@ -138,12 +144,14 @@ pub struct SuggestionPass {
 // Spending groups (`spending_group_suggestions.GroupSuggestion`)
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RankedGroupOption {
     pub group: String,
     pub probability: Decimal,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupSuggestion {
     pub group: Option<String>,
     #[serde(default)]
@@ -160,6 +168,7 @@ pub struct GroupSuggestion {
 // Public research (`domain/research.py`)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ResearchPurpose {
     MerchantIdentity,
@@ -180,6 +189,7 @@ impl ResearchPurpose {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ResearchStatus {
     Live,
@@ -191,6 +201,7 @@ pub enum ResearchStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PublicCitation {
     pub title: String,
     pub publisher: String,
@@ -201,6 +212,7 @@ pub struct PublicCitation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UntrustedPublicDocument {
     pub trust_label: String,
     pub citation: PublicCitation,
@@ -208,6 +220,7 @@ pub struct UntrustedPublicDocument {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ResearchResult {
     pub schema_version: String,
     pub policy_version: String,
@@ -221,6 +234,7 @@ pub struct ResearchResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MerchantResearchResult {
     pub schema_version: String,
     pub public_name: String,
@@ -233,6 +247,7 @@ pub struct MerchantResearchResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MarketIdentifierKind {
     Ticker,
@@ -241,6 +256,7 @@ pub enum MarketIdentifierKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MarketQuestion {
     CompanyProfile,
@@ -249,6 +265,7 @@ pub enum MarketQuestion {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MarketResearchResult {
     pub schema_version: String,
     pub identifier: String,

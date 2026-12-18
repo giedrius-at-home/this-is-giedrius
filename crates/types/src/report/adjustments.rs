@@ -10,6 +10,7 @@ use super::budget::BudgetRow;
 /// One currency's spending groups of the running budget month, each against
 /// the owner's own history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Adjustments {
     pub currency: Currency,
     /// The budget month (`YYYY-MM-01`).
@@ -21,6 +22,7 @@ pub struct Adjustments {
 
 /// A budget group, or a spending group without a budget (a shadow row).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AdjustmentRow {
     pub row: BudgetRow,
     /// `false` for a shadow row, whose `row.planned` is zero.
@@ -34,6 +36,7 @@ pub struct AdjustmentRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StoreHabit {
     pub category: String,
     pub habit: Habit,
@@ -41,6 +44,7 @@ pub struct StoreHabit {
 
 /// Visits (payments; refunds are not visits) and net spending.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Habit {
     /// This budget month.
     pub visits: usize,

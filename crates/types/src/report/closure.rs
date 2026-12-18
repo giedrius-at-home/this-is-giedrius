@@ -13,6 +13,7 @@ use super::outlook::ForecastExclusions;
 
 /// Where a month is in its closure.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ClosureStatus {
     /// Nothing done yet.
@@ -43,6 +44,7 @@ impl ClosureStatus {
 
 /// Whether a line (or hop) needs a bank transfer and whether it was seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TransferStatus {
     Pending,
@@ -53,6 +55,7 @@ pub enum TransferStatus {
 
 /// A split line made at settle time, or a delta line added after a late change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LineKind {
     #[default]
@@ -66,6 +69,7 @@ fn pending() -> TransferStatus {
 
 /// One bank transfer on a routed line's path, e.g. ABN → Revolut.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TransferHop {
     pub from_account_id: String,
@@ -88,6 +92,7 @@ pub struct TransferHop {
 /// `from_account_id`, `destination`, `amount`, `currency` and the `plan_*`
 /// fields; the server owns every transfer field and `plan_id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AllocationLine {
     pub line_id: String,
@@ -157,6 +162,7 @@ impl AllocationLine {
 
 /// One budget group's plan and spending, under the account it lives on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupReview {
     pub group_id: String,
     pub name: String,
@@ -169,6 +175,7 @@ pub struct GroupReview {
 
 /// "spending", "savings", "ignored" or "unclassified" (no role saved yet).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AccountRoleKind {
     Spending,
@@ -191,6 +198,7 @@ impl AccountRoleKind {
 
 /// One account's month: what came in, went out and is left over.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountReview {
     pub account_id: String,
     pub name: String,
@@ -216,6 +224,7 @@ pub struct AccountReview {
 
 /// The per-account review of one month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClosureReview {
     /// `YYYY-MM-01`.
     pub month: String,
@@ -233,6 +242,7 @@ pub struct ClosureReview {
 /// `month_periods.payload_json`: one month's closure. Instants are RFC 3339
 /// strings as stored (`…Z` for those the service wrote).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MonthPeriod {
     /// `YYYY-MM-01`.
@@ -269,6 +279,7 @@ pub struct MonthPeriod {
 
 /// The owner's confirmed bank balance for one account at the close.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BalanceCheck {
     pub balance: Decimal,
@@ -281,6 +292,7 @@ pub struct BalanceCheck {
 
 /// Whether an account's balance has been confirmed for the month.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BalanceState {
     Unconfirmed,
@@ -290,6 +302,7 @@ pub enum BalanceState {
 
 /// One account's balance check as the closure screen shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BalanceStatus {
     pub account_id: String,
     pub name: String,
@@ -304,6 +317,7 @@ pub struct BalanceStatus {
 
 /// One known account and its closure role, ignored ones included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountRoleView {
     pub account_id: String,
     pub name: String,
@@ -317,6 +331,7 @@ pub struct AccountRoleView {
 
 /// A savings pot: an earmark on money in one account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PotView {
     pub pot_id: String,
     pub name: String,
@@ -329,6 +344,7 @@ pub struct PotView {
 
 /// A planned one-off wish a split line can save toward (view only).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WishOption {
     pub wish_id: String,
     /// `Wish: <name> (€saved of €amount)`, or `Wish: <name> rest` for a
@@ -341,6 +357,7 @@ pub struct WishOption {
 
 /// A one-off planned payment due in the months after the funded one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct KnownPayment {
     pub name: String,
     pub due_on: String,
@@ -352,6 +369,7 @@ pub struct KnownPayment {
 /// funded now); its parts are listed so the breakdown adds up. The UI then
 /// subtracts the split's own lines.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavingsSuggestion {
     pub as_of: String,
     pub month: String,
@@ -378,6 +396,7 @@ pub struct SavingsSuggestion {
 /// One account in the money plan: what it holds, what must stay and what
 /// it should receive or can give.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlanAccount {
     pub account_id: String,
     pub name: String,
@@ -398,6 +417,7 @@ pub struct PlanAccount {
 
 /// One transfer the plan asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlanMove {
     pub from_account_id: String,
     pub to_account_id: String,
@@ -414,6 +434,7 @@ pub struct PlanMove {
 /// The savings account: what sits there, what the wishes already saved
 /// claim, and the room above that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavingsStanding {
     pub account_id: String,
     pub name: String,
@@ -446,6 +467,7 @@ pub struct SavingsStanding {
 /// The next payment of a category paid like a bill whose amount varies,
 /// predicted from its past monthly totals.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PredictedBill {
     pub category: String,
     /// The account its last payment left.
@@ -465,6 +487,7 @@ pub struct PredictedBill {
 
 /// Where the money should go now, from the current balances (EUR only).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MoneyPlan {
     /// `YYYY-MM-DD`.
     pub as_of: String,
@@ -484,6 +507,7 @@ pub struct MoneyPlan {
 
 /// One own-account bank transfer since the split (paired legs as one).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TransferCandidate {
     pub transaction_ids: Vec<String>,
     pub from_account_id: String,
@@ -496,6 +520,7 @@ pub struct TransferCandidate {
 
 /// Everything the closure screen shows for one month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClosureView {
     pub period: MonthPeriod,
     /// The month as it stands now.
@@ -527,6 +552,7 @@ pub struct ClosureView {
 
 /// An account with no role yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NamedAccount {
     pub account_id: String,
     pub name: String,
@@ -535,6 +561,7 @@ pub struct NamedAccount {
 /// Accounts without a role, and outflows that look like savings transfers
 /// to an account the ledger does not know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UnclassifiedAccounts {
     pub accounts: Vec<NamedAccount>,
     /// Transaction ids.
@@ -543,6 +570,7 @@ pub struct UnclassifiedAccounts {
 
 /// An account's closure role as the owner sets it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccountRoleDraft {
     pub account_id: String,
@@ -565,6 +593,7 @@ pub struct AccountRoleDraft {
 /// screen last read; a stale revision is refused with "month closure
 /// changed; refresh".
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ClosureAction {
     /// Re-read the data and start settling (from the 25th). `missing_banks`
@@ -641,6 +670,7 @@ impl ClosureAction {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 enum HopInput {
     Index(u32),

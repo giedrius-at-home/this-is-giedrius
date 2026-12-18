@@ -7,6 +7,7 @@ use crate::gateway::BudgetPlan;
 
 /// Spending in one category of a budget row (refunds subtract).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BudgetCategory {
     pub category: Option<String>,
     pub source_group: Option<String>,
@@ -16,6 +17,7 @@ pub struct BudgetCategory {
 
 /// One envelope of a month: planned, spent and what is still set aside.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BudgetRow {
     pub id: String,
     pub name: String,
@@ -57,6 +59,7 @@ pub struct BudgetRow {
 /// began, spread over the month's remaining days by how much each usually
 /// takes (evenly without history).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeekLimit {
     /// Monday (or the month's first day), `YYYY-MM-DD`.
     pub starts: String,
@@ -74,6 +77,7 @@ pub struct WeekLimit {
 
 /// A non-fixed purchase of the month and the envelope it counts in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BudgetPurchase {
     pub id: String,
     pub description: String,
@@ -94,6 +98,7 @@ pub struct BudgetPurchase {
 
 /// One month's budget in one currency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MonthlyBudget {
     pub plan: BudgetPlan,
     pub fixed: BudgetRow,
@@ -122,6 +127,7 @@ pub struct MonthlyBudget {
 
 /// One-off payments (the extras row) that came in month after month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RecurringExtras {
     /// `(YYYY-MM-01, spent)` for the months looked at, oldest first.
     pub months: Vec<(String, Decimal)>,
@@ -133,6 +139,7 @@ pub struct RecurringExtras {
 
 /// A budget line that has gone over its plan month after month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BudgetOverrun {
     pub group_id: String,
     pub name: String,

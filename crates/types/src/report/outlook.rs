@@ -9,6 +9,7 @@ use crate::gateway::Direction;
 
 /// The cash balance at one month end (and at the horizon end).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ForecastMonth {
     pub through: String,
     pub planned_balance: Decimal,
@@ -19,6 +20,7 @@ pub struct ForecastMonth {
 
 /// Spending outside every budget group in one calendar month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UnplannedMonth {
     pub month: String,
     pub net_spending: Decimal,
@@ -31,6 +33,7 @@ pub struct UnplannedMonth {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BehaviorDeduction {
     pub reason: String,
     pub points: u32,
@@ -38,6 +41,7 @@ pub struct BehaviorDeduction {
 
 /// The last three complete days against the three before, the plan and history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ThreeDaySignal {
     pub start: String,
     pub end: String,
@@ -58,6 +62,7 @@ pub struct ThreeDaySignal {
 /// Where the cash balance is heading over three calendar months, on plan and
 /// with current behavior.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavingsOutlook {
     pub currency: Currency,
     pub as_of: String,
@@ -95,6 +100,7 @@ pub struct SavingsOutlook {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FlowSource {
     PlannedPayment,
@@ -103,6 +109,7 @@ pub enum FlowSource {
 
 /// A known future payment or deposit: a planned payment or an unpaid bill.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlannedFlow {
     pub day: String,
     pub name: String,
@@ -112,6 +119,7 @@ pub struct PlannedFlow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailyPoint {
     pub day: String,
     pub habit_expected: Decimal,
@@ -122,6 +130,7 @@ pub struct DailyPoint {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeekdayHabit {
     pub weekday: String,
     pub average: Decimal,
@@ -129,6 +138,7 @@ pub struct WeekdayHabit {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupMonthForecast {
     pub group_id: String,
     pub expected: Decimal,
@@ -140,6 +150,7 @@ pub struct GroupMonthForecast {
 /// Habit spending for a whole budget month: spent so far plus the forecast
 /// rest, and the part each budget group of the month's plan is expected to take.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MonthHabitForecast {
     pub month: String,
     pub habit: Decimal,
@@ -151,6 +162,7 @@ pub struct MonthHabitForecast {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExcludedCategory {
     pub category: String,
     pub count: usize,
@@ -159,6 +171,7 @@ pub struct ExcludedCategory {
 
 /// Outflows the everyday forecast left out of its recent history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ForecastExclusions {
     pub since: String,
     pub limit: Decimal,
@@ -174,6 +187,7 @@ pub struct ForecastExclusions {
 /// Habit spending forecast day by day through the budget month's end, with
 /// planned payments and unpaid bills as known flows on top.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailySpendingForecast {
     pub currency: Currency,
     pub as_of: String,

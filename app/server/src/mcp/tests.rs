@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 
-use super::tools::{Platform, READS, TOOLS};
+use serde_json::Map;
+
+use super::tools::{Kind, Platform, READS, WRITES};
 use super::*;
 
 /// What the fake platform was asked.
@@ -98,7 +100,7 @@ fn a_client_that_opens_with_initialize() {
     let body = ask(&list, &Value::Null, &asked).body.expect("a body");
     assert_eq!(
         body["result"]["tools"].as_array().expect("tools").len(),
-        TOOLS.len()
+        tools::all().count()
     );
     assert!(body["result"].get("resultType").is_none());
     assert!(asked.borrow().is_empty(), "nothing was read for that");
@@ -163,27 +165,75 @@ fn what_is_not_one_request_is_refused() {
     assert_eq!(code(&ask(&batch, &Value::Null, &asked)), INVALID_REQUEST);
 }
 
-/// Nothing that changes, sends or spends is within reach, whatever a tool
-/// is asked; and every command on the list is used.
-#[test]
-fn tools_only_read() {
-    let asked = Asked::default();
-    for tool in TOOLS {
-        for arguments in [
-            json!({}),
-            json!({"id": "x"}),
-            json!({"month": "2026-11"}),
-            json!({"name": "Plank"}),
-        ] {
-            ask(&tool_call(tool.name, arguments), &json!({}), &asked);
+/// Arguments enough for any tool to reach its command (the fake platform
+/// takes anything).
+fn enough() -> Value {
+    json!({
+        "id": "x", "month": "2026-11", "name": "Plank", "lesson": "l1", "spec": {},
+        "request": {}, "plan": {}, "draft": {}, "settings": {}, "food": {}, "session": {},
+        "scan": {}, "action": {}, "role": {}, "change": {}, "choice": {}, "details": {},
+        "decisions": [], "items": [], "purchase": {}, "pick": "pick",
+    })
+}
+
+/// The arguments of `tool` that `enough` has.
+fn enough_for(tool: &tools::Tool) -> Value {
+    let listed = tools::listed();
+    let listed = listed
+        .iter()
+        .find(|t| t["name"] == tool.name)
+        .expect("listed");
+    let mut given = Map::new();
+    for (name, value) in enough().as_object().expect("an object") {
+        if listed["inputSchema"]["properties"].get(name).is_some() {
+            given.insert(name.clone(), value.clone());
         }
     }
-    let mut used: Vec<String> = asked.borrow().iter().map(|(cmd, _)| cmd.clone()).collect();
+    Value::Object(given)
+}
+
+/// What each tool may do is what its kind says: a tool that reads reaches
+/// only commands that read, one that writes only commands that write (and
+/// reads). Nothing that sends or spends is within reach, and every command
+/// on both lists is used.
+#[test]
+fn tools_reach_only_their_lists() {
+    let mut used: Vec<String> = Vec::new();
+    for tool in tools::all() {
+        let asked = Asked::default();
+        ask(&tool_call(tool.name, enough_for(tool)), &json!({}), &asked);
+        for arguments in [json!({}), json!({"id": "x"}), json!({"month": "2026-11"})] {
+            if tool.kind == Kind::Read {
+                ask(&tool_call(tool.name, arguments), &json!({}), &asked);
+            }
+        }
+        let asked = asked.into_inner();
+        assert!(!asked.is_empty(), "{} reached nothing", tool.name);
+        for (command, _) in asked {
+            match tool.kind {
+                Kind::Read => assert!(
+                    READS.contains(&command.as_str()),
+                    "{}: {command}",
+                    tool.name
+                ),
+                Kind::Write | Kind::Delete => assert!(
+                    WRITES.contains(&command.as_str()) || READS.contains(&command.as_str()),
+                    "{}: {command}",
+                    tool.name
+                ),
+            }
+            used.push(command);
+        }
+    }
     used.sort();
     used.dedup();
-    let mut reads = READS.map(str::to_owned);
-    reads.sort();
-    assert_eq!(used, reads);
+    let mut both: Vec<String> = READS
+        .iter()
+        .chain(WRITES.iter())
+        .map(|c| (*c).to_owned())
+        .collect();
+    both.sort();
+    assert_eq!(used, both);
     for command in READS {
         for writes in [
             "save", "set", "delete", "new", "forget", "apply", "now", "log_", "photo",
@@ -193,6 +243,146 @@ fn tools_only_read() {
                 "{command} looks like {writes}"
             );
         }
+    }
+    for command in WRITES {
+        for never in [
+            "key",
+            "token",
+            "password",
+            "email",
+            "push",
+            "telegram",
+            "brief",
+            "photo",
+            "bank",
+            "csv",
+            "settings_",
+        ] {
+            assert!(!command.contains(never), "{command} is not the assistant's");
+        }
+    }
+}
+
+/// A read is never sent where a write is asked for, nor the other way.
+#[test]
+fn the_lists_keep_apart() {
+    let fake = |_: &str, _: Value| Ok(Value::Null);
+    let now = "2026-12-16T21:30:00+01:00[Europe/Amsterdam]"
+        .parse()
+        .expect("a time");
+    let on = Platform {
+        command: &fake,
+        now,
+    };
+    assert!(on.read("save_wish", json!({})).is_err());
+    assert!(on.write("dashboard", json!({})).is_err());
+    assert!(on.write("set_mistral_key", json!({})).is_err());
+    assert_eq!(on.write("drop_wish", json!({})), Ok(json!({"done": true})));
+}
+
+#[test]
+fn a_write_goes_as_the_screens_send_it_with_today_filled_in() {
+    let asked = Asked::default();
+    let reply = ask(
+        &tool_call(
+            "money_record_wish_saved",
+            json!({"wish_id": "w1", "saved": "120.50"}),
+        ),
+        &Value::Null,
+        &asked,
+    );
+    assert_eq!(text(&reply), (r#"{"done":true}"#.to_owned(), false));
+    ask(
+        &tool_call("learn_answer", json!({"question": "q1", "correct": true})),
+        &Value::Null,
+        &asked,
+    );
+    ask(
+        &tool_call(
+            "learn_answer",
+            json!({"question": "q1", "correct": false, "today": "2026-12-01"}),
+        ),
+        &Value::Null,
+        &asked,
+    );
+    ask(
+        &tool_call("move_save_scan", json!({"scan": {"date": "2026-12-01"}})),
+        &Value::Null,
+        &asked,
+    );
+    assert_eq!(
+        asked.into_inner(),
+        vec![
+            (
+                "record_wish_saved".to_owned(),
+                json!({"wish_id": "w1", "saved": "120.50"})
+            ),
+            (
+                "learn_answer".to_owned(),
+                json!({"question": "q1", "correct": true, "today": "2026-12-16"})
+            ),
+            (
+                "learn_answer".to_owned(),
+                json!({"question": "q1", "correct": false, "today": "2026-12-01"})
+            ),
+            (
+                "move_save_scan".to_owned(),
+                json!({"scan": {"date": "2026-12-01"}, "sheet": null})
+            ),
+        ]
+    );
+}
+
+/// Every `$ref` in a tool's schema names one of its `$defs`, and the client
+/// is told which tools change something.
+#[test]
+fn schemas_are_whole_and_kinds_are_told() {
+    fn refs(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::String(r)) = map.get("$ref") {
+                    found.push(r.clone());
+                }
+                map.values().for_each(|v| refs(v, found));
+            }
+            Value::Array(items) => items.iter().for_each(|v| refs(v, found)),
+            _ => {}
+        }
+    }
+    for tool in tools::listed() {
+        let name = tool["name"].as_str().expect("a name");
+        let mut found = Vec::new();
+        refs(&tool["inputSchema"], &mut found);
+        for r in found {
+            let def = r
+                .strip_prefix("#/$defs/")
+                .unwrap_or_else(|| panic!("{name}: {r}"));
+            assert!(
+                tool["inputSchema"]["$defs"].get(def).is_some(),
+                "{name}: {r}"
+            );
+        }
+        let found = tools::find(name).expect("found");
+        assert_eq!(
+            tool["annotations"]["readOnlyHint"],
+            found.kind == Kind::Read,
+            "{name}"
+        );
+        assert_eq!(
+            tool["annotations"]["destructiveHint"],
+            found.kind == Kind::Delete,
+            "{name}"
+        );
+    }
+    let wish = tools::listed()
+        .into_iter()
+        .find(|t| t["name"] == "money_save_wish")
+        .expect("money_save_wish");
+    let draft = &wish["inputSchema"]["$defs"]["WishDraft"]["properties"];
+    for field in [
+        "wish_id", "name", "amount", "currency", "due_on", "source", "event",
+    ] {
+        assert!(draft.get(field).is_some(), "WishDraft lacks {field}");
     }
 }
 
@@ -205,7 +395,7 @@ fn tool_lists_are_well_formed() {
             "{name}"
         );
         assert!(
-            !TOOLS[i + 1..].iter().any(|t| t.name == name),
+            !tools::all().skip(i + 1).any(|t| t.name == name),
             "{name} twice"
         );
         for needed in tool["inputSchema"]["required"].as_array().expect("a list") {

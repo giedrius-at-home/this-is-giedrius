@@ -45,7 +45,7 @@ pub enum Item {
     /// opens that one door (`POST /move/health-hook`) and nothing else.
     HealthHookToken,
     /// The token an AI assistant (Claude) reads the platform with. It opens
-    /// `POST /mcp`, which only reads, and nothing else.
+    /// `POST /mcp`, which reads and saves the owner's data, and nothing else.
     McpToken,
     /// The Google OAuth client id Calendar signs in with.
     GoogleClientId,

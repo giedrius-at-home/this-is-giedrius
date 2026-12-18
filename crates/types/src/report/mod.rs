@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 /// A currency and its number of minor digits (EUR → 2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Currency {
     pub code: String,
     pub minor_unit: u8,
@@ -47,6 +48,7 @@ impl Currency {
 
 /// An exact amount with its currency unit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UnitMoney {
     pub amount: Decimal,
     pub currency: Currency,
@@ -56,6 +58,7 @@ pub struct UnitMoney {
 /// so every figure agrees (the Python `DashboardView`, without the review
 /// inbox, which is [`ReviewReport`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Dashboard {
     /// The build moment, RFC 3339 with the owner's offset.
     pub generated_at: String,
@@ -102,6 +105,7 @@ pub struct Dashboard {
 
 /// The category review inbox (Transactions screen).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ReviewReport {
     pub review_items: Vec<review::ReviewItem>,
     pub daily_review: Option<review::DailyInbox>,

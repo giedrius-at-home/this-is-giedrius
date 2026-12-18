@@ -7,6 +7,7 @@ use super::Currency;
 
 /// A spending envelope: its limit, spending and what is still reserved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GroupAllocation {
     pub group: String,
     pub limit: Decimal,
@@ -17,6 +18,7 @@ pub struct GroupAllocation {
 
 /// One bank account's booked balance and the planned payments it must cover.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BankAllocation {
     pub account_id: String,
     pub name: String,
@@ -30,6 +32,7 @@ pub struct BankAllocation {
 /// This month's commitments against booked cash, and next month's against
 /// the salary that funds it, in one currency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CurrencyAllocation {
     pub currency: Currency,
     pub current_month: String,
@@ -77,6 +80,7 @@ pub struct CurrencyAllocation {
 
 /// Where this and next month's money goes, per currency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MonthlyAllocation {
     pub through_date: String,
     pub currencies: Vec<CurrencyAllocation>,

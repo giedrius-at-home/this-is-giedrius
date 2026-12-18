@@ -6,6 +6,7 @@ use super::UnitMoney;
 use crate::gateway::Direction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
     Upcoming,
@@ -22,6 +23,7 @@ pub enum PlanStatus {
 /// The plan fields are repeated (not flattened) so optional ones serialize
 /// as `null`, as the Python view did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlannedPaymentView {
     pub plan_id: String,
     pub name: String,
@@ -46,6 +48,7 @@ pub struct PlannedPaymentView {
 
 /// A transaction that could be the plan's payment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlanMatchCandidate {
     pub transaction_id: String,
     pub occurred_on: String,

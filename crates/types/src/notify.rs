@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::report::Currency;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SmtpSecurity {
     /// TLS from the first byte (port 465).
@@ -19,6 +20,7 @@ pub enum SmtpSecurity {
 /// `email_settings.payload_json`. The SMTP password is not here: it lives in
 /// the secret store and never reaches the UI.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct EmailSettings {
     /// `PFA_SPENDING_EMAIL_ENABLED` (off until the owner turns it on).
@@ -68,6 +70,7 @@ impl Default for EmailSettings {
 
 /// Manage → Settings → Daily email.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmailStatus {
     pub settings: EmailSettings,
     /// Whether a password is stored in the secret store.
@@ -83,6 +86,7 @@ pub struct EmailStatus {
 /// gives it (`endpoint`, `keys.p256dh`, `keys.auth`, both base64url), plus
 /// the page origin it was made on (the VAPID `sub`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PushSubscription {
     pub endpoint: String,
     pub p256dh: String,
@@ -93,6 +97,7 @@ pub struct PushSubscription {
 
 /// Manage → Settings → Phone notifications.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PushStatus {
     /// The server's VAPID public key (base64url), for `pushManager.subscribe`;
     /// `None` where push is not offered (the Mac app).
@@ -104,6 +109,7 @@ pub struct PushStatus {
 /// One plan group's day: what went out today against what the rest of the
 /// month allows per day.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DayGroup {
     pub group: String,
     pub spent: Decimal,
@@ -112,6 +118,7 @@ pub struct DayGroup {
 
 /// Today in one currency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DayTotal {
     pub currency: Currency,
     /// Spent today in groups with a plan limit.
@@ -127,6 +134,7 @@ pub struct DayTotal {
 
 /// A purchase today in a group the owner marks avoidable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AvoidablePurchase {
     pub merchant: String,
     pub group: String,
@@ -140,6 +148,7 @@ pub struct AvoidablePurchase {
 
 /// The evening's overspend summary (Overview → Today, the phone, the email).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct DaySummary {
     /// Local date.
@@ -158,6 +167,7 @@ impl DaySummary {
 
 /// A spending group and whether its purchases count as avoidable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AvoidableGroup {
     pub group: String,
     pub avoidable: bool,
@@ -171,6 +181,7 @@ pub struct AvoidableGroup {
 /// Who talks: both are laid-back Spaniards; only the name and the default
 /// voice differ.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Persona {
     /// A woman from Spain; Mistral's Elena (Spanish).
@@ -207,6 +218,7 @@ impl Persona {
 
 /// How long the brief runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BriefLength {
     /// About 45 seconds.
@@ -236,6 +248,7 @@ pub const EXPRESSIVENESS_RANGE: std::ops::RangeInclusive<u8> = 10..=50;
 /// Manage → Settings → Daily voice brief. Every field has a default, so
 /// settings saved by older builds still load.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct BriefSettings {
     /// Off until the owner turns it on.
@@ -437,6 +450,7 @@ pub fn mood_versions<'a>(voice: &str, voices: &'a [VoiceOption]) -> Vec<(&'a Voi
 
 /// How much is left in the plan in one currency, as Gisel says it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefLeft {
     /// What the plan groups still allow this month ("€412").
     pub left: String,
@@ -447,6 +461,7 @@ pub struct BriefLeft {
 
 /// A plan group close to or over its limit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefGroup {
     pub group: String,
     pub used_percent: i64,
@@ -456,6 +471,7 @@ pub struct BriefGroup {
 
 /// A bill due in the next week.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefBill {
     pub name: String,
     /// "today", "tomorrow" or the weekday ("Friday").
@@ -465,6 +481,7 @@ pub struct BriefBill {
 
 /// One habit: the last seven days against the four weeks before.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefHabit {
     pub group: String,
     pub last_week: String,
@@ -480,6 +497,7 @@ pub struct BriefHabit {
 /// An event on now or just over, so the persona knows what the money was
 /// for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefEvent {
     pub name: String,
     /// The owner's own words on it; empty when there are none.
@@ -495,6 +513,7 @@ pub struct BriefEvent {
 
 /// One topic of the state: summed-up lines, never a transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StateTopic {
     pub topic: String,
     pub lines: Vec<String>,
@@ -503,6 +522,7 @@ pub struct StateTopic {
 /// The whole picture at the moment a model is asked: every summary Money
 /// and Move have.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct State {
     pub money: Vec<StateTopic>,
@@ -531,6 +551,7 @@ pub struct MoveNews {
 /// Everything Gisel may talk about today. Amounts are already words to
 /// say; she may use no number that is not here.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct BriefFacts {
     pub date: String,
@@ -564,6 +585,7 @@ pub struct BriefFacts {
 
 /// One day's brief, without the audio.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Brief {
     /// Local date.
     pub date: String,
@@ -591,6 +613,7 @@ pub struct Brief {
 /// "Preview" in the settings card: a brief from the form as it stands,
 /// neither saved nor sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefPreview {
     pub brief: Brief,
     /// The MP3, base64.
@@ -599,6 +622,7 @@ pub struct BriefPreview {
 
 /// One of Mistral's voices (preset or the owner's own), for the picker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct VoiceOption {
     pub id: String,
     /// Mistral's short name ("voice_483", "gb_oliver_sad"); either works as
@@ -616,6 +640,7 @@ pub struct VoiceOption {
 
 /// The brief's settings card and player.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BriefStatus {
     pub settings: BriefSettings,
     pub latest: Option<Brief>,
@@ -730,6 +755,7 @@ impl Palette {
 
 /// How a chart is drawn: the app's own charts (`ds/charts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChartKind {
     /// Lines over a category axis (`LineChart`).
@@ -745,6 +771,7 @@ pub enum ChartKind {
 
 /// The colour a series is drawn in, by the app's token.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChartColor {
     #[default]
@@ -795,6 +822,7 @@ impl ChartColor {
 
 /// How a line runs between its points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChartLine {
     #[default]
@@ -805,6 +833,7 @@ pub enum ChartLine {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChartSeries {
     pub name: String,
     /// One value per label; `None` where there is none (yet).
@@ -817,6 +846,7 @@ pub struct ChartSeries {
 /// drawn like the same chart in the app. The persona only chooses whether
 /// to show it, by `id`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmailChart {
     /// What the persona asks for it by ("money_month").
     pub id: String,
@@ -986,6 +1016,7 @@ impl EmailChart {
 
 /// How a callout is coloured.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CalloutTone {
     #[default]
@@ -996,6 +1027,7 @@ pub enum CalloutTone {
 
 /// A figure with its name ("Left this month", "€412").
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmailStat {
     pub label: String,
     pub value: String,
@@ -1004,6 +1036,7 @@ pub struct EmailStat {
 /// One piece of the daily email. The persona lays the email out as a list
 /// of these, in any order and number; the app draws each.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EmailBlock {
     /// A section's headline, with an optional small line above it.
@@ -1034,6 +1067,7 @@ pub enum EmailBlock {
 
 /// The daily email as the persona laid it out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmailLayout {
     pub subject: String,
     /// The headline in the dark band at the top.

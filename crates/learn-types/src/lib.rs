@@ -14,6 +14,7 @@ pub mod tutor;
 
 /// A stage of the curriculum: courses taken together.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Stage {
     pub id: String,
     pub title: String,
@@ -23,6 +24,7 @@ pub struct Stage {
 
 /// A course on the map.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CourseCard {
     pub id: String,
     pub title: String,
@@ -41,6 +43,7 @@ pub struct CourseCard {
 
 /// What to do next: the lesson under way, or the first not started.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NextUp {
     pub lesson: String,
     pub lesson_title: String,
@@ -52,6 +55,7 @@ pub struct NextUp {
 
 /// How much was done on one day.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Day {
     pub date: String,
     /// Steps finished and questions answered.
@@ -60,6 +64,7 @@ pub struct Day {
 
 /// The map with the owner's progress on it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Home {
     pub stages: Vec<Stage>,
     pub next: Option<NextUp>,
@@ -75,6 +80,7 @@ pub struct Home {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LessonKind {
     /// Read, play with a figure, answer.
@@ -86,6 +92,7 @@ pub enum LessonKind {
 
 /// A lesson in its course's list.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LessonCard {
     pub id: String,
     pub title: String,
@@ -99,6 +106,7 @@ pub struct LessonCard {
 
 /// Something to read beside a course: a primary source.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Reading {
     pub title: String,
     pub by: String,
@@ -109,6 +117,7 @@ pub struct Reading {
 
 /// A course opened: its lessons, its build and its reading.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Course {
     pub id: String,
     pub title: String,
@@ -127,6 +136,7 @@ pub struct Course {
 
 /// A course's build in the course's page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BuildCard {
     pub id: String,
     pub title: String,
@@ -137,6 +147,7 @@ pub struct BuildCard {
 
 /// A figure to draw: which one, and how it starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FigureSpec {
     pub id: String,
     #[serde(default)]
@@ -190,6 +201,7 @@ pub fn fig(id: &str) -> FigureSpec {
 
 /// What a right answer is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     /// One of the options.
@@ -369,6 +381,7 @@ pub fn number(text: &str) -> Result<f64, String> {
 
 /// A question: asked in a lesson, and again later as review.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Question {
     /// Its name for good (`course.lesson.key`): review history hangs on it.
     pub id: String,
@@ -386,6 +399,7 @@ pub struct Question {
 
 /// One step of a lesson.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     /// Prose in the small markup the UI reads (`**bold**`, `` `code` ``,
@@ -407,6 +421,7 @@ pub enum Step {
 
 /// A lesson opened.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Lesson {
     /// `course.name`.
     pub id: String,
@@ -426,6 +441,7 @@ pub struct Lesson {
 
 /// A question that has come due, with where it is from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Review {
     pub question: Question,
     pub lesson: String,
@@ -435,6 +451,7 @@ pub struct Review {
 
 /// A part of a build: done when its check passes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Milestone {
     pub id: String,
     pub title: String,
@@ -449,6 +466,7 @@ pub struct Milestone {
 
 /// One figure the owner measured on their own build.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Entry {
     pub id: String,
     pub at: String,
@@ -458,6 +476,7 @@ pub struct Entry {
 
 /// Something a build is measured by ("instructions a second").
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Measure {
     pub id: String,
     pub label: String,
@@ -470,6 +489,7 @@ pub struct Measure {
 /// A course's project: written from a spec, checked by tests and by the
 /// owner's own measurements, and published.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Build {
     pub id: String,
     pub course: String,

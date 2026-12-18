@@ -7,6 +7,7 @@ use super::reporting::CurrencyWeek;
 
 /// What the ledger holds for one account, without claiming completeness.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountHealth {
     pub account_id: String,
     pub name: String,
@@ -21,6 +22,7 @@ pub struct AccountHealth {
 
 /// Whether this cycle's salary arrived.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PaydayStatus {
     pub due_on: String,
     pub next_expected_on: String,
@@ -31,6 +33,7 @@ pub struct PaydayStatus {
 
 /// Cash flow since the last payday and per-account record health.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CashOverview {
     pub through_date: String,
     pub period_start: Option<String>,

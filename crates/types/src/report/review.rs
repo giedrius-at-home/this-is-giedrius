@@ -12,6 +12,7 @@ use crate::report::{Currency, UnitMoney};
 
 /// Where a country claim about one side of a payment comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CountryEvidence {
     pub code: String,
     /// "account_iban", "description_country", "description_iban" or "description_bic".
@@ -20,12 +21,14 @@ pub struct CountryEvidence {
 
 /// A model-suggested detail, with the memo excerpts that support it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DetailSuggestion {
     pub value: String,
     pub evidence: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TagSuggestion {
     pub label: String,
     #[serde(default)]
@@ -34,6 +37,7 @@ pub struct TagSuggestion {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExtraSuggestions {
     #[serde(default)]
     pub tags: Vec<TagSuggestion>,
@@ -47,6 +51,7 @@ pub struct ExtraSuggestions {
 
 /// An unconfirmed sender or recipient country; never replaces bank fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CountrySuggestion {
     pub code: String,
     pub reason: String,
@@ -54,6 +59,7 @@ pub struct CountrySuggestion {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CountrySuggestions {
     #[serde(default)]
     pub from_country: Option<CountrySuggestion>,
@@ -62,6 +68,7 @@ pub struct CountrySuggestions {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckStatus {
     #[default]
@@ -73,6 +80,7 @@ pub enum CheckStatus {
 
 /// The local plausibility second opinion, separate from category confidence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryCheck {
     #[serde(default)]
     pub status: CheckStatus,
@@ -109,12 +117,14 @@ impl Default for CategoryCheck {
 
 /// One category the model considered, with its probability.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryAlternative {
     pub category: String,
     pub probability: Decimal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CategorisationMethod {
     Baseline,
@@ -124,6 +134,7 @@ pub enum CategorisationMethod {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalStatus {
     #[default]
@@ -137,6 +148,7 @@ pub enum ProposalStatus {
 
 /// The ledger record a proposal was made for, with the revision it saw.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ProposalSource {
     pub system: String,
     pub entity: String,
@@ -149,6 +161,7 @@ pub struct ProposalSource {
 
 /// `category_proposals.payload_json`: one reviewable category suggestion.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryProposal {
     pub proposal_id: String,
     pub source: ProposalSource,
@@ -189,6 +202,7 @@ pub struct CategoryProposal {
 
 /// One proposal in the review inbox, with the transaction it is about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ReviewItem {
     pub deferred: bool,
     pub bank_name: Option<String>,
@@ -225,6 +239,7 @@ pub struct ReviewItem {
 
 /// A daily review entry with its transaction and latest proposal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailyInboxItem {
     #[serde(flatten)]
     pub entry: DailyReviewEntry,
@@ -240,6 +255,7 @@ pub struct DailyInboxItem {
 
 /// How many daily reviews of one month (`YYYY-MM`) passed their deadline.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MissedReviewMonth {
     pub month: String,
     pub missed: u32,
@@ -247,6 +263,7 @@ pub struct MissedReviewMonth {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DailyInbox {
     pub automation_active: bool,
     pub suggestions_active: bool,
@@ -258,6 +275,7 @@ pub struct DailyInbox {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SearchDirection {
     In,
@@ -267,6 +285,7 @@ pub enum SearchDirection {
 
 /// Filters for the Transactions tab; empty fields do not filter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TransactionSearchQuery {
     /// Words that must all appear (accent- and case-insensitive).
     #[serde(default)]
@@ -307,6 +326,7 @@ impl Default for TransactionSearchQuery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SearchRow {
     /// The ledger id.
     pub transaction_id: String,
@@ -324,6 +344,7 @@ pub struct SearchRow {
 
 /// Money in and out of one currency across all matches; transfers excluded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SearchTotal {
     pub currency: Currency,
     #[serde(rename = "in")]
@@ -334,12 +355,14 @@ pub struct SearchTotal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SearchAccount {
     pub account_id: String,
     pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TransactionSearchResult {
     /// The requested page, newest first.
     pub items: Vec<SearchRow>,
@@ -356,6 +379,7 @@ pub struct TransactionSearchResult {
 
 /// One payment in "Shared spending & money back" (`/transactions/personal`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PersonalTransaction {
     /// The ledger id.
     pub transaction_id: String,
@@ -379,6 +403,7 @@ pub struct PersonalTransaction {
 
 /// A purchase a money-back can be linked to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PersonalLink {
     /// The ledger id.
     pub transaction_id: String,
@@ -392,6 +417,7 @@ pub struct PersonalLink {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PersonalTransactions {
     /// Unreviewed first, newest first within each part; at most 100.
     pub items: Vec<PersonalTransaction>,
@@ -402,6 +428,7 @@ pub struct PersonalTransactions {
 
 /// Save or clear the owner's shared-spending mark on one payment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PersonalChoice {
     pub transaction_id: String,
     /// The `transaction_details` revision the owner saw.
@@ -419,6 +446,7 @@ pub struct PersonalChoice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PersonalSaved {
     pub saved: bool,
     pub revision: u32,
@@ -426,6 +454,7 @@ pub struct PersonalSaved {
 
 /// Set one transaction's category (`/transactions/category`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryChange {
     /// The ledger id or the canonical `firefly:<id>`.
     pub transaction_id: String,
@@ -435,12 +464,14 @@ pub struct CategoryChange {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategorySaved {
     pub saved: bool,
     pub category: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewAction {
     Approve,
@@ -452,6 +483,7 @@ pub enum ReviewAction {
 
 /// One category decision on a pending proposal (a `/review/stream` item).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ReviewDecision {
     pub proposal_id: String,
     pub decision: ReviewAction,
@@ -463,6 +495,7 @@ pub struct ReviewDecision {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionStatus {
     Saved,
@@ -473,6 +506,7 @@ pub enum DecisionStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DecisionResult {
     pub proposal_id: String,
     pub status: DecisionStatus,
@@ -481,6 +515,7 @@ pub struct DecisionResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DecisionsSaved {
     pub saved: usize,
     pub results: Vec<DecisionResult>,
@@ -488,6 +523,7 @@ pub struct DecisionsSaved {
 
 /// One row of "Save all" in the current daily batch (`/review/batch`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BatchDecision {
     pub proposal_id: String,
     pub category: String,
@@ -496,12 +532,14 @@ pub struct BatchDecision {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BatchSaved {
     pub saved: usize,
 }
 
 /// Save the owner's details & tags on a reviewed transaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DetailsSave {
     pub proposal_id: String,
     /// The revision the owner edited.
@@ -510,12 +548,14 @@ pub struct DetailsSave {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Audited {
     pub audited: bool,
 }
 
 /// Move every transaction of one category to another.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Consolidation {
     pub source: String,
     pub target: String,
@@ -525,6 +565,7 @@ pub struct Consolidation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ConsolidationPreview {
     pub source: String,
     pub target: String,
@@ -533,6 +574,7 @@ pub struct ConsolidationPreview {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ConsolidationApplied {
     pub applied: usize,
     pub total: usize,

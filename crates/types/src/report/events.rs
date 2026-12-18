@@ -8,6 +8,7 @@ use super::Currency;
 use super::wishes::{WishMonth, WishRow};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventPhase {
     #[default]
@@ -18,6 +19,7 @@ pub enum EventPhase {
 
 /// Spending on the event's days against the days gone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Pace {
     #[default]
@@ -28,6 +30,7 @@ pub enum Pace {
 
 /// One calendar month an event touches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventMonth {
     /// `YYYY-MM-01`.
     pub month: String,
@@ -40,6 +43,7 @@ pub struct EventMonth {
 
 /// A transaction the event owns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventTransaction {
     pub transaction_id: String,
     pub description: String,
@@ -55,6 +59,7 @@ pub struct EventTransaction {
 
 /// What an event has spent, from the ledger.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventSpend {
     pub wish_id: String,
     /// Payments picked in from before the first day (not a bought part's).
@@ -68,6 +73,7 @@ pub struct EventSpend {
 
 /// An event with what it costs, what it has spent and how it is going.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventRow {
     /// The wish, its parts and the ladder's verdict.
     pub row: WishRow,
@@ -102,6 +108,7 @@ pub struct EventRow {
 
 /// A calendar entry listed under an event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventDetailLine {
     pub entry_id: String,
     pub title: String,
@@ -114,6 +121,7 @@ pub struct EventDetailLine {
 
 /// What an event made from the calendar may be the same as.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SameAs {
     pub wish_id: String,
     pub name: String,
@@ -123,6 +131,7 @@ pub struct SameAs {
 
 /// What a calendar entry became in Money.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Became {
     Event {
@@ -150,6 +159,7 @@ pub enum Became {
 
 /// A calendar entry as read, and what it became.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CalendarImport {
     pub entry_id: String,
     pub title: String,
@@ -167,6 +177,7 @@ pub struct CalendarImport {
 
 /// The events screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventsView {
     pub currency: Currency,
     /// Running first, then upcoming by start, then past, newest first.
