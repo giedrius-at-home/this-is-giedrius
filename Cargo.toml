@@ -52,9 +52,12 @@ missing_debug_implementations = "warn"
 all = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 
+# Thin LTO in parallel codegen units: the release link was most of the
+# deploy's and the app's build time (fat LTO in one unit is one thread for
+# minutes). The binaries and the UI's wasm come out somewhat larger and may
+# run a little slower.
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
 strip = true
 
 # Learn's lessons are built from code, all of them for a route or a home
