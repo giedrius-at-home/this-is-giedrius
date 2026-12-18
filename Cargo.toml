@@ -56,3 +56,12 @@ undocumented_unsafe_blocks = "deny"
 lto = true
 codegen-units = 1
 strip = true
+
+# Learn's lessons are built from code, all of them for a route or a home
+# page: in an unoptimised build that took minutes of the tests' time. Its
+# crates are optimised a little even in a debug build.
+[profile.dev.package.learn-content]
+opt-level = 1
+
+[profile.dev.package.learn-core]
+opt-level = 1
