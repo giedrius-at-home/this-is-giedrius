@@ -12,8 +12,9 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use this_is_giedrius_types::gateway::{BudgetGroup, BudgetPlan};
 use this_is_giedrius_types::report::Dashboard;
-use this_is_giedrius_types::report::allocation::CurrencyAllocation;
+use this_is_giedrius_types::report::allocation::{CurrencyAllocation, spare_split, wish_shares};
 use this_is_giedrius_types::report::budget::{BudgetPurchase, BudgetRow, MonthlyBudget};
+use this_is_giedrius_types::report::closure::SavingsStanding;
 use wasm_bindgen::prelude::*;
 
 use crate::api::invoke;
@@ -328,8 +329,12 @@ fn key(budget: &MonthlyBudget) -> String {
     format!("{}:{}", budget.plan.month, budget.plan.currency.code)
 }
 
-/// `2026-10-01` for the month the report runs through.
-fn current_month(report: &Dashboard) -> String {
+/// `2026-10-01` for the running budget month, which an early close moves on
+/// before the calendar does; the calendar's without an allocation.
+pub(super) fn current_month(report: &Dashboard) -> String {
+    if let Some(a) = super::kpis::first_allocation(report) {
+        return a.current_month.clone();
+    }
     let through = &report.monthly_spending.through;
     format!("{}-01", &through[..7.min(through.len())])
 }
@@ -386,6 +391,32 @@ fn available(allocation: Option<&CurrencyAllocation>, is_current: bool) -> Optio
             a.next_wiggle_room
         }
     })
+}
+
+/// Which wishes next month's money goes to, after what this month's spare
+/// money already gives them (as the Overview's monthly plan splits it).
+fn next_wishes(a: &CurrencyAllocation, savings: &SavingsStanding) -> Vec<(String, Decimal)> {
+    let room = a.current_wiggle_room + savings.balance - savings.must_keep;
+    let (_, now, _) = spare_split(room, a.next_shortfall, savings.wishes_open);
+    wish_shares(a.next_wiggle_room, now, &savings.wishes_needs)
+}
+
+/// The lines under next month's money: the wish that gets all of it, or
+/// what each one gets.
+fn wish_facts(
+    shares: &[(String, Decimal)],
+    whole: Decimal,
+    m: &impl Fn(Decimal) -> String,
+) -> Vec<(String, String)> {
+    match shares {
+        [(name, share)] if *share == whole => {
+            vec![("All of it goes to".to_owned(), name.clone())]
+        }
+        _ => shares
+            .iter()
+            .map(|(name, share)| (name.clone(), m(*share)))
+            .collect(),
+    }
 }
 
 /// "€spent of €planned" for the picked budget month.
@@ -547,13 +578,24 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
         }
     });
 
+    let to_wishes = match (&allocation, &report.money_plan) {
+        (Some(a), Some(plan)) if !is_current && a.currency == plan.currency => plan
+            .savings
+            .as_ref()
+            .map(|s| next_wishes(a, s))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let savings_label = if savings.is_some_and(|v| v < Decimal::ZERO) {
         "Short this month"
     } else if is_current {
         "Available to save"
+    } else if to_wishes.is_empty() {
+        "Left next month"
     } else {
-        "Unallocated next month"
+        "Left for wishes next month"
     };
+    let mut savings_facts = wish_facts(&to_wishes, savings.unwrap_or_default(), &m);
     // Expected income is its own field so the headline never counts money that has not arrived.
     let mut totals = vec![
         ("Planned", m(budget.planned), false),
@@ -583,8 +625,13 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
     let totals = totals
         .into_iter()
         .map(|(label, value, negative)| {
+            let facts = if label == savings_label {
+                std::mem::take(&mut savings_facts)
+            } else {
+                Vec::new()
+            };
             view! {
-                <Metric label=label>
+                <Metric label=label facts=facts>
                     <span class=if negative { "text-over-fg" } else { "" }>{value}</span>
                 </Metric>
             }
@@ -1462,6 +1509,28 @@ mod tests {
 
     fn euros(n: Decimal) -> String {
         format!("€{n}")
+    }
+
+    #[test]
+    fn next_months_money_names_its_wishes() {
+        let d = Decimal::from;
+        let share = |name: &str, n: i64| (name.to_owned(), d(n));
+        assert_eq!(
+            wish_facts(&[share("Moving", 1534)], d(1534), &euros),
+            [("All of it goes to".to_owned(), "Moving".to_owned())]
+        );
+        assert_eq!(
+            wish_facts(
+                &[share("Moving", 1000), share("Canada", 534)],
+                d(1534),
+                &euros
+            ),
+            [
+                ("Moving".to_owned(), "€1000".to_owned()),
+                ("Canada".to_owned(), "€534".to_owned())
+            ]
+        );
+        assert!(wish_facts(&[], d(1534), &euros).is_empty());
     }
 
     #[test]

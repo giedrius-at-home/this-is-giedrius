@@ -257,7 +257,7 @@ pub fn nudges(report: &Dashboard) -> Vec<Nudge> {
     let zero = Decimal::ZERO;
     let mut out = Vec::new();
 
-    let days = remaining_days(&report.monthly_spending.through);
+    let days = remaining_days(&report.monthly_spending.through, &a.current_month);
     let next_month = if a.funded_month == a.current_month {
         "Next month".to_owned()
     } else {

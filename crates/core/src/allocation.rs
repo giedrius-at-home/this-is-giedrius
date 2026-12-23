@@ -15,6 +15,7 @@ use this_is_giedrius_types::report::allocation::{
 };
 use this_is_giedrius_types::report::budget::{BudgetRow, MonthlyBudget};
 use this_is_giedrius_types::report::cash::PaydayStatus;
+use this_is_giedrius_types::report::closure::PredictedBill;
 use this_is_giedrius_types::report::plans::{PlanStatus, PlannedPaymentView};
 use this_is_giedrius_types::report::reporting::GoalEvaluation;
 use this_is_giedrius_types::report::subscriptions::SubscriptionReport;
@@ -62,6 +63,20 @@ pub struct AllocationInputs<'a> {
     /// The first day a received salary counts for the current month
     /// ([`salary_start`]); salary counts by calendar month without it.
     pub salary_start: Option<Date>,
+}
+
+/// Keep this month's predicted bills out of the wiggle room: they are paid
+/// like bills, so the money plan holds them back and nothing else may spend
+/// them. Called after the money plan, which adds them itself.
+pub fn reserve_predicted(a: &mut CurrencyAllocation, bills: &[PredictedBill]) {
+    let due: Decimal = bills
+        .iter()
+        .filter(|b| !b.paid_this_month && b.amount > Decimal::ZERO)
+        .map(|b| b.amount)
+        .sum();
+    a.current_fixed_remaining += due;
+    a.current_wiggle_room -= due;
+    a.current_planned_wiggle_room -= due;
 }
 
 /// The first day a received salary counts for `month`: the day it began, or
@@ -694,6 +709,25 @@ mod tests {
                 .unwrap()
                 .included
         );
+    }
+
+    #[test]
+    fn predicted_bills_still_to_pay_leave_the_wiggle_room() {
+        let mut a = crate::wishes::baseline::tests::alloc("90", "0", vec![], vec![]);
+        a.current_planned_wiggle_room = d(100);
+        let bill = |amount: i64, paid_this_month| PredictedBill {
+            category: "NS".into(),
+            account_id: "daily".into(),
+            amount: d(amount),
+            due_on: "2026-10-10".into(),
+            paid_this_month,
+            method: String::new(),
+            history: Vec::new(),
+        };
+        reserve_predicted(&mut a, &[bill(90, false), bill(40, true)]);
+        assert_eq!(a.current_wiggle_room, Decimal::ZERO);
+        assert_eq!(a.current_planned_wiggle_room, d(10));
+        assert_eq!(a.current_fixed_remaining, d(90));
     }
 
     #[test]

@@ -710,7 +710,7 @@ fn CurrencyHeading(
     let app = state();
     let a = &allocation;
     let zero = Decimal::ZERO;
-    let remaining = remaining_days(&through_date);
+    let remaining = remaining_days(&through_date, &a.current_month);
     let limit_of = |group: &str| {
         a.groups
             .iter()

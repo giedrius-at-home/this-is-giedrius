@@ -254,6 +254,11 @@ pub fn dashboard(
             ))
         })
         .transpose()?;
+    for a in &mut monthly_allocation.currencies {
+        if a.currency.code == "EUR" {
+            allocation::reserve_predicted(a, &predicted_bills);
+        }
+    }
     let daily_ids: HashSet<String> = snap
         .daily_review_entries
         .iter()
@@ -263,7 +268,12 @@ pub fn dashboard(
         generated_at: ctx.now.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
         settings: snap.settings.clone(),
         net_worth: reporting::net_worth_report(&snap.accounts, &ctx.now, inputs.refreshed_at),
-        monthly_spending: groups::monthly_spending(&spending, &snap.group_mappings, &ctx.now),
+        monthly_spending: groups::monthly_spending(
+            &spending,
+            &snap.group_mappings,
+            &ctx.now,
+            &ctx.resolver,
+        ),
         category_catalog: catalog::category_catalog(txs),
         taxonomy: reporting::taxonomy_recommendations(&reporting::merge_aggregates(
             &reporting::taxonomy_aggregates(txs, &assigned, &ctx.now),
