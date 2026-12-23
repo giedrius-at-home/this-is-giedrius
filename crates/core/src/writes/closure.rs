@@ -33,6 +33,7 @@ use crate::load::parse_instant;
 use crate::model::Kind;
 use crate::period::{PeriodResolver, shift_month};
 use crate::plans::CLOSURE_PLAN_PREFIX;
+use crate::text::casefold;
 use crate::wishes::store::load_wishes;
 use crate::writes::wishes::store as store_wish;
 use crate::{Error, Result, Snapshot};
@@ -537,7 +538,19 @@ pub fn refresh_after_sync(w: &Writer<'_>, snap: &Snapshot) -> Result<()> {
     Ok(())
 }
 
-/// Start settling (from the 25th). Run [`prepare`] first: it re-reads the
+/// Whether a salary was booked in `month`.
+fn salary_booked(snap: &Snapshot, all: &[MonthPeriod], month: Date) -> bool {
+    let resolver = resolver(snap, all);
+    snap.transactions.iter().any(|t| {
+        t.kind == Kind::Inflow
+            && t.category
+                .as_deref()
+                .is_some_and(|c| casefold(c.trim()) == "salary")
+            && resolver.month_of(t) == month
+    })
+}
+
+/// Start settling (once the month's salary is booked, or from the 25th). Run [`prepare`] first: it re-reads the
 /// data the bank sync just wrote.
 pub fn sync(
     w: &Writer<'_>,
@@ -552,8 +565,11 @@ pub fn sync(
     require_no_later_closure(&all, month)?;
     if w.now.with_time_zone(snap.zone.clone()).date()
         < month.with().day(25).build().unwrap_or(month)
+        && !salary_booked(snap, &all, month)
     {
-        return Err(invalid("closing opens from the 25th"));
+        return Err(invalid(
+            "closing opens when the month's salary is in, or from the 25th",
+        ));
     }
     save(
         w,
