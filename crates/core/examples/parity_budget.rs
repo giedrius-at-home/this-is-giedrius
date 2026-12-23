@@ -1,7 +1,9 @@
 //! Development check: print the monthly budgets and allocation as JSON, keyed
 //! like the Python `DashboardView`, for `cmp_report.py`.
 
-use this_is_giedrius_core::allocation::{AllocationInputs, monthly_allocation, savings_roles};
+use this_is_giedrius_core::allocation::{
+    AllocationInputs, monthly_allocation, salary_start, savings_roles,
+};
 use this_is_giedrius_core::budget::{monthly_budgets, spending_transactions};
 use this_is_giedrius_core::plans::planned_payment_views;
 use this_is_giedrius_core::reporting::{ReportInputs, assignments, weekly_report};
@@ -72,6 +74,7 @@ fn main() -> anyhow::Result<()> {
         current_month: Some(current_month),
         savings_goal_ids: &savings_goals,
         period_start: Some(ctx.resolver.period_start_date(current_month)),
+        salary_start: Some(salary_start(&ctx, current_month)),
     });
 
     let report = serde_json::json!({
