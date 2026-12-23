@@ -84,15 +84,12 @@ pub fn dashboard(
     let cards = crate::wishes::store::load_wish_settings(store.connection())?.cards;
     crate::subscriptions::apply_card_usage(&mut current_subscriptions, &cards);
     crate::subscriptions::apply_card_usage(&mut next_subscriptions, &cards);
-    let period_start = ctx
-        .resolver
-        .period_start_date(ctx.current_month())
-        .to_string();
+    let salary_start = allocation::salary_start(&ctx, current_month);
     let salary_received = cash
         .payday_status
         .as_ref()
         .and_then(|p| p.received_on.as_deref())
-        .is_some_and(|received| received >= period_start.as_str());
+        .is_some_and(|received| received >= salary_start.to_string().as_str());
 
     let mut budgets = budget::monthly_budgets(
         &ctx,
@@ -137,6 +134,7 @@ pub fn dashboard(
         current_month: Some(current_month),
         savings_goal_ids: &savings_goals,
         period_start: Some(ctx.resolver.period_start_date(current_month)),
+        salary_start: Some(salary_start),
     });
     let mut monthly_allocation = monthly_allocation;
     let extra = allocation::extra_income(

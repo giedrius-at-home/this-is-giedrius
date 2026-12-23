@@ -51,6 +51,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::Sql(include_str!("brief_gif.sql")),
     // Migration 6 again, for rule 4 (savings moved straight into a pocket).
     Migration::Run(repair_pocket_transfers),
+    Migration::Run(remove_finished_goals),
 ];
 
 fn has_table(conn: &Connection, name: &str) -> Result<bool> {
@@ -91,6 +92,20 @@ pub fn repair_pocket_transfers(conn: &Connection) -> Result<()> {
     }
     conn.execute_batch(include_str!("pockets.sql"))?;
     conn.execute_batch("DROP TABLE temp.pocket_routes;")?;
+    Ok(())
+}
+
+/// Migration 12: two savings goals left from Firefly that the owner is done
+/// with (Parents in NL, Headphones); no screen can remove a goal.
+/// `canonical_goals` is a gateway table a fresh store does not have.
+fn remove_finished_goals(conn: &Connection) -> Result<()> {
+    if has_table(conn, "canonical_goals")? {
+        conn.execute(
+            "DELETE FROM canonical_goals
+             WHERE goal_id IN ('firefly-piggy-bank:1', 'firefly-piggy-bank:3')",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -344,7 +359,29 @@ mod tests {
         );
         assert_eq!(stale, 0);
         let version: i64 = one(&store, "SELECT max(version) FROM app_migrations");
-        assert_eq!(version, 11);
+        assert_eq!(version, 12);
+    }
+
+    #[test]
+    fn finished_goals_go_and_others_stay() {
+        let conn = Connection::open_in_memory().unwrap();
+        // A fresh store has no goals table.
+        remove_finished_goals(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE canonical_goals (goal_id TEXT PRIMARY KEY);
+             INSERT INTO canonical_goals VALUES ('firefly-piggy-bank:1'),
+                ('firefly-piggy-bank:2'), ('firefly-piggy-bank:3');",
+        )
+        .unwrap();
+        remove_finished_goals(&conn).unwrap();
+        let left: String = conn
+            .query_row(
+                "SELECT group_concat(goal_id) FROM canonical_goals",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, "firefly-piggy-bank:2");
     }
 
     #[test]

@@ -57,9 +57,31 @@ pub struct AllocationInputs<'a> {
     pub current_month: Option<Date>,
     /// Goals held in an excluded savings account.
     pub savings_goal_ids: &'a HashSet<String>,
-    /// The local day the current month began; salary counts by calendar
-    /// month without it.
+    /// The local day the current month began.
     pub period_start: Option<Date>,
+    /// The first day a received salary counts for the current month
+    /// ([`salary_start`]); salary counts by calendar month without it.
+    pub salary_start: Option<Date>,
+}
+
+/// The first day a received salary counts for `month`: the day it began, or
+/// the day after when a salary booked that day was in before the month
+/// before closed (paid and closed on the same day).
+pub fn salary_start(ctx: &Ctx, month: Date) -> Date {
+    let start = ctx.resolver.period_start_date(month);
+    let before_close = ctx.snap.transactions.iter().any(|t| {
+        t.kind == crate::model::Kind::Inflow
+            && t.booked_on() == start
+            && t.category
+                .as_deref()
+                .is_some_and(|c| casefold(c.trim()) == "salary")
+            && ctx.resolver.month_of(t) < month
+    });
+    if before_close {
+        start.tomorrow().unwrap_or(start)
+    } else {
+        start
+    }
 }
 
 /// Savings-role account ids and the goals they hold, from the owner's
@@ -145,7 +167,7 @@ pub fn monthly_allocation(inputs: &AllocationInputs) -> MonthlyAllocation {
     let current_month = inputs
         .current_month
         .unwrap_or_else(|| through_date.first_of_month());
-    let in_current_period = |day: Date| match inputs.period_start {
+    let in_current_period = |day: Date| match inputs.salary_start {
         None => day.first_of_month() == current_month,
         Some(start) => day >= start,
     };
@@ -545,6 +567,7 @@ mod tests {
             current_month: None,
             savings_goal_ids: &no_goals,
             period_start: None,
+            salary_start: None,
         })
         .currencies
         .remove(0)
@@ -579,6 +602,7 @@ mod tests {
             current_month: Some(date(2026, 11, 1)),
             savings_goal_ids: &none,
             period_start: Some(date(2026, 10, 29)),
+            salary_start: Some(date(2026, 10, 29)),
         })
         .currencies
         .remove(0);
@@ -673,6 +697,48 @@ mod tests {
     }
 
     #[test]
+    fn a_salary_in_before_the_same_day_close_stays_with_the_closed_month() {
+        use crate::closure::tests::snapshot;
+        use crate::model::Kind;
+        use this_is_giedrius_types::report::closure::{ClosureStatus, MonthPeriod};
+
+        let mut snap = snapshot(
+            vec![crate::closure::tests::account("firefly:1")],
+            vec![crate::trends::tests::tx(
+                "pay",
+                "3000",
+                Kind::Inflow,
+                Some("Salary"),
+                "2026-12-23T00:00:00+01:00[Europe/Amsterdam]",
+            )],
+            &[],
+        );
+        snap.zone = jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap();
+        snap.month_periods = vec![MonthPeriod {
+            month: "2026-12-01".into(),
+            cutoff_at: Some("2026-12-23T14:46:00Z".into()),
+            status: ClosureStatus::Closed,
+            ..serde_json::from_value(serde_json::json!({
+                "month": "2026-12-01", "starts_at": "2026-12-01T00:00:00+01:00"
+            }))
+            .unwrap()
+        }];
+        let now = "2026-12-23T16:00:00+01:00[Europe/Amsterdam]"
+            .parse()
+            .unwrap();
+        let start = |observed: &str| {
+            let mut snap = snap.clone();
+            snap.first_observed
+                .insert("pay".into(), observed.parse().unwrap());
+            salary_start(&Ctx::new(&snap, &now), date(2027, 1, 1))
+        };
+        // Seen before the close: December's salary, not held for February.
+        assert_eq!(start("2026-12-23T13:00:00Z"), date(2026, 12, 24));
+        // Seen after the close: it counts in January.
+        assert_eq!(start("2026-12-23T15:00:00Z"), date(2026, 12, 23));
+    }
+
+    #[test]
     fn received_salary_funds_next_month_and_budgets_reserve_envelopes() {
         let accounts = [account("bank", "4000")];
         let status = PaydayStatus {
@@ -736,6 +802,7 @@ mod tests {
             current_month: Some(date(2026, 9, 1)),
             savings_goal_ids: &none,
             period_start: Some(date(2026, 9, 1)),
+            salary_start: Some(date(2026, 9, 1)),
         });
         let eur_row = &allocation.currencies[0];
         assert_eq!(eur_row.salary_reserved, d(3000));
