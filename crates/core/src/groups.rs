@@ -12,7 +12,8 @@ use this_is_giedrius_types::report::reporting::{
 
 use crate::load::Bill;
 use crate::model::{Kind, Tx};
-use crate::period::shift_month;
+use crate::outlook::{add_days, days_between};
+use crate::period::{PeriodResolver, shift_month};
 use crate::reporting::py_div;
 use crate::text::casefold;
 
@@ -198,24 +199,25 @@ fn gross(rows: &[&Tx]) -> Decimal {
         .sum()
 }
 
-/// This calendar month through today against the same days of last month,
+/// This budget month through today against as many days of the one before,
 /// by reviewed group and category. Dates are local to `now`'s time zone.
 pub fn monthly_spending(
     transactions: &[Tx],
     mappings: &[GroupMapping],
     now: &Zoned,
+    resolver: &PeriodResolver,
 ) -> MonthlySpending {
     let zone = now.time_zone().clone();
     let today = now.date();
-    let start = today.first_of_month();
-    let previous_start = shift_month(start, -1);
-    let day = today.day().min(previous_start.days_in_month());
-    let comparison_through = today.with().day(day).build().unwrap_or(today);
-    let previous_through = previous_start
-        .with()
-        .day(day)
-        .build()
-        .unwrap_or(previous_start);
+    // An early close moves the month on before the calendar does.
+    let month = resolver.current(now);
+    let previous = shift_month(month, -1);
+    let start = resolver.period_start_date(month);
+    let previous_start = resolver.period_start_date(previous);
+    let days = days_between(start, today).min(days_between(previous_start, start) - 1);
+    let days = days.max(0);
+    let comparison_through = add_days(start, days);
+    let previous_through = add_days(previous_start, days);
     let reviewed: HashMap<&str, &GroupMapping> =
         mappings.iter().map(|m| (m.category.as_str(), m)).collect();
     // A card purchase counts on its own day, as the budget counts it.
@@ -237,7 +239,8 @@ pub fn monthly_spending(
     let mut by_currency: BTreeMap<Currency, Buckets<'_>> = BTreeMap::new();
     for &t in &rows {
         let on = local(t);
-        let current = start <= on && on <= today;
+        let counts_in = resolver.month_of(t);
+        let current = counts_in == month && on <= today;
         if current && t.kind == Kind::Transfer {
             by_currency.entry(t.currency.clone()).or_default().transfers += 1;
         }
@@ -250,7 +253,7 @@ pub fn monthly_spending(
                 .or_default()
                 .current
                 .push(t);
-        } else if previous_start <= on && on <= previous_through {
+        } else if counts_in == previous && on <= previous_through {
             by_currency
                 .entry(t.currency.clone())
                 .or_default()
@@ -469,7 +472,7 @@ mod tests {
         let now: Zoned = "2026-10-10T12:00:00+02:00[Europe/Amsterdam]"
             .parse()
             .unwrap();
-        let report = monthly_spending(&rows, &mappings, &now);
+        let report = monthly_spending(&rows, &mappings, &now, &calendar());
         assert_eq!(report.previous_through, "2026-09-10");
         let eur = &report.currencies[0];
         assert_eq!(eur.spending, Decimal::from(85));
@@ -497,6 +500,42 @@ mod tests {
         assert_eq!(names, vec![("Albert Heijn", 1), ("Jumbo", 1), ("Rent", 0)]);
     }
 
+    /// No month closed early: budget months are calendar months.
+    fn calendar() -> PeriodResolver {
+        let zone = jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap();
+        PeriodResolver::new(&[], HashMap::new(), zone)
+    }
+
+    #[test]
+    fn after_an_early_close_this_month_is_the_next_one() {
+        let on = |id: &str, amount: &str, day: &str| {
+            let at = format!("{day}T12:00:00+01:00[Europe/Amsterdam]");
+            tx(id, Kind::Outflow, amount, Some("Jumbo"), &at)
+        };
+        let rows = [
+            on("early", "7", "2026-12-02"),
+            on("closing day", "20", "2026-12-23"),
+            on("after", "5", "2026-12-24"),
+        ];
+        let december = serde_json::from_value(serde_json::json!({
+            "month": "2026-12-01",
+            "starts_at": "2026-12-01T00:00:00+01:00",
+            "cutoff_at": "2026-12-23T14:46:00Z",
+            "status": "closed"
+        }))
+        .unwrap();
+        let resolver = PeriodResolver::new(&[december], HashMap::new(), calendar().zone().clone());
+        let now = "2026-12-24T18:00:00+01:00[Europe/Amsterdam]"
+            .parse()
+            .unwrap();
+        let report = monthly_spending(&rows, &[], &now, &resolver);
+        assert_eq!(report.start, "2026-12-23");
+        assert_eq!(report.previous_through, "2026-12-02");
+        let eur = &report.currencies[0];
+        assert_eq!(eur.spending, Decimal::from(5));
+        assert_eq!(eur.previous_spending, Some(Decimal::from(7)));
+    }
+
     #[test]
     fn a_card_purchase_counts_in_the_month_it_was_bought() {
         // Bought on 30 September, booked on 2 October.
@@ -513,7 +552,7 @@ mod tests {
         let now: Zoned = "2026-10-10T12:00:00+02:00[Europe/Amsterdam]"
             .parse()
             .unwrap();
-        let report = monthly_spending(&[card], &[], &now);
+        let report = monthly_spending(&[card], &[], &now, &calendar());
         assert!(report.currencies.iter().all(|c| c.spending.is_zero()));
     }
 

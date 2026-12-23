@@ -33,8 +33,7 @@ pub fn BudgetExtras(
         let unit = unit.clone();
         move |v: Decimal| money(v, &unit)
     };
-    let through = report.monthly_spending.through.clone();
-    let is_current = budget.plan.month == format!("{}-01", &through[..7]);
+    let is_current = budget.plan.month == super::budget::current_month(&report);
     let plans: Vec<PlannedPaymentView> = report
         .planned_payments
         .iter()

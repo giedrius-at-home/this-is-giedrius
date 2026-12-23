@@ -78,7 +78,7 @@ html.glass {
 
 /* Popups are solid (unlayered: their bg-card-strong utility would win): text on glass behind them would show through and
    make them unreadable. */
-html.glass [role="tooltip"] {
+html.glass :is([role="tooltip"], [role="dialog"]) {
   background: light-dark(oklch(0.995 0.002 95), oklch(0.255 0.007 118));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

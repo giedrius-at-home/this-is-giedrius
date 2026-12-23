@@ -957,7 +957,7 @@ pub fn Popup(
     on_cleanup(move || handle.remove());
     view! {
         <div
-            class="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain bg-contrast/40 p-4"
+            class="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain bg-[oklch(0.15_0_0/0.55)] p-4"
             on:click=move |_| on_close.run(())
         >
             <div

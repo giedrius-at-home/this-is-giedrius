@@ -36,8 +36,7 @@ fn strip(report: &Dashboard) -> Option<AnyView> {
     let unit = a.currency.clone();
     let m = |v: Decimal| money(v, &unit);
     let zero = Decimal::ZERO;
-    let through = &report.monthly_spending.through;
-    let month = format!("{}-01", &through[..7.min(through.len())]);
+    let month = super::budget::current_month(report);
 
     let next_short = a.next_planned_funds > zero && a.next_shortfall > zero;
     let savings_room = report

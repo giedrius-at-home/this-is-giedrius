@@ -171,10 +171,17 @@ fn weekday(value: &str) -> &'static str {
     DAYS[index as usize]
 }
 
-/// Days left in the month after `through` (at least one).
-fn remaining_days(through: &str) -> u32 {
+/// Days left in budget month `month` after `through` (at least one). After
+/// an early close the month still has all its own days to come.
+fn remaining_days(through: &str, month: &str) -> u32 {
     let day: u32 = through.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(1);
-    format::days_in_month(through).saturating_sub(day).max(1)
+    let left = format::days_in_month(through).saturating_sub(day);
+    let ahead = if month.get(..7) > through.get(..7) {
+        format::days_in_month(month)
+    } else {
+        0
+    };
+    (left + ahead).max(1)
 }
 
 #[cfg(test)]
@@ -192,7 +199,8 @@ mod tests {
     fn months() {
         assert_eq!(month_name("2026-10-01"), "October");
         assert_eq!(month_label("2026-11-01"), "November 2026");
-        assert_eq!(remaining_days("2026-10-26"), 5);
-        assert_eq!(remaining_days("2026-10-31"), 1);
+        assert_eq!(remaining_days("2026-10-26", "2026-10-01"), 5);
+        assert_eq!(remaining_days("2026-10-31", "2026-10-01"), 1);
+        assert_eq!(remaining_days("2026-12-23", "2027-01-01"), 39);
     }
 }

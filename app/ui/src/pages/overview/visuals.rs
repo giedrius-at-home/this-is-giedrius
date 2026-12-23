@@ -321,7 +321,7 @@ pub fn BudgetVisuals(
                 "var(--ds-chart-6)".into(),
             ));
             pieces.push((
-                "Unallocated".into(),
+                "Left after the plan".into(),
                 f(a.next_wiggle_room).max(0.0),
                 series_color(0, Some("free")),
             ));

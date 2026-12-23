@@ -52,7 +52,7 @@ fn main() -> anyhow::Result<()> {
             snap.settings.payday_day,
             inputs.refreshed_at,
         ),
-        "monthly_spending": groups::monthly_spending(&spending, &snap.group_mappings, &ctx.now),
+        "monthly_spending": groups::monthly_spending(&spending, &snap.group_mappings, &ctx.now, &ctx.resolver),
         "category_catalog": catalog::category_catalog(txs),
         "bulk_payments": catalog::bulk_payment_summaries(txs, &snap.details),
         "historical_uncategorized_count": catalog::historical_uncategorized_count(txs, &daily_ids),
