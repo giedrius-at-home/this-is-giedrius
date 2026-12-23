@@ -510,8 +510,10 @@ fn the_open_loop_keeps_to_its_schedule_while_answers_are_slow() {
 const PROGRAM: &str = env!("CARGO_BIN_EXE_batch-server");
 
 /// Runs the program with `args`, which must succeed, and answers what it
-/// printed.
+/// printed. It takes ports of its own, and between fork and exec the child
+/// holds copies of this process's listeners, so it runs under `PORTS` too.
 fn program(args: &[&str]) -> String {
+    let _taking = PORTS.read().unwrap_or_else(|e| e.into_inner());
     let out = std::process::Command::new(PROGRAM)
         .args(args)
         .output()
