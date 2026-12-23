@@ -31,6 +31,9 @@ pub const STALE_AFTER_HOURS: i64 = 48;
 /// Payment evidence (counts, spending, candidates) covers this many months
 /// before the current one.
 pub const EVIDENCE_MONTHS: i32 = 5;
+/// A payment booked this many days after a due date still pays it (a standing
+/// order due in a weekend books on Monday); at most half a billing cycle.
+const LATE_DAYS: i64 = 5;
 
 /// Which stretch of days a report covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,14 +472,22 @@ fn report(snap: &Inputs, now: &Zoned, window: BillWindow) -> Result<Subscription
             .chain(native.iter().map(|t| t.booked_on()))
             .chain(automatic_category_dates.iter().copied())
             .collect();
-        for due in dates {
-            let previous = all_due
-                .iter()
-                .copied()
-                .filter(|d| *d < due)
-                .max()
-                .unwrap_or_else(|| add_days(due, -fallback_cycle_days(&bill.repeat_freq)));
-            let in_cycle = |d: Date| previous < d && d <= due;
+        let cycle_days = fallback_cycle_days(&bill.repeat_freq);
+        // The day of the late payment that paid the due date before.
+        let mut taken: Option<Date> = None;
+        for (index, due) in all_due.iter().copied().enumerate() {
+            let previous = match index.checked_sub(1) {
+                Some(before) => all_due[before],
+                None => add_days(due, -cycle_days),
+            };
+            // Without evidence for its whole cycle a past due date only looks
+            // unpaid, so it takes no late payment.
+            let evidenced = evidence_start <= previous;
+            if !evidenced && !dates.contains(&due) {
+                continue;
+            }
+            let used = taken.take();
+            let in_cycle = |d: Date| previous < d && d <= due && Some(d) != used;
             let mut matches: Vec<Date> = payment_days
                 .iter()
                 .copied()
@@ -497,7 +508,18 @@ fn report(snap: &Inputs, now: &Zoned, window: BillWindow) -> Result<Subscription
             {
                 matches.extend(parts.iter().map(|t| t.booked_on()));
             }
-            let paid_on = matches.into_iter().max();
+            let paid_on = matches.into_iter().max().or_else(|| {
+                let last = add_days(due, LATE_DAYS.min(cycle_days / 2));
+                taken = payment_days
+                    .iter()
+                    .copied()
+                    .filter(|d| evidenced && due < *d && *d <= last)
+                    .min();
+                taken
+            });
+            if !dates.contains(&due) {
+                continue;
+            }
             scheduled.push(ScheduledBillPayment {
                 bill_id: bill.id.clone(),
                 name: bill.name.clone(),
@@ -755,6 +777,41 @@ mod tests {
         // The August payment belongs to the August cycle.
         assert_eq!(report.scheduled_payments[0].paid_on, None);
         assert!(f.run(until(date(2026, 9, 10))).expected_costs.is_empty());
+    }
+
+    #[test]
+    fn a_payment_a_day_late_pays_the_due_date_it_missed() {
+        let at: Zoned = "2026-09-23T14:00:00+02:00[Europe/Amsterdam]"
+            .parse()
+            .unwrap();
+        let paid = |days: &[&str], offset: u8| {
+            let txs = (1..)
+                .zip(days)
+                .map(|(id, on)| linked(id, "synthetic-bill", "6.00", on))
+                .collect();
+            Fixture::new(vec![synthetic()], txs)
+                .run_at(&at, BillWindow::CalendarMonth(offset))
+                .unwrap()
+                .scheduled_payments[0]
+                .paid_on
+                .clone()
+        };
+        // Due on the 10th, booked on the 11th: September's, not October's.
+        let late = ["2026-08-10", "2026-09-11"];
+        assert_eq!(paid(&late, 0).as_deref(), Some("2026-09-11"));
+        assert_eq!(paid(&late, 1), None);
+        // Late two months running: each payment pays its own month.
+        let twice = ["2026-08-11", "2026-09-11"];
+        assert_eq!(paid(&twice, 0).as_deref(), Some("2026-09-11"));
+        assert_eq!(paid(&twice, 1), None);
+        // Only the August bill was paid, late: September stays unpaid.
+        assert_eq!(paid(&["2026-08-11"], 0), None);
+        // September paid on time: a second payment is October's, early.
+        let early = ["2026-09-10", "2026-09-12"];
+        assert_eq!(paid(&early, 0).as_deref(), Some("2026-09-10"));
+        assert_eq!(paid(&early, 1).as_deref(), Some("2026-09-12"));
+        // More than five days late is not taken for the missed bill.
+        assert_eq!(paid(&["2026-08-10", "2026-09-16"], 0), None);
     }
 
     #[test]

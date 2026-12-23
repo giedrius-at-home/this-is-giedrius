@@ -213,10 +213,11 @@ pub fn month_to_close() -> String {
     iso(year, month - i32::from(day <= 24))
 }
 
-/// The month to close and the two months before it, newest first.
+/// The current month (it can close early, once its salary is in) and the
+/// three before it, newest first.
 pub fn recent_months() -> Vec<String> {
-    let target = month_to_close();
-    (0..3).map(|back| shift(&target, -back)).collect()
+    let (year, month, _) = today();
+    (0..4).map(|back| iso(year, month - back)).collect()
 }
 
 /// `YYYY-MM-01` shifted by `delta` months.

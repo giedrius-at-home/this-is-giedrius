@@ -129,7 +129,31 @@ fn record_sync_refuses_when_a_later_month_is_closed() {
     let early = write(&mut conn, "2026-10-20T12:00:00Z", |w| {
         sync(w, &snap, date(2026, 10, 1), 0, &[])
     });
-    assert_eq!(error(early), "closing opens from the 25th");
+    assert_eq!(
+        error(early),
+        "closing opens when the month's salary is in, or from the 25th"
+    );
+}
+
+#[test]
+fn a_month_can_close_before_the_25th_once_its_salary_is_booked() {
+    let mut conn = db();
+    let start = |conn: &mut Connection, category: &str, when: &str| {
+        let mut paid = tx("pay", "abn", Kind::Inflow, "3000", when);
+        paid.category = Some(category.into());
+        let snap = snapshot(vec![account("abn")], vec![paid], &[]);
+        write(conn, "2026-10-23T12:00:00Z", |w| {
+            sync(w, &snap, date(2026, 10, 1), 0, &[])
+        })
+    };
+    let refused = "closing opens when the month's salary is in, or from the 25th";
+    // Last month's salary and other income do not open it.
+    let old = start(&mut conn, "Salary", "2026-09-25T10:00:00Z");
+    assert_eq!(error(old), refused);
+    let other = start(&mut conn, "Benefits", "2026-10-21T10:00:00Z");
+    assert_eq!(error(other), refused);
+    start(&mut conn, "Salary", "2026-10-23T10:00:00Z").unwrap();
+    assert_eq!(stored(&conn, "2026-10-01").status, Settling);
 }
 
 #[test]

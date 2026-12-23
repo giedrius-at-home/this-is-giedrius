@@ -596,7 +596,8 @@ pub struct AccountRoleDraft {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ClosureAction {
-    /// Re-read the data and start settling (from the 25th). `missing_banks`
+    /// Re-read the data and start settling (once the salary is in,
+    /// or from the 25th). `missing_banks`
     /// are bank ids (`abnamro`, `revolut`, `swedbank`) that could not sync.
     Sync {
         month: String,
