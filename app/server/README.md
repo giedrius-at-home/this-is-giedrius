@@ -106,7 +106,7 @@ signed-in app at `/brief/audio/<date>.mp3`. The server calls
 ## Claude: asking questions about all of it
 
 `POST /mcp` is an MCP server (the protocol AI assistants use to read other
-systems): 90 tools over Money, Move, Learn and Calendar, to read and to
+systems): 91 tools over Money, Move, Learn and Calendar, to read and to
 change. The commands it may ask are two fixed lists: `READS` in
 `src/mcp/tools.rs` and `WRITES` in `src/mcp/writes.rs`. Through the writes
 Claude saves what the screens save: budget plans, spending groups, planned

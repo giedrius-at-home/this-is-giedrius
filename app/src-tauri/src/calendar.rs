@@ -47,8 +47,8 @@ pub fn takes(cmd: &str) -> bool {
     calendar_commands::is_calendar(cmd)
 }
 
-/// Answer `invoke` from Calendar's file. The plain commands only read it,
-/// quickly: no thread of their own.
+/// Answer `invoke` from Calendar's file. The plain commands read it, or
+/// save a short note, quickly: no thread of their own.
 pub fn answer(local: &Local, invoke: Invoke) {
     let cmd = invoke.message.command().to_owned();
     let args = match invoke.message.payload() {

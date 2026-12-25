@@ -206,14 +206,14 @@ pub fn DailyForecastPanel(report: Dashboard, currency_code: String) -> impl Into
                 <Eyebrow level=Heading::P>"THE NEXT SEVEN DAYS"</Eyebrow>
                 <CardTitle>"Daily spending forecast"</CardTitle>
             </header>
-            <div class="grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(240px,.4fr)_minmax(0,1.1fr)_minmax(260px,.5fr)]">
+            <div class="@container"><div class="grid gap-x-10 gap-y-6 @4xl:grid-cols-[minmax(240px,.4fr)_minmax(0,1.1fr)_minmax(260px,.5fr)]">
                 <div class=COLUMN>
                     <Metric label="Next 7 days" facts=next_week_facts>{next_week}</Metric>
                     <Metric label="Everyday spending by month end" facts=month_end_facts>{month_end}</Metric>
                 </div>
                 {frame}
                 {upcoming}
-            </div>
+            </div></div>
             <ol class="sr-only" aria-label="Forecast per day, as a list">{list}</ol>
             <Disclosure class=EXPLAINER summary_class="font-medium" summary="Your usual week">
                 <div tabindex="0" role="region" aria-label="Last twelve weeks" class=TABLE_CONTAINER>

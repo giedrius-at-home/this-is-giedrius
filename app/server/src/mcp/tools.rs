@@ -37,7 +37,7 @@ impl std::fmt::Debug for Platform<'_> {
 /// purpose: anything that sends or asks a model, the settings screens and
 /// their secrets, and the body's pictures (`move_photo`), which are never
 /// sent anywhere. The commands that change something are [`WRITES`].
-pub const READS: [&str; 40] = [
+pub const READS: [&str; 41] = [
     "status",
     "bank_sync_status",
     "dashboard",
@@ -68,6 +68,7 @@ pub const READS: [&str; 40] = [
     "learn_build",
     "calendar_status",
     "calendar_entries",
+    "calendar_note",
     "avoidable_groups",
     "latest_brief",
     "unclassified_accounts",
@@ -765,6 +766,15 @@ pub const TOOLS: &[Tool] = &[
         },
         required: &[],
         run: calendar,
+    },
+    Tool {
+        name: "calendar_note",
+        title: "What the owner can and cannot do",
+        description: "The owner's general note, in their own words: what they can and cannot do these days. Read it before suggesting a plan, a workout, a meal or study.",
+        kind: Kind::Read,
+        takes: none,
+        required: &[],
+        run: |_, on| on.read("calendar_note", json!({})),
     },
 ];
 

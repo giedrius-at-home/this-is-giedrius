@@ -61,6 +61,7 @@ export function picked_picture(input, max) {
   });
 }
 export function local_hour() { return new Date().getHours(); }
+export function local_minutes() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
 // An RFC 3339 time on this device's clock, `YYYY-MM-DDTHH:MM`; empty when
 // it cannot be read.
 export function local_moment(at) {
@@ -123,6 +124,11 @@ export function focus_hit(id, hit) {
     if (part) part.focus({ preventScroll: true });
   });
 }
+export function watch_width(element, report) {
+  const seen = new ResizeObserver((entries) => report(entries[0].contentRect.width));
+  seen.observe(element);
+  return seen;
+}
 export function set_hash(value) {
   if (location.hash === value || (!value && !location.hash)) return;
   history.pushState(null, '', value || location.pathname + location.search);
@@ -133,6 +139,8 @@ extern "C" {
     pub fn local_today() -> String;
     /// The hour on this device's clock, 0 to 23.
     pub fn local_hour() -> u8;
+    /// The minutes since midnight on this device's clock.
+    pub fn local_minutes() -> u32;
     /// An RFC 3339 time on this device's clock, `YYYY-MM-DDTHH:MM`; empty
     /// when it cannot be read.
     pub fn local_moment(at: &str) -> String;
@@ -158,11 +166,39 @@ extern "C" {
     pub fn go_to(address: &str);
     pub fn hash() -> String;
     pub fn set_hash(value: &str);
+    fn watch_width(element: &web_sys::Element, report: &Closure<dyn FnMut(f64)>) -> JsValue;
     pub fn scroll_to_top();
     pub fn scroll_into_view(id: &str);
     /// The `data-hit` under a click or key press on a drawing; empty for none.
     pub fn hit_of(event: &web_sys::Event) -> String;
     pub fn focus_hit(id: &str, hit: &str);
+}
+
+/// Tells `report` the width of an element now and after every change, until
+/// dropped.
+pub struct WidthWatch {
+    observer: JsValue,
+    _report: Closure<dyn FnMut(f64)>,
+}
+
+impl WidthWatch {
+    pub fn new(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
+        let report = Closure::new(report);
+        Self {
+            observer: watch_width(element, &report),
+            _report: report,
+        }
+    }
+}
+
+impl Drop for WidthWatch {
+    fn drop(&mut self) {
+        if let Ok(stop) = js_sys::Reflect::get(&self.observer, &"disconnect".into())
+            && let Ok(stop) = wasm_bindgen::JsCast::dyn_into::<js_sys::Function>(stop)
+        {
+            let _ = stop.call0(&self.observer);
+        }
+    }
 }
 
 /// A rejected promise's reason as text.

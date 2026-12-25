@@ -67,6 +67,14 @@
   --ds-ring: light-dark(oklch(0.47 0.16 302), oklch(0.79 0.11 302));
 }
 
+[data-accent="day"], [data-accent="day"] [data-theme] {
+  --ds-accent: light-dark(oklch(0.47 0.09 195), oklch(0.79 0.11 195));
+  --ds-accent-strong: light-dark(oklch(0.47 0.09 195), oklch(0.79 0.11 195));
+  --ds-accent-soft: light-dark(oklch(0.95 0.025 195), oklch(0.3 0.06 195));
+  --ds-fg-on-accent: light-dark(oklch(1 0 0), oklch(0.18 0.012 260));
+  --ds-ring: light-dark(oklch(0.47 0.09 195), oklch(0.79 0.11 195));
+}
+
 @theme {
   --color-*: initial;
   --radius-*: initial;

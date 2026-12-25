@@ -1,13 +1,15 @@
 //! "This is Giedrius": the owner's apps in one window. A home screen picks
 //! Money (the finance app: this file's shell, shared state and navigation,
 //! after the owner's web finance UI, personal-site `integrated-finance.tsx`)
-//! Move (`moves`: gym, food and body), Learn (`learn`: the courses) or
+//! My day (`day`: the calendar's day with what every app has for it), Move
+//! (`moves`: gym, food and body), Learn (`learn`: the courses) or
 //! Settings (`settings`: what every app shares, and what Money and Move
 //! each need). `shell` is the frame they are all drawn in.
 
 mod api;
 mod browser;
 mod dates;
+mod day;
 mod drafts;
 // The whole design system is ported so screens can follow the site; not
 // every screen uses every part.
@@ -184,6 +186,7 @@ pub fn state() -> AppState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Which {
     Home,
+    Day,
     Money,
     Move,
     Learn,
@@ -195,6 +198,7 @@ impl Which {
     fn hash(self) -> &'static str {
         match self {
             Self::Home => "",
+            Self::Day => "#day",
             Self::Money => "#money",
             Self::Move => "#move",
             Self::Learn => "#learn",
@@ -206,6 +210,7 @@ impl Which {
     /// (`move.…` opens Move, `money.…` Money), or else the home screen.
     fn from_address(hash: &str, host: &str) -> Self {
         match hash {
+            "#day" => Self::Day,
             "#money" => Self::Money,
             "#move" => Self::Move,
             // Learn keeps its own place after the name (`#learn/lesson/…`).
@@ -227,6 +232,26 @@ struct Apps(RwSignal<Which>);
 pub fn open_settings(section: settings::Section) {
     expect_context::<RwSignal<settings::Section>>().set(section);
     expect_context::<Apps>().0.set(Which::Settings);
+}
+
+/// Leave the app on screen for Money, at one of its tabs.
+pub fn open_money(tab: Tab) {
+    // Money reads the tab it was left at when it opens (`keep_choice`).
+    let at = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0);
+    browser::session_set("money.tab", &at.to_string());
+    browser::session_set("money.own-tab", "");
+    expect_context::<Apps>().0.set(Which::Money);
+}
+
+/// Leave the app on screen for Move, at one of its tabs.
+pub fn open_move(tab: moves::Tab) {
+    moves::keep_tab(tab);
+    expect_context::<Apps>().0.set(Which::Move);
+}
+
+/// Leave the app on screen for Learn.
+pub fn open_learn() {
+    expect_context::<Apps>().0.set(Which::Learn);
 }
 
 #[component]
@@ -264,10 +289,12 @@ fn App() -> impl IntoView {
         browser::set_accent(match now {
             Which::Move => "personal",
             Which::Learn => "learn",
+            Which::Day => "day",
             _ => "finance",
         });
         browser::set_title(match now {
             Which::Home => "This is Giedrius",
+            Which::Day => "My day · This is Giedrius",
             Which::Money => "Money · This is Giedrius",
             Which::Move => "Move · This is Giedrius",
             Which::Learn => "Learn · This is Giedrius",
@@ -281,6 +308,10 @@ fn App() -> impl IntoView {
     }
     move || match which.get() {
         Which::Home => view! { <Home which /> }.into_any(),
+        Which::Day => {
+            view! { <day::MyDay on_home=Callback::new(move |()| which.set(Which::Home)) /> }
+                .into_any()
+        }
         Which::Money => view! { <Money /> }.into_any(),
         Which::Move => {
             view! { <moves::Move on_home=Callback::new(move |()| which.set(Which::Home)) /> }
@@ -326,6 +357,7 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
                 <Eyebrow level=Heading::P>"This is Giedrius"</Eyebrow>
                 <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">"Your apps"</h1>
                 <div class="mt-10 grid gap-4 text-left sm:grid-cols-2">
+                    {card(Which::Day, Icon::CalendarDays, "My day", "Your calendar, what every app has for the day, and what you can and can't do.")}
                     {card(Which::Money, Icon::Wallet, "Money", "Spending, plans, wishes and the banks.")}
                     {card(Which::Move, Icon::Activity, "Move", "Gym, food and drink, body and the watch.")}
                     {card(Which::Learn, Icon::GraduationCap, "Learn", "Courses, labs and builds towards ML and data infrastructure.")}

@@ -292,6 +292,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || connections().into_any(),
         summary: None,
         shown: None,
@@ -303,6 +304,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Folded,
         half: false,
+        side: false,
         render: || {
             let p = expect_context::<Page>();
             view! { <ConsentCard ops=p.ops busy=p.busy report=p.status.data /> }.into_any()
@@ -317,6 +319,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Folded,
         half: false,
+        side: false,
         render: || {
             let p = expect_context::<Page>();
             view! { <KeyCard ops=p.ops busy=p.busy report=p.status.data /> }.into_any()
