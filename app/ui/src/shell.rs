@@ -11,6 +11,13 @@ use crate::ds::{
     button_class, cn,
 };
 
+/// Room around the sheet: the "desk" it lies on. None on a phone.
+pub const SHEET_WRAP: &str =
+    "min-h-full w-full min-w-0 sm:px-6 sm:pb-10 sm:pt-[calc(3rem+env(safe-area-inset-top))]";
+
+/// The one main element of a screen: a centered sheet (`.sheet` in glass.css).
+pub const SHEET: &str = "sheet mx-auto w-full min-w-0 max-w-[80rem] px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(2rem+env(safe-area-inset-top))] sm:px-10 sm:py-10";
+
 /// A header button: an icon alone on a phone, with its words from `sm`.
 pub fn header_button() -> String {
     cn([
@@ -40,8 +47,9 @@ pub fn AppFrame(
         <div class="app-surface h-full overflow-y-auto font-sans text-fg">
             // The window's drag strip: only in the app window, or it would take taps on a phone's tab bar.
             <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
-            <div class="w-full min-w-0 px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(3rem+env(safe-area-inset-top))] sm:px-8 sm:pt-[calc(3.5rem+env(safe-area-inset-top))] xl:px-12">
-                <div class="mb-6 flex items-start justify-between gap-4 sm:mb-7 sm:items-center" data-tauri-drag-region="">
+            <div class=SHEET_WRAP>
+                <main class=SHEET>
+                <div class="mb-8 flex items-start justify-between gap-4 sm:items-center" data-tauri-drag-region="">
                     <div class="min-w-0" data-tauri-drag-region="">
                         <Eyebrow level=Heading::P>{name}</Eyebrow>
                         <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">{title}</h1>
@@ -61,6 +69,7 @@ pub fn AppFrame(
                     </div>
                 </div>
                 {children()}
+                </main>
             </div>
         </div>
     }
@@ -77,7 +86,7 @@ pub fn AppTabs(
     on_choose: Callback<usize>,
 ) -> impl IntoView {
     view! {
-        <div class="contents sm:mb-6 sm:flex">
+        <div class="contents sm:mb-8 sm:flex">
             <div role="tablist" aria-label=label class=cn([TABS_LIST, PHONE_TAB_BAR])>
                 {names
                     .into_iter()

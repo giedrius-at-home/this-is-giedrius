@@ -114,7 +114,7 @@ pub fn DailyForecastPanel(report: Dashboard, currency_code: String) -> impl Into
     let upcoming = (!coming.is_empty()).then(|| {
         view! {
             <ul class="grid content-start" aria-label="Coming up">
-                <li class="pb-1 text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">"Coming up"</li>
+                <li class="pb-1 text-eyebrow font-semibold tracking-eyebrow text-fg-muted">"Coming up"</li>
                 {coming
                     .iter()
                     .map(|flow| {

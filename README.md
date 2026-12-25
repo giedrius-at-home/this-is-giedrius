@@ -21,8 +21,13 @@ Local-first personal finance app for macOS.
 Everything runs on this Mac: data lives in one SQLite file, the window uses
 macOS Liquid Glass, and updates arrive as signed GitHub releases the app
 checks for itself. The screens follow the web finance UI
-(finance.giedriusathome.com, `personal-site`): same sections, design tokens,
-Manrope and Tailwind classes, and the Python service's logic ported to Rust.
+(finance.giedriusathome.com, `personal-site`): same sections, Tailwind classes,
+and the Python service's logic ported to Rust.
+
+The look is its own since 2026-12: a centered white sheet, near-black ink,
+Atkinson Hyperlegible Next and Okabe–Ito chart colours. Every shared piece,
+and the research behind the rules, is shown in Settings → Design system
+(`app/ui/src/pages/design.rs`).
 
 Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026-10-26-finance-assistant-rust-design.md)
 

@@ -51,7 +51,7 @@ fn CourseTile(course: CourseCard, number: usize) -> impl IntoView {
             on:click=move |_| app.go(Place::Course(id.clone()))
         >
             <span class="flex items-center justify-between gap-2">
-                <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{format!("Course {number}")}</span>
+                <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{format!("Course {number}")}</span>
                 {status}
             </span>
             <span class="text-lg font-semibold leading-tight tracking-tight">{course.title.clone()}</span>
@@ -116,7 +116,7 @@ pub fn Map() -> impl IntoView {
                 view! {
                     <Card tone=CardTone::Contrast class="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-center">
                         <div class="grid gap-1">
-                            <span class="text-eyebrow font-bold uppercase tracking-eyebrow opacity-75">
+                            <span class="text-eyebrow font-semibold tracking-eyebrow opacity-75">
                                 {if started { "Carry on" } else { "Next up" }}
                             </span>
                             <strong class="text-2xl font-semibold tracking-tight">{next.lesson_title}</strong>

@@ -537,7 +537,7 @@ pub fn OverviewNudges() -> impl IntoView {
             <Card>
                 <header class=CARD_HEADER>
                     <div>
-                        <Eyebrow level=Heading::P>"TODAY"</Eyebrow>
+                        <Eyebrow level=Heading::P>"Today"</Eyebrow>
                         <CardTitle level=Heading::H2 class="mt-1 text-xl">"Do this now"</CardTitle>
                     </div>
                     <button
@@ -568,7 +568,7 @@ fn tile(n: Nudge) -> impl IntoView {
     let what = (!n.what.is_empty()).then_some(n.what);
     view! {
         <li class="grid min-w-0 content-start gap-2 rounded-lg border border-border bg-card-strong p-4">
-            <span class="truncate text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{n.label}</span>
+            <span class="truncate text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{n.label}</span>
             <strong class="text-lg font-semibold leading-tight tracking-tight">{n.action}</strong>
             <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 {what.map(|what| view! { <span class="text-sm text-fg-muted">{what}</span> })}
