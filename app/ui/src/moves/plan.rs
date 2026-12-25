@@ -9,13 +9,14 @@ use move_types::{BodyGoal, HookAccess, Settings, Sex, Watch, number};
 use serde_json::json;
 
 use super::today::Unavailable;
-use super::{Refusal, js, send, state};
-use crate::api::{in_app, load};
-use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
+use super::{Refusal, Tab, js, send, state};
+use crate::api::{Loaded, in_app, load};
+use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Size,
     Skeleton, StepState, Variant, step_class,
 };
+use crate::layout::{Initial, PanelDef};
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -228,14 +229,82 @@ fn PhoneConnection(received: Option<(String, u32)>) -> impl IntoView {
     }
 }
 
-/// What the watch recorded as charts, and under it the phone's way in.
-#[component]
-fn WatchCards() -> impl IntoView {
+/// The panels of Plan & watch. A movable one reads its own data where its page is not around it.
+pub const PANELS: &[PanelDef] = &[
+    PanelDef {
+        id: "plan.form",
+        title: "The plan",
+        page: "plan",
+        movable: false,
+        initial: Initial::Open,
+        half: false,
+        render: || the_plan().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "plan.watch",
+        title: "What the watch says",
+        page: "plan",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        render: || watch_says().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "plan.phone",
+        title: "The phone's connection",
+        page: "plan",
+        movable: false,
+        initial: Initial::Open,
+        half: false,
+        render: || phone().into_any(),
+        summary: None,
+        shown: None,
+    },
+];
+
+/// The watch's data, read once for the page's panels.
+#[derive(Clone, Copy)]
+struct WatchData(Loaded<Watch>);
+
+fn load_watch() -> Loaded<Watch> {
     let app = state();
-    let watch = load::<Watch, _>("move_watch", move || {
+    load("move_watch", move || {
         app.revision.track();
         json!({ "date": app.today.get_value() })
-    });
+    })
+}
+
+fn watch_data() -> Loaded<Watch> {
+    use_context::<WatchData>().map_or_else(load_watch, |w| w.0)
+}
+
+fn the_plan() -> impl IntoView {
+    // Read once: reloading after a save would put typed text back.
+    let settings = load::<Settings, _>("move_settings", || json!({}));
+    view! {
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"The plan"</CardTitle>
+                    <CardDescription>"How often you mean to go, and how much you mean to drink at most."</CardDescription>
+                </div>
+            </CardHeader>
+            {move || match settings.data.get() {
+                None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
+                Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
+                Some(Ok(settings)) => view! { <PlanForm settings /> }.into_any(),
+            }}
+        </Card>
+    }
+}
+
+fn watch_says() -> impl IntoView {
+    let app = state();
+    let watch = watch_data();
     view! {
         <Card>
             <CardHeader>
@@ -252,6 +321,12 @@ fn WatchCards() -> impl IntoView {
                 Some(Ok(w)) => super::watch::figures(&w, &app.today.get_value()),
             }}
         </Card>
+    }
+}
+
+fn phone() -> impl IntoView {
+    let watch = watch_data();
+    view! {
         <Card>
             <CardHeader>
                 <div>
@@ -275,24 +350,6 @@ fn WatchCards() -> impl IntoView {
 
 #[component]
 pub fn Plan() -> impl IntoView {
-    // Read once: reloading after a save would put typed text back.
-    let settings = load::<Settings, _>("move_settings", || json!({}));
-    view! {
-        <div class=SECTION_GRID>
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>"The plan"</CardTitle>
-                        <CardDescription>"How often you mean to go, and how much you mean to drink at most."</CardDescription>
-                    </div>
-                </CardHeader>
-                {move || match settings.data.get() {
-                    None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                    Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
-                    Some(Ok(settings)) => view! { <PlanForm settings /> }.into_any(),
-                }}
-            </Card>
-            <WatchCards />
-        </div>
-    }
+    provide_context(WatchData(load_watch()));
+    super::page_panels(Tab::Plan)
 }

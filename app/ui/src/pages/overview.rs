@@ -17,6 +17,7 @@ use leptos::prelude::*;
 
 use crate::format;
 use crate::layout::{Initial, PageView, PanelDef};
+use crate::pages::of_report;
 use crate::pages::report_is;
 
 /// Where the site shows `MonthClosureBanner` (`month-closure.tsx`): the nudge
@@ -46,7 +47,7 @@ pub const PANELS: &[PanelDef] = &[
         initial: Initial::Open,
         half: false,
         render: || nudges::OverviewNudges().into_any(),
-        summary: Some(nudges::summary),
+        summary: Some(|| of_report(nudges::summary)),
         shown: Some(|| report_is(|r| r.monthly_allocation.is_some())),
     },
     PanelDef {
@@ -68,7 +69,7 @@ pub const PANELS: &[PanelDef] = &[
         initial: Initial::Folded,
         half: false,
         render: || monthly::OwnerMonthlyOverview().into_any(),
-        summary: Some(monthly::spendable_summary),
+        summary: Some(|| of_report(monthly::spendable_summary)),
         shown: None,
     },
     PanelDef {
@@ -90,7 +91,7 @@ pub const PANELS: &[PanelDef] = &[
         initial: Initial::Open,
         half: false,
         render: || budget::MonthlyBudgetPanel().into_any(),
-        summary: Some(budget::summary),
+        summary: Some(|| of_report(budget::summary)),
         shown: None,
     },
     PanelDef {
@@ -101,7 +102,7 @@ pub const PANELS: &[PanelDef] = &[
         initial: Initial::Folded,
         half: false,
         render: budget::week,
-        summary: Some(budget::week_summary),
+        summary: Some(|| of_report(budget::week_summary)),
         shown: Some(budget::week_shown),
     },
     PanelDef {

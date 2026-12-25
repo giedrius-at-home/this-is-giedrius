@@ -1,5 +1,5 @@
-//! Pure edits of the saved layout for Edit layout mode. Panel edits take the
-//! registry as `defs` and write the page's full resolved list, as `toggled` does.
+//! Pure edits of the saved layout for Edit layout mode. They take what the app
+//! ships as `app`; panel edits write the page's full resolved list, as `toggled` does.
 //! A saved plot's panel (`plot:<id>`) has no def: the layout's `plots` say it exists.
 
 use this_is_giedrius_types::plot::PlotSpec;
@@ -7,7 +7,7 @@ use this_is_giedrius_types::ui::{
     MAX_NAME, MAX_PLOTS, MAX_TABS, PageLayout, PanelItem, SavedPlot, TabLayout, UiLayout,
 };
 
-use super::{PanelDef, page_entry, resolve, write_page};
+use super::{Shipped, page_entry, resolve, write_page};
 
 /// Where a page lives: its tab id and name, and the page id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,28 +26,13 @@ pub struct TabView {
     pub hidden: bool,
 }
 
-/// The built-in tabs (id, name), in default order.
-pub const BUILT_IN: [(&str, &str); 7] = [
-    ("overview", "Overview"),
-    ("transactions", "Transactions"),
-    ("spending", "Spending"),
-    ("plan", "Plan"),
-    ("wishes", "Wishes"),
-    ("events", "Events"),
-    ("manage", "Manage"),
-];
-
 /// False for a deleted own tab: `page_mut` would recreate it as a built-in one.
-fn exists(l: &UiLayout, at: &PageRef) -> bool {
-    tab_exists(l, &at.tab)
+fn exists(l: &UiLayout, app: &Shipped, at: &PageRef) -> bool {
+    tab_exists(l, app, &at.tab)
 }
 
-pub(super) fn tab_exists(l: &UiLayout, tab: &str) -> bool {
-    BUILT_IN.iter().any(|(b, _)| *b == tab) || l.tabs.iter().any(|t| t.id == tab)
-}
-
-fn def<'a>(defs: &[&'a PanelDef], panel: &str) -> Option<&'a PanelDef> {
-    defs.iter().copied().find(|d| d.id == panel)
+pub(super) fn tab_exists(l: &UiLayout, app: &Shipped, tab: &str) -> bool {
+    app.has_tab(tab) || l.tabs.iter().any(|t| t.id == tab)
 }
 
 /// The panel id of saved plot `id`.
@@ -65,10 +50,10 @@ pub(super) fn has_plot(plots: &[SavedPlot], id: &str) -> bool {
 }
 
 /// May go on any page: a movable registry panel, or a saved plot's panel.
-fn movable(l: &UiLayout, defs: &[&PanelDef], panel: &str) -> bool {
+fn movable(l: &UiLayout, app: &Shipped, panel: &str) -> bool {
     match plot_id_of(panel) {
         Some(id) => has_plot(&l.plots, id),
-        None => def(defs, panel).is_some_and(|d| d.movable),
+        None => app.def(panel).is_some_and(|d| d.movable),
     }
 }
 
@@ -125,14 +110,14 @@ pub fn plot_deleted(l: &mut UiLayout, id: &str) {
 }
 
 /// `panel` out of the page's items; listed as removed when the page is its home.
-pub fn panel_removed(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &str) {
-    if !exists(l, at) {
+pub fn panel_removed(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str) {
+    if !exists(l, app, at) {
         return;
     }
-    let mut items = resolve(defs, &l.plots, &at.page, l.page(&at.page));
+    let mut items = resolve(&app.defs, &l.plots, &at.page, l.page(&at.page));
     items.retain(|i| i.panel != panel);
-    let home = def(defs, panel).is_some_and(|d| d.page == at.page);
-    let page = page_entry(l, &at.tab, &at.tab_name, &at.page);
+    let home = app.def(panel).is_some_and(|d| d.page == at.page);
+    let page = page_entry(l, app, &at.tab, &at.tab_name, &at.page);
     page.items = items;
     if home && !page.removed.iter().any(|r| r == panel) {
         page.removed.push(panel.into());
@@ -141,20 +126,21 @@ pub fn panel_removed(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: 
 
 /// `panel` appended open and no longer removed; nothing when it is already
 /// there, unknown, or a guest that may not move.
-pub fn panel_added(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &str) {
-    if !exists(l, at) {
+pub fn panel_added(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str) {
+    if !exists(l, app, at) {
         return;
     }
     let half = match plot_id_of(panel) {
         Some(id) => has_plot(&l.plots, id).then_some(false),
-        None => def(defs, panel)
+        None => app
+            .def(panel)
             .filter(|d| d.page == at.page || d.movable)
             .map(|d| d.half),
     };
     let Some(half) = half else {
         return;
     };
-    let mut items = resolve(defs, &l.plots, &at.page, l.page(&at.page));
+    let mut items = resolve(&app.defs, &l.plots, &at.page, l.page(&at.page));
     if items.iter().any(|i| i.panel == panel) {
         return;
     }
@@ -163,30 +149,30 @@ pub fn panel_added(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &s
         folded: false,
         half,
     });
-    let page = page_entry(l, &at.tab, &at.tab_name, &at.page);
+    let page = page_entry(l, app, &at.tab, &at.tab_name, &at.page);
     page.items = items;
     page.removed.retain(|r| r != panel);
 }
 
 /// `panel` moved to index `to` of the list without it (clamped).
-pub fn panel_moved(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &str, to: usize) {
-    if !exists(l, at) {
+pub fn panel_moved(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str, to: usize) {
+    if !exists(l, app, at) {
         return;
     }
-    let mut items = resolve(defs, &l.plots, &at.page, l.page(&at.page));
+    let mut items = resolve(&app.defs, &l.plots, &at.page, l.page(&at.page));
     let Some(from) = items.iter().position(|i| i.panel == panel) else {
         return;
     };
     let item = items.remove(from);
     items.insert(to.min(items.len()), item);
-    page_entry(l, &at.tab, &at.tab_name, &at.page).items = items;
+    page_entry(l, app, &at.tab, &at.tab_name, &at.page).items = items;
 }
 
-pub fn panel_half_set(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &str, half: bool) {
-    if !exists(l, at) {
+pub fn panel_half_set(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str, half: bool) {
+    if !exists(l, app, at) {
         return;
     }
-    write_page(l, defs, (&at.tab, &at.tab_name, &at.page), |i| {
+    write_page(l, app, (&at.tab, &at.tab_name, &at.page), |i| {
         if i.panel == panel {
             i.half = half;
         }
@@ -195,40 +181,34 @@ pub fn panel_half_set(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel:
 
 /// `panel` may be sent from `from` to `to`: it is movable (or a plot), both tabs exist,
 /// `to` is another tab and the panel is not on its page yet.
-pub fn sendable(
-    l: &UiLayout,
-    defs: &[&PanelDef],
-    from: &PageRef,
-    to: &PageRef,
-    panel: &str,
-) -> bool {
-    movable(l, defs, panel)
+pub fn sendable(l: &UiLayout, app: &Shipped, from: &PageRef, to: &PageRef, panel: &str) -> bool {
+    movable(l, app, panel)
         && from.tab != to.tab
-        && exists(l, from)
-        && exists(l, to)
+        && exists(l, app, from)
+        && exists(l, app, to)
         // A hidden tab's chip is muted: no drops on it.
-        && !tabs(l).iter().any(|t| t.id == to.tab && t.hidden)
-        && !resolve(defs, &l.plots, &to.page, l.page(&to.page))
+        && !tabs(l, app).iter().any(|t| t.id == to.tab && t.hidden)
+        && !resolve(&app.defs, &l.plots, &to.page, l.page(&to.page))
             .iter()
             .any(|i| i.panel == panel)
 }
 
 /// `panel` taken off `from` and added to `to`; nothing unless `sendable`.
-pub fn panel_sent(l: &mut UiLayout, defs: &[&PanelDef], from: &PageRef, to: &PageRef, panel: &str) {
-    if !sendable(l, defs, from, to, panel) {
+pub fn panel_sent(l: &mut UiLayout, app: &Shipped, from: &PageRef, to: &PageRef, panel: &str) {
+    if !sendable(l, app, from, to, panel) {
         return;
     }
-    panel_removed(l, defs, from, panel);
-    panel_added(l, defs, to, panel);
+    panel_removed(l, app, from, panel);
+    panel_added(l, app, to, panel);
 }
 
 /// The registry panels "Add a panel" offers, as (panel id, title): home
 /// panels not on the page, then movable panels of other pages not on it, in
 /// registry order. Saved plots are listed by [`own_plots`].
-pub fn addable(l: &UiLayout, defs: &[&PanelDef], at: &PageRef) -> Vec<(String, String)> {
-    let items = resolve(defs, &l.plots, &at.page, l.page(&at.page));
-    let home = defs.iter().filter(|d| d.page == at.page);
-    let guests = defs.iter().filter(|d| d.page != at.page && d.movable);
+pub fn addable(l: &UiLayout, app: &Shipped, at: &PageRef) -> Vec<(String, String)> {
+    let items = resolve(&app.defs, &l.plots, &at.page, l.page(&at.page));
+    let home = app.defs.iter().filter(|d| d.page == at.page);
+    let guests = app.defs.iter().filter(|d| d.page != at.page && d.movable);
     home.chain(guests)
         .map(|d| (d.id.to_owned(), d.title.to_owned()))
         .filter(|(id, _)| !items.iter().any(|i| i.panel == *id))
@@ -236,8 +216,8 @@ pub fn addable(l: &UiLayout, defs: &[&PanelDef], at: &PageRef) -> Vec<(String, S
 }
 
 /// Every saved plot, for "Your plots": (panel id, title, already on the page).
-pub fn own_plots(l: &UiLayout, defs: &[&PanelDef], at: &PageRef) -> Vec<(String, String, bool)> {
-    let items = resolve(defs, &l.plots, &at.page, l.page(&at.page));
+pub fn own_plots(l: &UiLayout, app: &Shipped, at: &PageRef) -> Vec<(String, String, bool)> {
+    let items = resolve(&app.defs, &l.plots, &at.page, l.page(&at.page));
     l.plots
         .iter()
         .map(|p| {
@@ -258,14 +238,14 @@ pub fn tab_name(name: &str) -> Result<String, String> {
 }
 
 /// A new own tab with one empty page; returns its id.
-pub fn tab_added(l: &mut UiLayout, name: &str) -> Result<String, String> {
+pub fn tab_added(l: &mut UiLayout, app: &Shipped, name: &str) -> Result<String, String> {
     let name = tab_name(name)?;
-    tab_room(&tabs(l))?;
+    tab_room(&tabs(l, app))?;
     let id = (1..)
         .map(|n| format!("own-{n}"))
         .find(|id| !l.tabs.iter().any(|t| &t.id == id))
         .expect("an unused id");
-    materialised(l);
+    materialised(l, app);
     l.tabs.push(TabLayout {
         id: id.clone(),
         name,
@@ -302,8 +282,8 @@ pub fn tab_deleted(l: &mut UiLayout, id: &str) {
 
 /// Writes the full tab list into `l.tabs` in the bar's order, keeping each
 /// saved tab's pages, and marks the order as the owner's.
-pub(super) fn materialised(l: &mut UiLayout) {
-    let order = tabs(l);
+pub(super) fn materialised(l: &mut UiLayout, app: &Shipped) {
+    let order = tabs(l, app);
     l.tabs_ordered = true;
     let mut saved = std::mem::take(&mut l.tabs);
     l.tabs = order
@@ -321,19 +301,19 @@ pub(super) fn materialised(l: &mut UiLayout) {
         .collect();
 }
 
-pub fn tab_hidden_set(l: &mut UiLayout, id: &str, hidden: bool) {
-    if id == "manage" || !BUILT_IN.iter().any(|(b, _)| *b == id) {
+pub fn tab_hidden_set(l: &mut UiLayout, app: &Shipped, id: &str, hidden: bool) {
+    if id == app.keep || !app.has_tab(id) {
         return;
     }
-    materialised(l);
+    materialised(l, app);
     if let Some(t) = l.tabs.iter_mut().find(|t| t.id == id) {
         t.hidden = hidden;
     }
 }
 
 /// The tab `id` moved to index `to` of the full ordered list (clamped).
-pub fn tab_moved(l: &mut UiLayout, id: &str, to: usize) {
-    materialised(l);
+pub fn tab_moved(l: &mut UiLayout, app: &Shipped, id: &str, to: usize) {
+    materialised(l, app);
     let Some(from) = l.tabs.iter().position(|t| t.id == id) else {
         return;
     };
@@ -359,12 +339,12 @@ pub fn all_reset(l: &mut UiLayout) {
 /// The tab bar: saved tabs in saved order (when `tabs_ordered`; else saved
 /// built-ins in default order, then own tabs), then each built-in tab that is
 /// not saved, inserted after the nearest earlier built-in (default order) present.
-pub fn tabs(l: &UiLayout) -> Vec<TabView> {
-    let is_built_in = |t: &&TabLayout| BUILT_IN.iter().any(|(b, _)| *b == t.id);
+pub fn tabs(l: &UiLayout, app: &Shipped) -> Vec<TabView> {
+    let is_built_in = |t: &&TabLayout| app.has_tab(&t.id);
     let saved: Vec<&TabLayout> = if l.tabs_ordered {
         l.tabs.iter().collect()
     } else {
-        BUILT_IN
+        app.tabs
             .iter()
             .filter_map(|(id, _)| l.tabs.iter().find(|t| t.id == *id))
             .chain(l.tabs.iter().filter(|t| !is_built_in(t)))
@@ -379,11 +359,11 @@ pub fn tabs(l: &UiLayout) -> Vec<TabView> {
             hidden: t.hidden,
         })
         .collect();
-    for (n, (id, name)) in BUILT_IN.iter().enumerate() {
+    for (n, (id, name)) in app.tabs.iter().enumerate() {
         if out.iter().any(|t| t.id == *id) {
             continue;
         }
-        let at = BUILT_IN[..n]
+        let at = app.tabs[..n]
             .iter()
             .rev()
             .find_map(|(e, _)| out.iter().position(|t| t.id == *e))
@@ -404,7 +384,8 @@ pub fn tabs(l: &UiLayout) -> Vec<TabView> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Initial;
+    use crate::layout::{Initial, PanelDef};
+    use crate::pages::MONEY;
     use leptos::prelude::IntoAny;
 
     fn def(id: &'static str, page: &'static str, movable: bool) -> PanelDef {
@@ -418,6 +399,15 @@ mod tests {
             render: || ().into_any(),
             summary: None,
             shown: None,
+        }
+    }
+
+    /// Money's tabs over a registry of the test's own.
+    fn money(defs: &[PanelDef]) -> Shipped<'_> {
+        Shipped {
+            defs: defs.iter().collect(),
+            tabs: MONEY.tabs,
+            keep: MONEY.keep,
         }
     }
 
@@ -456,29 +446,29 @@ mod tests {
     }
 
     fn tab_ids(l: &UiLayout) -> Vec<String> {
-        tabs(l).into_iter().map(|t| t.id).collect()
+        tabs(l, &money(&[])).into_iter().map(|t| t.id).collect()
     }
 
     fn defaults() -> Vec<String> {
-        BUILT_IN.iter().map(|(id, _)| id.to_string()).collect()
+        MONEY.tabs.iter().map(|(id, _)| id.to_string()).collect()
     }
 
     #[test]
     fn removing_a_home_panel_lists_it_as_removed() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_removed(&mut l, &d, &p1(), "a");
         assert_eq!(ids(&l, "p1"), ["b"]);
         assert_eq!(removed(&l, "p1"), ["a"]);
-        let shown = resolve(&d, &l.plots, "p1", l.page("p1"));
+        let shown = resolve(&d.defs, &l.plots, "p1", l.page("p1"));
         assert!(!shown.iter().any(|i| i.panel == "a"));
     }
 
     #[test]
     fn removing_a_guest_panel_just_drops_it() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_added(&mut l, &d, &p1(), "m");
         assert_eq!(ids(&l, "p1"), ["a", "b", "m"]);
@@ -490,7 +480,7 @@ mod tests {
     #[test]
     fn adding_back_clears_removed_and_appends_open() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_removed(&mut l, &d, &p1(), "a");
         panel_added(&mut l, &d, &p1(), "a");
@@ -502,7 +492,7 @@ mod tests {
     #[test]
     fn adding_twice_is_a_no_op() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_added(&mut l, &d, &p1(), "m");
         let once = l.clone();
@@ -515,7 +505,7 @@ mod tests {
     #[test]
     fn moving_reorders_and_clamps() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_added(&mut l, &d, &p1(), "m");
         panel_moved(&mut l, &d, &p1(), "m", 0);
@@ -529,7 +519,7 @@ mod tests {
     #[test]
     fn half_is_kept_through_a_move() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_half_set(&mut l, &d, &p1(), "b", true);
         panel_moved(&mut l, &d, &p1(), "b", 0);
@@ -542,7 +532,7 @@ mod tests {
     #[test]
     fn sending_a_movable_panel_moves_it() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_sent(&mut l, &d, &p1(), &p2(), "a");
         assert_eq!(ids(&l, "p1"), ["b"]);
@@ -553,7 +543,7 @@ mod tests {
     #[test]
     fn sending_a_fixed_panel_changes_nothing() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_sent(&mut l, &d, &p1(), &p2(), "b");
         assert_eq!(l, UiLayout::default());
@@ -562,7 +552,7 @@ mod tests {
     #[test]
     fn a_panel_is_not_sent_to_its_own_tab_or_where_it_already_is() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         let p1_other = at("overview", "p2");
         assert!(sendable(&l, &d, &p1(), &p2(), "a"));
@@ -577,9 +567,9 @@ mod tests {
     #[test]
     fn a_panel_is_not_sent_to_a_hidden_tab() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
-        tab_hidden_set(&mut l, "plan", true);
+        tab_hidden_set(&mut l, &money(&[]), "plan", true);
         let before = l.clone();
         assert!(!sendable(&l, &d, &p1(), &p2(), "a"));
         panel_sent(&mut l, &d, &p1(), &p2(), "a");
@@ -589,7 +579,7 @@ mod tests {
     #[test]
     fn addable_lists_removed_home_panels_then_movable_guests() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         let names = |l: &UiLayout, at: &PageRef| -> Vec<String> {
             addable(l, &d, at).into_iter().map(|(id, _)| id).collect()
@@ -606,10 +596,10 @@ mod tests {
     #[test]
     fn a_guest_panel_survives_resolve() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_added(&mut l, &d, &p2(), "a");
-        let got: Vec<_> = resolve(&d, &l.plots, "p2", l.page("p2"))
+        let got: Vec<_> = resolve(&d.defs, &l.plots, "p2", l.page("p2"))
             .into_iter()
             .map(|i| i.panel)
             .collect();
@@ -619,7 +609,7 @@ mod tests {
     #[test]
     fn a_guest_that_left_the_registry_is_dropped() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_added(&mut l, &d, &p2(), "a");
         let without_a: Vec<&PanelDef> = r.iter().filter(|d| d.id != "a").collect();
@@ -635,7 +625,7 @@ mod tests {
             half: false,
         });
         assert!(
-            !resolve(&d, &l.plots, "p2", l.page("p2"))
+            !resolve(&d.defs, &l.plots, "p2", l.page("p2"))
                 .iter()
                 .any(|i| i.panel == "b")
         );
@@ -644,10 +634,10 @@ mod tests {
     #[test]
     fn new_tabs_get_the_smallest_free_id() {
         let mut l = UiLayout::default();
-        assert_eq!(tab_added(&mut l, "One").unwrap(), "own-1");
-        assert_eq!(tab_added(&mut l, "Two").unwrap(), "own-2");
+        assert_eq!(tab_added(&mut l, &money(&[]), "One").unwrap(), "own-1");
+        assert_eq!(tab_added(&mut l, &money(&[]), "Two").unwrap(), "own-2");
         tab_deleted(&mut l, "own-1");
-        assert_eq!(tab_added(&mut l, "Three").unwrap(), "own-1");
+        assert_eq!(tab_added(&mut l, &money(&[]), "Three").unwrap(), "own-1");
         let t = l.tabs.iter().find(|t| t.id == "own-2").unwrap();
         assert!(!t.built_in);
         assert_eq!(t.pages.len(), 1);
@@ -657,13 +647,13 @@ mod tests {
     #[test]
     fn tab_names_are_trimmed_and_checked() {
         let mut l = UiLayout::default();
-        let id = tab_added(&mut l, "  Trips ").unwrap();
+        let id = tab_added(&mut l, &money(&[]), "  Trips ").unwrap();
         let name = |l: &UiLayout| l.tabs.iter().find(|t| t.id == id).unwrap().name.clone();
         assert_eq!(name(&l), "Trips");
-        assert!(tab_added(&mut l, "   ").is_err());
-        assert!(tab_added(&mut l, &"x".repeat(41)).is_err());
-        assert!(tab_added(&mut l, &"x".repeat(40)).is_ok());
-        assert!(tab_added(&mut l, "Plan").is_ok());
+        assert!(tab_added(&mut l, &money(&[]), "   ").is_err());
+        assert!(tab_added(&mut l, &money(&[]), &"x".repeat(41)).is_err());
+        assert!(tab_added(&mut l, &money(&[]), &"x".repeat(40)).is_ok());
+        assert!(tab_added(&mut l, &money(&[]), "Plan").is_ok());
         assert!(tab_renamed(&mut l, &id, "   ").is_err());
         assert!(tab_renamed(&mut l, &id, &"x".repeat(41)).is_err());
         tab_renamed(&mut l, &id, " Holidays ").unwrap();
@@ -674,14 +664,14 @@ mod tests {
     fn the_fifty_first_tab_is_refused() {
         let mut l = UiLayout::default();
         // 7 built-in tabs plus 43 own ones make 50.
-        for _ in 0..MAX_TABS - BUILT_IN.len() {
-            tab_added(&mut l, "T").unwrap();
+        for _ in 0..MAX_TABS - MONEY.tabs.len() {
+            tab_added(&mut l, &money(&[]), "T").unwrap();
         }
-        assert_eq!(tabs(&l).len(), MAX_TABS);
+        assert_eq!(tabs(&l, &money(&[])).len(), MAX_TABS);
         let before = l.clone();
-        assert!(tab_added(&mut l, "One more").is_err());
+        assert!(tab_added(&mut l, &money(&[]), "One more").is_err());
         assert_eq!(l, before);
-        tab_moved(&mut l, "plan", 0);
+        tab_moved(&mut l, &money(&[]), "plan", 0);
         assert_eq!(l.tabs.len(), MAX_TABS);
         assert_eq!(l.validate(), Ok(()));
     }
@@ -689,7 +679,7 @@ mod tests {
     #[test]
     fn built_in_tabs_cannot_be_renamed_or_deleted() {
         let mut l = UiLayout::default();
-        tab_moved(&mut l, "plan", 0);
+        tab_moved(&mut l, &money(&[]), "plan", 0);
         let before = l.clone();
         assert!(tab_renamed(&mut l, "plan", "Mine").is_err());
         tab_deleted(&mut l, "plan");
@@ -700,18 +690,18 @@ mod tests {
     #[test]
     fn manage_cannot_be_hidden() {
         let mut l = UiLayout::default();
-        tab_hidden_set(&mut l, "manage", true);
+        tab_hidden_set(&mut l, &money(&[]), "manage", true);
         assert_eq!(l, UiLayout::default());
-        tab_hidden_set(&mut l, "plan", true);
-        let hidden: Vec<_> = tabs(&l)
+        tab_hidden_set(&mut l, &money(&[]), "plan", true);
+        let hidden: Vec<_> = tabs(&l, &money(&[]))
             .into_iter()
             .filter(|t| t.hidden)
             .map(|t| t.id)
             .collect();
         assert_eq!(hidden, ["plan"]);
-        let own = tab_added(&mut l, "Trips").unwrap();
+        let own = tab_added(&mut l, &money(&[]), "Trips").unwrap();
         let before = l.clone();
-        tab_hidden_set(&mut l, &own, true);
+        tab_hidden_set(&mut l, &money(&[]), &own, true);
         assert_eq!(l, before);
     }
 
@@ -719,12 +709,16 @@ mod tests {
     fn tabs_default_order_then_saved_order() {
         let mut l = UiLayout::default();
         assert_eq!(tab_ids(&l), defaults());
-        assert!(tabs(&l).iter().all(|t| t.built_in && !t.hidden));
-        tab_added(&mut l, "Trips").unwrap();
+        assert!(
+            tabs(&l, &money(&[]))
+                .iter()
+                .all(|t| t.built_in && !t.hidden)
+        );
+        tab_added(&mut l, &money(&[]), "Trips").unwrap();
         let mut want = defaults();
         want.push("own-1".into());
         assert_eq!(tab_ids(&l), want);
-        tab_moved(&mut l, "own-1", 0);
+        tab_moved(&mut l, &money(&[]), "own-1", 0);
         want.rotate_right(1);
         assert_eq!(tab_ids(&l), want);
     }
@@ -809,7 +803,7 @@ mod tests {
     #[test]
     fn the_first_write_stores_the_default_order_and_the_flag() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = click_order();
         let spending = click_order().tabs[0].pages.clone();
         panel_removed(&mut l, &d, &p1(), "a");
@@ -843,10 +837,10 @@ mod tests {
     #[test]
     fn moving_a_tab_writes_every_tab_in_order() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_removed(&mut l, &d, &at("plan", "p1"), "a");
-        tab_moved(&mut l, "manage", 1);
+        tab_moved(&mut l, &money(&[]), "manage", 1);
         let saved: Vec<_> = l.tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(
             saved,
@@ -861,7 +855,7 @@ mod tests {
             ]
         );
         assert_eq!(removed(&l, "p1"), ["a"]);
-        tab_moved(&mut l, "overview", 99);
+        tab_moved(&mut l, &money(&[]), "overview", 99);
         assert_eq!(l.tabs.last().unwrap().id, "overview");
         assert_eq!(l.tabs.len(), 7);
     }
@@ -869,7 +863,7 @@ mod tests {
     #[test]
     fn page_reset_restores_first_run() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         panel_removed(&mut l, &d, &p1(), "a");
         panel_added(&mut l, &d, &p1(), "m");
@@ -877,8 +871,8 @@ mod tests {
         panel_added(&mut l, &d, &p2(), "a");
         page_reset(&mut l, &p1());
         assert_eq!(
-            resolve(&d, &l.plots, "p1", l.page("p1")),
-            resolve(&d, &[], "p1", None)
+            resolve(&d.defs, &l.plots, "p1", l.page("p1")),
+            resolve(&d.defs, &[], "p1", None)
         );
         assert_eq!(ids(&l, "p2"), ["m", "a"]);
     }
@@ -886,8 +880,8 @@ mod tests {
     #[test]
     fn all_reset_drops_own_tabs() {
         let mut l = UiLayout::default();
-        tab_added(&mut l, "Trips").unwrap();
-        tab_hidden_set(&mut l, "plan", true);
+        tab_added(&mut l, &money(&[]), "Trips").unwrap();
+        tab_hidden_set(&mut l, &money(&[]), "plan", true);
         all_reset(&mut l);
         assert_eq!(l, UiLayout::default());
         assert_eq!(tab_ids(&l), defaults());
@@ -904,7 +898,7 @@ mod tests {
             plots: plots.clone(),
             ..Default::default()
         };
-        let own = tab_added(&mut l, "Trips").unwrap();
+        let own = tab_added(&mut l, &money(&[]), "Trips").unwrap();
         tab_deleted(&mut l, &own);
         assert_eq!(l.plots, plots);
         all_reset(&mut l);
@@ -994,7 +988,7 @@ mod tests {
     #[test]
     fn deleting_a_plot_removes_it_from_every_page() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         let p1_id = plot_saved(&mut l, None, "A", &spec(1)).unwrap();
         let p2_id = plot_saved(&mut l, None, "B", &spec(1)).unwrap();
@@ -1014,7 +1008,7 @@ mod tests {
     #[test]
     fn a_plot_panel_survives_resolve_and_a_deleted_one_does_not() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         let id = plot_saved(&mut l, None, "A", &spec(1)).unwrap();
         let panel = plot_panel_id(&id);
@@ -1024,7 +1018,7 @@ mod tests {
         panel_added(&mut l, &d, &p1(), &panel);
         panel_added(&mut l, &d, &p2(), &panel);
         let shown = |l: &UiLayout, page: &str| -> Vec<String> {
-            resolve(&d, &l.plots, page, l.page(page))
+            resolve(&d.defs, &l.plots, page, l.page(page))
                 .into_iter()
                 .map(|i| i.panel)
                 .collect()
@@ -1032,7 +1026,7 @@ mod tests {
         assert_eq!(shown(&l, "p1"), ["a", "b", panel.as_str()]);
         assert_eq!(shown(&l, "p2"), ["m", panel.as_str()]);
         let own = at("own-1", "own-1");
-        tab_added(&mut l, "Trips").unwrap();
+        tab_added(&mut l, &money(&[]), "Trips").unwrap();
         assert!(sendable(&l, &d, &p1(), &own, &panel));
         panel_sent(&mut l, &d, &p1(), &own, &panel);
         assert_eq!(shown(&l, "p1"), ["a", "b"]);
@@ -1052,7 +1046,7 @@ mod tests {
     #[test]
     fn saved_plots_are_listed_once_with_whether_they_are_on_the_page() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
         plot_saved(&mut l, None, "Food", &spec(1)).unwrap();
         plot_saved(&mut l, None, "Food", &spec(2)).unwrap();
@@ -1075,9 +1069,9 @@ mod tests {
     #[test]
     fn an_edit_on_a_deleted_own_tab_changes_nothing() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
-        let own = tab_added(&mut l, "Trips").unwrap();
+        let own = tab_added(&mut l, &money(&[]), "Trips").unwrap();
         tab_deleted(&mut l, &own);
         let before = l.clone();
         let gone = at(&own, &own);
@@ -1093,9 +1087,9 @@ mod tests {
     #[test]
     fn every_edit_passes_validate() {
         let r = reg();
-        let d: Vec<&PanelDef> = r.iter().collect();
+        let d = money(&r);
         let mut l = UiLayout::default();
-        let own = tab_added(&mut l, "Trips").unwrap();
+        let own = tab_added(&mut l, &money(&[]), "Trips").unwrap();
         let own_page = at(&own, &own);
         let edits: Vec<Box<dyn Fn(&mut UiLayout)>> = vec![
             Box::new(|l| panel_removed(l, &d, &p1(), "a")),
@@ -1108,14 +1102,14 @@ mod tests {
             Box::new(|l| panel_sent(l, &d, &p1(), &p2(), "a")),
             Box::new(|l| panel_sent(l, &d, &p2(), &own_page, "a")),
             Box::new(|l| {
-                let _ = tab_added(l, "Plan");
+                let _ = tab_added(l, &money(&[]), "Plan");
             }),
             Box::new(|l| {
                 let _ = tab_renamed(l, "own-1", "Holidays");
             }),
-            Box::new(|l| tab_hidden_set(l, "plan", true)),
-            Box::new(|l| tab_hidden_set(l, "manage", true)),
-            Box::new(|l| tab_moved(l, "own-1", 0)),
+            Box::new(|l| tab_hidden_set(l, &money(&[]), "plan", true)),
+            Box::new(|l| tab_hidden_set(l, &money(&[]), "manage", true)),
+            Box::new(|l| tab_moved(l, &money(&[]), "own-1", 0)),
             Box::new(|l| tab_deleted(l, "own-2")),
             Box::new(|l| {
                 let _ = plot_saved(l, None, " Food ", &PlotSpec::default());

@@ -45,7 +45,7 @@ pub fn Settings(on_home: Callback<()>) -> impl IntoView {
     // Money's panels read its state and its saved layout (their folds).
     let app = AppState::new();
     provide_context(app);
-    provide_context(layout::LayoutState::load());
+    provide_context(layout::LayoutState::load(&pages::MONEY));
     let section = expect_context::<RwSignal<Section>>();
     // The preferences list the report's categories, so they wait for it.
     let report_read = Memo::new(move |_| app.report.data.with(Option::is_some));
