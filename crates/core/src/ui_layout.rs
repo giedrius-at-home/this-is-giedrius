@@ -6,11 +6,8 @@ use this_is_giedrius_types::ui::UiLayout;
 use crate::Result;
 use crate::writes::{Writer, invalid};
 
-const MAX_PAYLOAD: usize = 256 * 1024;
-
-/// The stored layout; the default when the table or row is missing or the
-/// payload does not parse or breaks a layout rule, so a bad row never hides
-/// the app or blocks later saves.
+/// The stored layout; the default when the table or row is missing or its
+/// payload is not a layout ([`UiLayout::from_stored`]).
 pub fn load(conn: &Connection) -> Result<UiLayout> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ui_layout')",
@@ -27,25 +24,11 @@ pub fn load(conn: &Connection) -> Result<UiLayout> {
             |r| r.get(0),
         )
         .optional()?;
-    Ok(payload
-        .and_then(|p| serde_json::from_str::<UiLayout>(&p).ok())
-        .map(|mut l| {
-            l.drop_bad_plots();
-            l
-        })
-        .filter(|l| l.validate().is_ok())
-        .unwrap_or_default())
+    Ok(UiLayout::from_stored(payload.as_deref()))
 }
 
 pub fn save(w: &Writer<'_>, layout: &UiLayout) -> Result<()> {
-    layout.validate().map_err(invalid)?;
-    if serde_json::to_string(layout)
-        .map_err(|e| invalid(e.to_string()))?
-        .len()
-        > MAX_PAYLOAD
-    {
-        return Err(invalid("the layout is too large"));
-    }
+    layout.to_stored().map_err(invalid)?;
     w.put_json(
         "INSERT INTO ui_layout (singleton, payload_json) VALUES (1, ?1) \
          ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json",

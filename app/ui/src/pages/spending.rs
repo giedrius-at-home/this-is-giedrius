@@ -15,7 +15,7 @@ use crate::ds::{
 use crate::layout::{Initial, LayoutState, PageView, PanelDef};
 use crate::pages::category_trends::CategoryTrends;
 use crate::pages::overview::outlook;
-use crate::pages::{f, report_is, with_report};
+use crate::pages::{f, of_report, report_is, with_report};
 use crate::{Tab, state};
 
 /// Habits & goals and History panels, in their first-run order.
@@ -29,7 +29,7 @@ pub const PANELS: &[PanelDef] = &[
         half: false,
         side: false,
         render: outlook::panel,
-        summary: Some(outlook::summary),
+        summary: Some(|| of_report(outlook::summary)),
         shown: Some(|| report_is(|r| !r.savings_outlooks.is_empty())),
     },
     PanelDef {

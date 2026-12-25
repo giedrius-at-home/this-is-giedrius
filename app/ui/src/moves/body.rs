@@ -13,16 +13,16 @@ use move_types::{
 };
 use serde_json::json;
 
-use super::today::Unavailable;
-use super::{Refusal, day_label, js, send, state};
-use crate::api::{invoke, load};
+use super::{Refusal, Tab, day_label, js, send, state};
+use crate::api::{Loaded, invoke, load};
 use crate::ds::charts::{Line, LineChart, Series};
-use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
+use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
     Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input,
     Lucide, Select, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW,
     Variant,
 };
+use crate::layout::{Initial, PanelDef};
 
 /// Progress pictures are sent no larger than this a side; scan sheets get
 /// more, so the small print stays readable.
@@ -628,35 +628,117 @@ fn cn_scan_table() -> String {
     format!("{TABLE} min-w-[40rem]")
 }
 
-#[component]
-pub fn BodyPage() -> impl IntoView {
+/// The panels of Body. A movable one reads its own data where its page is not around it.
+pub const PANELS: &[PanelDef] = &[
+    PanelDef {
+        id: "body.measure",
+        title: "Measure",
+        page: "body",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || measure().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "body.now",
+        title: "Where you are",
+        page: "body",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || where_you_are().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "body.scans",
+        title: "Body scans",
+        page: "body",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || scans().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "body.pictures",
+        title: "Progress pictures",
+        page: "body",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || pictures().into_any(),
+        summary: None,
+        shown: None,
+    },
+];
+
+/// The body's figures, read once for the page's panels.
+#[derive(Clone, Copy)]
+struct BodyData(Loaded<Body>);
+
+fn load_body() -> Loaded<Body> {
     let app = state();
-    let body = load::<Body, _>("move_body", move || {
+    load("move_body", move || {
         app.revision.track();
         json!({})
-    });
-    let part = move || body.data.get().and_then(Result::ok);
-    let kinds = Signal::derive(move || part().map(|b| b.kinds).unwrap_or_default());
-    let photos = Signal::derive(move || part().map(|b| b.photos).unwrap_or_default());
-    let scans = Signal::derive(move || part().map(|b| b.scans).unwrap_or_default());
+    })
+}
+
+fn body_data() -> Loaded<Body> {
+    use_context::<BodyData>().map_or_else(load_body, |b| b.0)
+}
+
+/// `f` of the body's figures; the default until they are read.
+fn part<T: Default + Send + Sync + 'static>(f: fn(&Body) -> T) -> Signal<T> {
+    let body = body_data();
+    Signal::derive(move || {
+        body.data
+            .with(|b| b.as_ref().and_then(|b| b.as_ref().ok()).map(f))
+            .unwrap_or_default()
+    })
+}
+
+fn measure() -> impl IntoView {
+    view! { <Measure kinds=part(|b| b.kinds.clone()) /> }
+}
+
+fn where_you_are() -> impl IntoView {
+    let body = body_data();
     view! {
-        <div class=SECTION_GRID>
+        <Card>
+            <CardHeader>
+                <CardTitle level=Heading::H2>"Where you are"</CardTitle>
+            </CardHeader>
             {move || match body.data.get() {
-                Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
                 None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                Some(Ok(_)) => ().into_any(),
+                Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+                Some(Ok(b)) => trends(&b).into_any(),
             }}
-            <Measure kinds />
-            <Card>
-                <CardHeader>
-                    <CardTitle level=Heading::H2>"Where you are"</CardTitle>
-                </CardHeader>
-                {move || part().map(|b| trends(&b))}
-            </Card>
-            <Scans scans />
-            <Pictures photos />
-        </div>
+        </Card>
     }
+}
+
+fn scans() -> impl IntoView {
+    view! { <Scans scans=part(|b| b.scans.clone()) /> }
+}
+
+fn pictures() -> impl IntoView {
+    view! { <Pictures photos=part(|b| b.photos.clone()) /> }
+}
+
+#[component]
+pub fn BodyPage() -> impl IntoView {
+    let body = load_body();
+    provide_context(BodyData(body));
+    super::panels_of(Tab::Body, body)
 }
 
 #[cfg(test)]

@@ -11,13 +11,14 @@ use move_types::{Today as Report, number, sets_text};
 use serde_json::json;
 
 use super::{Refusal, Tab, day_label, js, send, state};
-use crate::api::load;
+use crate::api::{Loaded, load};
 use crate::ds::charts::{BarChart, Series};
-use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, ROW_LIST, SECTION_GRID};
+use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, ROW_LIST};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, METRIC_STRIP,
     Metric, Popup, Size, Skeleton, Variant,
 };
+use crate::layout::{Initial, PanelDef};
 
 /// Where this device keeps the day the measuring box was last answered.
 const MEASURE_SAID: &str = "move.measure_said";
@@ -114,7 +115,7 @@ fn metrics(t: Report) -> impl IntoView + use<> {
         {(!due.is_empty()).then(|| view! {
             <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
                 {format!("Due to measure: {}.", due.join("; ").to_lowercase())}
-                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Body))>"Measure"</Button>
+                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Body))>"Measure"</Button>
             </p>
         })}
         <div class=METRIC_STRIP>
@@ -254,21 +255,213 @@ fn QuickLog() -> impl IntoView {
     }
 }
 
+/// The panels of Today. A movable one reads its own data where its page is not around it.
+pub const PANELS: &[PanelDef] = &[
+    PanelDef {
+        id: "today.figures",
+        title: "The day at a glance",
+        page: "today",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || figures().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "today.log",
+        title: "Quick log",
+        page: "today",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || view! { <QuickLog /> }.into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "today.food",
+        title: "Food today",
+        page: "today",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || food_today().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "today.workout",
+        title: "Today's workout",
+        page: "today",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || workout_today().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "today.visits",
+        title: "Gym visits a week",
+        page: "today",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || visits().into_any(),
+        summary: None,
+        shown: None,
+    },
+];
+
+/// Today's report, read once for the page's panels.
+#[derive(Clone, Copy)]
+struct TodayReport(Loaded<Report>);
+
+fn load_report() -> Loaded<Report> {
+    let app = state();
+    load("move_today", move || {
+        app.revision.track();
+        json!({ "date": app.today.get_value() })
+    })
+}
+
+/// `f` of today's report; a skeleton while it first loads.
+fn with_today(f: impl Fn(Report) -> AnyView + Send + Sync + 'static) -> impl IntoView {
+    let report = use_context::<TodayReport>().map_or_else(load_report, |r| r.0);
+    move || match report.data.get() {
+        None => view! { <Skeleton class="h-24 rounded-xl" /> }.into_any(),
+        Some(Err(why)) => view! { <p class=MUTED>{why}</p> }.into_any(),
+        Some(Ok(t)) => f(t),
+    }
+}
+
+fn figures() -> impl IntoView {
+    with_today(|t| view! { <Card>{metrics(t)}</Card> }.into_any())
+}
+
+fn food_today() -> impl IntoView {
+    let app = state();
+    let today = RwSignal::new(app.today.get_value());
+    view! {
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>"Food today"</CardTitle>
+                    <CardDescription>"How the day is going, what to change, and how much of your targets is met."</CardDescription>
+                </div>
+                <div class=ACTIONS>
+                    <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Food))>"Open Food & drink"</Button>
+                </div>
+            </CardHeader>
+            <super::nutrition::DayPaceView date=today />
+        </Card>
+    }
+}
+
+fn workout_today() -> impl IntoView {
+    let app = state();
+    with_today(move |t| {
+        let workout = t.workout;
+        let logged = workout.is_some();
+        view! {
+            <Card>
+                <CardHeader>
+                    <div>
+                        <CardTitle level=Heading::H2>"Today's workout"</CardTitle>
+                        <CardDescription>
+                            {if logged { "Logged so far." } else { "Nothing logged today." }}
+                        </CardDescription>
+                    </div>
+                    <div class=ACTIONS>
+                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Gym))>"Open Gym"</Button>
+                    </div>
+                </CardHeader>
+                {workout.map(|w| view! {
+                    <ul class=cn_list()>
+                        {w.exercises.into_iter().map(|e| view! {
+                            <li class=super::gym::SET_ROW>
+                                <span class="min-w-0 font-medium break-words">{e.name.clone()}</span>
+                                <span class=super::gym::SET_ROW_SETS>{sets_text(e.load, &e.sets)}</span>
+                            </li>
+                        }).collect_view()}
+                    </ul>
+                })}
+            </Card>
+        }
+        .into_any()
+    })
+}
+
+fn visits() -> impl IntoView {
+    with_today(|t| {
+        let categories: Vec<String> = t
+            .weeks
+            .iter()
+            .map(|w| {
+                day_label(&w.start)
+                    .split_once(' ')
+                    .map(|(_, d)| d.to_owned())
+                    .unwrap_or_default()
+            })
+            .collect();
+        let sessions = t
+            .weeks
+            .iter()
+            .map(|w| Some(f64::from(w.sessions)))
+            .collect();
+        let target = f64::from(t.week_target);
+        let plan = Series::new(1, "plan", "Plan", vec![Some(target); t.weeks.len()])
+            .line(crate::ds::charts::Line::Dashed);
+        let been = t.last_gym.is_some();
+        view! {
+            <Card>
+                <CardHeader>
+                    <div>
+                        <CardTitle level=Heading::H2>"Gym visits a week"</CardTitle>
+                        <CardDescription>"The last 12 weeks against the plan; weeks start on Monday."</CardDescription>
+                    </div>
+                </CardHeader>
+                {if been {
+                    view! {
+                        <BarChart
+                            categories
+                            series=vec![Series::new(0, "visits", "Visits", sessions)]
+                            lines=vec![plan]
+                            format=Arc::new(|v: f64| number(v))
+                            height=200
+                            y_axis_width=28
+                            partial_last=true
+                            table=true
+                            label="Gym visits a week".to_owned()
+                        />
+                    }.into_any()
+                } else {
+                    view! { <p class=MUTED>"Log a workout and the weeks fill in here."</p> }.into_any()
+                }}
+            </Card>
+        }
+        .into_any()
+    })
+}
+
 #[component]
 pub fn Today() -> impl IntoView {
     let app = state();
-    let report = load::<Report, _>("move_today", move || {
-        app.revision.track();
-        json!({ "date": app.today.get_value() })
-    });
-    let today = RwSignal::new(app.today.get_value());
+    let report = load_report();
+    provide_context(TodayReport(report));
     // The measuring box is answered once a day on this device.
     let measure_said = RwSignal::new(js::remembered(MEASURE_SAID) == app.today.get_value());
     let answer_measure = move |measure: bool| {
         js::remember(MEASURE_SAID, &app.today.get_value());
         measure_said.set(true);
         if measure {
-            app.tab.set(Tab::Body);
+            app.go(Tab::Body);
         }
     };
     let measuring = move || {
@@ -295,102 +488,9 @@ pub fn Today() -> impl IntoView {
             </Popup>
         })
     };
-    let page = move || match report.data.get() {
-        None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-        Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
-        Some(Ok(t)) => {
-            let categories: Vec<String> = t
-                .weeks
-                .iter()
-                .map(|w| {
-                    day_label(&w.start)
-                        .split_once(' ')
-                        .map(|(_, d)| d.to_owned())
-                        .unwrap_or_default()
-                })
-                .collect();
-            let sessions = t
-                .weeks
-                .iter()
-                .map(|w| Some(f64::from(w.sessions)))
-                .collect();
-            let target = f64::from(t.week_target);
-            let plan = Series::new(1, "plan", "Plan", vec![Some(target); t.weeks.len()])
-                .line(crate::ds::charts::Line::Dashed);
-            let workout = t.workout.clone();
-            let (logged, been) = (workout.is_some(), t.last_gym.is_some());
-            view! {
-                <div class=SECTION_GRID>
-                    <Card>{metrics(t)}</Card>
-                    <QuickLog />
-                    <Card>
-                        <CardHeader>
-                            <div>
-                                <CardTitle level=Heading::H2>"Food today"</CardTitle>
-                                <CardDescription>"How the day is going, what to change, and how much of your targets is met."</CardDescription>
-                            </div>
-                            <div class=ACTIONS>
-                                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Food))>"Open Food & drink"</Button>
-                            </div>
-                        </CardHeader>
-                        <super::nutrition::DayPaceView date=today />
-                    </Card>
-                    <Card>
-                        <CardHeader>
-                            <div>
-                                <CardTitle level=Heading::H2>"Today's workout"</CardTitle>
-                                <CardDescription>
-                                    {if logged { "Logged so far." } else { "Nothing logged today." }}
-                                </CardDescription>
-                            </div>
-                            <div class=ACTIONS>
-                                <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Gym))>"Open Gym"</Button>
-                            </div>
-                        </CardHeader>
-                        {workout.map(|w| view! {
-                            <ul class=cn_list()>
-                                {w.exercises.into_iter().map(|e| view! {
-                                    <li class=super::gym::SET_ROW>
-                                        <span class="min-w-0 font-medium break-words">{e.name.clone()}</span>
-                                        <span class=super::gym::SET_ROW_SETS>{sets_text(e.load, &e.sets)}</span>
-                                    </li>
-                                }).collect_view()}
-                            </ul>
-                        })}
-                    </Card>
-                    <Card>
-                        <CardHeader>
-                            <div>
-                                <CardTitle level=Heading::H2>"Gym visits a week"</CardTitle>
-                                <CardDescription>"The last 12 weeks against the plan; weeks start on Monday."</CardDescription>
-                            </div>
-                        </CardHeader>
-                        {if been {
-                            view! {
-                                <BarChart
-                                    categories
-                                    series=vec![Series::new(0, "visits", "Visits", sessions)]
-                                    lines=vec![plan]
-                                    format=Arc::new(|v: f64| number(v))
-                                    height=200
-                                    y_axis_width=28
-                                    partial_last=true
-                                    table=true
-                                    label="Gym visits a week".to_owned()
-                                />
-                            }.into_any()
-                        } else {
-                            view! { <p class=MUTED>"Log a workout and the weeks fill in here."</p> }.into_any()
-                        }}
-                    </Card>
-                </div>
-            }
-            .into_any()
-        }
-    };
     view! {
         {measuring}
-        {page}
+        {super::panels_of(Tab::Today, report)}
     }
 }
 

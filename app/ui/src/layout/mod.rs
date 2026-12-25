@@ -1,11 +1,11 @@
-//! Panel registry types and the pure logic that turns a saved layout into the
-//! panels a page shows.
+//! What makes an app's pages the owner's to arrange: the panel and tab types an
+//! app lists itself with ([`App`]), the pure logic that turns a saved layout into
+//! the panels a page shows, and [`PageView`], which draws them.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use this_is_giedrius_types::plot::{PlotSpec, ready_made};
-use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::ui::{PageLayout, PanelItem, SavedPlot, UiLayout};
 
 use crate::api::{self, NoArgs};
@@ -23,6 +23,69 @@ use crate::plots::choice::{Closed, NEW_PLOT, copy_title, edit_label, focus_after
 use edit::PageRef;
 
 pub mod edit;
+pub mod tabs;
+
+/// An app whose tabs and panels the owner may arrange.
+#[derive(Debug)]
+pub struct App {
+    /// The built-in tabs (id, name), in default order.
+    pub tabs: &'static [(&'static str, &'static str)],
+    /// The built-in tab that cannot be hidden, so one always shows.
+    pub keep: &'static str,
+    /// Every page's panels, in registry order.
+    pub panels: fn() -> Vec<&'static PanelDef>,
+    /// The commands that read and save its layout.
+    pub read: &'static str,
+    pub save: &'static str,
+    /// The owner may add plots of their own (they are drawn from Money's data).
+    pub plots: bool,
+}
+
+impl App {
+    /// What the edits of a layout take.
+    pub fn shipped(&self) -> Shipped<'static> {
+        Shipped {
+            defs: (self.panels)(),
+            tabs: self.tabs,
+            keep: self.keep,
+        }
+    }
+
+    fn panel(&self, id: &str) -> Option<&'static PanelDef> {
+        (self.panels)().into_iter().find(|d| d.id == id)
+    }
+
+    /// A panel's `shown` answer; an unknown panel is not drawn anyway.
+    fn is_shown(&self, id: &str) -> bool {
+        self.panel(id).and_then(|d| d.shown).is_none_or(|f| f())
+    }
+
+    /// A registry panel's title, or a saved plot's.
+    fn panel_title(&self, l: &UiLayout, panel: &str) -> Option<String> {
+        match edit::plot_id_of(panel) {
+            Some(id) => l.plots.iter().find(|p| p.id == id).map(|p| p.title.clone()),
+            None => self.panel(panel).map(|d| d.title.into()),
+        }
+    }
+}
+
+/// An app as it ships: its panels, in registry order, and its tabs (see [`App`]).
+pub struct Shipped<'a> {
+    pub defs: Vec<&'a PanelDef>,
+    pub tabs: &'static [(&'static str, &'static str)],
+    pub keep: &'static str,
+}
+
+impl<'a> Shipped<'a> {
+    pub fn def(&self, panel: &str) -> Option<&'a PanelDef> {
+        self.defs.iter().copied().find(|d| d.id == panel)
+    }
+
+    /// `id` is one of the built-in tabs.
+    pub fn has_tab(&self, id: &str) -> bool {
+        self.tabs.iter().any(|(t, _)| *t == id)
+    }
+}
 
 /// State of a panel on its home page on first run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +107,8 @@ pub struct PanelDef {
     /// Starts in the side column of its home page.
     pub side: bool,
     pub render: fn() -> AnyView,
-    pub summary: Option<fn(&Dashboard) -> Option<String>>,
+    /// The line a folded panel shows. Runs reactively, as `shown` does.
+    pub summary: Option<fn() -> Option<String>>,
     /// False: the panel draws nothing (no row, no button) and keeps its saved
     /// place. Runs reactively; may read signals and `use_context`. None: always.
     pub shown: Option<fn() -> bool>,
@@ -53,22 +117,6 @@ pub struct PanelDef {
 /// The items to draw: a hidden panel draws nothing but stays in the layout.
 fn drawn(items: &[PanelItem], shown: impl Fn(&str) -> bool) -> Vec<PanelItem> {
     items.iter().filter(|i| shown(&i.panel)).cloned().collect()
-}
-
-/// A panel's `shown` answer; an unknown panel is not drawn anyway.
-fn is_shown(id: &str) -> bool {
-    registry()
-        .find(|d| d.id == id)
-        .and_then(|d| d.shown)
-        .is_none_or(|f| f())
-}
-
-/// A registry panel's title, or a saved plot's.
-fn panel_title(l: &UiLayout, panel: &str) -> Option<String> {
-    match edit::plot_id_of(panel) {
-        Some(id) => l.plots.iter().find(|p| p.id == id).map(|p| p.title.clone()),
-        None => registry().find(|d| d.id == panel).map(|d| d.title.into()),
-    }
 }
 
 fn item_from_def(d: &PanelDef, folded: bool) -> PanelItem {
@@ -151,53 +199,17 @@ impl SaveQueue {
     }
 }
 
-/// The page ids of every tab.
-#[cfg(test)]
-pub const PAGES: [&str; 14] = [
-    "overview",
-    "transactions",
-    "spending.habits",
-    "spending.organise",
-    "spending.history",
-    "plan",
-    "wishes",
-    "events",
-    "manage.banks",
-    "manage.close",
-    "manage.import",
-    "manage.status",
-    "manage.settings",
-    "manage.general",
-];
-
-/// Every page's panels, in registry order.
-pub fn registry() -> impl Iterator<Item = &'static PanelDef> {
-    crate::pages::overview::PANELS
-        .iter()
-        .chain(crate::pages::transactions::PANELS)
-        .chain(crate::pages::spending::PANELS)
-        .chain(crate::pages::organise::PANELS)
-        .chain(crate::pages::plan::PANELS)
-        .chain(crate::pages::wishes::PANELS)
-        .chain(crate::pages::events::PANELS)
-        .chain(crate::pages::manage::panels())
-}
-
-/// The registry, as the slice `resolve` and the edits take.
-fn defs() -> Vec<&'static PanelDef> {
-    registry().collect()
-}
-
 /// The page's entry. The whole bar is written first when its order is not
 /// stored yet or the tab is missing: `page_mut` would append the tab at the end.
 fn page_entry<'a>(
     l: &'a mut UiLayout,
+    app: &Shipped,
     tab: &str,
     tab_name: &str,
     page: &str,
 ) -> &'a mut PageLayout {
     if !l.tabs_ordered || !l.tabs.iter().any(|t| t.id == tab) {
-        edit::materialised(l);
+        edit::materialised(l, app);
     }
     l.page_mut(tab, tab_name, page)
 }
@@ -206,21 +218,21 @@ fn page_entry<'a>(
 /// when the tab is gone (a fold on a deleted own tab must not recreate it).
 fn write_page(
     layout: &mut UiLayout,
-    defs: &[&PanelDef],
+    app: &Shipped,
     (tab, tab_name, page): (&str, &str, &str),
     f: impl FnMut(&mut PanelItem),
 ) {
-    if !edit::tab_exists(layout, tab) {
+    if !edit::tab_exists(layout, app, tab) {
         return;
     }
-    let mut items = resolve(defs, &layout.plots, page, layout.page(page));
+    let mut items = resolve(&app.defs, &layout.plots, page, layout.page(page));
     items.iter_mut().for_each(f);
-    page_entry(layout, tab, tab_name, page).items = items;
+    page_entry(layout, app, tab, tab_name, page).items = items;
 }
 
 /// `layout` with one panel's fold state flipped.
-fn toggled(layout: &mut UiLayout, defs: &[&PanelDef], at: (&str, &str, &str), panel: &str) {
-    write_page(layout, defs, at, |i| {
+fn toggled(layout: &mut UiLayout, app: &Shipped, at: (&str, &str, &str), panel: &str) {
+    write_page(layout, app, at, |i| {
         if i.panel == panel {
             i.folded = !i.folded;
         }
@@ -228,8 +240,8 @@ fn toggled(layout: &mut UiLayout, defs: &[&PanelDef], at: (&str, &str, &str), pa
 }
 
 /// `layout` with one panel unfolded.
-fn opened(layout: &mut UiLayout, defs: &[&PanelDef], at: (&str, &str, &str), panel: &str) {
-    write_page(layout, defs, at, |i| {
+fn opened(layout: &mut UiLayout, app: &Shipped, at: (&str, &str, &str), panel: &str) {
+    write_page(layout, app, at, |i| {
         if i.panel == panel {
             i.folded = false;
         }
@@ -237,8 +249,8 @@ fn opened(layout: &mut UiLayout, defs: &[&PanelDef], at: (&str, &str, &str), pan
 }
 
 /// `layout` with every panel on the page folded (or opened).
-fn all_set(layout: &mut UiLayout, defs: &[&PanelDef], at: (&str, &str, &str), folded: bool) {
-    write_page(layout, defs, at, |i| i.folded = folded);
+fn all_set(layout: &mut UiLayout, app: &Shipped, at: (&str, &str, &str), folded: bool) {
+    write_page(layout, app, at, |i| i.folded = folded);
 }
 
 #[derive(Serialize)]
@@ -270,6 +282,7 @@ impl Load {
 /// The saved layout, shared by every page; changes are saved in the background.
 #[derive(Clone, Copy)]
 pub struct LayoutState {
+    app: &'static App,
     layout: RwSignal<UiLayout>,
     queue: StoredValue<SaveQueue>,
     load: RwSignal<Load>,
@@ -284,9 +297,10 @@ pub struct LayoutState {
 }
 
 impl LayoutState {
-    /// Reads `ui_layout` once. After a failed read the default shows and changes are not saved.
-    pub fn load() -> Self {
+    /// Reads `app`'s layout once. After a failed read the default shows and changes are not saved.
+    pub fn load(app: &'static App) -> Self {
         let state = Self {
+            app,
             layout: RwSignal::new(UiLayout::default()),
             queue: StoredValue::new(SaveQueue::default()),
             load: RwSignal::new(Load::Loading),
@@ -297,7 +311,7 @@ impl LayoutState {
             carried: RwSignal::new(None),
         };
         spawn_local(async move {
-            match api::invoke::<UiLayout>("ui_layout", &NoArgs {}).await {
+            match api::invoke::<UiLayout>(app.read, &NoArgs {}).await {
                 Ok(layout) => {
                     state.layout.set(layout);
                     state.load.set(Load::Loaded);
@@ -310,7 +324,7 @@ impl LayoutState {
 
     /// The tab bar's tabs; reactive.
     pub fn tabs(&self) -> Vec<edit::TabView> {
-        self.layout.with(edit::tabs)
+        self.layout.with(|l| edit::tabs(l, &self.app.shipped()))
     }
 
     /// Edit layout is on.
@@ -349,9 +363,10 @@ impl LayoutState {
         self.change(|l| edit::plot_deleted(l, id));
     }
 
-    /// Applies `f`, then saves through the queue (same rules as `toggle`).
-    pub fn edit(&self, f: impl FnOnce(&mut UiLayout)) {
-        self.change(f);
+    /// Applies `f`, given what the app ships, then saves through the queue
+    /// (same rules as `toggle`).
+    pub fn edit(&self, f: impl FnOnce(&mut UiLayout, &Shipped)) {
+        self.change(|l| f(l, &self.app.shipped()));
     }
 
     /// True after a save returned Err; cleared by the next Ok.
@@ -369,7 +384,7 @@ impl LayoutState {
         self.carried.with(|c| {
             c.as_ref().is_some_and(|(from, panel)| {
                 self.layout
-                    .with(|l| edit::sendable(l, &defs(), from, to, panel))
+                    .with(|l| edit::sendable(l, &self.app.shipped(), from, to, panel))
             })
         })
     }
@@ -377,30 +392,30 @@ impl LayoutState {
     /// Sends the dragged panel to `to` and ends the drag.
     pub fn send(&self, to: &PageRef) {
         if let Some((from, panel)) = self.carried.get_untracked() {
-            self.edit(|l| edit::panel_sent(l, &defs(), &from, to, &panel));
+            self.edit(|l, app| edit::panel_sent(l, app, &from, to, &panel));
         }
         self.carried.set(None);
     }
 
     pub fn toggle(&self, tab: &str, tab_name: &str, page: &str, panel: &str) {
-        self.change(|l| toggled(l, &defs(), (tab, tab_name, page), panel));
+        self.change(|l| toggled(l, &self.app.shipped(), (tab, tab_name, page), panel));
     }
 
     /// Unfolds `panel`, for a link that points at it; nothing when it is open.
     pub fn open(&self, tab: &str, tab_name: &str, page: &str, panel: &str) {
-        let defs = defs();
+        let app = self.app.shipped();
         let folded = self.layout.with_untracked(|l| {
-            resolve(&defs, &l.plots, page, l.page(page))
+            resolve(&app.defs, &l.plots, page, l.page(page))
                 .iter()
                 .any(|i| i.panel == panel && i.folded)
         });
         if folded {
-            self.change(|l| opened(l, &defs, (tab, tab_name, page), panel));
+            self.change(|l| opened(l, &app, (tab, tab_name, page), panel));
         }
     }
 
     pub fn set_all(&self, tab: &str, tab_name: &str, page: &str, folded: bool) {
-        self.change(|l| all_set(l, &defs(), (tab, tab_name, page), folded));
+        self.change(|l| all_set(l, &self.app.shipped(), (tab, tab_name, page), folded));
     }
 
     fn change(&self, f: impl FnOnce(&mut UiLayout)) {
@@ -425,7 +440,7 @@ impl LayoutState {
         spawn_local(async move {
             loop {
                 let layout = self.layout.get_untracked();
-                let saved = api::invoke::<UiLayout>("save_ui_layout", &SaveArgs { layout }).await;
+                let saved = api::invoke::<UiLayout>(self.app.save, &SaveArgs { layout }).await;
                 self.save_failed.try_set(saved.is_err());
                 self.save_error.try_set(saved.err());
                 if !self
@@ -539,9 +554,9 @@ pub fn PageView(
     #[prop(into)] page: String,
 ) -> impl IntoView {
     let state = expect_context::<LayoutState>();
-    let report = crate::state().report;
+    let app = state.app;
     // An own tab (not a built-in one) is emptied rather than reset.
-    let own = crate::Tab::from_id(&tab).is_none();
+    let own = !app.shipped().has_tab(&tab);
     let at = StoredValue::new(PageRef {
         tab,
         tab_name,
@@ -551,12 +566,12 @@ pub fn PageView(
         at.with_value(|a| {
             state
                 .layout
-                .with(|l| resolve(&defs(), &l.plots, &a.page, l.page(&a.page)))
+                .with(|l| resolve(&(app.panels)(), &l.plots, &a.page, l.page(&a.page)))
         })
     });
     let editing = state.editing;
     // Read inside reactive closures, so `shown` may track signals.
-    let visible = move || items.with(|v| drawn(v, is_shown));
+    let visible = move || items.with(|v| drawn(v, |id| app.is_shown(id)));
     // Edit layout lists every item: one with nothing to show is a muted row.
     let listed = move || {
         if editing.get() {
@@ -569,8 +584,8 @@ pub fn PageView(
     // Nothing drawn (e.g. a Manage workspace still loading): no "Fold all".
     // A memo, so only the control redraws when the first panel shows.
     let any_drawn = Memo::new(move |_| !visible().is_empty());
-    let edit = move |f: &dyn Fn(&mut UiLayout, &[&PanelDef], &PageRef)| {
-        at.with_value(|a| state.edit(|l| f(l, &defs(), a)));
+    let edit = move |f: &dyn Fn(&mut UiLayout, &Shipped, &PageRef)| {
+        at.with_value(|a| state.edit(|l, app| f(l, app, a)));
     };
     let position = move |id: &str| items.with(|v| v.iter().position(|i| i.panel == id));
     // Focus goes back to a control after the edit redraws, disables or removes the pressed one.
@@ -579,9 +594,16 @@ pub fn PageView(
         let (title, after) = state.layout.with_untracked(|l| {
             let after: Vec<(String, String, bool, bool)> = shown
                 .iter()
-                .filter_map(|i| Some((i.panel.clone(), panel_title(l, &i.panel)?, i.half, i.side)))
+                .filter_map(|i| {
+                    Some((
+                        i.panel.clone(),
+                        app.panel_title(l, &i.panel)?,
+                        i.half,
+                        i.side,
+                    ))
+                })
                 .collect();
-            (panel_title(l, id).unwrap_or_default(), after)
+            (app.panel_title(l, id).unwrap_or_default(), after)
         });
         let after: Vec<Placed<'_>> = after
             .iter()
@@ -605,7 +627,7 @@ pub fn PageView(
     // Why "Add a panel" refused the last pick.
     let gallery_error = RwSignal::new(None::<String>);
     let panel = move |item: PanelItem| {
-        let def = registry().find(|d| d.id == item.panel);
+        let def = app.panel(&item.panel);
         let plot = edit::plot_id_of(&item.panel).map(str::to_owned);
         if def.is_none() && plot.is_none() {
             return None;
@@ -614,7 +636,7 @@ pub fn PageView(
         let id = StoredValue::new(item.panel);
         let is = move |panel: &str| id.with_value(|id| id == panel);
         let title = Memo::new(move |_| {
-            id.with_value(|id| state.layout.with(|l| panel_title(l, id)))
+            id.with_value(|id| state.layout.with(|l| app.panel_title(l, id)))
                 .unwrap_or_default()
         });
         let folded =
@@ -622,10 +644,7 @@ pub fn PageView(
         // A plot's summary is its insight, once its data has loaded.
         let insight = RwSignal::new(None::<String>);
         let summary = Signal::derive(move || match def {
-            Some(def) => {
-                let f = def.summary?;
-                report.data.with(|d| d.as_ref()?.as_ref().ok().and_then(f))
-            }
+            Some(def) => def.summary.and_then(|f| f()),
             None => insight.get(),
         });
         let half = Signal::derive(move || items.with(|v| v.iter().any(|i| is(&i.panel) && i.half)));
@@ -729,7 +748,7 @@ pub fn PageView(
             }),
         };
         // Only Edit layout makes a panel quiet, so outside it a frame is never redrawn.
-        let quiet = Memo::new(move |_| editing.get() && !id.with_value(|id| is_shown(id)));
+        let quiet = Memo::new(move |_| editing.get() && !id.with_value(|id| app.is_shown(id)));
         let plot = StoredValue::new(plot);
         // A plot this build can read: only it can be edited.
         let readable = Memo::new(move |_| {
@@ -789,13 +808,13 @@ pub fn PageView(
         })
     };
     let addable = Signal::derive(move || {
-        at.with_value(|a| state.layout.with(|l| edit::addable(l, &defs(), a)))
+        at.with_value(|a| state.layout.with(|l| edit::addable(l, &app.shipped(), a)))
     });
     let own_plots = Signal::derive(move || {
-        at.with_value(|a| state.layout.with(|l| edit::own_plots(l, &defs(), a)))
+        at.with_value(|a| state.layout.with(|l| edit::own_plots(l, &app.shipped(), a)))
     });
     let ready_plots = Signal::derive(move || {
-        if state.editable() {
+        if app.plots && state.editable() {
             ready_made()
                 .into_iter()
                 .map(|(name, _)| name.to_owned())
@@ -965,7 +984,7 @@ pub fn PageView(
                             }
                         })
                         error=gallery_error
-                        new_label=NEW_PLOT
+                        new_label=app.plots.then(|| NEW_PLOT.to_owned())
                         on_new=Callback::new(move |()| building.set(Some(Building {
                             plot: None,
                             opener: focus_after_builder(&Closed::Deleted, "", true),
@@ -985,7 +1004,7 @@ pub fn PageView(
                             label="Reset everything"
                             question="Put every tab back as it shipped and delete your own tabs?"
                             on_yes=Callback::new(move |()| {
-                                state.edit(edit::all_reset);
+                                state.edit(|l, _| edit::all_reset(l));
                                 // An own tab shown is gone: focus the tab shown instead.
                                 focus_on("button[aria-current=page]".into());
                             })
@@ -1000,29 +1019,8 @@ pub fn PageView(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::MONEY;
     use leptos::prelude::IntoAny;
-
-    #[test]
-    fn registry_is_sound() {
-        let defs: Vec<_> = registry().collect();
-        let ids: std::collections::HashSet<_> = defs.iter().map(|d| d.id).collect();
-        assert_eq!(ids.len(), defs.len()); // ids are unique
-        assert_eq!(defs.len(), 55); // the spec's 48, plus Today, phone notifications, avoidable spending, buying hours, the voice brief settings, Google Calendar and Claude
-        for d in &defs {
-            assert!(
-                d.id.starts_with(d.page) && PAGES.contains(&d.page),
-                "{}",
-                d.id
-            );
-        }
-        for page in PAGES {
-            assert!(
-                defs.iter()
-                    .any(|d| d.page == page && d.initial == Initial::Open),
-                "{page} opens empty"
-            );
-        }
-    }
 
     fn def(id: &'static str, initial: Initial, half: bool) -> PanelDef {
         PanelDef {
@@ -1036,6 +1034,15 @@ mod tests {
             render: || ().into_any(),
             summary: None,
             shown: None,
+        }
+    }
+
+    /// Money's tabs over a registry of the test's own.
+    fn shipped(defs: &[PanelDef]) -> Shipped<'_> {
+        Shipped {
+            defs: defs.iter().collect(),
+            tabs: MONEY.tabs,
+            keep: MONEY.keep,
         }
     }
 
@@ -1071,8 +1078,8 @@ mod tests {
     #[test]
     fn first_run_uses_the_defaults() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
-        let got = resolve(&refs, &[], "p", None);
+        let app = shipped(&d);
+        let got = resolve(&app.defs, &[], "p", None);
         assert_eq!(
             got,
             vec![
@@ -1090,18 +1097,18 @@ mod tests {
     #[test]
     fn saved_order_and_fold_state_win() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("b", false), it("a", true)], &[]);
-        assert_eq!(resolve(&refs, &[], "p", Some(&saved)), saved.items);
+        assert_eq!(resolve(&app.defs, &[], "p", Some(&saved)), saved.items);
     }
 
     #[test]
     fn an_unknown_saved_panel_is_skipped() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("a", false), it("gone.panel", false)], &[]);
         assert_eq!(
-            ids(&resolve(&refs, &[], "p", Some(&saved))),
+            ids(&resolve(&app.defs, &[], "p", Some(&saved))),
             [("a", false), ("b", true)]
         );
     }
@@ -1109,9 +1116,9 @@ mod tests {
     #[test]
     fn a_removed_panel_stays_removed() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("a", false)], &["b"]);
-        assert_eq!(resolve(&refs, &[], "p", Some(&saved)), saved.items);
+        assert_eq!(resolve(&app.defs, &[], "p", Some(&saved)), saved.items);
     }
 
     #[test]
@@ -1120,9 +1127,9 @@ mod tests {
             def("a", Initial::Open, false),
             def("c", Initial::Absent, false),
         ];
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("a", false)], &[]);
-        assert_eq!(resolve(&refs, &[], "p", Some(&saved)), saved.items);
+        assert_eq!(resolve(&app.defs, &[], "p", Some(&saved)), saved.items);
     }
 
     #[test]
@@ -1132,9 +1139,9 @@ mod tests {
             def("n", Initial::Open, true),
             def("b", Initial::Open, false),
         ];
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("b", false), it("a", false)], &[]);
-        let got = resolve(&refs, &[], "p", Some(&saved));
+        let got = resolve(&app.defs, &[], "p", Some(&saved));
         assert_eq!(ids(&got), [("b", false), ("a", false), ("n", true)]);
         assert!(got[2].half);
     }
@@ -1145,10 +1152,10 @@ mod tests {
             def("n", Initial::Open, false),
             def("a", Initial::Open, false),
         ];
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("a", false)], &[]);
         assert_eq!(
-            ids(&resolve(&refs, &[], "p", Some(&saved))),
+            ids(&resolve(&app.defs, &[], "p", Some(&saved))),
             [("n", true), ("a", false)]
         );
     }
@@ -1159,9 +1166,9 @@ mod tests {
             def("a", Initial::Open, false),
             def("c", Initial::Absent, false),
         ];
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let saved = page(vec![it("c", false), it("a", false)], &[]);
-        assert_eq!(resolve(&refs, &[], "p", Some(&saved)), saved.items);
+        assert_eq!(resolve(&app.defs, &[], "p", Some(&saved)), saved.items);
     }
 
     const AT: (&str, &str, &str) = ("overview", "Overview", "p");
@@ -1169,22 +1176,28 @@ mod tests {
     #[test]
     fn a_toggle_writes_the_full_resolved_page_and_twice_restores_it() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let mut l = UiLayout::default();
-        toggled(&mut l, &refs, AT, "a");
+        toggled(&mut l, &app, AT, "a");
         assert_eq!(ids(&l.page("p").unwrap().items), [("a", true), ("b", true)]);
-        toggled(&mut l, &refs, AT, "a");
-        assert_eq!(l.page("p").unwrap().items, resolve(&refs, &[], "p", None));
+        toggled(&mut l, &app, AT, "a");
+        assert_eq!(
+            l.page("p").unwrap().items,
+            resolve(&app.defs, &[], "p", None)
+        );
     }
 
     #[test]
     fn open_unfolds_a_folded_panel_and_leaves_an_open_one_open() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let mut l = UiLayout::default();
-        opened(&mut l, &refs, AT, "a");
-        assert_eq!(l.page("p").unwrap().items, resolve(&refs, &[], "p", None));
-        opened(&mut l, &refs, AT, "b");
+        opened(&mut l, &app, AT, "a");
+        assert_eq!(
+            l.page("p").unwrap().items,
+            resolve(&app.defs, &[], "p", None)
+        );
+        opened(&mut l, &app, AT, "b");
         assert_eq!(
             ids(&l.page("p").unwrap().items),
             [("a", false), ("b", false)]
@@ -1194,11 +1207,11 @@ mod tests {
     #[test]
     fn set_all_folds_and_opens_every_item() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let mut l = UiLayout::default();
-        all_set(&mut l, &refs, AT, true);
+        all_set(&mut l, &app, AT, true);
         assert_eq!(ids(&l.page("p").unwrap().items), [("a", true), ("b", true)]);
-        all_set(&mut l, &refs, AT, false);
+        all_set(&mut l, &app, AT, false);
         assert_eq!(
             ids(&l.page("p").unwrap().items),
             [("a", false), ("b", false)]
@@ -1208,38 +1221,35 @@ mod tests {
     #[test]
     fn a_toggle_leaves_other_pages_alone() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let mut l = UiLayout::default();
         l.page_mut("t", "T", "q").items = vec![it("x", true)];
         let other = l.page("q").cloned();
-        toggled(&mut l, &refs, AT, "a");
+        toggled(&mut l, &app, AT, "a");
         assert_eq!(l.page("q").cloned(), other);
     }
 
     #[test]
     fn a_fold_on_a_deleted_own_tab_changes_nothing() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let mut l = UiLayout::default();
         let at = ("own-1", "Trips", "own-1");
-        toggled(&mut l, &refs, at, "a");
-        opened(&mut l, &refs, at, "b");
-        all_set(&mut l, &refs, at, true);
+        toggled(&mut l, &app, at, "a");
+        opened(&mut l, &app, at, "b");
+        all_set(&mut l, &app, at, true);
         assert_eq!(l, UiLayout::default());
     }
 
     #[test]
     fn saving_a_page_keeps_the_tab_order() {
         let d = abc();
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let mut l = UiLayout::default();
-        toggled(&mut l, &refs, ("plan", "Plan", "p"), "a");
-        toggled(&mut l, &refs, ("overview", "Overview", "p"), "a");
-        let order: Vec<_> = edit::tabs(&l).into_iter().map(|t| t.id).collect();
-        let want: Vec<_> = edit::BUILT_IN
-            .iter()
-            .map(|(id, _)| id.to_string())
-            .collect();
+        toggled(&mut l, &app, ("plan", "Plan", "p"), "a");
+        toggled(&mut l, &app, ("overview", "Overview", "p"), "a");
+        let order: Vec<_> = edit::tabs(&l, &app).into_iter().map(|t| t.id).collect();
+        let want: Vec<_> = MONEY.tabs.iter().map(|(id, _)| id.to_string()).collect();
         assert_eq!(order, want);
     }
 
@@ -1254,9 +1264,10 @@ mod tests {
     fn a_hidden_panel_is_not_drawn_and_keeps_its_saved_item() {
         let mut d = abc();
         d[1].shown = Some(|| false);
-        let refs: Vec<&PanelDef> = d.iter().collect();
+        let app = shipped(&d);
         let shown = |id: &str| {
-            refs.iter()
+            app.defs
+                .iter()
                 .find(|d| d.id == id)
                 .and_then(|d| d.shown)
                 .is_none_or(|f| f())
@@ -1267,12 +1278,12 @@ mod tests {
             ids(&drawn(&l.page("p").unwrap().items, shown)),
             [("a", false)]
         );
-        toggled(&mut l, &refs, AT, "a");
+        toggled(&mut l, &app, AT, "a");
         assert_eq!(
             ids(&l.page("p").unwrap().items),
             [("a", true), ("b", false)]
         );
-        all_set(&mut l, &refs, AT, true);
+        all_set(&mut l, &app, AT, true);
         assert_eq!(ids(&l.page("p").unwrap().items), [("a", true), ("b", true)]);
         assert_eq!(
             ids(&drawn(&l.page("p").unwrap().items, shown)),

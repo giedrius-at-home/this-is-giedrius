@@ -269,8 +269,8 @@ fn report(mut n: Nutrition) -> AnyView {
                 <div class="grid gap-3">
                     <p class=MUTED>{format!("To work out what you need to eat, add {}.", n.missing.join(", "))}</p>
                     <div class=ACTIONS>
-                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Plan))>"Open the plan"</Button>
-                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.tab.set(Tab::Body))>"Open Body"</Button>
+                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Plan))>"Open the plan"</Button>
+                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Body))>"Open Body"</Button>
                     </div>
                 </div>
                 {note}

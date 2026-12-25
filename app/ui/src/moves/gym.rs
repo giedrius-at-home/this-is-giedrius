@@ -16,15 +16,15 @@ use move_types::{
 };
 use serde_json::json;
 
-use super::today::Unavailable;
-use super::{Refusal, day_label, send, state};
-use crate::api::load;
+use super::{Refusal, Tab, day_label, send, state};
+use crate::api::{Loaded, load};
 use crate::ds::charts::{Line, LineChart, Series};
-use crate::ds::patterns::{ACTIONS, CHIPS, HINT, MUTED, SECTION_GRID};
+use crate::ds::patterns::{ACTIONS, CHIPS, HINT, MUTED};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input, Lucide,
     Popup, Select, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
 };
+use crate::layout::{Initial, PanelDef};
 
 /// A session holds this many sets of one exercise at most (the server's limit).
 const MAX_SETS: usize = 30;
@@ -1178,9 +1178,20 @@ fn exercise_list(workout: &Workout) -> impl IntoView + use<> {
     view! { <ul class="m-0 list-none p-0">{rows}</ul> }
 }
 
-#[component]
-fn Progress(known: Signal<Vec<KnownExercise>>) -> impl IntoView {
+/// The exercises done before, the most frequent first.
+fn load_known() -> Signal<Vec<KnownExercise>> {
     let app = state();
+    let known = load::<Vec<KnownExercise>, _>("move_exercises", move || {
+        app.revision.track();
+        json!({})
+    });
+    Signal::derive(move || known.data.get().and_then(Result::ok).unwrap_or_default())
+}
+
+#[component]
+fn Progress() -> impl IntoView {
+    let app = state();
+    let known = use_context::<GymDay>().map_or_else(load_known, |g| g.known);
     let picked = RwSignal::new(String::new());
     // The exercise done most often, until another is chosen.
     Effect::new(move |_| {
@@ -1262,96 +1273,165 @@ fn Progress(known: Signal<Vec<KnownExercise>>) -> impl IntoView {
     }
 }
 
+/// The panels of Gym. The session and the other workouts share the day shown,
+/// so they stay on this page.
+pub const PANELS: &[PanelDef] = &[
+    PanelDef {
+        id: "gym.session",
+        title: "The day's session",
+        page: "gym",
+        movable: false,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || session_panel().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "gym.progress",
+        title: "Progress",
+        page: "gym",
+        movable: true,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || view! { <Progress /> }.into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "gym.others",
+        title: "Other workouts",
+        page: "gym",
+        movable: false,
+        initial: Initial::Open,
+        half: false,
+        side: false,
+        render: || other_workouts().into_any(),
+        summary: None,
+        shown: None,
+    },
+];
+
+/// What the page's panels share.
+#[derive(Clone, Copy)]
+struct GymDay {
+    /// The day shown.
+    date: RwSignal<String>,
+    workouts: Loaded<Vec<Workout>>,
+    known: Signal<Vec<KnownExercise>>,
+    /// The session is being described in words.
+    describing: RwSignal<bool>,
+}
+
+impl GymDay {
+    fn all(&self) -> Signal<Vec<Workout>> {
+        let workouts = self.workouts;
+        Signal::derive(move || workouts.data.get().and_then(Result::ok).unwrap_or_default())
+    }
+}
+
+fn session_panel() -> impl IntoView {
+    let app = state();
+    let day = expect_context::<GymDay>();
+    let GymDay {
+        date,
+        workouts,
+        known,
+        describing,
+    } = day;
+    view! {
+        <Show when=move || workouts.data.with(Option::is_none)>
+            <Skeleton class="h-56 rounded-xl" />
+        </Show>
+        <Card>
+            <CardHeader>
+                <div>
+                    <CardTitle level=Heading::H2>
+                        {move || if date.get() == app.today.get_value() {
+                            "Today's session".to_owned()
+                        } else {
+                            format!("Session of {}", day_label(&date.get()))
+                        }}
+                    </CardTitle>
+                    <CardDescription>"Tick what you have done; tap a name to change its sets."</CardDescription>
+                </div>
+            </CardHeader>
+            <Session date workouts=day.all() known describing />
+        </Card>
+    }
+}
+
+fn other_workouts() -> impl IntoView {
+    let GymDay { date, workouts, .. } = expect_context::<GymDay>();
+    view! {
+        <Card>
+            <CardHeader>
+                <CardTitle level=Heading::H2>"Other workouts"</CardTitle>
+            </CardHeader>
+            {move || {
+                // The day shown above is not listed a second time.
+                let shown = date.get();
+                let mut all = workouts.data.get().and_then(Result::ok).unwrap_or_default();
+                all.retain(|w| w.date != shown);
+                if all.is_empty() {
+                    return view! { <p class=MUTED>"No workouts yet."</p> }.into_any();
+                }
+                all.into_iter().take(30).map(|w| {
+                    let that_day = w.date.clone();
+                    view! {
+                        <details class="border-t border-line py-2 first:border-t-0">
+                            <summary class="flex cursor-pointer items-baseline justify-between gap-3 text-sm">
+                                <span class="font-medium">
+                                    {day_label(&w.date)}
+                                    {(!w.title.is_empty()).then(|| format!(" · {}", w.title))}
+                                </span>
+                                <span class="text-xs text-fg-muted">{format!("{} exercises", w.exercises.len())}</span>
+                            </summary>
+                            <div class="mt-2 grid gap-2">
+                                {(!w.note.is_empty()).then(|| view! { <p class=HINT>{w.note.clone()}</p> })}
+                                {exercise_list(&w)}
+                                <div>
+                                    <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| {
+                                        date.set(that_day.clone());
+                                        window().scroll_to_with_x_and_y(0.0, 0.0);
+                                    })>"Open this day"</Button>
+                                </div>
+                            </div>
+                        </details>
+                    }
+                }).collect_view().into_any()
+            }}
+        </Card>
+    }
+}
+
 #[component]
 pub fn Gym() -> impl IntoView {
     let app = state();
-    let date = RwSignal::new(app.today.get_value());
-    let workouts = load::<Vec<Workout>, _>("move_workouts", move || {
-        app.revision.track();
-        json!({})
-    });
-    let known_loaded = load::<Vec<KnownExercise>, _>("move_exercises", move || {
-        app.revision.track();
-        json!({})
-    });
-    let known = Signal::derive(move || {
-        known_loaded
-            .data
-            .get()
-            .and_then(Result::ok)
-            .unwrap_or_default()
-    });
-    let all = Signal::derive(move || workouts.data.get().and_then(Result::ok).unwrap_or_default());
-    // The session described in words, opened only when asked for.
-    let describing = RwSignal::new(false);
+    let day = GymDay {
+        date: RwSignal::new(app.today.get_value()),
+        workouts: load("move_workouts", move || {
+            app.revision.track();
+            json!({})
+        }),
+        known: load_known(),
+        // The session described in words, opened only when asked for.
+        describing: RwSignal::new(false),
+    };
+    provide_context(day);
+    let GymDay {
+        date, describing, ..
+    } = day;
     let draft = [(); 3].map(|()| RwSignal::new(String::new()));
     view! {
-        <div class=SECTION_GRID>
-            {move || match workouts.data.get() {
-                Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
-                None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                Some(Ok(_)) => ().into_any(),
-            }}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle level=Heading::H2>
-                            {move || if date.get() == app.today.get_value() {
-                                "Today's session".to_owned()
-                            } else {
-                                format!("Session of {}", day_label(&date.get()))
-                            }}
-                        </CardTitle>
-                        <CardDescription>"Tick what you have done; tap a name to change its sets."</CardDescription>
-                    </div>
-                </CardHeader>
-                <Session date workouts=all known describing />
-            </Card>
-            {move || describing.get().then(|| view! {
-                <Popup title="Describe the session" class="p-4 sm:p-6" on_close=Callback::new(move |()| describing.set(false))>
-                    <SessionForm date workouts=all describing draft />
-                </Popup>
-            })}
-            <Progress known />
-            <Card>
-                <CardHeader>
-                    <CardTitle level=Heading::H2>"Other workouts"</CardTitle>
-                </CardHeader>
-                {move || {
-                    // The day shown above is not listed a second time.
-                    let shown = date.get();
-                    let mut all = workouts.data.get().and_then(Result::ok).unwrap_or_default();
-                    all.retain(|w| w.date != shown);
-                    if all.is_empty() {
-                        return view! { <p class=MUTED>"No workouts yet."</p> }.into_any();
-                    }
-                    all.into_iter().take(30).map(|w| {
-                        let that_day = w.date.clone();
-                        view! {
-                            <details class="border-t border-line py-2 first:border-t-0">
-                                <summary class="flex cursor-pointer items-baseline justify-between gap-3 text-sm">
-                                    <span class="font-medium">
-                                        {day_label(&w.date)}
-                                        {(!w.title.is_empty()).then(|| format!(" · {}", w.title))}
-                                    </span>
-                                    <span class="text-xs text-fg-muted">{format!("{} exercises", w.exercises.len())}</span>
-                                </summary>
-                                <div class="mt-2 grid gap-2">
-                                    {(!w.note.is_empty()).then(|| view! { <p class=HINT>{w.note.clone()}</p> })}
-                                    {exercise_list(&w)}
-                                    <div>
-                                        <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| {
-                                            date.set(that_day.clone());
-                                            window().scroll_to_with_x_and_y(0.0, 0.0);
-                                        })>"Open this day"</Button>
-                                    </div>
-                                </div>
-                            </details>
-                        }
-                    }).collect_view().into_any()
-                }}
-            </Card>
-        </div>
+        {super::panels_of(Tab::Gym, day.workouts)}
+        {move || describing.get().then(|| view! {
+            <Popup title="Describe the session" class="p-4 sm:p-6" on_close=Callback::new(move |()| describing.set(false))>
+                <SessionForm date workouts=day.all() describing draft />
+            </Popup>
+        })}
     }
 }
 
