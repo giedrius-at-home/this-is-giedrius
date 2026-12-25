@@ -174,6 +174,11 @@ and the pictures in `move-photos/`, beside `finance.sqlite3` on the server.
 Move runs on the server only; the Mac app shows it when it is a window onto
 the server (`app/server/README.md`).
 
+- **Edit layout**: Move's tabs and panels are arranged as Money's are (move,
+  fold, half width, remove, hide a tab, add your own tab), by the same code
+  (`app/ui/src/layout`). An app lists its tabs and panels in one `App`
+  (`MONEY` in `src/pages/mod.rs`, `MOVE` in `src/moves/mod.rs`); Move's layout
+  is kept in `move.sqlite3`.
 - **Gym**: the day's session is logged while it happens, by taps. Pick
   the kind of session and last time's session of that kind is laid out:
   one line for each exercise. A tap on "Set 1" logs the next set and the

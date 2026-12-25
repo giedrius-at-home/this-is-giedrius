@@ -23,7 +23,40 @@ use this_is_giedrius_types::report::Dashboard;
 
 use crate::ds::patterns::{CARD_GRID, MUTED, SKELETON_CARD, STACK, TITLE, TITLE_BLOCK};
 use crate::ds::{Card, CardTone, Skeleton};
+use crate::layout::{App, PanelDef};
 use crate::state;
+
+/// Money, as the owner may arrange it.
+pub static MONEY: App = App {
+    tabs: &[
+        ("overview", "Overview"),
+        ("transactions", "Transactions"),
+        ("spending", "Spending"),
+        ("plan", "Plan"),
+        ("wishes", "Wishes"),
+        ("events", "Events"),
+        ("manage", "Manage"),
+    ],
+    keep: "manage",
+    panels,
+    read: "ui_layout",
+    save: "save_ui_layout",
+    plots: true,
+};
+
+/// Every page's panels, in registry order.
+fn panels() -> Vec<&'static PanelDef> {
+    overview::PANELS
+        .iter()
+        .chain(transactions::PANELS)
+        .chain(spending::PANELS)
+        .chain(organise::PANELS)
+        .chain(plan::PANELS)
+        .chain(wishes::PANELS)
+        .chain(events::PANELS)
+        .chain(manage::panels())
+        .collect()
+}
 
 /// Render `f` with the current dashboard; a skeleton while it first loads
 /// and the error when it fails.
@@ -57,6 +90,14 @@ pub fn report_is(f: impl FnOnce(&Dashboard) -> bool) -> bool {
         .with(|d| matches!(d, Some(Ok(r)) if f(r)))
 }
 
+/// What `f` says of the loaded report, for a folded panel's summary.
+pub fn of_report(f: impl FnOnce(&Dashboard) -> Option<String>) -> Option<String> {
+    crate::state()
+        .report
+        .data
+        .with(|d| d.as_ref()?.as_ref().ok().and_then(f))
+}
+
 /// Explains a failed load in plain words.
 #[component]
 pub fn Problem(#[prop(into)] error: String) -> impl IntoView {
@@ -84,4 +125,50 @@ pub fn f(value: Decimal) -> f64 {
 /// `n record` / `n records`.
 pub fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Initial;
+
+    /// The page ids of every tab.
+    const PAGES: [&str; 14] = [
+        "overview",
+        "transactions",
+        "spending.habits",
+        "spending.organise",
+        "spending.history",
+        "plan",
+        "wishes",
+        "events",
+        "manage.banks",
+        "manage.close",
+        "manage.import",
+        "manage.status",
+        "manage.settings",
+        "manage.general",
+    ];
+
+    #[test]
+    fn registry_is_sound() {
+        let defs = panels();
+        let ids: std::collections::HashSet<_> = defs.iter().map(|d| d.id).collect();
+        assert_eq!(ids.len(), defs.len()); // ids are unique
+        assert_eq!(defs.len(), 55); // the spec's 48, plus Today, phone notifications, avoidable spending, buying hours, the voice brief settings, Google Calendar and Claude
+        for d in &defs {
+            assert!(
+                d.id.starts_with(d.page) && PAGES.contains(&d.page),
+                "{}",
+                d.id
+            );
+        }
+        for page in PAGES {
+            assert!(
+                defs.iter()
+                    .any(|d| d.page == page && d.initial == Initial::Open),
+                "{page} opens empty"
+            );
+        }
+    }
 }

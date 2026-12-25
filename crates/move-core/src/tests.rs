@@ -556,6 +556,23 @@ fn a_planned_day_reminds_even_right_after_a_workout_day() {
 }
 
 #[test]
+fn the_layout_is_kept_and_checked() {
+    let (s, dir) = service();
+    assert_eq!(s.layout().unwrap(), UiLayout::default());
+    let mut layout = UiLayout::default();
+    layout.page_mut("gym", "Gym", "gym").removed = vec!["gym.progress".into()];
+    assert_eq!(s.save_layout(layout.clone()).unwrap(), layout);
+    // A tab without a name is refused, and what was stored stays.
+    let mut bad = layout.clone();
+    bad.tabs[0].name = String::new();
+    assert!(s.save_layout(bad).is_err());
+    assert_eq!(s.layout().unwrap(), layout);
+    // It is kept apart from the settings.
+    assert_eq!(s.settings().unwrap(), Settings::default());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn settings_are_checked() {
     let (s, dir) = service();
     assert_eq!(s.settings().unwrap(), Settings::default());
