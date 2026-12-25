@@ -9,13 +9,14 @@ use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::ui::{PageLayout, PanelItem, SavedPlot, UiLayout};
 
 use crate::api::{self, NoArgs};
+use crate::browser;
 use crate::ds::arrange::{
     Edited, Placed, drop_move, focus_after, focus_on, in_panel, moves_beside,
 };
 use crate::ds::patterns::{ACTIONS, PLOT_UNREADABLE};
 use crate::ds::{
     Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery,
-    PanelAction, PanelFrame, PanelList, Size, Variant,
+    PanelAction, PanelFrame, PanelList, SectionMenu, Size, Variant, menu_beside,
 };
 use crate::plots::PlotView;
 use crate::plots::builder::{FilterOptions, PlotBuilder, Saving};
@@ -532,11 +533,35 @@ fn plot_body(
 
 /// A page's panels, as its saved layout says, with "Fold all / Open all"; in
 /// Edit layout also each panel's controls, "Add a panel" and "Reset this tab".
+/// Where this session keeps the section chosen in `page`'s menu.
+fn menu_key(page: &str) -> String {
+    format!("menu.{page}")
+}
+
+/// The menu of `page` starts at its first section again, for a link to it.
+pub fn menu_from_the_top(page: &str) {
+    browser::session_set(&menu_key(page), "");
+}
+
+/// The section a menu shows: the one picked while the page has it, else the first.
+fn menu_choice(items: &[PanelItem], picked: &str) -> String {
+    items
+        .iter()
+        .find(|i| i.panel == picked)
+        .or(items.first())
+        .map(|i| i.panel.clone())
+        .unwrap_or_default()
+}
+
 #[component]
 pub fn PageView(
     #[prop(into)] tab: String,
     #[prop(into)] tab_name: String,
     #[prop(into)] page: String,
+    /// On a wide window, a menu of the page's sections with one shown at a
+    /// time; the saved folds are for the stack a narrower one shows.
+    #[prop(optional)]
+    menu: bool,
 ) -> impl IntoView {
     let state = expect_context::<LayoutState>();
     let report = crate::state().report;
@@ -555,6 +580,15 @@ pub fn PageView(
         })
     });
     let editing = state.editing;
+    let in_menu: Signal<bool> = if menu {
+        Signal::from(menu_beside())
+    } else {
+        Signal::from(false)
+    };
+    // The section the menu shows. A reload keeps it, as it keeps the page.
+    let picked = RwSignal::new(at.with_value(|a| browser::session_get(&menu_key(&a.page))));
+    // One not drawn yet (its data is loading) stays chosen.
+    let chosen = Memo::new(move |_| items.with(|v| picked.with(|p| menu_choice(v, p))));
     // Read inside reactive closures, so `shown` may track signals.
     let visible = move || items.with(|v| drawn(v, is_shown));
     // Edit layout lists every item: one with nothing to show is a muted row.
@@ -617,8 +651,11 @@ pub fn PageView(
             id.with_value(|id| state.layout.with(|l| panel_title(l, id)))
                 .unwrap_or_default()
         });
-        let folded =
-            Signal::derive(move || items.with(|v| v.iter().any(|i| is(&i.panel) && i.folded)));
+        let menu_place = Signal::derive(move || in_menu.get().then(|| chosen.with(|c| is(c))));
+        let folded = Signal::derive(move || match menu_place.get() {
+            Some(chosen) => !chosen,
+            None => items.with(|v| v.iter().any(|i| is(&i.panel) && i.folded)),
+        });
         // A plot's summary is its insight, once its data has loaded.
         let insight = RwSignal::new(None::<String>);
         let summary = Signal::derive(move || match def {
@@ -772,6 +809,7 @@ pub fn PageView(
                     })
                     half=half
                     side=side
+                    in_menu=menu_place
                     order=order
                     editing=editing
                     edit=bar
@@ -888,6 +926,14 @@ pub fn PageView(
             />
         })
     };
+    let sections = Signal::derive(move || {
+        state.layout.with(|l| {
+            listed()
+                .into_iter()
+                .filter_map(|i| panel_title(l, &i.panel).map(|t| (i.panel, t)))
+                .collect::<Vec<_>>()
+        })
+    });
     let in_column = move |side: bool| {
         let mut v = listed();
         v.retain(|i| i.side == side);
@@ -906,7 +952,7 @@ pub fn PageView(
     move || {
         ready().then(|| {
             view! {
-                {move || any_drawn.get().then(|| view! {
+                {move || (any_drawn.get() && !in_menu.get()).then(|| view! {
                     <div class="flex justify-end">
                         <Button
                             variant=Variant::Ghost
@@ -920,12 +966,22 @@ pub fn PageView(
                         </Button>
                     </div>
                 })}
-                <PanelList
-                    columns=columns
-                    beside=beside
-                    main=Box::new(move || column(false).into_any())
-                    side=Box::new(move || column(true).into_any())
-                />
+                <SectionMenu
+                    on=in_menu
+                    items=sections
+                    chosen=chosen
+                    on_choose=Callback::new(move |id: String| {
+                        at.with_value(|a| browser::session_set(&menu_key(&a.page), &id));
+                        picked.set(id);
+                    })
+                >
+                    <PanelList
+                        columns=columns
+                        beside=beside
+                        main=Box::new(move || column(false).into_any())
+                        side=Box::new(move || column(true).into_any())
+                    />
+                </SectionMenu>
                 {builder}
                 {move || (own && !editing.get() && items.with(Vec::is_empty)).then(|| view! {
                     <EmptyState
@@ -1001,6 +1057,15 @@ pub fn PageView(
 mod tests {
     use super::*;
     use leptos::prelude::IntoAny;
+
+    #[test]
+    fn a_menu_shows_the_picked_section_or_the_first() {
+        let items = [it("a", true), it("b", false)];
+        assert_eq!(menu_choice(&items, "b"), "b");
+        assert_eq!(menu_choice(&items, ""), "a");
+        assert_eq!(menu_choice(&items, "gone"), "a");
+        assert_eq!(menu_choice(&[], "b"), "");
+    }
 
     #[test]
     fn registry_is_sound() {
