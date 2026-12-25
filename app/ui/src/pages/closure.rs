@@ -798,6 +798,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || wizard_panel().into_any(),
         summary: None,
         shown: None,
@@ -809,6 +810,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || {
             let view = expect_context::<Wizard>().view;
             (move || {
@@ -834,6 +836,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Folded,
         half: false,
+        side: false,
         render: || {
             let view = expect_context::<Wizard>().view;
             (move || {

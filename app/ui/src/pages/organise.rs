@@ -51,6 +51,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: true,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || with_report(|r| view! { <SpendingOrganization report=r.clone() /> }).into_any(),
         summary: None,
         shown: None,
@@ -62,6 +63,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: true,
         initial: Initial::Folded,
         half: false,
+        side: false,
         render: || {
             with_report(|r| view! { <BulkPayments payments=r.bulk_payments.clone() /> }).into_any()
         },
@@ -75,6 +77,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: true,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || {
             view! { <div id="spending-category-groups"><OwnerCategoryGroups /></div> }.into_any()
         },
