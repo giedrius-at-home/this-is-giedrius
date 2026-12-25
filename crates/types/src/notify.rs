@@ -269,6 +269,10 @@ pub struct BriefSettings {
     /// The owner's own words on how the persona talks (at most 300
     /// characters, no digits); added to the prompt.
     pub style: String,
+    /// About the owner, in their own words ("in Lithuania I stay with my
+    /// parents and hardly spend"): background for everything the persona
+    /// writes. Empty: nothing.
+    pub about: String,
     /// Also send the brief on Telegram, from the speaking persona's own bot.
     pub telegram: bool,
     /// The owner's Telegram chat id; empty until it is found from the first
@@ -293,6 +297,7 @@ impl Default for BriefSettings {
             length: BriefLength::default(),
             match_mood: true,
             style: String::new(),
+            about: String::new(),
             telegram: false,
             telegram_chat: String::new(),
             owner_name: String::new(),
@@ -457,6 +462,13 @@ pub struct BriefLeft {
     /// Spread over the days left ("€68").
     pub per_day: String,
     pub days_left: i64,
+    /// The limits the owner set for the month, added up ("€305").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cap: String,
+    /// "inside the cap" or "ahead of the cap": what is spent against the
+    /// part of the month that has passed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pace: String,
 }
 
 /// A plan group close to or over its limit.
@@ -509,6 +521,21 @@ pub struct BriefEvent {
     /// What it has cost so far ("€640"); empty when nothing yet.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spent: String,
+    /// The owner is away from home on its days.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
+    /// There is no gym on its days.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_gym: bool,
+}
+
+/// How [`BriefEvent::when`] starts for an event that is on.
+pub const ON_NOW: &str = "on now";
+
+impl BriefEvent {
+    pub fn is_on(&self) -> bool {
+        self.when.starts_with(ON_NOW)
+    }
 }
 
 /// One topic of the state: summed-up lines, never a transaction.
@@ -528,7 +555,7 @@ pub struct State {
     pub money: Vec<StateTopic>,
     /// Gym, food, body and watch.
     pub moves: Vec<StateTopic>,
-    /// Lessons, reviews and builds. Only the daily email fills it.
+    /// Lessons, reviews and builds.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub learn: Vec<StateTopic>,
 }
@@ -539,13 +566,19 @@ impl State {
     }
 }
 
-/// What Move tells the daily brief.
+/// What Move and Learn tell the daily brief.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MoveNews {
     /// How the habits are going, as its own lines.
     pub habits: Vec<String>,
     /// Its part of the state.
     pub state: Vec<StateTopic>,
+    /// Learn's part of the state.
+    pub learn: Vec<StateTopic>,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 /// Everything Gisel may talk about today. Amounts are already words to
@@ -562,6 +595,10 @@ pub struct BriefFacts {
     pub bills_soon: Vec<BriefBill>,
     /// What went out yesterday, per currency ("€34").
     pub spent_yesterday: Vec<String>,
+    /// Whole days in a row up to yesterday without any everyday purchase,
+    /// events included; 0 also when the bank data is too old to tell.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub days_without_spending: i64,
     /// The groups whose week changed most, largest change first.
     pub habits: Vec<BriefHabit>,
     /// Avoidable spending as a whole (eating out, coffee, shopping...).
@@ -574,6 +611,9 @@ pub struct BriefFacts {
     /// (`move_core::newsletter`); empty when Move has nothing to say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub move_habits: Vec<String>,
+    /// What the owner wrote about themselves in the settings.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub about: String,
     /// The whole picture behind the facts above.
     #[serde(skip_serializing_if = "State::is_empty")]
     pub state: State,

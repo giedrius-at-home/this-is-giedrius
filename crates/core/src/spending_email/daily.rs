@@ -20,7 +20,7 @@ use this_is_giedrius_types::report::budget::{BudgetRow, MonthlyBudget};
 use this_is_giedrius_types::report::{Currency, Dashboard};
 
 use super::{Message, page};
-use crate::brief::{EVENT_RULES, NUMBER, STATE_RULES, Tone, say_money};
+use crate::brief::{NUMBER, Tone, rules_of_the_day, say_money};
 
 /// Blocks in one email, at most.
 const MAX_BLOCKS: usize = 40;
@@ -83,6 +83,9 @@ pub struct Content {
     pub charts: Vec<EmailChart>,
 }
 
+/// The charts that forecast from days at home.
+pub(crate) const HOME_FORECASTS: [&str; 2] = ["money_forecast", "money_outlook"];
+
 /// Lays the email out from the content, as `settings` say.
 pub trait EmailWriter {
     fn write(
@@ -112,17 +115,7 @@ fn owner(settings: &BriefSettings) -> &str {
 /// The system prompt for `settings` on the day of `content`.
 pub fn system_prompt(settings: &BriefSettings, content: &Content) -> String {
     let facts = &content.facts;
-    let events = if facts.events.is_empty() {
-        ""
-    } else {
-        EVENT_RULES
-    };
-    let state = if facts.state.is_empty() {
-        ""
-    } else {
-        STATE_RULES
-    };
-    let prompt = format!("{EMAIL_SYSTEM}{state}{events}")
+    let prompt = format!("{EMAIL_SYSTEM}{}", rules_of_the_day(facts))
         .replace("{tone}", Tone::of_day(&facts.date).rules())
         .replace("{owner}", owner(settings))
         .replace("{name}", settings.persona.name());

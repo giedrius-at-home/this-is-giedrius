@@ -83,9 +83,20 @@ CREATE TABLE builds (
 );
 ";
 
+/// Days in a row away from home, and the event that says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    pub event: String,
+    pub from: Date,
+    /// The last day, included.
+    pub to: Date,
+}
+
 #[derive(Debug)]
 pub struct Service {
     conn: Mutex<Connection>,
+    /// Days away from home, from Money's events; see [`Service::set_away`].
+    away: Mutex<Vec<Away>>,
 }
 
 /// The lesson a question belongs to: its id up to the last dot.
@@ -119,6 +130,7 @@ impl Service {
         tutor::practice_decided(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            away: Mutex::default(),
         })
     }
 
@@ -206,6 +218,24 @@ impl Service {
 
     /// The map with the owner's progress, what to do next, and the last
     /// two weeks.
+    /// The days away from home, as Money's events have them now. The app
+    /// hands them over before Learn is asked anything.
+    pub fn set_away(&self, days: Vec<Away>) {
+        *self
+            .away
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = days;
+    }
+
+    fn away_on(&self, date: Date) -> Option<String> {
+        self.away
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|a| a.from <= date && date <= a.to)
+            .map(|a| a.event.clone())
+    }
+
     pub fn home(&self, today: &str) -> Res<Home> {
         let date = day(today)?;
         let conn = self.conn();
@@ -276,13 +306,18 @@ impl Service {
             let done = steps.get(&date).copied().unwrap_or(0);
             home.days.push(Day { date, steps: done });
         }
+        home.away = self.away_on(date);
         // A streak may still be alive when today has nothing yet.
         let mut at = date;
         if !steps.contains_key(&at.to_string()) {
             at = at.saturating_sub(1.days());
         }
-        while steps.contains_key(&at.to_string()) {
-            home.streak += 1;
+        loop {
+            if steps.contains_key(&at.to_string()) {
+                home.streak += 1;
+            } else if self.away_on(at).is_none() {
+                break;
+            }
             at = at.saturating_sub(1.days());
         }
         Ok(home)
@@ -627,6 +662,26 @@ mod tests {
         assert_eq!(home.days.len(), 14);
         assert_eq!(home.streak, 0);
         assert!(s.home("soon").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn days_away_from_home_break_no_streak() {
+        let (s, dir) = service();
+        s.reach("bits.binary", 1, "2026-12-20").expect("reach");
+        s.reach("bits.binary", 2, "2026-12-21").expect("reach");
+        assert_eq!(s.home("2026-12-25").expect("home").streak, 0);
+        s.set_away(vec![Away {
+            event: "In Lithuania".into(),
+            from: "2026-12-22".parse().expect("date"),
+            to: "2027-01-10".parse().expect("date"),
+        }]);
+        let home = s.home("2026-12-25").expect("home");
+        assert_eq!(home.streak, 2);
+        assert_eq!(home.away.as_deref(), Some("In Lithuania"));
+        // Back home it is alive for a day, as after any other.
+        assert_eq!(s.home("2027-01-11").expect("home").streak, 2);
+        assert_eq!(s.home("2027-01-12").expect("home").streak, 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

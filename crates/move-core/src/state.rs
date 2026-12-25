@@ -121,8 +121,10 @@ impl Service {
     pub(crate) fn background(&self, date: &str) -> Res<Vec<Section>> {
         let nutrition = self.nutrition(date)?;
         let mut training = Vec::new();
-        let weeks = self.today(date)?.weeks;
-        if weeks.iter().any(|w| w.sessions > 0) {
+        let today = self.today(date)?;
+        let weeks = today.weeks;
+        // While the plan rests, a falling count says nothing.
+        if today.gym_rest.is_none() && weeks.iter().any(|w| w.sessions > 0) {
             let counts: Vec<String> = weeks.iter().map(|w| w.sessions.to_string()).collect();
             training.push(format!(
                 "Gym sessions a week, oldest first, this week last: {}.",

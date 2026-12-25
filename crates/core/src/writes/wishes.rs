@@ -207,6 +207,8 @@ pub fn save_wish(w: &Writer<'_>, snap: &Snapshot, mut draft: WishDraft) -> Resul
                         ends_on: new.ends_on,
                         on_top: new.on_top,
                         note: new.note.trim().to_owned(),
+                        away: new.away,
+                        no_gym: new.no_gym,
                         ..kept
                     }),
                     (Some(new), None) => Some(new_event(&new)),
@@ -284,13 +286,15 @@ fn event_dates(starts_on: &str, ends_on: &str) -> Result<(Date, Date)> {
 }
 
 /// A new event keeps only what a draft may set: its dates, how its amount
-/// counts and its note.
+/// counts, its note, and whether the owner is away or without a gym.
 fn new_event(draft: &EventDetails) -> EventDetails {
     EventDetails {
         starts_on: draft.starts_on.clone(),
         ends_on: draft.ends_on.clone(),
         on_top: draft.on_top,
         note: draft.note.trim().to_owned(),
+        away: draft.away,
+        no_gym: draft.no_gym,
         ..EventDetails::default()
     }
 }
@@ -1104,6 +1108,26 @@ mod tests {
             ends_on: ends.into(),
             ..EventDetails::default()
         })
+    }
+
+    #[test]
+    fn an_event_keeps_that_the_owner_is_away() {
+        let mut db = db();
+        let trip = |id: Option<String>, away: bool| WishDraft {
+            wish_id: id,
+            event: Some(EventDetails {
+                away,
+                no_gym: away,
+                ..dates("2026-10-20", "2026-10-30").unwrap()
+            }),
+            ..draft("In Lithuania")
+        };
+        let ticks = |w: Wish| w.event.map(|e| (e.away, e.no_gym));
+        let made = db.write(|w, s| save_wish(w, s, trip(None, true))).unwrap();
+        let id = made.wish_id.clone();
+        assert_eq!(ticks(made), Some((true, true)));
+        let off = db.write(|w, s| save_wish(w, s, trip(Some(id), false)));
+        assert_eq!(ticks(off.unwrap()), Some((false, false)));
     }
 
     #[test]
