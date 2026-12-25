@@ -288,6 +288,9 @@ pub struct ChangeForm {
     /// The amount is on top of the parts.
     pub extra: bool,
     pub note: String,
+    /// Away from home, and without a gym, on its days.
+    pub away: bool,
+    pub no_gym: bool,
     /// Sent only for a calendar event with the owner's own name.
     pub name: String,
 }
@@ -323,6 +326,8 @@ pub(crate) fn change_draft(stored: &Wish, form: &ChangeForm) -> Option<Draft> {
             ends_on: ends,
             on_top: form.extra,
             note: form.note.clone(),
+            away: form.away,
+            no_gym: form.no_gym,
             ..details
         }),
         zero_typed,
@@ -472,6 +477,11 @@ struct Own {
     /// What the event was about: the add form's, and the change form's.
     note: RwSignal<String>,
     new_note: RwSignal<String>,
+    /// Away from home, and no gym there: the add form's, and the change form's.
+    away: RwSignal<bool>,
+    no_gym: RwSignal<bool>,
+    new_away: RwSignal<bool>,
+    new_no_gym: RwSignal<bool>,
     /// `total` or `extra`: the add form's, and the change form's.
     mode: RwSignal<String>,
     new_mode: RwSignal<String>,
@@ -497,6 +507,10 @@ impl Own {
             new_amount: text(),
             note: text(),
             new_note: text(),
+            away: RwSignal::new(false),
+            no_gym: RwSignal::new(false),
+            new_away: RwSignal::new(false),
+            new_no_gym: RwSignal::new(false),
             mode: RwSignal::new("total".into()),
             new_mode: RwSignal::new("total".into()),
         }
@@ -558,6 +572,42 @@ fn note_field(id: String, value: RwSignal<String>) -> impl IntoView {
                 on:input=move |e| value.set(event_target_value(&e))
             />
         </Field>
+    }
+}
+
+/// What the days of the event are like, for everything that would judge
+/// them by the days at home.
+fn place_fields(away: RwSignal<bool>, no_gym: RwSignal<bool>) -> impl IntoView {
+    let tick = |label: &'static str, value: RwSignal<bool>| {
+        view! {
+            <label class=CHECK_LABEL_START>
+                <Checkbox
+                    checked=Signal::derive(move || value.get())
+                    on_change=Callback::new(move |v| value.set(v))
+                />
+                {label}
+            </label>
+        }
+    };
+    view! {
+        <div class="col-span-full flex flex-wrap gap-x-6 gap-y-3">
+            {tick("Away from home", away)}
+            {tick("No gym there", no_gym)}
+        </div>
+    }
+}
+
+/// What the ticks mean elsewhere in the app; `None` without any.
+fn place_line(away: bool, no_gym: bool) -> Option<&'static str> {
+    match (away, no_gym) {
+        (true, true) => Some(
+            "Away from home, no gym: your coach does not judge these days by the ones at home, and the gym plan rests.",
+        ),
+        (true, false) => {
+            Some("Away from home: your coach does not judge these days by the ones at home.")
+        }
+        (false, true) => Some("No gym: the gym plan rests on these days."),
+        (false, false) => None,
     }
 }
 
@@ -901,6 +951,8 @@ fn add_form(ui: Ui, own: Own, currency: Currency) -> impl IntoView + use<> {
                 ends_on: own.ends.get_untracked(),
                 on_top: own.mode.get_untracked() == "extra",
                 note: own.note.get_untracked(),
+                away: own.away.get_untracked(),
+                no_gym: own.no_gym.get_untracked(),
                 ..EventDetails::default()
             }),
             zero_typed,
@@ -915,6 +967,8 @@ fn add_form(ui: Ui, own: Own, currency: Currency) -> impl IntoView + use<> {
                     field.set(String::new());
                 }
                 own.must.set(false);
+                own.away.set(false);
+                own.no_gym.set(false);
             },
         );
     };
@@ -930,6 +984,7 @@ fn add_form(ui: Ui, own: Own, currency: Currency) -> impl IntoView + use<> {
                 {mode_select("event-mode".into(), own.mode)}
             </Field>
             {note_field("event-note".into(), own.note)}
+            {place_fields(own.away, own.no_gym)}
             <label class=CHECK_LABEL_START>
                 <Checkbox
                     checked=Signal::derive(move || own.must.get())
@@ -1199,6 +1254,8 @@ fn event_block(
             ends: own.new_ends.get_untracked(),
             extra: own.new_mode.get_untracked() == "extra",
             note: own.new_note.get_untracked(),
+            away: own.new_away.get_untracked(),
+            no_gym: own.new_no_gym.get_untracked(),
             name: own.new_name.get_untracked(),
         };
         let Some(draft) = kept.with_value(|stored| change_draft(stored, &form)) else {
@@ -1251,6 +1308,7 @@ fn event_block(
     let open_dates = {
         let (starts, ends) = (details.starts_on.clone(), details.ends_on.clone());
         let note = details.note.clone();
+        let (away, no_gym) = (details.away, details.no_gym);
         let name = wish.name.clone();
         move |_| {
             own.new_name.set(name.clone());
@@ -1258,6 +1316,8 @@ fn event_block(
             own.new_ends.set(ends.clone());
             own.new_amount.set(planned_amount.clone());
             own.new_note.set(note.clone());
+            own.new_away.set(away);
+            own.new_no_gym.set(no_gym);
             own.new_mode
                 .set(if extra { "extra" } else { "total" }.into());
             id.with_value(|id| own.toggle(id, "dates"));
@@ -1284,6 +1344,9 @@ fn event_block(
             </div>
             {(!details.note.is_empty()).then(|| view! {
                 <p class=cn([MUTED, "mt-2"])>{details.note.clone()}</p>
+            })}
+            {place_line(details.away, details.no_gym).map(|line| view! {
+                <p class=cn([MUTED, "mt-2"])>{line}</p>
             })}
             {same}
             <div class="mt-3">{body}</div>
@@ -1386,6 +1449,7 @@ fn event_block(
                     }}
                     <Field label="The amount is" id=field_id("new-mode")>{mode_select(field_id("new-mode"), own.new_mode)}</Field>
                     {note_field(field_id("new-note"), own.new_note)}
+                    {place_fields(own.new_away, own.new_no_gym)}
                     <Button submit=true size=Size::Sm disabled=Signal::derive(move || ui.busy.get())>"Save"</Button>
                 </form>
             </Show>
@@ -1804,6 +1868,8 @@ mod tests {
             ends: "2026-12-28".into(),
             extra: false,
             note: "With Sanne".into(),
+            away: true,
+            no_gym: false,
             name: "Sanne's birthday".into(),
         }
     }
@@ -1909,6 +1975,7 @@ mod tests {
         );
         assert_eq!(draft.due_on, "2026-12-23");
         assert_eq!(event.note, "With Sanne");
+        assert!(event.away && !event.no_gym);
         assert_eq!(event.entry_id.as_deref(), Some("g1"));
         assert_eq!(event.link, EventLink::Kept);
         assert_eq!(event.transaction_ids, ["t1"]);

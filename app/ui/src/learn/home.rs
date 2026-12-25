@@ -180,7 +180,7 @@ pub fn Map() -> impl IntoView {
                     {next}
                     <div class=METRIC_STRIP>
                         <Metric label="Lessons done">{format!("{} of {}", home.lessons_done, home.lessons)}</Metric>
-                        {metric("Streak", days(home.streak), (home.streak > 0).then(|| (Tone::Accent, "Going".to_owned())))}
+                        {metric("Streak", days(home.streak), (home.streak > 0).then(|| (Tone::Accent, if home.away.is_some() { "Kept while away" } else { "Going" }.to_owned())))}
                         {metric(
                             "To review",
                             if due == 1 { "1 question".to_owned() } else { format!("{due} questions") },

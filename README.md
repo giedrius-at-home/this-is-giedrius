@@ -136,14 +136,20 @@ All off until switched on in Settings (the third app on the home screen):
   with a "Send test" button; Gisel's opening lines are written by Mistral.
 - **Gisel's daily voice brief**: at the chosen hour (08:00 by default) the
   server takes the state, every summary Money and Move have at that moment
-  (groups, plans, goals, events, forecasts, gym, food, body, watch; never a
+  (groups, plans, goals, events, forecasts, gym, food, body, watch, lessons; never a
   transaction or an account), and Mistral writes a short script on how you are
   doing against your plans. It picks its own focus and sees its last five
   scripts, so the days differ. Voxtral speaks it, and the phone gets a push that
   opens the player on Overview. Every number Gisel says is checked against
   the facts; otherwise fixed words are used. Events on now or just over are
   told with their name, cost and the optional note you wrote on them ("my mom
-  visited, I paid for nearly everything"), and are never roasted. With "Also send it on Telegram",
+  visited, I paid for nearly everything"), and are never roasted. Limits are
+  taken as your own choice: a low one is never called too small, only going
+  ahead of it is a problem, and days without spending are praised. "About
+  you" (Settings → Money → Daily voice brief) is background in your own
+  words for the brief, the daily email and Move's newsletter; next to it they
+  read what an everyday day costs you at home and away, worked out each day
+  from the last half year. With "Also send it on Telegram",
   the brief also arrives as a Telegram voice message from the speaker's own
   bot: make one bot each for Gisel and Rafael with @BotFather, paste the
   tokens in the brief card (stored as `telegram-bot-gisel` and
@@ -580,6 +586,16 @@ nothing from Google unless a synced file was copied there.
   flagged "Removed from the calendar", to keep in the app or drop. Settings
   lists what was read and what each entry became. Nothing is written to
   Google.
+
+- **Days that are not like home**: tick "Away from home" or "No gym there" on
+  an event (`away`, `no_gym`) and everything reads it, from its first day to
+  its last. Away: the brief and the daily email do not judge you by your days
+  at home, forecasts made of those days are left out, and a day without study
+  breaks no streak in Learn. No gym: Move's plan rests (no reminder, no
+  planned day, no count of days off, no broken streak), in Move, the brief,
+  the email and the newsletter. Nothing is copied: Money's events are read
+  each time (`other_days` in `crates/core/src/events.rs`, `follow_events` in
+  `move-commands` and `learn-commands`), so a changed event shows at once.
 
 - **What is read and kept**: the title, the times and the location of each
   entry; never the descriptions or the guests. The window runs from the

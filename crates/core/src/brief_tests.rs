@@ -681,6 +681,8 @@ fn an_event_is_told_with_its_note_and_cost_and_handled_gently() {
             note: "My mom visited, I paid for nearly everything.".into(),
             when: "ended 4 days ago".into(),
             spent: "€200".into(),
+            away: false,
+            no_gym: false,
         }]
     );
     let settings = BriefSettings {
@@ -733,6 +735,7 @@ fn only_events_on_now_or_just_over_are_told() {
 #[test]
 fn the_state_comes_with_its_rules_and_its_figures_may_be_said() {
     let mut f = today_facts();
+    f.state = Default::default();
     let settings = BriefSettings::default();
     assert!(!system_prompt(&settings, &f).contains("whole picture"));
     assert!(!allowed_numbers(&f).contains(&"12,345".to_owned()));
@@ -745,4 +748,115 @@ fn the_state_comes_with_its_rules_and_its_figures_may_be_said() {
     let prompt = system_prompt(&settings, &f);
     assert!(prompt.contains("whole picture") && !prompt.contains('{'));
     assert!(allowed_numbers(&f).contains(&"12,345".to_owned()));
+}
+
+/// In Lithuania since the 19th, ticked away and without a gym, with no
+/// budget of its own; the bank was read this morning.
+fn in_lithuania() -> (Snapshot, Vec<EventClaim>) {
+    let mut snap = snap();
+    snap.transactions
+        .retain(|t| t.occurred_at.date() < "2026-11-20".parse::<Date>().unwrap());
+    snap.sync_health = (Some(now().timestamp()), None, false);
+    let mut trip = crate::events::tests::claim("2026-11-19", "2026-12-10");
+    trip.name = "In Lithuania".into();
+    trip.currency = Currency::eur();
+    trip.unpriced = true;
+    trip.away = true;
+    trip.no_gym = true;
+    (snap, vec![trip])
+}
+
+#[test]
+fn quiet_days_away_are_good_news_and_the_cap_is_a_choice() {
+    let (snap, trip) = in_lithuania();
+    let low = vec![(Currency::eur(), vec![group("Groceries", "200", "10")])];
+    let f = facts(&low, &[], &snap, &now(), &HashMap::new(), &trip);
+    // The last purchase was on the 17th: the 18th to the 24th were quiet.
+    assert_eq!(f.days_without_spending, 7);
+    assert_eq!(f.spent_yesterday, ["€0"]);
+    assert_eq!(f.left[0].cap, "€200");
+    assert_eq!(f.left[0].pace, "inside the cap");
+    assert!(f.events[0].is_on() && f.events[0].away && f.events[0].no_gym);
+    let prompt = system_prompt(&BriefSettings::default(), &f);
+    for rule in [
+        "A low cap is a decision, not a shortage",
+        "is away from home right now",
+        "the gym plan rests",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+    assert!(!prompt.contains('{'));
+    assert!(
+        fixed_brief(&f, &BriefSettings::default())
+            .script
+            .contains("7 days in a row without spending anything")
+    );
+    // Over the cap's pace is still said.
+    let fast = vec![(Currency::eur(), vec![group("Groceries", "200", "190")])];
+    let f = facts(&fast, &[], &snap, &now(), &HashMap::new(), &trip);
+    assert_eq!(f.left[0].pace, "ahead of the cap");
+}
+
+#[test]
+fn an_old_ledger_claims_no_quiet_days() {
+    let (mut snap, trip) = in_lithuania();
+    snap.sync_health = (None, None, false);
+    let f = facts(&limits(), &[], &snap, &now(), &HashMap::new(), &trip);
+    assert_eq!(f.days_without_spending, 0);
+    assert!(f.spent_yesterday.is_empty());
+}
+
+#[test]
+fn the_rules_of_a_trip_end_with_it() {
+    let (snap, mut trip) = in_lithuania();
+    trip[0].ends = "2026-11-23".parse().unwrap();
+    let f = facts(&limits(), &[], &snap, &now(), &HashMap::new(), &trip);
+    let prompt = system_prompt(&BriefSettings::default(), &f);
+    assert!(prompt.contains("A low cap is a decision"));
+    assert!(!prompt.contains("away from home right now") && !prompt.contains("gym plan rests"));
+}
+
+#[test]
+fn a_usual_day_is_told_apart_at_home_and_away() {
+    let (snap, trip) = with_trip();
+    let mut trip = trip;
+    trip[0].away = true;
+    let days = |events: &[EventClaim]| {
+        facts(&limits(), &[], &snap, &now(), &HashMap::new(), events)
+            .state
+            .money
+            .pop()
+            .unwrap()
+            .lines
+    };
+    // €200 in one payment is no usual day, so the trip's days are at €0.
+    let lines = days(&trip);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    // €465 over 27 October to 24 November less the three days away.
+    assert!(
+        lines[0].starts_with("At home: about €18 a day on everyday things, mostly Groceries"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines[1],
+        "Away from home: about €0 a day on everyday things (over 3 days)."
+    );
+    // An event that is not ticked is neither.
+    trip[0].away = false;
+    assert_eq!(days(&trip).len(), 1);
+}
+
+#[test]
+fn what_the_owner_wrote_about_themselves_is_checked() {
+    let about = |text: &str| {
+        validate(BriefSettings {
+            about: text.into(),
+            ..BriefSettings::default()
+        })
+    };
+    assert_eq!(
+        about(" €200 is my choice. ").unwrap().about,
+        "€200 is my choice."
+    );
+    assert!(about(&"x".repeat(MAX_ABOUT + 1)).is_err());
 }

@@ -44,14 +44,19 @@ fn metrics(t: Report) -> impl IntoView + use<> {
         off_facts.push(("Today".to_owned(), "Planned gym day".to_owned()));
     }
     let left = t.week_target.saturating_sub(t.week_sessions);
-    let mut week_facts = vec![(
-        "Still to go".to_owned(),
-        if left == 0 {
-            "Plan met".to_owned()
-        } else {
-            left.to_string()
-        },
-    )];
+    let mut week_facts = Vec::new();
+    if let Some(event) = &t.gym_rest {
+        off_facts.push(("Plan".to_owned(), format!("Rests: {event}")));
+    } else {
+        week_facts.push((
+            "Still to go".to_owned(),
+            if left == 0 {
+                "Plan met".to_owned()
+            } else {
+                left.to_string()
+            },
+        ));
+    }
     if t.streak_weeks > 0 {
         week_facts.push((
             "Weeks on plan in a row".to_owned(),

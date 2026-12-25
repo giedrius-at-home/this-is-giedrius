@@ -70,8 +70,12 @@ pub struct Home {
     pub next: Option<NextUp>,
     /// Questions due for review today.
     pub due: u32,
-    /// Days in a row with something done, today or yesterday included.
+    /// Days in a row with something done, today or yesterday included. A
+    /// day away from home without study does not break it.
     pub streak: u32,
+    /// The event that has the owner away from home today.
+    #[serde(default)]
+    pub away: Option<String>,
     /// The last fourteen days, oldest first.
     pub days: Vec<Day>,
     pub lessons: u32,

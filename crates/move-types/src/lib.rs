@@ -1527,7 +1527,11 @@ pub struct Today {
     pub week_target: u32,
     /// Today is a planned gym day.
     pub planned_today: bool,
-    /// Weeks in a row (before this one) that met the plan.
+    /// The event without a gym that is on today: the gym plan rests.
+    #[serde(default)]
+    pub gym_rest: Option<String>,
+    /// Weeks in a row (before this one) that met the plan. Days without a
+    /// gym ask for nothing, and a week of only those is passed over.
     pub streak_weeks: u32,
     /// The last 12 weeks, oldest first; the last is this week.
     pub weeks: Vec<Week>,

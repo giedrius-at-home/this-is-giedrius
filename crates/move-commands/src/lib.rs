@@ -108,6 +108,26 @@ pub fn load_food_tables(service: &Service) {
     }
 }
 
+/// Tell Move the days without a gym as Money's events (`finance`) have them
+/// now, so a change to an event shows in Move at once. Called before Move
+/// is asked anything; days that cannot be read are none, and Move answers.
+pub fn follow_events(moves: &Service, finance: &this_is_giedrius_core::service::Service) {
+    let days = finance
+        .other_days()
+        .inspect_err(|why| eprintln!("move: the events' days could not be read ({why})"))
+        .unwrap_or_default();
+    moves.set_gym_rest(
+        days.into_iter()
+            .filter(|d| d.no_gym)
+            .map(|d| move_core::GymRest {
+                event: d.name,
+                from: d.from,
+                to: d.to,
+            })
+            .collect(),
+    );
+}
+
 /// Where Move keeps its data: `MOVE_DB`, or `move.sqlite3` in the
 /// application's data folder (on the Mac, beside the ledger).
 pub fn db_path() -> Result<std::path::PathBuf, String> {

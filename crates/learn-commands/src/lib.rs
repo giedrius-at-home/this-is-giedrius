@@ -264,6 +264,25 @@ pub fn run_tutor_with(
     Some(answer())
 }
 
+/// Tell Learn the days away from home as Money's events (`finance`) have
+/// them now, before it is asked anything; days that cannot be read are none.
+pub fn follow_events(learn: &Service, finance: &this_is_giedrius_core::service::Service) {
+    let days = finance
+        .other_days()
+        .inspect_err(|why| eprintln!("learn: the events' days could not be read ({why})"))
+        .unwrap_or_default();
+    learn.set_away(
+        days.into_iter()
+            .filter(|d| d.away)
+            .map(|d| learn_core::Away {
+                event: d.name,
+                from: d.from,
+                to: d.to,
+            })
+            .collect(),
+    );
+}
+
 /// Where Learn keeps its data: `LEARN_DB`, or `learn.sqlite3` in the
 /// application's data folder.
 pub fn db_path() -> Result<std::path::PathBuf, String> {

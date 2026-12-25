@@ -37,8 +37,9 @@ fn usually(usual: Option<Decimal>, currency: &Currency) -> String {
 }
 
 /// Money's state from the day's `report`, the goals in `snap` and the
-/// `wishes`.
-pub fn money(report: &Dashboard, snap: &Snapshot, wishes: &[Wish]) -> Vec<StateTopic> {
+/// `wishes`. While the owner is `away` the forecasts are left out: they are
+/// made of days at home.
+pub fn money(report: &Dashboard, snap: &Snapshot, wishes: &[Wish], away: bool) -> Vec<StateTopic> {
     let mut out: Vec<StateTopic> = Vec::new();
     let mut topic = |name: &str, lines: Vec<String>| {
         if !lines.is_empty() {
@@ -50,12 +51,12 @@ pub fn money(report: &Dashboard, snap: &Snapshot, wishes: &[Wish]) -> Vec<StateT
     };
     topic("Overall", overall(report));
     topic("This month", this_month(report));
-    topic("Spending groups this month", groups(report));
+    topic("Spending groups this month", groups(report, away));
     topic("Plans missed month after month", overruns(report));
     topic("Months before", months(report));
     topic("How often, this week", visits(report));
-    topic("Coming up", coming(report));
-    topic("Savings", savings(report));
+    topic("Coming up", coming(report, away));
+    topic("Savings", savings(report, away));
     topic("Goals", goals(report, snap));
     topic("Events", events(report));
     topic("Wishes", wish_lines(wishes));
@@ -154,7 +155,7 @@ fn this_month(report: &Dashboard) -> Vec<String> {
 
 /// Each group's month: spent with its largest categories, the limit, where
 /// it ends, and its usual month.
-fn groups(report: &Dashboard) -> Vec<String> {
+fn groups(report: &Dashboard, away: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for c in &report.monthly_spending.currencies {
         let m = |v| say_money(v, &c.currency);
@@ -198,7 +199,7 @@ fn groups(report: &Dashboard) -> Vec<String> {
             if let Some(f) = report
                 .spending_forecasts
                 .iter()
-                .find(|f| f.group == name && f.currency == c.currency)
+                .find(|f| !away && f.group == name && f.currency == c.currency)
             {
                 line.push_str(&format!("; {} expected by month end", m(f.expected)));
             }
@@ -274,10 +275,20 @@ fn visits(report: &Dashboard) -> Vec<String> {
         .collect()
 }
 
-fn coming(report: &Dashboard) -> Vec<String> {
+fn coming(report: &Dashboard, away: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for f in &report.daily_forecasts {
         let m = |v| say_money(v, &f.currency);
+        if away {
+            lines.push(format!(
+                "Next seven days: {} planned. Until month end: {} still planned, {} still to \
+                 come in.",
+                m(f.next_week_planned),
+                m(f.month_remaining_planned),
+                m(f.month_remaining_income)
+            ));
+            continue;
+        }
         lines.push(format!(
             "Next seven days: about {} of everyday spending and {} planned.",
             m(f.next_week_habit),
@@ -307,16 +318,24 @@ fn coming(report: &Dashboard) -> Vec<String> {
     lines
 }
 
-fn savings(report: &Dashboard) -> Vec<String> {
+fn savings(report: &Dashboard, away: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for o in &report.savings_outlooks {
         let m = |v| say_money(v, &o.currency);
-        lines.push(format!(
-            "By {}: {} saved if the habits stay, {} if the plan is kept.",
-            day_name(&o.through),
-            m(o.expected_savings),
-            m(o.planned_savings)
-        ));
+        lines.push(if away {
+            format!(
+                "By {}: {} saved if the plan is kept.",
+                day_name(&o.through),
+                m(o.planned_savings)
+            )
+        } else {
+            format!(
+                "By {}: {} saved if the habits stay, {} if the plan is kept.",
+                day_name(&o.through),
+                m(o.expected_savings),
+                m(o.planned_savings)
+            )
+        });
         if let Some(score) = o.behavior_score {
             let why: Vec<&str> = o.deductions.iter().map(|d| d.reason.as_str()).collect();
             lines.push(if why.is_empty() {
@@ -363,13 +382,13 @@ fn goals(report: &Dashboard, snap: &Snapshot) -> Vec<String> {
         .collect()
 }
 
-/// The events, without the unpriced ones: with no amount they have no
-/// plan to tell.
+/// The events. One without a budget (none yet, or €0) has no plan to tell,
+/// so only one that is on now is told, as what it is.
 fn events(report: &Dashboard) -> Vec<String> {
     report
         .events
         .iter()
-        .filter(|e| !e.row.wish.event.as_ref().is_some_and(|d| d.unpriced))
+        .filter(|e| !unbudgeted(&e.row.wish) || e.phase == EventPhase::Running)
         .map(|e| {
             let w = &e.row.wish;
             let m = |v| say_money(v, &w.currency);
@@ -383,6 +402,9 @@ fn events(report: &Dashboard) -> Vec<String> {
                 .filter(|n| !n.is_empty())
                 .map_or_else(String::new, |n| format!(" ({n})"));
             let how = match (e.phase, e.pace) {
+                (EventPhase::Running, _) if unbudgeted(w) => {
+                    format!("on now, {} spent, no budget set for it", m(e.spent))
+                }
                 (EventPhase::Upcoming, _) => format!("still to come, {} planned", m(w.amount)),
                 (EventPhase::Past, _) => format!("over, {} spent", m(e.spent)),
                 (EventPhase::Running, Pace::Over) => {
@@ -395,6 +417,10 @@ fn events(report: &Dashboard) -> Vec<String> {
             format!("{}{note}{dates}: {how}.", speakable(&w.name))
         })
         .collect()
+}
+
+fn unbudgeted(wish: &Wish) -> bool {
+    wish.is_plain_event() || wish.event.as_ref().is_some_and(|d| d.unpriced)
 }
 
 fn wish_lines(wishes: &[Wish]) -> Vec<String> {
@@ -461,7 +487,7 @@ mod tests {
         let snap = db.snap();
         let report = crate::dashboard::dashboard(&db.store, &snap, &now(), None).unwrap();
         let wishes = crate::wishes::store::load_wishes(db.store.connection()).unwrap();
-        let state = money(&report, &snap, &wishes);
+        let state = money(&report, &snap, &wishes, false);
         let text = serde_json::to_string(&state).unwrap();
         assert!(
             text.contains("Parents in NL (My mom visited), 20 October to 30 October: on now"),
@@ -487,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unpriced_event_is_not_told_to_the_ai() {
+    fn an_unpriced_event_is_told_only_while_it_is_on() {
         let db = db();
         let snap = db.snap();
         let mut report = crate::dashboard::dashboard(&db.store, &snap, &now(), None).unwrap();
@@ -532,6 +558,19 @@ mod tests {
         )
         .events;
         assert_eq!(report.events.len(), 2);
+        for e in &mut report.events {
+            e.phase = EventPhase::Running;
+        }
+        let lines = events(&report);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("In Lithuania") && l.ends_with("no budget set for it.")),
+            "{lines:?}"
+        );
+        for e in &mut report.events {
+            e.phase = EventPhase::Upcoming;
+        }
         let lines = events(&report);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("Parents in NL"), "{lines:?}");

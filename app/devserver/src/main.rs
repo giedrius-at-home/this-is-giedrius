@@ -141,7 +141,9 @@ fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
         return Err("The tutor is asked on the server only.".to_owned());
     }
     if cmd.starts_with("learn_") {
-        return learn_commands::run(LEARN.as_ref().map_err(Clone::clone)?, cmd, args)
+        let learn = LEARN.as_ref().map_err(Clone::clone)?;
+        learn_commands::follow_events(learn, service);
+        return learn_commands::run(learn, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if move_commands::ASKS_A_MODEL.contains(&cmd) || move_commands::SERVER_ONLY.contains(&cmd) {
@@ -157,7 +159,9 @@ fn run(service: &Service, cmd: &str, args: Value) -> Result<Value, String> {
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     if cmd.starts_with("move_") {
-        return move_commands::run(MOVES.as_ref().map_err(Clone::clone)?, cmd, args)
+        let moves = MOVES.as_ref().map_err(Clone::clone)?;
+        move_commands::follow_events(moves, service);
+        return move_commands::run(moves, cmd, args)
             .unwrap_or_else(|| Err(format!("unknown command {cmd}")));
     }
     match cmd {

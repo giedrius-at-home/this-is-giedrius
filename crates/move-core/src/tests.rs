@@ -2687,3 +2687,60 @@ fn a_jars_size_and_a_whole_plates_figures_are_put_right_in_what_was_saved() {
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// The days `from` to `to` without a gym.
+fn village(from: &str, to: &str) -> Vec<GymRest> {
+    vec![GymRest {
+        event: "In Lithuania".into(),
+        from: from.parse().unwrap(),
+        to: to.parse().unwrap(),
+    }]
+}
+
+#[test]
+fn the_gym_plan_rests_where_there_is_no_gym() {
+    let (s, dir) = service();
+    s.save_settings(Settings {
+        gym_days: vec![5],
+        sessions_per_week: 1,
+        ..Settings::default()
+    })
+    .unwrap();
+    s.save_exercise(pull_ups("2026-12-11")).unwrap();
+    // Friday the 25th, two weeks after the last session.
+    let now = at("2026-12-25T16:30:00Z");
+    assert!(s.reminder_due(now).unwrap().is_some());
+    assert_eq!(s.today("2026-12-25").unwrap().streak_weeks, 0);
+
+    s.set_gym_rest(village("2026-12-14", "2027-01-10"));
+    assert_eq!(s.reminder_due(now).unwrap(), None);
+    let today = s.today("2026-12-25").unwrap();
+    assert_eq!(today.gym_rest.as_deref(), Some("In Lithuania"));
+    assert!(!today.planned_today);
+    assert_eq!(today.streak_weeks, 1, "a week without a gym breaks nothing");
+    let lines = s.habit_lines("2026-12-25").unwrap().join(" ");
+    assert!(
+        lines.contains("The gym plan rests: no gym during In Lithuania."),
+        "{lines}"
+    );
+    assert!(!lines.contains("since the last gym session"), "{lines}");
+    assert!(!lines.contains("planned sessions"), "{lines}");
+    let issue = format!("{:?}", s.newsletter("2026-12-27").unwrap());
+    assert!(issue.contains("The gym plan rests"), "{issue}");
+
+    // The event moved or its tick went: the plan is back at once.
+    s.set_gym_rest(Vec::new());
+    assert!(s.reminder_due(now).unwrap().is_some());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_week_partly_without_a_gym_asks_for_its_part() {
+    let (s, dir) = service();
+    s.set_gym_rest(village("2026-12-17", "2026-12-20"));
+    let week = |d: &str| s.sessions_asked(d.parse().unwrap(), 4);
+    // Three of the seven days have a gym.
+    assert_eq!(week("2026-12-14"), 2);
+    assert_eq!(week("2026-12-21"), 4);
+    std::fs::remove_dir_all(dir).ok();
+}

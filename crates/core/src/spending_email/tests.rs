@@ -610,3 +610,32 @@ fn a_test_email_is_made_from_the_ledger() {
     assert!(message.html_body.unwrap().contains("Your day in full."));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_forecast_from_home_is_no_warning_while_away() {
+    let db = crate::writes::fixture::db();
+    let snap = db.snap();
+    let now = crate::writes::fixture::now();
+    let ctx = Ctx::new(&snap, &now);
+    let (_, golden) = golden();
+    let mut risk = Risk {
+        groups: vec![AtRiskGroup {
+            group: "Groceries".into(),
+            currency: Currency::eur(),
+            spent: Decimal::ZERO,
+            expected: Decimal::from(390),
+            upper: Decimal::from(450),
+            limit: Decimal::from(200),
+            daily_room: Decimal::from(8),
+        }],
+        forecasts: golden.forecasts.clone(),
+        ..Risk::default()
+    };
+    let mut spent = risk.clone();
+    assert!(!away_risk(&mut risk, &ctx), "nothing is spent yet");
+    // Money that is really gone is still a warning, without the forecast.
+    spent.groups[0].spent = Decimal::from(210);
+    assert!(away_risk(&mut spent, &ctx));
+    assert_eq!(spent.groups.len(), 1);
+    assert!(spent.forecasts.is_empty());
+}

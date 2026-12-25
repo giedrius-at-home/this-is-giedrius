@@ -21,7 +21,7 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     Button, CONTROL, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Help, Input, Select,
-    Variant, cn,
+    TEXT_AREA, Variant, cn,
 };
 
 #[derive(Serialize)]
@@ -56,6 +56,7 @@ struct Draft {
     length: RwSignal<String>,
     match_mood: RwSignal<bool>,
     style: RwSignal<String>,
+    about: RwSignal<String>,
     telegram: RwSignal<bool>,
     telegram_chat: RwSignal<String>,
     owner_name: RwSignal<String>,
@@ -111,6 +112,7 @@ impl Draft {
             length: RwSignal::new("normal".into()),
             match_mood: RwSignal::new(true),
             style: RwSignal::new(String::new()),
+            about: RwSignal::new(String::new()),
             telegram: RwSignal::new(false),
             telegram_chat: RwSignal::new(String::new()),
             owner_name: RwSignal::new(String::new()),
@@ -129,6 +131,7 @@ impl Draft {
         self.length.set(length_value(s.length).into());
         self.match_mood.set(s.match_mood);
         self.style.set(s.style.clone());
+        self.about.set(s.about.clone());
         self.telegram.set(s.telegram);
         self.telegram_chat.set(s.telegram_chat.clone());
         self.owner_name.set(s.owner_name.clone());
@@ -156,6 +159,7 @@ impl Draft {
             length: length_of(&self.length.get_untracked()),
             match_mood: self.match_mood.get_untracked(),
             style: self.style.get_untracked(),
+            about: self.about.get_untracked(),
             telegram: self.telegram.get_untracked(),
             telegram_chat: self.telegram_chat.get_untracked(),
             owner_name: self.owner_name.get_untracked(),
@@ -521,6 +525,17 @@ pub fn BriefCard() -> impl IntoView {
                 </Field>
                 <Field label="Style note" id="brief-style" hint="Your own words on how they talk, up to 300 characters, no numbers. For example: more Spanish words, drier humour, shorter sentences.">
                     <Input id="brief-style" value=draft.style />
+                </Field>
+                <Field label="About you" id="brief-about" class="sm:col-span-full" hint="What they should know before they judge you, up to 600 characters: how you live at home and away, what you decided on purpose. The brief, the daily email and Move's newsletter all read it.">
+                    <textarea
+                        id="brief-about"
+                        rows="4"
+                        maxlength="600"
+                        placeholder="In Lithuania I stay with family in a village: no gym, and I hardly spend. A low budget there is my choice."
+                        class=TEXT_AREA
+                        prop:value=move || draft.about.get()
+                        on:input=move |e| draft.about.set(event_target_value(&e))
+                    ></textarea>
                 </Field>
             </div>
             {check(
