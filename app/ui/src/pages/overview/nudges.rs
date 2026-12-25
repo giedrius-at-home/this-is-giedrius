@@ -530,7 +530,7 @@ pub fn OverviewNudges() -> impl IntoView {
             .into_any()
         } else {
             let tiles = list.into_iter().map(tile).collect_view();
-            view! { <ul class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{tiles}</ul> }
+            view! { <div class="@container"><ul class="mt-4 grid gap-3 @xl:grid-cols-2 @6xl:grid-cols-3">{tiles}</ul></div> }
                 .into_any()
         };
         Some(view! {
