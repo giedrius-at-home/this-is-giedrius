@@ -3,24 +3,25 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use leptos::html;
 use leptos::prelude::*;
 
 use super::arrange::{DROP_TARGET, DropTarget, drag_after, drag_left};
 use super::{CardTitle, Heading, Icon, Lucide, Size, Variant, button_class, cn};
+use crate::browser;
 
 /// Two columns from `md`, one below; the gap is `.page-stack`'s 1.5rem.
 const PANEL_LIST: &str = "grid min-w-0 gap-6 md:grid-cols-2";
-/// From this window width (1200px) a page has room for a side column.
-/// `SIDE_LIST`, `SIDE_MAIN` and `SIDE_COLUMN` say it as `min-[75rem]`.
-const SIDE_FROM: f64 = 1200.0;
+/// From this width of the page itself (not the window, which may hold more
+/// beside it) there is room for a side column.
+const SIDE_FROM: f64 = 1100.0;
 /// A page with a side column: the main column and a 20rem one beside it.
-const SIDE_LIST: &str =
-    "min-[75rem]:grid-cols-[minmax(0,1fr)_20rem] min-[75rem]:items-start min-[75rem]:gap-x-8";
-/// The two columns. Below `SIDE_FROM` they are no boxes at all: their panels
-/// are the list's own, in the saved order (`order`).
+const SIDE_LIST: &str = "grid min-w-0 grid-cols-[minmax(0,1fr)_20rem] items-start gap-6 gap-x-8";
+/// The two columns. Without room for both they are no boxes at all: their
+/// panels are the list's own, in the saved order (`order`).
 const COLUMN: &str = "contents";
-const SIDE_MAIN: &str = "min-w-0 gap-6 min-[75rem]:grid min-[75rem]:grid-cols-2";
-const SIDE_COLUMN: &str = "min-w-0 gap-6 min-[75rem]:grid min-[75rem]:grid-cols-1";
+const SIDE_MAIN: &str = "grid min-w-0 grid-cols-2 gap-6";
+const SIDE_COLUMN: &str = "grid min-w-0 grid-cols-1 gap-6";
 /// Safety net: an open panel whose body rendered nothing takes no room. A
 /// panel's `shown` is the primary way to draw nothing.
 const EMPTY_OPEN_HIDDEN: &str = "has-[>[aria-expanded=true]+div:empty]:hidden";
@@ -41,30 +42,33 @@ const FOLDED_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 te
 /// Edit layout, a panel with nothing to show now: one muted row on the rule.
 const QUIET_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 text-fg-muted";
 
-/// The window is wide enough for the side column to stand beside the main one.
-pub fn side_beside() -> bool {
-    window()
-        .inner_width()
-        .ok()
-        .and_then(|w| w.as_f64())
-        .is_some_and(|w| w >= SIDE_FROM)
-}
-
-/// A page's panels: `main`, and `side` beside it on a wide window while
-/// `columns` (both have a panel). Each panel says its place in the saved
-/// order (`PanelFrame`'s `order`).
+/// A page's panels: `main`, and `side` beside it while `columns` (both have a
+/// panel) and the list is wide enough, which `beside` is told. Each panel
+/// says its place in the saved order (`PanelFrame`'s `order`).
 #[component]
 pub fn PanelList(
     #[prop(into)] columns: Signal<bool>,
+    beside: RwSignal<bool>,
     main: Children,
     side: Children,
 ) -> impl IntoView {
-    let class =
-        move |on: &'static str, base: &'static str| cn([base, if columns.get() { on } else { "" }]);
+    let list = NodeRef::<html::Div>::new();
+    let watch = StoredValue::new_local(None::<browser::WidthWatch>);
+    Effect::new(move |_| {
+        if let Some(el) = list.get() {
+            watch.set_value(Some(browser::WidthWatch::new(&el, move |width| {
+                let room = width >= SIDE_FROM;
+                if beside.try_get_untracked() != Some(room) {
+                    beside.try_set(room);
+                }
+            })));
+        }
+    });
+    let two = Memo::new(move |_| columns.get() && beside.get());
     view! {
-        <div class=move || class(SIDE_LIST, PANEL_LIST)>
-            <div class=move || class(SIDE_MAIN, COLUMN)>{main()}</div>
-            <div class=move || class(SIDE_COLUMN, COLUMN)>{side()}</div>
+        <div node_ref=list class=move || if two.get() { SIDE_LIST } else { PANEL_LIST }>
+            <div class=move || if two.get() { SIDE_MAIN } else { COLUMN }>{main()}</div>
+            <div class=move || if two.get() { SIDE_COLUMN } else { COLUMN }>{side()}</div>
         </div>
     }
 }

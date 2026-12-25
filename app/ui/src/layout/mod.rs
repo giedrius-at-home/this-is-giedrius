@@ -15,7 +15,7 @@ use crate::ds::arrange::{
 use crate::ds::patterns::{ACTIONS, PLOT_UNREADABLE};
 use crate::ds::{
     Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery,
-    PanelAction, PanelFrame, PanelList, Size, Variant, side_beside,
+    PanelAction, PanelFrame, PanelList, Size, Variant,
 };
 use crate::plots::PlotView;
 use crate::plots::builder::{FilterOptions, PlotBuilder, Saving};
@@ -598,6 +598,8 @@ pub fn PageView(
         })
     };
     let target = RwSignal::new(None::<(String, bool)>);
+    // The page is wide enough to draw its side column.
+    let beside = RwSignal::new(false);
     // The plot builder, while open.
     let building = RwSignal::new(None::<Building>);
     // Why "Add a panel" refused the last pick.
@@ -705,7 +707,7 @@ pub fn PageView(
                     return;
                 };
                 // Beside the main column, a drop also takes the panel to the target's column.
-                let crosses = side_beside()
+                let crosses = beside.get_untracked()
                     && items
                         .with_untracked(|v| v.iter().any(|i| i.panel == from && i.side != side));
                 let to = position(&from)
@@ -920,6 +922,7 @@ pub fn PageView(
                 })}
                 <PanelList
                     columns=columns
+                    beside=beside
                     main=Box::new(move || column(false).into_any())
                     side=Box::new(move || column(true).into_any())
                 />
