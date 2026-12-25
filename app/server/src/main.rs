@@ -702,9 +702,10 @@ fn send_newsletter(app: &App, issue: &move_core::newsletter::Issue) -> Result<()
         .map_err(|why| format!("{why} Add it in Settings → Money → Daily voice brief."))?;
     let bot = Bot { api, token: &token };
     let chat = telegram_chat(app, &bot)?;
+    let about = format!("{} {}", brief.about, app.service.can_do().replace('"', "'"));
     let words = move_parts(app)?
         .ask(
-            &newsletter::system(persona.name(), &brief.owner_name, &brief.about),
+            &newsletter::system(persona.name(), &brief.owner_name, about.trim()),
             "The week's overview could not be written",
             &moves(app)?.settings()?.text_model,
             &newsletter::prompt(issue),

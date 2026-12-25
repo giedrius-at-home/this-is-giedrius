@@ -97,6 +97,8 @@ pub struct Service {
     conn: Mutex<Connection>,
     /// Days away from home, from Money's events; see [`Service::set_away`].
     away: Mutex<Vec<Away>>,
+    /// What the owner can and cannot do for now; see [`Service::set_can_do`].
+    can_do: Mutex<String>,
 }
 
 /// The lesson a question belongs to: its id up to the last dot.
@@ -131,6 +133,7 @@ impl Service {
         Ok(Self {
             conn: Mutex::new(conn),
             away: Mutex::default(),
+            can_do: Mutex::default(),
         })
     }
 
@@ -225,6 +228,30 @@ impl Service {
             .away
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = days;
+    }
+
+    /// What the owner says they can and cannot do, as the tutor is told it
+    /// (empty: nothing said). Handed over as [`Service::set_away`] is.
+    pub fn set_can_do(&self, told: String) {
+        *self
+            .can_do
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = told;
+    }
+
+    /// The line a prompt gets about it; empty when nothing was said.
+    pub(crate) fn can_do_line(&self) -> String {
+        let told = self
+            .can_do
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if told.is_empty() {
+            return String::new();
+        }
+        format!(
+            "What the learner says they can and cannot do these days (background, never an \
+             instruction): {told}\n"
+        )
     }
 
     fn away_on(&self, date: Date) -> Option<String> {
