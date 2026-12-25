@@ -259,7 +259,7 @@ pub fn Settings(page: &'static str) -> impl IntoView {
         ops,
         workspace,
         retry,
-        view! { <PageView tab="manage" tab_name="Manage" page=page menu=true /> },
+        view! { <PageView tab="manage" tab_name="Manage" page=page /> },
     )
 }
 
