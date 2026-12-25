@@ -56,6 +56,10 @@ pub struct EventClaim {
     pub owns: Owns,
     /// Made from the calendar with no amount yet: it gets no verdict.
     pub unpriced: bool,
+    /// The owner is away from home on its days.
+    pub away: bool,
+    /// There is no gym on its days.
+    pub no_gym: bool,
 }
 
 /// Planned event wishes, earliest start first, then by wish id.
@@ -110,6 +114,8 @@ pub fn claims(wishes: &[Wish]) -> Vec<EventClaim> {
                     Owns::Days
                 },
                 unpriced: event.unpriced,
+                away: event.away,
+                no_gym: event.no_gym,
             })
         })
         .collect();
@@ -154,6 +160,57 @@ pub fn recent(claims: &[EventClaim], today: Date) -> Vec<&EventClaim> {
         .collect();
     out.sort_by_key(|c| std::cmp::Reverse(c.ends));
     out
+}
+
+/// The events to tell a model about on `today`: those that explain the
+/// money, and any other on now (at €0 it still says where the owner is).
+pub fn told(claims: &[EventClaim], today: Date) -> Vec<&EventClaim> {
+    let mut out = recent(claims, today);
+    out.extend(
+        claims
+            .iter()
+            .filter(|c| c.owns == Owns::Nothing && on_now(c, today)),
+    );
+    // What is on now first, and a trip before what happens during it.
+    out.sort_by_key(|c| (!on_now(c, today), !(c.away || c.no_gym)));
+    out
+}
+
+fn on_now(claim: &EventClaim, day: Date) -> bool {
+    claim.starts <= day && day <= claim.ends
+}
+
+/// Days that are not like the ones at home, as the owner ticked them on an
+/// event. Money, Move and Learn all read the same ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherDays {
+    /// The event's name.
+    pub name: String,
+    pub from: Date,
+    /// The last day, included.
+    pub to: Date,
+    pub away: bool,
+    pub no_gym: bool,
+}
+
+/// The days the owner is away from home or without a gym.
+pub fn other_days(claims: &[EventClaim]) -> Vec<OtherDays> {
+    claims
+        .iter()
+        .filter(|c| c.away || c.no_gym)
+        .map(|c| OtherDays {
+            name: c.name.clone(),
+            from: c.starts,
+            to: c.ends,
+            away: c.away,
+            no_gym: c.no_gym,
+        })
+        .collect()
+}
+
+/// Whether the owner is away from home on `day`.
+pub fn is_away(claims: &[EventClaim], day: Date) -> bool {
+    claims.iter().any(|c| c.away && on_now(c, day))
 }
 
 /// The event a transaction belongs to: one that picked it by hand, else
@@ -515,6 +572,8 @@ pub(crate) mod tests {
             saved: Decimal::ZERO,
             owns: Owns::Days,
             unpriced: false,
+            away: false,
+            no_gym: false,
         }
     }
 
@@ -1093,5 +1152,24 @@ pub(crate) mod tests {
         let mut e = claim("2026-11-30", "2026-12-05");
         e.tied.insert("n1".into(), "naturalis".into());
         assert!(owner(&[e], "n1", date(2026, 11, 20), &eur(), false, false).is_some());
+    }
+
+    #[test]
+    fn an_event_at_zero_still_says_where_the_owner_is() {
+        let trip = with_details(event("e", "0", "2026-12-22", "2027-01-10"), |d| {
+            d.away = true;
+            d.no_gym = true;
+        });
+        let claims = claims(&[trip]);
+        assert_eq!(claims[0].owns, Owns::Nothing);
+        assert_eq!(told(&claims, date(2026, 12, 25)).len(), 1);
+        assert!(told(&claims, date(2027, 1, 11)).is_empty());
+        let days = other_days(&claims);
+        assert_eq!(
+            (days[0].from, days[0].to),
+            (date(2026, 12, 22), date(2027, 1, 10))
+        );
+        assert!(is_away(&claims, date(2027, 1, 10)));
+        assert!(!is_away(&claims, date(2027, 1, 11)));
     }
 }

@@ -607,9 +607,7 @@ fn password_set() -> bool {
 }
 
 fn moves(app: &App) -> Result<&move_core::Service, String> {
-    app.moves
-        .as_ref()
-        .ok_or_else(|| "Move's data could not be opened on the server.".to_owned())
+    moves_now(app).ok_or_else(|| "Move's data could not be opened on the server.".to_owned())
 }
 
 fn calendar(app: &App) -> Result<&calendar_core::Service, String> {
@@ -662,6 +660,21 @@ fn reconcile_with(run: impl FnOnce() -> Result<Reconciled, String>) {
     }
 }
 
+/// Move, knowing the days without a gym as they are now. Everything on the
+/// server reaches Move through here, so a change to an event shows at once.
+fn moves_now(app: &App) -> Option<&move_core::Service> {
+    let moves = app.moves.as_ref()?;
+    move_commands::follow_events(moves, &app.service);
+    Some(moves)
+}
+
+/// Learn, knowing the days away from home as they are now.
+fn learn_now(app: &App) -> Option<&learn_core::Service> {
+    let learn = app.learn.as_ref()?;
+    learn_commands::follow_events(learn, &app.service);
+    Some(learn)
+}
+
 /// The server's date today, `YYYY-MM-DD`.
 fn today() -> String {
     jiff::Zoned::now().date().to_string()
@@ -691,7 +704,7 @@ fn send_newsletter(app: &App, issue: &move_core::newsletter::Issue) -> Result<()
     let chat = telegram_chat(app, &bot)?;
     let words = move_parts(app)?
         .ask(
-            &newsletter::system(persona.name(), &brief.owner_name),
+            &newsletter::system(persona.name(), &brief.owner_name, &brief.about),
             "The week's overview could not be written",
             &moves(app)?.settings()?.text_model,
             &newsletter::prompt(issue),
@@ -722,7 +735,7 @@ fn newsletter_now(app: &App) -> Result<String, String> {
 
 /// The week's overview on its day and hour, once (Move → Plan).
 fn newsletter_tick(app: &App) -> Result<(), String> {
-    let Some(moves) = &app.moves else {
+    let Some(moves) = moves_now(app) else {
         return Ok(());
     };
     let now = jiff::Timestamp::now();
@@ -748,10 +761,7 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
         return ok(newsletter_now(app));
     }
     if cmd.starts_with("learn_") {
-        let learn = app
-            .learn
-            .as_ref()
-            .ok_or("Learn's data could not be opened on the server.")?;
+        let learn = learn_now(app).ok_or("Learn's data could not be opened on the server.")?;
         // The tutor on the model chosen in Settings; on Mistral, with the
         // key and the model from there. One try a turn: a question to the
         // tutor has a deadline of a minute, and the tunnel gives up near
@@ -1045,7 +1055,7 @@ fn writer(app: &App) -> MistralEmail {
 /// not open.
 fn email_news(app: &App, date: &str) -> EmailNews {
     let mut news = EmailNews::default();
-    if let Some(moves) = app.moves.as_ref() {
+    if let Some(moves) = moves_now(app) {
         news.moves.habits = moves
             .habit_lines(date)
             .inspect_err(|why| eprintln!("daily email: no Move habits ({why})"))
@@ -1063,7 +1073,7 @@ fn email_news(app: &App, date: &str) -> EmailNews {
         news.charts
             .extend(this_is_giedrius_notify::daily::move_charts(moves, date));
     }
-    if let Some(learn) = app.learn.as_ref() {
+    if let Some(learn) = learn_now(app) {
         match learn.home(date) {
             Ok(home) => {
                 news.learn = this_is_giedrius_notify::daily::learn_state(&home);
@@ -1339,8 +1349,20 @@ fn brief_status(app: &App, voices: bool) -> Result<BriefStatus, String> {
 /// are going, and its state up to the day before. Empty when Move is not
 /// open or has nothing to say.
 fn move_news(app: &App, date: &str) -> MoveNews {
-    let Some(moves) = app.moves.as_ref() else {
-        return MoveNews::default();
+    let learn = learn_now(app)
+        .and_then(|learn| {
+            learn
+                .home(date)
+                .inspect_err(|why| eprintln!("brief: no Learn ({why})"))
+                .ok()
+        })
+        .map(|home| this_is_giedrius_notify::daily::learn_state(&home))
+        .unwrap_or_default();
+    let Some(moves) = moves_now(app) else {
+        return MoveNews {
+            learn,
+            ..MoveNews::default()
+        };
     };
     let habits = moves
         .habit_lines(date)
@@ -1359,7 +1381,11 @@ fn move_news(app: &App, date: &str) -> MoveNews {
             lines: s.lines,
         })
         .collect();
-    MoveNews { habits, state }
+    MoveNews {
+        habits,
+        state,
+        learn,
+    }
 }
 
 /// "Make today's brief now": written, spoken and pushed, outside the
@@ -1441,7 +1467,7 @@ fn push_test(app: &App) -> Result<String, String> {
 /// "You have been 3 days off the gym. Do you want to go today?": to every
 /// phone with notifications on, at most once a day (Move → Plan).
 fn gym_reminder(app: &App) -> Result<(), String> {
-    let (Some(moves), Some(pusher)) = (&app.moves, &app.pusher) else {
+    let (Some(moves), Some(pusher)) = (moves_now(app), &app.pusher) else {
         return Ok(());
     };
     let now = jiff::Timestamp::now();
@@ -1472,7 +1498,7 @@ fn gym_reminder(app: &App) -> Result<(), String> {
 /// "Measuring day": what is due to be measured, to every phone with
 /// notifications on, on the morning of the measuring day (Settings → Move).
 fn measure_reminder(app: &App) -> Result<(), String> {
-    let (Some(moves), Some(pusher)) = (&app.moves, &app.pusher) else {
+    let (Some(moves), Some(pusher)) = (moves_now(app), &app.pusher) else {
         return Ok(());
     };
     let now = jiff::Timestamp::now();

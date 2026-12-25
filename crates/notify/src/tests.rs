@@ -260,6 +260,7 @@ fn the_brief_retries_once_when_a_number_is_invented_then_speaks() {
             left: "€160".into(),
             per_day: "€27".into(),
             days_left: 6,
+            ..BriefLeft::default()
         }],
         ..BriefFacts::default()
     };

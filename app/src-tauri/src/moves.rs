@@ -35,9 +35,11 @@ impl Local {
             .0
             .as_ref()
             .map_err(|e| format!("Move's data could not be opened: {e}"))?;
+        let finance = app.state::<Service>();
+        move_commands::follow_events(moves, &finance);
         move_commands::Parts {
             moves,
-            finance: &app.state::<Service>(),
+            finance: &finance,
             assistant: &app.state::<Assistant>(),
         }
         .run(cmd, args)

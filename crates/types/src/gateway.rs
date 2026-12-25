@@ -550,6 +550,13 @@ pub struct EventDetails {
     /// server only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_name: bool,
+    /// The owner is away from home on its days: the usual days at home say
+    /// nothing about them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
+    /// There is no gym on its days, so the gym plan rests.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_gym: bool,
 }
 
 /// How an event stands with the calendar.
@@ -833,6 +840,8 @@ mod tests {
                 unpriced: false,
                 picked_only: false,
                 own_name: false,
+                away: false,
+                no_gym: false,
             })
         );
         let kind: WishKind =
@@ -854,7 +863,15 @@ mod tests {
         assert_eq!(event.link, EventLink::App);
         assert!(!event.unpriced && !event.picked_only && !event.own_name);
         let back = serde_json::to_string(&EventDetails::default()).unwrap();
-        for field in ["entry_id", "link", "unpriced", "picked_only", "own_name"] {
+        for field in [
+            "entry_id",
+            "link",
+            "unpriced",
+            "picked_only",
+            "own_name",
+            "away",
+            "no_gym",
+        ] {
             assert!(!back.contains(field), "{field} in {back}");
         }
         // A whole stored event wish, as finance.sqlite3 holds it today.
@@ -876,6 +893,8 @@ mod tests {
             unpriced: true,
             picked_only: true,
             own_name: true,
+            away: true,
+            no_gym: true,
             ..EventDetails::default()
         };
         let text = serde_json::to_string(&linked).unwrap();

@@ -99,9 +99,20 @@ fn days_between(from: Date, to: Date) -> i64 {
         .unwrap_or(0)
 }
 
+/// Days in a row without a gym, and the event that says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GymRest {
+    pub event: String,
+    pub from: Date,
+    /// The last day, included.
+    pub to: Date,
+}
+
 #[derive(Debug)]
 pub struct Service {
     conn: Mutex<Connection>,
+    /// Days without a gym, from Money's events; see [`Service::set_gym_rest`].
+    gym_rest: Mutex<Vec<GymRest>>,
     photos: PathBuf,
 }
 
@@ -227,6 +238,7 @@ impl Service {
             .join("move-photos");
         Ok(Self {
             conn: Mutex::new(conn),
+            gym_rest: Mutex::default(),
             photos,
         })
     }
@@ -2894,6 +2906,41 @@ impl Service {
         })
     }
 
+    // ---- days without a gym ---------------------------------------------
+
+    /// The days without a gym, as Money's events have them now. The app
+    /// hands them over before Move is asked anything, so nothing is kept
+    /// here that could go stale. The plan, the streak, the reminder, the
+    /// newsletter and the brief's lines all follow them.
+    pub fn set_gym_rest(&self, days: Vec<GymRest>) {
+        *self
+            .gym_rest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = days;
+    }
+
+    /// The event that leaves `date` without a gym.
+    fn gym_rest_on(&self, date: Date) -> Option<String> {
+        self.gym_rest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|r| r.from <= date && date <= r.to)
+            .map(|r| r.event.clone())
+    }
+
+    /// The sessions the week from `monday` asks for: `target` over the days
+    /// that had a gym, rounded up.
+    fn sessions_asked(&self, monday: Date, target: u32) -> u32 {
+        let open = (0..7)
+            .filter(|i| {
+                self.gym_rest_on(monday.saturating_add(i64::from(*i).days()))
+                    .is_none()
+            })
+            .count() as u32;
+        (target * open).div_ceil(7)
+    }
+
     // ---- today and the reminder -----------------------------------------
 
     pub fn today(&self, date: &str) -> Res<Today> {
@@ -2919,8 +2966,19 @@ impl Service {
             .collect();
         let mut streak = 0;
         let mut week = this_week.saturating_sub(7.days());
-        while per_week.get(&week).copied().unwrap_or(0) >= settings.sessions_per_week {
-            streak += 1;
+        // The events' days are few, so weeks passed over come to an end;
+        // before the first session there is nothing to count.
+        let first = gym.first().copied().map(monday);
+        while first.is_some_and(|first| week >= first) {
+            let asked = self.sessions_asked(week, settings.sessions_per_week);
+            let had = per_week.get(&week).copied().unwrap_or(0);
+            if had < asked {
+                break;
+            }
+            // A whole week without a gym neither counts nor breaks it.
+            if asked > 0 || had > 0 {
+                streak += 1;
+            }
             week = week.saturating_sub(7.days());
         }
         let eaten = Self::foods_where(&conn, "WHERE date = ?1", &[&today.to_string()])?;
@@ -2952,6 +3010,7 @@ impl Service {
             )
             .optional())?;
         let has_workout = workout.is_some();
+        let gym_rest = self.gym_rest_on(today);
         let measure_due = Self::measure_due(&conn, today, settings.scan_every_weeks)?;
         Ok(Today {
             date: today.to_string(),
@@ -2959,9 +3018,11 @@ impl Service {
             last_gym: last.map(|l| l.to_string()),
             week_sessions: per_week.get(&this_week).copied().unwrap_or(0),
             week_target: settings.sessions_per_week,
-            planned_today: settings
-                .gym_days
-                .contains(&(today.weekday().to_monday_one_offset() as u8)),
+            planned_today: gym_rest.is_none()
+                && settings
+                    .gym_days
+                    .contains(&(today.weekday().to_monday_one_offset() as u8)),
+            gym_rest,
             streak_weeks: streak,
             weeks,
             food_entries: eaten.len() as u32,
@@ -3123,8 +3184,9 @@ pub fn measure_text(due: &[String]) -> Option<(String, String)> {
 
 /// What the reminder says for `today`, when it has something to say.
 pub fn reminder_text(today: &Today, after_days: u32) -> Option<(String, String)> {
-    // Logged, or seen by the watch: either way the day is done.
-    if today.workout.is_some() || today.days_since_gym == Some(0) {
+    // Logged, or seen by the watch: either way the day is done. Without a
+    // gym there is nothing to remind of.
+    if today.gym_rest.is_some() || today.workout.is_some() || today.days_since_gym == Some(0) {
         return None;
     }
     let week = format!(

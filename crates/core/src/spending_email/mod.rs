@@ -539,11 +539,11 @@ pub const WRITER_SYSTEM: &str = "You are Gisel, a woman from Spain who coaches t
 budget: nonchalant, straight to the point, no drama, with one natural Spanish word such as vale, \
 venga, ojo or tranqui. Return JSON with subject and body only. Body: two short sentences, under \
 sixty words. Say how the owner is doing against their plan; what you focus on is up to you. No numbers, amounts, products, names of merchants, or \
-invented purchases. Exact figures are added by code. Example: {\"subject\":\"Gisel: ojo with the \
+invented purchases. Every limit is one the owner chose on purpose: never call it too small. Exact figures are added by code. Example: {\"subject\":\"Gisel: ojo with the \
 budget 👀\",\"body\":\"Vale, your savings goal needs a little love. Check what is left before \
 the next optional purchase.\"} When the input has events, they are occasions the owner spent on \
-on purpose. Work out from the name and the note (their own words) what each was about; the owner \
-lives in the Netherlands, so \"Parents in NL\" means family visited and the owner, as the host, \
+on purpose. Work out from the name and the note (their own words) what each was about; the owner's \
+home is in the Netherlands, so \"Parents in NL\" means family visited and the owner, as the host, \
 naturally paid for almost everything. Be lenient: never scold what an event cost, give it a warm \
 word. When the input has state, it is everything the app knows \
 about their money, summed up: read it all and choose what is worth saying, but repeat none of its \
@@ -930,6 +930,20 @@ fn fresh(snap: &Snapshot, now: Timestamp) -> bool {
         .is_some_and(|t| now.duration_since(t) <= SignedDuration::from_secs(STALE_SECONDS))
 }
 
+/// The risk while the owner is away from home, without what is only a
+/// forecast from days at home: a group stays when its own spending is ahead
+/// of its limit. Whether anything is left to warn about.
+fn away_risk(risk: &mut Risk, ctx: &Ctx) -> bool {
+    risk.groups
+        .retain(|g| crate::brief::ahead_of(ctx, g.limit, g.spent));
+    risk.windows.retain(|w| w.signal.alert);
+    risk.forecasts.clear();
+    !(risk.groups.is_empty()
+        && risk.windows.is_empty()
+        && risk.salary_at_risk.is_empty()
+        && risk.next_month_shortfall.is_empty())
+}
+
 /// The risk email also says what pushed today over, when it did, and its
 /// writer knows the events of late.
 fn with_day(
@@ -942,8 +956,12 @@ fn with_day(
     let Some(mut risk) = risk else {
         return Ok(None);
     };
-    let ticks = crate::day_summary::load_ticks(store.connection())?;
     let events = crate::wishes::store::load_event_claims(store.connection())?;
+    let away = crate::events::is_away(&events, now.date());
+    if away && !away_risk(&mut risk, &Ctx::new(snap, now)) {
+        return Ok(None);
+    }
+    let ticks = crate::day_summary::load_ticks(store.connection())?;
     let day = crate::day_summary::day_summary(
         &crate::day_summary::limits(report),
         snap,
@@ -960,7 +978,7 @@ fn with_day(
         })
         .collect();
     let wishes = crate::wishes::store::load_wishes(store.connection())?;
-    risk.state = crate::state::money(report, snap, &wishes);
+    risk.state = crate::state::money(report, snap, &wishes, away);
     Ok(Some(risk))
 }
 
@@ -1105,7 +1123,11 @@ impl Service {
                 &zoned,
             )?;
             let facts = crate::brief::facts_of(&report, store, snap, &zoned)?;
-            let charts = daily::money_charts(&report);
+            let mut charts = daily::money_charts(&report);
+            // A forecast of days at home says nothing while away.
+            if facts.events.iter().any(|e| e.away && e.is_on()) {
+                charts.retain(|c| !daily::HOME_FORECASTS.contains(&c.id.as_str()));
+            }
             let preparing = report.savings_outlooks.is_empty() && !snap.accounts.is_empty();
             Ok(Some((risk, facts, charts, preparing)))
         })?;
@@ -1118,6 +1140,8 @@ impl Service {
             return Err("Savings forecast is still preparing".into());
         }
         let news = news(&facts.date);
+        let persona = self.brief_settings()?;
+        facts.about = crate::brief::speakable(&persona.about);
         facts.move_habits = news.moves.habits;
         facts.state.moves = news.moves.state;
         facts.state.learn = news.learn;
@@ -1141,7 +1165,6 @@ impl Service {
                 .unwrap_or_default(),
             charts,
         };
-        let persona = self.brief_settings()?;
         let (layout, _) = if settings.ai_writer {
             daily::compose(&content, &persona, writer)
         } else {

@@ -105,6 +105,9 @@ impl Local {
         finance: &this_is_giedrius_core::service::Service,
         assistant: &Assistant,
     ) -> Result<Value, String> {
+        if let Ok(learn) = &self.learn {
+            crate::follow_events(learn, finance);
+        }
         if !ASKS_A_MODEL.contains(&cmd) {
             return self.answer(cmd, args, Provider::default(), || {
                 Err("This command asks no model.".to_owned())

@@ -318,7 +318,13 @@ pub fn learn_state(home: &Home) -> Vec<StateTopic> {
         "Lessons done: {}.",
         of(home.lessons_done, home.lessons, "in the whole curriculum")
     )];
+    if let Some(event) = &home.away {
+        lines.push(format!(
+            "Away from home ({event}): a day without study breaks no streak."
+        ));
+    }
     lines.push(match home.streak {
+        0 if home.away.is_some() => "No streak to keep.".to_owned(),
         0 => "No streak: nothing was done today or yesterday.".to_owned(),
         1 => "Streak: 1 day with something done.".to_owned(),
         n => format!("Streak: {n} days in a row with something done."),
