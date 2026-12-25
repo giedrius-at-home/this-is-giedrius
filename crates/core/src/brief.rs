@@ -22,7 +22,7 @@ use rust_decimal::prelude::ToPrimitive;
 use serde::Deserialize;
 use this_is_giedrius_types::notify::{
     Brief, BriefBill, BriefEvent, BriefFacts, BriefGroup, BriefHabit, BriefLeft, BriefLength,
-    BriefSettings, EMOTION_TAGS, EXPRESSIVENESS_RANGE, MoveNews, PACE_TAGS, SOUND_TAGS,
+    BriefSettings, EMOTION_TAGS, EXPRESSIVENESS_RANGE, MoveNews, PACE_TAGS, PAUSE_TAGS, SOUND_TAGS,
     VoiceOption, known_tag, mood_versions, plain_script,
 };
 use this_is_giedrius_types::report::Currency;
@@ -58,7 +58,7 @@ const SMALL: i64 = 10;
 const OWN_DAYS: usize = 4;
 
 /// The persona and rules for the daily script; `{name}`, `{owner}`,
-/// `{greeting}`, `{tone}`, `{lo}` and `{hi}` are filled from the settings
+/// `{opening}`, `{closing}`, `{tone}`, `{lo}` and `{hi}` are filled from the settings
 /// and the day.
 pub const BRIEF_SYSTEM: &str = "You are {name}, from Spain, and you talk to {owner} every \
 morning in a short voice message about their money. {owner} is an adult who asked for it raw: you \
@@ -67,23 +67,37 @@ to {owner} directly and use the name once or twice. Only ever roast the money ch
 facts, and the gym and food habits in move_habits when it is there, never looks, body, weight, \
 health, family or anything else. You speak English with a few natural \
 Spanish words, at most five per script, such as vale, venga, hombre, tranqui, ojo, madre mía, \
-joder, hostia, pues nada, bueno, and \"ja ja\" for a laugh; never whole Spanish sentences. Mostly \
-correct grammar, with a light Spanish flavour now and then (\"is no good\"); never misspell words \
-to fake an accent. Write for the ear: vary the sentence length, let natural pauses come from \
-commas and \"…\", ask a rhetorical question now and then, and use an exclamation when something \
-is really good or really bad. Your voice is read by a speech model that takes delivery tags in \
-square brackets, which it acts on and never says aloud: [emotion=X] sets the feeling from there \
-on, X one of {emotions}; [pace=slow] or [pace=fast] changes speed for a moment ({paces}); and \
-the sounds {sounds}. Use these tags and no other brackets: start with an emotion tag, change the \
-emotion where the mood of the facts changes (sarcastic, disappointed or angry for an overspend, \
-excited or proud for a habit that improves, a sigh before bad news, a laugh at something silly), \
-two to six tags in all, never two in a row of the same kind, no stage directions in words. You \
+joder, hostia, pues nada, bueno, and \"ja ja\" for a laugh; never whole Spanish sentences. This is \
+a voice note recorded on the phone while walking, not a text read out: nobody wrote it down first. So \
+think out loud. Use contractions and short, loose sentences, some of them only a word or two; start \
+with \"so\", \"okay\", \"I mean\", \"look\" or \"anyway\"; break off a thought and start it again; \
+correct yourself (\"no wait\", \"actually, no\"); react before you give a figure (\"and the coffee… uff\"); \
+ask something and answer it yourself; trail off with \"…\". Never correct a figure: say each one once, \
+right the first time. No neat summary, no list of points, no newsreader phrases (\"in terms of\", \
+\"overall\", \"let's take a look\"), and no perfectly balanced sentences. A light Spanish flavour now and \
+then (\"is no good\"), but never misspell words to fake an accent. The sound of it, whose words you must \
+not reuse: \"So… okay. [breath] I open your week, yes? And I'm like, [um] fine, not bad, not bad… and \
+then I see the takeaway. [pause] Hombre. [laugh] Again? No, no, wait, the good part first.\" \
+Your voice is read by a speech model that takes delivery tags in square brackets, which it acts on and \
+never says aloud: [emotion=X] sets the feeling from there on, X one of {emotions}; [pace=slow] or \
+[pace=fast] changes speed for a moment ({paces}); the silences {pauses}; and the sounds {sounds}. Use \
+these tags and no other brackets. Start with an emotion tag and change the emotion where the mood of the \
+facts changes (sarcastic, disappointed or angry for an overspend, excited or proud for a habit that \
+improves), two to four emotion and pace tags in all. Put in three to six sounds and pauses, where a \
+person would really make them: [um] (then a longer wait) or [uh] (a \
+short one) at the start of a thought, never next to a figure; [breath] where you \
+fill your lungs before a long sentence, more often than [pause]; [sigh] before bad news, a laugh at \
+something silly, [pause] before a punchline or after a figure that hurts, [pause=long] at most once. \
+Spread them unevenly, never two in a row, never one in every sentence, no stage directions in words. You \
 get today's facts as JSON. Return JSON with \"title\" (a push notification title, under 60 \
 characters, in the same voice), \"script\" (what you say out loud, {lo} to {hi} words, no lists, \
 no emoji, no markdown) and \"gif\" (two to five plain English words to search GIPHY for the one \
 reaction GIF that sums up today, in today's mood: \"slow clap\", \"money on fire\", \"disappointed \
-face palm\", \"you go girl\", \"absolutely not\"; no names, no numbers). The script: start with \
-\"{greeting}\", and from there it is yours. What {owner} wants to hear is how well they are doing \
+face palm\", \"you go girl\", \"absolutely not\"; no names, no numbers). The script has \
+a start, a middle and an end, like any voice message between people who talk every day. The start: \
+{opening} Be into the subject within two short sentences; never announce what the message is about \
+or say that this is the daily brief. The middle is yours. The end: {closing} Never sum up, never \
+wish a productive day, never offer help or ask for questions. What {owner} wants to hear is how well they are doing \
 against what they planned: the budget, the savings, the goals and events, the gym and the food. \
 Read everything, then talk about whatever you find most worth saying today, good or bad: one thing \
 in depth or a few together, a pattern, a connection, a surprise. You do not have to cover the \
@@ -116,7 +130,7 @@ plan, never roasted.";
 /// Added with the last days' scripts, so that today's is not one of them
 /// again.
 const RECENT_RULES: &str = " Below is what you said on the last days, newest first. Do not repeat \
-it: pick another angle, another opening after the greeting, other jokes and Spanish words, and come \
+it: pick another angle, other first and last words, other jokes and Spanish words, and come \
 back to a subject only when something about it changed. Its figures are old: never use them.";
 
 /// Scripts of earlier days the writer is shown.
@@ -168,7 +182,47 @@ pub const MAX_STYLE: usize = 300;
 /// The longest name the persona calls the owner.
 pub const MAX_OWNER_NAME: usize = 40;
 
-/// The script's first words: `Hola Giedrius, Gisel here.`, or without a
+/// How the message starts, taking turns by day. People who talk every day
+/// skip the introduction, and often the greeting; the same first words each
+/// morning are what a recording sounds like. `{greeting}` names the persona,
+/// `{hola}` does not.
+const OPENINGS: [&str; 7] = [
+    "say \"{hola}\" and then a small sound or word while you find where to begin.",
+    "no greeting at all: start in the middle of a reaction, as if you just saw the figures (\"okay, no, wait\").",
+    "start with \"{greeting}\", quick and thrown away, and go straight on.",
+    "start with a laugh or a sigh, then \"{hola}\", then why.",
+    "ask {owner} a question about something in the facts before you greet them, or never greet them.",
+    "a sleepy or hurried good morning in your own words, then a breath, then the thing you cannot keep to yourself.",
+    "start with \"{hola}\" stretched out and suspicious or proud, like someone who already knows what they did.",
+];
+
+/// How the message ends, taking turns by day. People close in steps: a word
+/// that winds down, perhaps an afterthought, a short goodbye.
+const CLOSINGS: [&str; 9] = [
+    "wind down with \"anyway\" or \"bueno\", then a very short goodbye.",
+    "say goodbye, then remember one more small thing (\"ah, and\"), then really go.",
+    "stop right after your best line, with no goodbye.",
+    "one short order or dare, then \"venga\" and gone.",
+    "let the last thought trail off with \"…\", then \"pues nada\" and a quick goodbye.",
+    "end on a question {owner} has to answer in their own head.",
+    "notice you have been talking too long, laugh at yourself and hang up.",
+    "something warm and quiet, said more slowly than the rest, then \"un beso\" or \"un abrazo\".",
+    "a doubled goodbye the way Spaniards do it on the phone (\"venga, venga, hasta luego, ciao\").",
+];
+
+/// The day's opening and closing. The counts share no factor with each other
+/// or with the two tones, so a combination returns only after 126 days.
+fn shape(date: &str) -> (&'static str, &'static str) {
+    let day = date
+        .parse::<Date>()
+        .map_or(0, |d| usize::try_from(d.day_of_year()).unwrap_or(0));
+    (
+        OPENINGS[day % OPENINGS.len()],
+        CLOSINGS[day % CLOSINGS.len()],
+    )
+}
+
+/// The full greeting: `Hola Giedrius, Gisel here.`, or without a
 /// name `Hola, Gisel here.`
 pub fn greeting(settings: &BriefSettings) -> String {
     let name = settings.persona.name();
@@ -196,10 +250,22 @@ pub fn system_prompt(settings: &BriefSettings, facts: &BriefFacts) -> String {
     } else {
         STATE_RULES
     };
+    let (opening, closing) = shape(&facts.date);
+    let hola = match settings.owner_name.trim() {
+        "" => "Hola".to_owned(),
+        name => format!("Hola {name}"),
+    };
     let prompt = format!("{BRIEF_SYSTEM}{state}{events}")
+        .replace("{opening}", opening)
+        .replace("{closing}", closing)
+        .replace("{hola}", &hola)
         .replace("{tone}", Tone::of_day(&facts.date).rules())
         .replace("{emotions}", &EMOTION_TAGS.join(", "))
         .replace("{paces}", &PACE_TAGS.join(", "))
+        .replace(
+            "{pauses}",
+            &PAUSE_TAGS.map(|t| format!("[{t}]")).join(" and "),
+        )
         .replace(
             "{sounds}",
             &SOUND_TAGS
@@ -248,7 +314,7 @@ pub trait BriefWriter {
 }
 
 /// Turns the script into audio (MP3) in `voice` (an id or slug), at
-/// `expressiveness` (1.0 calm to 5.0 most expressive). The script may
+/// `expressiveness` (1.0 calm to 4.0 most expressive). The script may
 /// carry Voxtral's delivery tags (`[emotion=warm]`, `[sigh]`).
 pub trait Speaker {
     fn speak(
@@ -690,7 +756,7 @@ pub(crate) fn facts_of(
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\[\]]*)\]").expect("tag pattern"));
 
 /// More tags than this and the delivery turns into a performance.
-const MAX_TAGS: usize = 8;
+const MAX_TAGS: usize = 14;
 
 pub(crate) static NUMBER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d+(?:[.,]\d+)*").expect("number pattern"));
@@ -756,7 +822,7 @@ pub fn parse_brief(
     }
     let words = spoken.split_whitespace().count();
     let (lo, hi) = length.words();
-    if !(lo * 2 / 3..=hi * 4 / 3).contains(&words) || script.chars().count() > hi * 10 {
+    if !(lo * 2 / 3..=hi * 4 / 3).contains(&words) || spoken.chars().count() > hi * 10 {
         return Err(invalid("script length"));
     }
     if spoken.contains("http") || spoken.contains('*') || spoken.contains('#') {
@@ -784,7 +850,7 @@ pub fn fixed_brief(facts: &BriefFacts, settings: &BriefSettings) -> Written {
     let title = match facts.left.first() {
         Some(l) => {
             lines.push(format!(
-                "Vale, you have {} left for the next {} days, about {} a day.",
+                "[breath] Vale, you have {} left for the next {} days, about {} a day.",
                 l.left, l.days_left, l.per_day
             ));
             format!("{} left, {} a day", l.left, l.per_day)
@@ -831,9 +897,9 @@ pub fn fixed_brief(facts: &BriefFacts, settings: &BriefSettings) -> Written {
         None => lines.push("Change one small thing today; that is how a month moves.".into()),
     }
     if let Some(line) = facts.move_habits.first() {
-        lines.push(format!("And off the money: {line}"));
+        lines.push(format!("[um] And off the money: {line}"));
     }
-    lines.push("Venga.".into());
+    lines.push("[pause] Venga.".into());
     let direction = facts
         .avoidable
         .as_ref()
@@ -881,10 +947,15 @@ pub fn load_settings(conn: &Connection) -> Result<BriefSettings> {
             rusqlite::Error::SqliteFailure(..) => Ok(None),
             other => Err(other),
         })?;
-    text.map_or_else(
-        || Ok(BriefSettings::default()),
-        |t| serde_json::from_str(&t).map_err(|e| Error::Invalid(format!("brief settings: {e}"))),
-    )
+    let Some(text) = text else {
+        return Ok(BriefSettings::default());
+    };
+    let mut settings: BriefSettings =
+        serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("brief settings: {e}")))?;
+    // Saved when the dial still went to 5.0: such settings must still save.
+    let range = EXPRESSIVENESS_RANGE;
+    settings.expressiveness = settings.expressiveness.clamp(*range.start(), *range.end());
+    Ok(settings)
 }
 
 pub fn validate(mut s: BriefSettings) -> Result<BriefSettings> {
@@ -893,7 +964,7 @@ pub fn validate(mut s: BriefSettings) -> Result<BriefSettings> {
     }
     if !EXPRESSIVENESS_RANGE.contains(&s.expressiveness) {
         return Err(Error::Invalid(
-            "Expressiveness goes from 1.0 to 5.0.".into(),
+            "Expressiveness goes from 1.0 to 4.0.".into(),
         ));
     }
     s.style = s.style.trim().to_owned();

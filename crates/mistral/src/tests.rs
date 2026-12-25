@@ -106,7 +106,7 @@ fn speech_decodes_the_audio() {
     let body: Value = serde_json::from_str(&seen[0].body).unwrap();
     assert_eq!(body["voice_id"], "v-1");
     assert_eq!(body["response_format"], "mp3");
-    assert_eq!(body["model"], "voxtral-mini-tts-3-0");
+    assert_eq!(body["model"], "voxtral-mini-tts-3-1");
     assert_eq!(body["expressiveness"], 1.4);
     assert_eq!(body["input"], "Hola, Gisel here.");
 }
@@ -133,6 +133,54 @@ fn refused_expressiveness_is_dropped_and_tried_again() {
     let second: Value = serde_json::from_str(&seen[1].body).unwrap();
     assert_eq!(first["expressiveness"], 1.6);
     assert!(second.get("expressiveness").is_none());
+}
+
+#[test]
+fn the_whole_expressiveness_range_reaches_the_voice() {
+    let audio = base64::engine::general_purpose::STANDARD.encode(b"ID3");
+    let answer = json!({ "audio_data": audio }).to_string();
+    let (url, server) = serve(vec![(200, answer.clone()), (200, answer)]);
+    let mistral = client(&url);
+    mistral.speech("Hola.", None, Some(3.2)).unwrap();
+    mistral.speech("Hola.", None, Some(9.0)).unwrap();
+    let sent: Vec<Value> = server
+        .join()
+        .unwrap()
+        .iter()
+        .map(|s| serde_json::from_str(&s.body).unwrap())
+        .collect();
+    assert_eq!(sent[0]["expressiveness"], 3.2);
+    assert_eq!(sent[1]["expressiveness"], 4.0);
+}
+
+#[test]
+fn a_refused_model_hands_over_to_the_older_one_without_pause_tags() {
+    let audio = base64::engine::general_purpose::STANDARD.encode(b"ID3");
+    let (url, server) = serve(vec![
+        (400, "{}".into()),
+        (400, "{}".into()),
+        (200, json!({ "audio_data": audio }).to_string()),
+    ]);
+    let bytes = client(&url)
+        .speech(
+            "Hola. [pause] So[pause=long] [sigh] no.",
+            Some("v"),
+            Some(2.5),
+        )
+        .unwrap();
+    assert_eq!(bytes, b"ID3");
+    let seen = server.join().unwrap();
+    let last: Value = serde_json::from_str(&seen[2].body).unwrap();
+    assert_eq!(last["model"], "voxtral-mini-tts-3-0");
+    assert_eq!(last["expressiveness"], 2.5);
+    assert_eq!(last["input"], "Hola. … So… [sigh] no.");
+}
+
+#[test]
+fn a_wrong_key_is_not_tried_again() {
+    let (url, server) = serve(vec![(401, "{}".into())]);
+    assert!(client(&url).speech("Hola.", None, Some(2.0)).is_err());
+    assert_eq!(server.join().unwrap().len(), 1);
 }
 
 #[test]
