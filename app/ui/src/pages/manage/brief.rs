@@ -519,8 +519,8 @@ pub fn BriefCard() -> impl IntoView {
                         disabled=Signal::derive(move || busy.get())
                     />
                 </Field>
-                <Field label="Expressiveness" id="brief-expressive" hint="1.0 is calm, 2.0 very lively and 5.0 the most feeling; past 3.0 the voice may drift.">
-                    <Input id="brief-expressive" value=draft.expressiveness kind="range" min="1.0" max="5.0" step="0.1" />
+                <Field label="Expressiveness" id="brief-expressive" hint="1.0 is calm, 2.0 very lively and 4.0 the most feeling. Turn it up when it sounds flat, down when it sounds forced.">
+                    <Input id="brief-expressive" value=draft.expressiveness kind="range" min="1.0" max="4.0" step="0.1" />
                     <span class=HINT>{expressive_label}</span>
                 </Field>
                 <Field label="Style note" id="brief-style" hint="Your own words on how they talk, up to 300 characters, no numbers. For example: more Spanish words, drier humour, shorter sentences.">

@@ -242,8 +242,9 @@ impl BriefLength {
 /// Expressiveness the speech starts at: 2.0, in tenths.
 pub const DEFAULT_EXPRESSIVENESS: u8 = 20;
 
-/// The range Voxtral takes, in tenths: 1.0 (calm) to 5.0 (most expressive).
-pub const EXPRESSIVENESS_RANGE: std::ops::RangeInclusive<u8> = 10..=50;
+/// The range Voxtral 3.1 takes, in tenths: 1.0 (calm) to 4.0 (most
+/// expressive).
+pub const EXPRESSIVENESS_RANGE: std::ops::RangeInclusive<u8> = 10..=40;
 
 /// Manage → Settings → Daily voice brief. Every field has a default, so
 /// settings saved by older builds still load.
@@ -260,7 +261,7 @@ pub struct BriefSettings {
     pub persona: Persona,
     /// A Mistral voice id or slug; empty is the persona's own voice.
     pub voice_id: String,
-    /// How lively the voice is, in tenths: 10 (calm) to 50 (most expressive).
+    /// How lively the voice is, in tenths: 10 (calm) to 40 (most expressive).
     pub expressiveness: u8,
     pub length: BriefLength,
     /// Switch to the voice's mood version that fits the day (Paul, Oliver
@@ -362,10 +363,26 @@ pub const EMOTION_TAGS: [&str; 34] = [
 pub const PACE_TAGS: [&str; 5] = ["very-slow", "slow", "moderate", "fast", "very-fast"];
 
 /// The sounds a brief may make, as `[chuckle]`.
-pub const SOUND_TAGS: [&str; 7] = ["um", "uh", "laugh", "breath", "sigh", "chuckle", "gasp"];
+pub const SOUND_TAGS: [&str; 9] = [
+    "um",
+    "uh",
+    "laugh",
+    "laugh hard",
+    "breath",
+    "sigh",
+    "chuckle",
+    "gasp",
+    "throat clearing",
+];
+
+/// The silences Voxtral TTS 3.1 takes, as `[pause]`.
+pub const PAUSE_TAGS: [&str; 2] = ["pause", "pause=long"];
 
 /// Whether `inner` (what is between the brackets) is a tag Voxtral knows.
 pub fn known_tag(inner: &str) -> bool {
+    if PAUSE_TAGS.contains(&inner) {
+        return true;
+    }
     match inner.split_once('=') {
         Some(("emotion", v)) => EMOTION_TAGS.contains(&v),
         Some(("pace", v)) => PACE_TAGS.contains(&v),

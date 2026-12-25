@@ -302,7 +302,6 @@ fn the_brief_retries_once_when_a_number_is_invented_then_speaks() {
     let prompt: Value = serde_json::from_str(&seen[0].body).unwrap();
     let system = prompt["messages"][0]["content"].as_str().unwrap();
     assert!(system.starts_with("You are Rafael, from Spain"));
-    assert!(system.contains("start with \"Hola, Rafael here.\""));
     assert!(system.contains("70 to 140 words"));
     assert!(system.ends_with("More jokes."));
     let sent: BriefFacts =

@@ -304,11 +304,19 @@ fn delivery_tags_reach_the_voice_and_unknown_ones_are_refused() {
             "{bad}"
         );
     }
+    for good in ["[pause]", "[pause=long]", "[throat clearing]"] {
+        let s = script.replacen("[sigh]", good, 1);
+        assert!(
+            parse_brief(&reply(&s), &f, BriefLength::Normal).is_ok(),
+            "{good}"
+        );
+    }
     let loose = script.replacen("[sigh]", "sigh]", 1);
     assert!(parse_brief(&reply(&loose), &f, BriefLength::Normal).is_err());
-    let many = format!("{}{script}", "[breath] ".repeat(6));
+    let many = format!("{}{script}", "[breath] ".repeat(12));
     assert!(parse_brief(&reply(&many), &f, BriefLength::Normal).is_err());
     let prompt = system_prompt(&BriefSettings::default(), &f);
+    assert!(prompt.contains("[pause] and [pause=long]") && prompt.contains("voice note"));
     assert!(prompt.contains("wistful") && prompt.contains("[chuckle]") && !prompt.contains('{'));
 }
 
@@ -384,7 +392,6 @@ fn the_prompt_follows_persona_length_and_style() {
     let facts = today_facts();
     let gisel = system_prompt(&BriefSettings::default(), &facts);
     assert!(gisel.starts_with("You are Gisel, from Spain"));
-    assert!(gisel.contains("\"Hola, Gisel here.\""));
     assert!(gisel.contains("70 to 140 words"));
     assert!(!gisel.contains('{'));
     assert!(gisel.contains("talk to the owner every morning"));
@@ -402,7 +409,6 @@ fn the_prompt_follows_persona_length_and_style() {
     assert!(rafael.contains("45 to 85 words"));
     assert!(rafael.ends_with("Be drier."));
     assert!(rafael.contains("talk to Giedrius every morning"));
-    assert!(rafael.contains("start with \"Hola Giedrius, Rafael here.\""));
     assert!(rafael.contains("\"gif\"") && !rafael.contains('{'));
     assert!(
         validate(BriefSettings {
@@ -537,14 +543,14 @@ fn personas_bring_their_own_voice() {
     assert!(old.match_mood);
     assert!(
         validate(BriefSettings {
-            expressiveness: 45,
+            expressiveness: 40,
             ..BriefSettings::default()
         })
         .is_ok()
     );
     assert!(
         validate(BriefSettings {
-            expressiveness: 51,
+            expressiveness: 41,
             ..BriefSettings::default()
         })
         .is_err()
@@ -589,6 +595,33 @@ fn settings_are_checked() {
         });
         assert_eq!(checked.is_ok(), ok, "{chat:?}");
     }
+}
+
+#[test]
+fn each_day_starts_and_ends_its_own_way() {
+    let mut facts = today_facts();
+    let settings = BriefSettings {
+        persona: Persona::Rafael,
+        owner_name: "Giedrius".into(),
+        ..BriefSettings::default()
+    };
+    let mut greeted = 0;
+    let mut shapes = std::collections::BTreeSet::new();
+    for day in 1..=126 {
+        let date = jiff::civil::date(2026, 1, 1) + jiff::Span::new().days(day - 1);
+        facts.date = date.to_string();
+        let prompt = system_prompt(&settings, &facts);
+        assert!(!prompt.contains('{'), "{date}: a placeholder is left");
+        greeted += usize::from(prompt.contains("\"Hola Giedrius, Rafael here.\""));
+        let (opening, closing) = shape(&facts.date);
+        shapes.insert((
+            opening,
+            closing,
+            facts.date.parse::<Date>().unwrap().day_of_year() % 2,
+        ));
+    }
+    assert_eq!(greeted, 18, "the full introduction is one day in seven");
+    assert_eq!(shapes.len(), 126);
 }
 
 #[test]
@@ -748,6 +781,19 @@ fn the_state_comes_with_its_rules_and_its_figures_may_be_said() {
     let prompt = system_prompt(&settings, &f);
     assert!(prompt.contains("whole picture") && !prompt.contains('{'));
     assert!(allowed_numbers(&f).contains(&"12,345".to_owned()));
+}
+
+#[test]
+fn a_dial_saved_above_the_range_still_loads_and_saves() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE brief_settings (singleton INTEGER PRIMARY KEY, payload_json TEXT);
+         INSERT INTO brief_settings VALUES (1, '{\"expressiveness\":45}');",
+    )
+    .unwrap();
+    let loaded = load_settings(&conn).unwrap();
+    assert_eq!(loaded.expressiveness, 40);
+    assert!(validate(loaded).is_ok());
 }
 
 /// In Lithuania since the 19th, ticked away and without a gym, with no

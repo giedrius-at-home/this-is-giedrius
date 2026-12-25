@@ -8,7 +8,6 @@
 //! answers or the key.
 
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -23,17 +22,19 @@ pub const API: &str = "https://api.mistral.ai";
 /// Small, cheap and good at short JSON answers.
 pub const DEFAULT_CHAT_MODEL: &str = "mistral-small-latest";
 pub const EMBED_MODEL: &str = "mistral-embed";
-/// Voxtral Mini TTS 3, pinned: the `-latest` alias still served the older
+/// Voxtral Mini TTS 3.1, pinned: the `-latest` alias has served an older
 /// model, which refuses the Voxtral 3 voices (HTTP 400, code 3051).
-pub const SPEECH_MODEL: &str = "voxtral-mini-tts-3-0";
+pub const SPEECH_MODEL: &str = "voxtral-mini-tts-3-1";
+/// Speaks when Mistral refuses [`SPEECH_MODEL`], which is in preview.
+pub const SPEECH_FALLBACK: &str = "voxtral-mini-tts-3-0";
 
 const RETRYABLE: [u16; 4] = [429, 502, 503, 504];
 const MAX_CHAT_BYTES: usize = 256 * 1024;
 const MAX_EMBED_BYTES: usize = 8 * 1024 * 1024;
 /// A minute of MP3 is well under a megabyte; base64 adds a third.
 const MAX_SPEECH_BYTES: usize = 16 * 1024 * 1024;
-/// Text sent to speech, at most (a brief is about 500).
-pub const MAX_SPEECH_CHARS: usize = 2_000;
+/// Text sent to speech, at most (a brief is about 1,000 with its tags).
+pub const MAX_SPEECH_CHARS: usize = 3_000;
 
 /// A key Mistral could accept: 1–512 ASCII characters, no whitespace.
 pub fn valid_key(key: &str) -> bool {
@@ -316,29 +317,42 @@ impl Mistral {
     }
 
     /// `text` spoken by `voice` (a preset or custom voice id or slug;
-    /// `None` lets Mistral choose) at `expressiveness` (1.0 calm to 2.0
-    /// very lively), as MP3 bytes. Should Mistral refuse the
-    /// expressiveness, the speech is made once more without it.
+    /// `None` lets Mistral choose) at `expressiveness` (1.0 calm to 4.0
+    /// most expressive), as MP3 bytes. Should Mistral refuse the request, it
+    /// is made again without the expressiveness, then both ways on
+    /// [`SPEECH_FALLBACK`].
     pub fn speech(
         &self,
         text: &str,
         voice: Option<&str>,
         expressiveness: Option<f64>,
     ) -> Result<Vec<u8>, BackendError> {
-        match self.speech_once(text, voice, expressiveness) {
-            Err(BackendError::Status(400 | 422)) if expressiveness.is_some() => {
-                static WARNED: AtomicBool = AtomicBool::new(false);
-                if !WARNED.swap(true, Ordering::Relaxed) {
-                    eprintln!("mistral: speech refused expressiveness; speaking without it");
+        // The pause tags are new in 3.1; 3.0 might read them aloud.
+        let without_pauses = text.replace("[pause=long]", "…").replace("[pause]", "…");
+        let mut refused = BackendError::Protocol;
+        for (model, text) in [
+            (SPEECH_MODEL, text),
+            (SPEECH_FALLBACK, without_pauses.as_str()),
+        ] {
+            let plain = expressiveness.is_some().then_some(None);
+            for e in std::iter::once(expressiveness).chain(plain) {
+                match self.speech_once(model, text, voice, e) {
+                    Err(BackendError::Status(status @ (400 | 403 | 404 | 422))) => {
+                        eprintln!(
+                            "mistral: {model} refused the speech ({status}, expressiveness {e:?})"
+                        );
+                        refused = BackendError::Status(status);
+                    }
+                    other => return other,
                 }
-                self.speech_once(text, voice, None)
             }
-            other => other,
         }
+        Err(refused)
     }
 
     fn speech_once(
         &self,
+        model: &str,
         text: &str,
         voice: Option<&str>,
         expressiveness: Option<f64>,
@@ -350,7 +364,7 @@ impl Mistral {
             ));
         }
         let mut body = json!({
-            "model": SPEECH_MODEL,
+            "model": model,
             "input": text,
             "response_format": "mp3",
         });
@@ -361,7 +375,7 @@ impl Mistral {
             body["voice_id"] = Value::String(voice.to_owned());
         }
         if let Some(e) = expressiveness {
-            body["expressiveness"] = json!((e.clamp(1.0, 2.0) * 10.0).round() / 10.0);
+            body["expressiveness"] = json!((e.clamp(1.0, 4.0) * 10.0).round() / 10.0);
         }
         let document = self.json("/v1/audio/speech", Some(&body), MAX_SPEECH_BYTES)?;
         let audio = document
