@@ -114,6 +114,7 @@ pub const PANELS: &[PanelDef] = &[PanelDef {
     movable: false,
     initial: Initial::Open,
     half: false,
+    side: false,
     render: || {
         let p = expect_context::<Page>();
         with_workspace(move |ws| {
