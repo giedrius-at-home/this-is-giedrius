@@ -45,6 +45,15 @@ impl Tab {
     }
 }
 
+/// Where the tab on screen is kept across a reload.
+const TAB_KEPT: &str = "move.tab";
+
+/// Move opens at `tab` the next time it is drawn.
+pub fn keep_tab(tab: Tab) {
+    let at = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0);
+    js::session_set(TAB_KEPT, &at.to_string());
+}
+
 /// What every Move screen can reach.
 #[derive(Clone, Copy, Debug)]
 pub struct MoveState {
@@ -103,7 +112,7 @@ pub fn Move(on_home: Callback<()>) -> impl IntoView {
     };
     provide_context(app);
     // A reload keeps the section on screen (until the app is closed).
-    js::keep_choice("move.tab", app.tab, &Tab::ALL);
+    js::keep_choice(TAB_KEPT, app.tab, &Tab::ALL);
     let names = Tab::ALL.iter().map(|t| t.label().to_owned()).collect();
     let chosen = Signal::derive(move || {
         Tab::ALL

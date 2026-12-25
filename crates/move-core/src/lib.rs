@@ -113,6 +113,8 @@ pub struct Service {
     conn: Mutex<Connection>,
     /// Days without a gym, from Money's events; see [`Service::set_gym_rest`].
     gym_rest: Mutex<Vec<GymRest>>,
+    /// What the owner can and cannot do for now; see [`Service::set_can_do`].
+    can_do: Mutex<String>,
     photos: PathBuf,
 }
 
@@ -239,6 +241,7 @@ impl Service {
         Ok(Self {
             conn: Mutex::new(conn),
             gym_rest: Mutex::default(),
+            can_do: Mutex::default(),
             photos,
         })
     }
@@ -2917,6 +2920,22 @@ impl Service {
             .gym_rest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = days;
+    }
+
+    /// What the owner says they can and cannot do, as a model is told it
+    /// (empty: nothing said). Handed over as [`Service::set_gym_rest`] is.
+    pub fn set_can_do(&self, told: String) {
+        *self
+            .can_do
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = told;
+    }
+
+    fn can_do(&self) -> String {
+        self.can_do
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The event that leaves `date` without a gym.

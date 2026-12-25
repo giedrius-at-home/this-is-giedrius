@@ -3,9 +3,14 @@
 // the app. Plain constants only, and no inner doc comments: a build script
 // includes it as it is.
 
-/// Calendar's commands that read its own file only (and whether the Google
-/// secrets are saved), answered alike wherever the file is.
-pub const PLAIN: [&str; 2] = ["calendar_status", "calendar_entries"];
+/// Calendar's commands on its own file only (and whether the Google secrets
+/// are saved), answered alike wherever the file is.
+pub const PLAIN: [&str; 4] = [
+    "calendar_status",
+    "calendar_entries",
+    "calendar_note",
+    "calendar_save_note",
+];
 
 /// Calendar's commands only the server answers: they hold the Google
 /// secrets, the sign-in and the sync.

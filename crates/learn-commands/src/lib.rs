@@ -265,12 +265,13 @@ pub fn run_tutor_with(
 }
 
 /// Tell Learn the days away from home as Money's events (`finance`) have
-/// them now, before it is asked anything; days that cannot be read are none.
+/// them now, and what the owner says they can and cannot do, before it is asked anything; days that cannot be read are none.
 pub fn follow_events(learn: &Service, finance: &this_is_giedrius_core::service::Service) {
     let days = finance
         .other_days()
         .inspect_err(|why| eprintln!("learn: the events' days could not be read ({why})"))
         .unwrap_or_default();
+    learn.set_can_do(finance.can_do());
     learn.set_away(
         days.into_iter()
             .filter(|d| d.away)
