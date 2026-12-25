@@ -49,6 +49,18 @@ impl Tab {
     }
 }
 
+/// Where the tab on screen is kept across a reload.
+const TAB_KEPT: &str = "move.tab";
+/// Where the owner's own tab on screen is kept; empty for a built-in one.
+const OWN_TAB_KEPT: &str = "move.own-tab";
+
+/// Move opens at `tab` the next time it is drawn.
+pub fn keep_tab(tab: Tab) {
+    let at = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0);
+    js::session_set(TAB_KEPT, &at.to_string());
+    js::session_set(OWN_TAB_KEPT, "");
+}
+
 /// Move, as the owner may arrange it.
 pub static MOVE: App = App {
     tabs: &[
@@ -164,12 +176,12 @@ pub fn Move(on_home: Callback<()>) -> impl IntoView {
     provide_context(app);
     provide_context(LayoutState::load(&MOVE));
     // A reload keeps the section on screen (until the app is closed).
-    js::keep_choice("move.tab", app.tab, &Tab::ALL);
+    js::keep_choice(TAB_KEPT, app.tab, &Tab::ALL);
     view! {
         <AppFrame name="Move" title="Your body" note=move || day_label(&app.today.get_value()) on_home>
             <Tabs
                 label="Move sections"
-                keep="move.own-tab"
+                keep=OWN_TAB_KEPT
                 own=app.own_tab
                 chosen=Signal::derive(move || app.tab.get().id().to_owned())
                 on_choose=Callback::new(move |id: String| {

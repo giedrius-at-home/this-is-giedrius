@@ -854,6 +854,7 @@ impl Service {
             &log,
             &Asked { text, prediction },
         );
+        prompt.push_str(&self.can_do_line());
         if explaining_back {
             prompt.push_str("The learner is saying your last words at this spot back in their own words. Judge whether they have the idea, not whether they repeat you.\n");
         }
@@ -1163,6 +1164,7 @@ impl Service {
                 item.evidence.join("; ")
             ));
         }
+        prompt.push_str(&self.can_do_line());
         let system = "You are the tutor inside a learning app for one learner. Put the route below into plain, encouraging words for the learner: why this order makes sense, in at most 120 words. You may NOT add, remove, reorder or change any item, and you may not state any fact that is not in the route. Answer with ONE JSON object: {\"say\": \"<your words>\"}";
         let Said::Words { say, .. } = parse(&model.ask(system, &prompt)?)? else {
             return Err(UNREADABLE.to_owned());

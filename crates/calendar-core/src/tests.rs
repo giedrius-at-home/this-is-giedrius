@@ -441,3 +441,29 @@ fn a_calendar_is_unread_until_a_window_of_it_is_stored() {
     with_calendar(&s);
     assert_eq!(s.unread_calendars().unwrap(), ["work"]);
 }
+
+#[test]
+fn the_general_note_is_kept_until_it_is_changed() {
+    let (s, _dir) = service();
+    assert!(s.general_note().unwrap().is_empty());
+    let saved = s
+        .save_general_note(" Swim ", "Lift\nheavy", "2026-12-14")
+        .unwrap();
+    assert_eq!(
+        (saved.can.as_str(), saved.cannot.as_str()),
+        ("Swim", "Lift\nheavy")
+    );
+    assert_eq!(s.general_note().unwrap(), saved);
+    // Forgetting Google leaves the owner's own words alone.
+    s.forget_google().unwrap();
+    assert_eq!(s.general_note().unwrap(), saved);
+
+    let long = "a".repeat(calendar_types::GeneralNote::MAX + 1);
+    assert!(s.save_general_note(&long, "", "2026-12-15").is_err());
+    assert_eq!(s.general_note().unwrap(), saved);
+    assert!(
+        s.save_general_note("", "", "2026-12-15")
+            .unwrap()
+            .is_empty()
+    );
+}

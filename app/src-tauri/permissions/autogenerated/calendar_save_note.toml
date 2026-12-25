@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-calendar-save-note"
+description = "Enables the calendar_save_note command without any pre-configured scope."
+commands.allow = ["calendar_save_note"]
+
+[[permission]]
+identifier = "deny-calendar-save-note"
+description = "Denies the calendar_save_note command without any pre-configured scope."
+commands.deny = ["calendar_save_note"]

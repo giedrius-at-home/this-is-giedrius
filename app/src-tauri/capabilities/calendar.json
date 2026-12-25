@@ -8,6 +8,8 @@
   "permissions": [
     "allow-calendar-status",
     "allow-calendar-entries",
+    "allow-calendar-note",
+    "allow-calendar-save-note",
     "allow-calendar-save-client",
     "allow-calendar-connect",
     "allow-calendar-set-role",
