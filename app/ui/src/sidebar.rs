@@ -1,0 +1,315 @@
+//! The way around "This is Giedrius": a sidebar beside every app with the
+//! apps, the pages of the one on screen and Settings. Between a phone and a
+//! wide window, or folded by the owner, it is a rail of icons and the app's
+//! own tab bar shows its pages; on a phone it is a bar at the bottom.
+
+use leptos::prelude::*;
+
+use crate::browser;
+use crate::ds::{Icon, Lucide, cn};
+use crate::{Apps, Which};
+
+/// A page of the app on screen, as the sidebar lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageLink {
+    pub id: String,
+    pub name: String,
+    /// It is the one on screen.
+    pub on: bool,
+}
+
+/// What the app on screen told the sidebar. Plain values, not the app's own
+/// signals: those end with the app, the sidebar does not.
+#[derive(Clone, Copy, Debug)]
+pub struct Nav {
+    pages: RwSignal<Vec<PageLink>>,
+    choose: RwSignal<Option<Callback<String>>>,
+}
+
+impl Nav {
+    pub fn new() -> Self {
+        Self {
+            pages: RwSignal::new(Vec::new()),
+            choose: RwSignal::new(None),
+        }
+    }
+}
+
+impl Nav {
+    /// The name of the page on screen, while the sidebar is open to list it.
+    pub fn page_name(&self) -> Option<String> {
+        self.pages
+            .with(|p| p.iter().find(|p| p.on).map(|p| p.name.clone()))
+    }
+}
+
+/// List an app's pages in the sidebar for as long as the app is on screen.
+pub fn list_pages(
+    pages: impl Fn() -> Vec<PageLink> + 'static,
+    choose: impl Fn(String) + Send + Sync + 'static,
+) {
+    let nav = expect_context::<Nav>();
+    nav.choose.set(Some(Callback::new(choose)));
+    Effect::new(move |_| {
+        let now = pages();
+        if nav.pages.with_untracked(|p| *p != now) {
+            nav.pages.set(now);
+        }
+    });
+    on_cleanup(move || {
+        nav.pages.set(Vec::new());
+        nav.choose.set(None);
+    });
+}
+
+/// `list_pages` for an app whose pages are a fixed list of names.
+pub fn list_named<T: Copy + PartialEq + Send + Sync + 'static>(
+    all: &'static [T],
+    label: fn(T) -> &'static str,
+    chosen: impl Fn() -> T + 'static,
+    choose: impl Fn(T) + Send + Sync + 'static,
+) {
+    list_pages(
+        move || links(all, label, chosen()),
+        move |id| {
+            if let Some(t) = all.iter().find(|t| label(**t) == id) {
+                choose(*t);
+            }
+        },
+    );
+}
+
+fn links<T: Copy + PartialEq>(all: &[T], label: fn(T) -> &'static str, now: T) -> Vec<PageLink> {
+    all.iter()
+        .map(|t| PageLink {
+            id: label(*t).to_owned(),
+            name: label(*t).to_owned(),
+            on: *t == now,
+        })
+        .collect()
+}
+
+/// The apps, as the sidebar and the phone's bar show them.
+const APPS: [(Which, Icon, &str); 3] = [
+    (Which::Money, Icon::Wallet, "Money"),
+    (Which::Move, Icon::Activity, "Move"),
+    (Which::Learn, Icon::GraduationCap, "Learn"),
+];
+const SETTINGS: (Which, Icon, &str) = (Which::Settings, Icon::Settings, "Settings");
+
+/// Where the fold is kept on this device.
+const FOLDED: &str = "sidebar.folded";
+
+const ROW: &str = "flex w-full min-w-0 items-center rounded-md text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/// The colour of an app (`data-accent` in the design tokens).
+fn accent(app: Which) -> &'static str {
+    match app {
+        Which::Move => "personal",
+        Which::Learn => "learn",
+        _ => "finance",
+    }
+}
+
+fn name_of(app: Which) -> &'static str {
+    APPS.iter()
+        .chain([&SETTINGS])
+        .find(|a| a.0 == app)
+        .map_or("", |a| a.2)
+}
+
+/// The sidebar, from `sm` up.
+#[component]
+pub fn Sidebar() -> impl IntoView {
+    let which = expect_context::<Apps>().0;
+    let nav = expect_context::<Nav>();
+    let folded = RwSignal::new(browser::remembered(FOLDED) == "yes");
+    // The app's own tab bar hides while the sidebar lists the pages (glass.css).
+    Effect::new(move |_| browser::set_sidebar(if folded.get() { "folded" } else { "open" }));
+    // Words show only in the open sidebar, which is only from `lg`.
+    let words = move |class: &'static str| {
+        move || {
+            cn([
+                class,
+                if folded.get() {
+                    "sr-only"
+                } else {
+                    "sr-only lg:not-sr-only"
+                },
+            ])
+        }
+    };
+    let fold = move |_| {
+        folded.update(|f| *f = !*f);
+        browser::remember(FOLDED, if folded.get_untracked() { "yes" } else { "" });
+    };
+    let fold_label = move || {
+        if folded.get() {
+            "Open the sidebar"
+        } else {
+            "Fold the sidebar"
+        }
+    };
+    let app = move |(to, icon, name): (Which, Icon, &'static str)| {
+        let on = move || which.get() == to;
+        view! {
+            <button
+                type="button"
+                title=name
+                aria-current=move || on().then_some("true")
+                class=move || cn([
+                    ROW,
+                    "min-h-12 gap-3 px-1.5",
+                    if on() { "bg-card-strong shadow-xs" } else { "hover:bg-border" },
+                ])
+                on:click=move |_| which.set(to)
+            >
+                <span
+                    data-accent=accent(to)
+                    class=move || cn([
+                        "flex size-9 shrink-0 items-center justify-center rounded-md",
+                        if on() { "bg-accent text-page" } else { "bg-border text-fg" },
+                    ])
+                >
+                    <Lucide icon=icon size=18 />
+                </span>
+                <span class=words("truncate text-lg font-semibold")>{name}</span>
+            </button>
+        }
+    };
+    view! {
+        <nav
+            aria-label="Apps and pages"
+            class=move || cn([
+                "hidden h-full shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-card-muted px-2 pb-3 pt-3 sm:flex [.glass_&]:pt-12",
+                if folded.get() { "w-16" } else { "w-16 lg:w-56" },
+            ])
+        >
+            <div class=move || cn([
+                "flex items-center justify-center gap-2",
+                if folded.get() { "" } else { "lg:justify-between" },
+            ])>
+                <button
+                    type="button"
+                    title="All apps"
+                    aria-label="All apps"
+                    class=move || cn([
+                        "min-h-9 min-w-0 truncate rounded-md px-2.5 text-left text-sm font-bold hover:bg-border focus-visible:outline-2 focus-visible:outline-ring",
+                        if folded.get() { "hidden" } else { "hidden lg:block" },
+                    ])
+                    on:click=move |_| which.set(Which::Home)
+                >
+                    "This is Giedrius"
+                </button>
+                <button
+                    type="button"
+                    title="All apps"
+                    aria-label="All apps"
+                    class=move || cn([
+                        "flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-border focus-visible:outline-2 focus-visible:outline-ring",
+                        if folded.get() { "" } else { "lg:hidden" },
+                    ])
+                    on:click=move |_| which.set(Which::Home)
+                >
+                    <Lucide icon=Icon::House size=17 />
+                </button>
+                <button
+                    type="button"
+                    aria-label=fold_label
+                    title=fold_label
+                    class=move || cn([
+                        "hidden size-9 shrink-0 items-center justify-center rounded-md hover:bg-border focus-visible:outline-2 focus-visible:outline-ring lg:flex",
+                        if folded.get() { "lg:hidden" } else { "" },
+                    ])
+                    on:click=fold
+                >
+                    <Lucide icon=Icon::PanelLeft size=17 />
+                </button>
+            </div>
+            <div class="grid gap-1">{APPS.map(app).collect_view()}</div>
+            {move || (!folded.get() && nav.pages.with(|p| !p.is_empty())).then(|| view! {
+                <div role="group" aria-label="Pages" class="hidden gap-0.5 lg:grid">
+                    <span class="px-3 pb-1 text-xs font-semibold text-fg-muted">
+                        {move || format!("{} pages", name_of(which.get()))}
+                    </span>
+                    <For each=move || nav.pages.get() key=|p| (p.id.clone(), p.name.clone(), p.on) let:page>
+                        <button
+                            type="button"
+                            aria-current=page.on.then_some("page")
+                            class=cn([
+                                ROW,
+                                "min-h-9 px-3 text-sm",
+                                if page.on { "bg-border font-semibold" } else { "font-medium hover:bg-border" },
+                            ])
+                            on:click={
+                                let id = page.id.clone();
+                                move |_| if let Some(go) = nav.choose.get_untracked() { go.run(id.clone()) }
+                            }
+                        >
+                            <span class="truncate">{page.name}</span>
+                        </button>
+                    </For>
+                </div>
+            })}
+            <div class="mt-auto grid gap-1">
+                {move || folded.get().then(|| view! {
+                    <button
+                        type="button"
+                        aria-label=fold_label
+                        title=fold_label
+                        class=cn([ROW, "hidden min-h-10 justify-center hover:bg-border lg:flex"])
+                        on:click=fold
+                    >
+                        <Lucide icon=Icon::PanelLeft size=17 />
+                    </button>
+                })}
+                {app(SETTINGS)}
+            </div>
+        </nav>
+    }
+}
+
+/// The apps on a phone: a bar under the page.
+#[component]
+pub fn PhoneBar() -> impl IntoView {
+    let which = expect_context::<Apps>().0;
+    let app = move |(to, icon, name): (Which, Icon, &'static str)| {
+        let on = move || which.get() == to;
+        view! {
+            <button
+                type="button"
+                aria-current=move || on().then_some("true")
+                class=move || cn([
+                    "grid min-h-13 justify-items-center gap-1 rounded-md py-1.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    if on() { "bg-contrast text-fg-on-contrast" } else { "text-fg" },
+                ])
+                on:click=move |_| which.set(to)
+            >
+                <Lucide icon=icon size=18 />
+                {name}
+            </button>
+        }
+    };
+    view! {
+        <nav
+            aria-label="Apps"
+            class="grid shrink-0 auto-cols-fr grid-flow-col gap-1 border-t border-border bg-card-muted px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] sm:hidden"
+        >
+            {APPS.map(app).collect_view()}
+            {app(SETTINGS)}
+        </nav>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_link_per_page_and_the_chosen_one_is_on() {
+        let label = |n: u8| if n == 1 { "One" } else { "Two" };
+        let got = links(&[1_u8, 2], label, 2);
+        let names: Vec<_> = got.iter().map(|l| (l.name.as_str(), l.on)).collect();
+        assert_eq!(names, [("One", false), ("Two", true)]);
+    }
+}

@@ -26,6 +26,7 @@ use crate::browser;
 use crate::dates::day_label;
 use crate::ds::{Button, Icon, Lucide, Size, Variant, cn};
 use crate::shell::{AppFrame, AppTabs, ServerOnly};
+use crate::sidebar;
 
 /// Where in Learn the owner is. It is also the end of the address, so
 /// back and forward work and a lesson can be linked.
@@ -139,7 +140,7 @@ pub fn Back(to: Place, #[prop(into)] label: String) -> impl IntoView {
 
 /// The Learn app: header, tabs and the chosen page.
 #[component]
-pub fn Learn(on_home: Callback<()>) -> impl IntoView {
+pub fn Learn() -> impl IntoView {
     let app = LearnState {
         place: RwSignal::new(Place::from_hash(&browser::hash())),
         revision: RwSignal::new(0),
@@ -156,10 +157,31 @@ pub fn Learn(on_home: Callback<()>) -> impl IntoView {
     });
     on_cleanup(move || on_hash.remove());
     let chosen = Signal::derive(move || usize::from(app.place.get() == Place::Review));
+    // Inside a course no page of the list is the one on screen.
+    sidebar::list_pages(
+        move || {
+            let now = app.place.get();
+            [("Map", Place::Map), ("Review", Place::Review)]
+                .into_iter()
+                .map(|(name, place)| sidebar::PageLink {
+                    id: name.into(),
+                    name: name.into(),
+                    on: now == place,
+                })
+                .collect()
+        },
+        move |id| {
+            app.go(if id == "Review" {
+                Place::Review
+            } else {
+                Place::Map
+            });
+        },
+    );
     // A lesson is read without the tab bar over it.
     let in_lesson = move || matches!(app.place.get(), Place::Lesson(_));
     view! {
-        <AppFrame name="Learn" title="Your road" note=move || day_label(&app.today()) on_home>
+        <AppFrame name="Learn" title="Your road" note=move || day_label(&app.today())>
             <Show when=move || !in_lesson()>
                 <AppTabs
                     label="Learn sections"

@@ -154,7 +154,7 @@ fn panels_of<T: Send + Sync + 'static>(tab: Tab, data: Loaded<T>) -> impl IntoVi
 
 /// The Move app: header, tabs and the chosen screen.
 #[component]
-pub fn Move(on_home: Callback<()>) -> impl IntoView {
+pub fn Move() -> impl IntoView {
     let app = MoveState {
         tab: RwSignal::new(Tab::Today),
         own_tab: RwSignal::new(None),
@@ -166,7 +166,7 @@ pub fn Move(on_home: Callback<()>) -> impl IntoView {
     // A reload keeps the section on screen (until the app is closed).
     js::keep_choice("move.tab", app.tab, &Tab::ALL);
     view! {
-        <AppFrame name="Move" title="Your body" note=move || day_label(&app.today.get_value()) on_home>
+        <AppFrame name="Move" title="Your body" note=move || day_label(&app.today.get_value())>
             <Tabs
                 label="Move sections"
                 keep="move.own-tab"
