@@ -187,8 +187,9 @@ in the app should land in the calendar.
 
 ## Non-goals
 
-- A calendar screen in the app. Google Calendar stays the place to look at
-  and edit the calendar; the app shows entries as events.
+- Editing the calendar on a screen of the app: Google Calendar stays the
+  place for that. (A screen to look at it was a non-goal too, until the
+  owner asked for one on 2026-12-25: the My day app.)
 - Other calendar providers.
 - Reading descriptions, guests or attachments.
 - Changing food targets on event days.

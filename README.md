@@ -3,6 +3,8 @@
 One repository and one app for the owner's own tools, written in Rust
 (Tauri 2 + Leptos). The app opens on a home screen that picks one of:
 
+- **My day**: your calendar a day at a time, with what every other app has
+  for that day. See [My day](#my-day).
 - **Money**: the personal finance app this repository started as. Most of
   this file is about it.
 - **Move**: the gym, food and drink, and body log. See [Move](#move).
@@ -10,7 +12,7 @@ One repository and one app for the owner's own tools, written in Rust
   [Learn](#learn).
 
 All are the same build: one server, one web app, one Mac app, behind one
-login at giedriusathome.com (`/#money`, `/#move` and `/#learn` open an app
+login at giedriusathome.com (`/#day`, `/#money`, `/#move` and `/#learn` open an app
 directly; "All apps" in each header goes back). That is the only address; the
 app would also open Money or Move straight away on a hostname that starts
 with `money.` or `move.`, but none is set up.
@@ -46,11 +48,11 @@ Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026
 | `crates/learn-content` | Learn's courses: the lessons' text, their figures (pure Rust that draws SVG), the builds. `README.md` there says how one is written |
 | `crates/learn-core` | Learn: its own SQLite file with what was reached, the answers, the review dates, the builds' milestones and measurements; and the tutor (`src/tutor`): the route and the gaps by rules, the hint ladder, the output filter, the tools' interface |
 | `crates/calendar-types` | Calendar's types: the calendars, their roles, the entries |
-| `crates/calendar-core` | Calendar: its own SQLite file (`calendar.sqlite3`) with the calendars, their roles and the entries read |
+| `crates/calendar-core` | Calendar: its own SQLite file (`calendar.sqlite3`) with the calendars, their roles, the entries read and the owner's note of what they can and cannot do |
 | `crates/calendar-commands` | Calendar's Google client, the sign-in, the sync every five minutes and the commands |
 | `learn/` | What a course is done with outside the app: the labs' files and each build's starter crate with its tests (not part of the workspace) |
 | `app/src-tauri` | The macOS app ("This is Giedrius"): window, glass, commands, updater |
-| `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, Move in `src/moves` and Learn in `src/learn`; `src/shell.rs` is the frame every app shares |
+| `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, My day in `src/day`, Move in `src/moves` and Learn in `src/learn`; `src/shell.rs` is the frame every app shares |
 | `app/devserver` | Development only: serves the UI and commands over loopback |
 
 ## Setup
@@ -488,6 +490,29 @@ MOVE_DB=/path/to/scratch/move.sqlite3 cargo run -p this-is-giedrius-devserver --
 ```
 
 Then open `http://127.0.0.1:1430/#move`.
+
+## My day
+
+One day of the calendar at a time (`/#day`), read from Google Calendar as
+Settings → General → Google Calendar has it.
+
+- **The day**: all-day entries first, then the timed ones in order on this
+  device's clock, the free time between them (08:00 to 22:00, half an hour
+  or longer) and what is on now. An entry that is an event in Money shows
+  what it has cost, and whether it is away or without a gym.
+- **What I can and can't do**: one general note in your own words, for every
+  day until you change it. The daily brief and email, Move's meal ideas and
+  weekly overview, Learn's tutor and Claude (`calendar_note`) are told it.
+  Mistral therefore reads it, as it does "About you". It is background for
+  what they say: it changes no figure and no plan. To rest the gym plan,
+  mark the event "no gym" in Money.
+- **From your apps**: Move's gym day, food and what is due to be measured,
+  Money's bills and planned payments due that day and today's spending, and
+  Learn's reviews and next lesson (today only).
+- **Coming up**: the seven days after, with the payments due on them.
+
+It only reads the calendar: entries are added and changed in Google
+Calendar, which each day links to.
 
 ## Claude
 
