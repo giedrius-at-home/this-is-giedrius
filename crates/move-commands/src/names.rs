@@ -5,10 +5,12 @@
 
 /// Move's commands that read and write its own file only, answered alike
 /// by the server, the devserver and the desktop app.
-pub const PLAIN: [&str; 27] = [
+pub const PLAIN: [&str; 29] = [
     "move_today",
     "move_settings",
     "move_save_settings",
+    "move_layout",
+    "move_save_layout",
     "move_workouts",
     "move_save_exercise",
     "move_delete_exercise",

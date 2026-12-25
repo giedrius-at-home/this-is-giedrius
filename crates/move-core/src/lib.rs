@@ -31,6 +31,7 @@ use move_types::{
     SessionAnswers, Set, Settings, Today, Watch, WatchDay, WatchSession, Week, Workout,
 };
 use rusqlite::{Connection, OptionalExtension, params};
+use this_is_giedrius_types::ui::UiLayout;
 
 /// A picture may be this large once decoded.
 pub const MAX_PICTURE: usize = 6 << 20;
@@ -440,6 +441,19 @@ impl Service {
         let stored = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
         Self::set_kv(&self.conn(), "settings", &stored)?;
         Ok(settings)
+    }
+
+    // ---- layout ---------------------------------------------------------
+
+    /// How the owner arranged Move's tabs and panels.
+    pub fn layout(&self) -> Res<UiLayout> {
+        let stored = Self::kv(&self.conn(), "layout")?;
+        Ok(UiLayout::from_stored(stored.as_deref()))
+    }
+
+    pub fn save_layout(&self, layout: UiLayout) -> Res<UiLayout> {
+        Self::set_kv(&self.conn(), "layout", &layout.to_stored()?)?;
+        Ok(layout)
     }
 
     // ---- gym ------------------------------------------------------------

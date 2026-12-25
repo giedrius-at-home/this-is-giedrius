@@ -23,11 +23,10 @@ use serde_json::json;
 
 use super::dash::{NutrientDetail, NutrientPanel, Opened, Section, Tiles};
 use super::nutrition::{ForYourGoal, load_pace, pace_view};
-use super::today::Unavailable;
 use super::viz::{
     Dot, FIGURE_TITLE, METERS, Meter, ScoreRing, ShareBar, group_color, kind_color, share_of,
 };
-use super::{Refusal, day_label, send, shift_day, state};
+use super::{Refusal, Tab, day_label, send, shift_day, state};
 use crate::api::{Loaded, invoke, load};
 use crate::ds::charts::{BarChart, Heatmap, Series, fmt};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
@@ -35,6 +34,7 @@ use crate::ds::{
     Badge, Button, CONTROL, Field, Icon, Input, Lucide, Popup, Select, SidePanel, Size, Skeleton,
     StepState, Tone, Variant, button_class, cn, step_class,
 };
+use crate::layout::{Initial, PanelDef};
 
 /// Foods and dishes offered to log again, at most: typing finds the rest.
 const AGAIN: usize = 8;
@@ -1155,6 +1155,104 @@ fn MealList(form: Form, day: Loaded<FoodDay>, open: Opened) -> impl IntoView {
     }
 }
 
+/// The panels of Food & drink. They show the day picked at the top of the page
+/// and open its sections, so they stay on it.
+pub const PANELS: &[PanelDef] = &[
+    PanelDef {
+        id: "food.nutrients",
+        title: "Energy and nutrients",
+        page: "food",
+        movable: false,
+        initial: Initial::Open,
+        half: false,
+        render: || rings_panel().into_any(),
+        summary: None,
+        shown: None,
+    },
+    PanelDef {
+        id: "food.sections",
+        title: "The day's sections",
+        page: "food",
+        movable: false,
+        initial: Initial::Open,
+        half: false,
+        render: || sections_panel().into_any(),
+        summary: None,
+        shown: None,
+    },
+];
+
+/// What the page's panels share.
+#[derive(Clone, Copy)]
+struct FoodPanels {
+    day: Loaded<FoodDay>,
+    next: Loaded<NextMeal>,
+    pace: Loaded<DayPace>,
+    nutrition: Loaded<Nutrition>,
+    met: Signal<Vec<DayMet>>,
+    /// The day is not over yet.
+    so_far: Signal<bool>,
+    open: Opened,
+}
+
+fn rings_panel() -> impl IntoView {
+    let FoodPanels {
+        day,
+        nutrition,
+        met,
+        open,
+        ..
+    } = expect_context();
+    move || {
+        let Some(Ok(d)) = day.data.get() else {
+            return view! { <Skeleton class="h-56 rounded-xl" /> }.into_any();
+        };
+        let gives = d.history.last().and_then(|h| h.gives);
+        let goal = nutrition.data.get().and_then(Result::ok);
+        let no_targets = goal.filter(|n| n.energy.is_none()).map(|n| view! {
+            <p class=HINT>{format!("Targets for the rings show once there is {}: see For your goal.", n.missing.join(", "))}</p>
+        });
+        view! {
+            <div class=SECTION_GRID>
+                <NutrientPanel open met=met.get() gives entries=d.entries />
+                {no_targets}
+            </div>
+        }
+        .into_any()
+    }
+}
+
+fn sections_panel() -> impl IntoView {
+    let app = state();
+    let FoodPanels {
+        day,
+        next,
+        pace,
+        nutrition,
+        so_far,
+        open,
+        ..
+    } = expect_context();
+    move || {
+        let Some(Ok(d)) = day.data.get() else {
+            return view! { <Skeleton class="h-40 rounded-xl" /> }.into_any();
+        };
+        let meals = day_rows(&d.entries)
+            .into_iter()
+            .map(|(meal, rows)| (meal, rows.into_iter().flat_map(|r| r.entries).collect()))
+            .collect();
+        let is_today = d.date == app.today.get_value();
+        let next = next
+            .data
+            .get()
+            .and_then(Result::ok)
+            .filter(|n| is_today && n.date == d.date);
+        let pace = pace.data.get().and_then(Result::ok);
+        let goal = nutrition.data.get().and_then(Result::ok);
+        view! { <Tiles open day=d meals next pace goal so_far=so_far.get() /> }.into_any()
+    }
+}
+
 #[component]
 pub fn FoodPage() -> impl IntoView {
     let app = state();
@@ -1202,6 +1300,15 @@ pub fn FoodPage() -> impl IntoView {
     // Today counts as a whole day from the evening on.
     let so_far = move || is_today() && super::js::local_hour() < DAY_OVER_HOUR;
     let open = Opened::new();
+    provide_context(FoodPanels {
+        day,
+        next,
+        pace,
+        nutrition,
+        met,
+        so_far: Signal::derive(so_far),
+        open,
+    });
     let close = Callback::new(move |()| {
         // A change left half done is not the next food's.
         if !form.id.get_untracked().is_empty() {
@@ -1273,68 +1380,41 @@ pub fn FoodPage() -> impl IntoView {
         })
     };
     view! {
-        <div class=SECTION_GRID>
-            <div class="flex flex-wrap items-center justify-between gap-3">
-                <h2 class="mr-auto text-xl font-semibold">
-                    {move || if is_today() { format!("Today, {}", day_label(&date.get())) } else { day_label(&date.get()) }}
-                </h2>
-                // On a phone "Add food" stands beside the day, above its arrows.
-                <div class=format!("{ACTIONS} order-last sm:order-none")>
-                    <Button variant=Variant::Secondary size=Size::IconSm label="The day before"
-                        on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, -1)))>
-                        <Lucide icon=Icon::ChevronLeft size=16 />
-                    </Button>
-                    <Input value=date kind="date" label="Day" class="w-40" />
-                    <Button variant=Variant::Secondary size=Size::IconSm label="The day after"
-                        on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, 1)))>
-                        <Lucide icon=Icon::ChevronRight size=16 />
-                    </Button>
-                </div>
-                <Button on_click=Callback::new(move |_| {
-                    form.start(date.get_untracked());
-                    open.show(Section::Add);
-                })>
-                    <Lucide icon=Icon::Plus size=16 />
-                    "Add food"
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="mr-auto text-xl font-semibold">
+                {move || if is_today() { format!("Today, {}", day_label(&date.get())) } else { day_label(&date.get()) }}
+            </h2>
+            // On a phone "Add food" stands beside the day, above its arrows.
+            <div class=format!("{ACTIONS} order-last sm:order-none")>
+                <Button variant=Variant::Secondary size=Size::IconSm label="The day before"
+                    on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, -1)))>
+                    <Lucide icon=Icon::ChevronLeft size=16 />
+                </Button>
+                <Input value=date kind="date" label="Day" class="w-40" />
+                <Button variant=Variant::Secondary size=Size::IconSm label="The day after"
+                    on_click=Callback::new(move |_| date.update(|d| *d = shift_day(d, 1)))>
+                    <Lucide icon=Icon::ChevronRight size=16 />
                 </Button>
             </div>
-            {move || match day.data.get() {
-                None => view! {
-                    <Skeleton class="h-56 rounded-xl" />
-                    <Skeleton class="h-40 rounded-xl" />
-                }.into_any(),
-                Some(Err(why)) => view! { <Unavailable why /> }.into_any(),
-                Some(Ok(d)) => {
-                    let gives = d.history.last().and_then(|h| h.gives);
-                    let meals = day_rows(&d.entries)
-                        .into_iter()
-                        .map(|(meal, rows)| (meal, rows.into_iter().flat_map(|r| r.entries).collect()))
-                        .collect();
-                    let is_today = d.date == app.today.get_value();
-                    let next = next.data.get().and_then(Result::ok).filter(|n| is_today && n.date == d.date);
-                    let pace = pace.data.get().and_then(Result::ok);
-                    let goal = nutrition.data.get().and_then(Result::ok);
-                    let no_targets = goal.as_ref().filter(|n| n.energy.is_none()).map(|n| view! {
-                        <p class=HINT>{format!("Targets for the rings show once there is {}: see For your goal.", n.missing.join(", "))}</p>
-                    });
-                    view! {
-                        <NutrientPanel open met=met.get() gives entries=d.entries.clone() />
-                        {no_targets}
-                        <Tiles open day=d meals next pace goal so_far=so_far() />
-                    }.into_any()
-                }
-            }}
-            {move || {
-                let credits = loaded().map(|d| d.credits).unwrap_or_default();
-                (!credits.is_empty()).then(|| view! {
-                    <footer class="grid gap-0.5 text-xs text-fg-muted" aria-label="Sources of the food figures">
-                        {credits.into_iter().map(|credit| view! { <p class="m-0">{credit}</p> }).collect_view()}
-                    </footer>
-                })
-            }}
-            {popup}
-            {panel}
+            <Button on_click=Callback::new(move |_| {
+                form.start(date.get_untracked());
+                open.show(Section::Add);
+            })>
+                <Lucide icon=Icon::Plus size=16 />
+                "Add food"
+            </Button>
         </div>
+        {super::panels_of(Tab::Food, day)}
+        {move || {
+            let credits = loaded().map(|d| d.credits).unwrap_or_default();
+            (!credits.is_empty()).then(|| view! {
+                <footer class="grid gap-0.5 text-xs text-fg-muted" aria-label="Sources of the food figures">
+                    {credits.into_iter().map(|credit| view! { <p class="m-0">{credit}</p> }).collect_view()}
+                </footer>
+            })
+        }}
+        {popup}
+        {panel}
     }
 }
 

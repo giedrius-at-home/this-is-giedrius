@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TABS: usize = 50;
 pub const MAX_NAME: usize = 40;
 pub const MAX_PLOTS: usize = 200;
+/// The longest a stored layout's JSON may be, in bytes.
+const MAX_STORED: usize = 256 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -65,6 +67,29 @@ pub struct PanelItem {
 }
 
 impl UiLayout {
+    /// The layout in a stored row's JSON; the default when there is none, or
+    /// it does not parse or breaks a layout rule, so a bad row never hides an
+    /// app or blocks later saves.
+    pub fn from_stored(json: Option<&str>) -> Self {
+        json.and_then(|j| serde_json::from_str::<Self>(j).ok())
+            .map(|mut l| {
+                l.drop_bad_plots();
+                l
+            })
+            .filter(|l| l.validate().is_ok())
+            .unwrap_or_default()
+    }
+
+    /// The JSON to store, or why this layout may not be stored.
+    pub fn to_stored(&self) -> Result<String, String> {
+        self.validate()?;
+        let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        if json.len() > MAX_STORED {
+            return Err("the layout is too large".into());
+        }
+        Ok(json)
+    }
+
     pub fn page(&self, page_id: &str) -> Option<&PageLayout> {
         self.tabs
             .iter()
