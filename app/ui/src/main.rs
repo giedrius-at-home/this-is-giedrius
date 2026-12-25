@@ -223,8 +223,13 @@ impl Which {
 #[derive(Clone, Copy, Debug)]
 struct Apps(RwSignal<Which>);
 
-/// Leave the app on screen for the Settings app, at `section`.
+/// Leave the app on screen for the Settings app, at the top of `section`.
 pub fn open_settings(section: settings::Section) {
+    match section {
+        settings::Section::General => layout::menu_from_the_top(pages::manage::GENERAL_PAGE),
+        settings::Section::Money => layout::menu_from_the_top(pages::manage::MONEY_PAGE),
+        settings::Section::Move => {}
+    }
     expect_context::<RwSignal<settings::Section>>().set(section);
     expect_context::<Apps>().0.set(Which::Settings);
 }
