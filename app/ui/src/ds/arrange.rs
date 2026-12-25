@@ -180,12 +180,10 @@ pub fn Gallery(
     /// Why the last pick was refused.
     #[prop(into)]
     error: Signal<Option<String>>,
-    /// The "New plot" button's label, also its `aria-label`.
-    #[prop(into)]
-    new_label: String,
+    /// The "New plot" button's label, also its `aria-label`; None: no such button.
+    new_label: Option<String>,
     on_new: Callback<()>,
 ) -> impl IntoView {
-    let new_label = StoredValue::new(new_label);
     view! {
         <section aria-label="Add a panel" class=GALLERY>
             <CardTitle level=Heading::H3>"Add a panel"</CardTitle>
@@ -260,17 +258,19 @@ pub fn Gallery(
                 })
             }}
             {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
-            <div>
-                <Button
-                    variant=Variant::Secondary
-                    size=Size::Sm
-                    label=new_label.get_value()
-                    on_click=Callback::new(move |_| on_new.run(()))
-                >
-                    <Lucide icon=Icon::Plus size=14 />
-                    {new_label.get_value()}
-                </Button>
-            </div>
+            {new_label.map(|text| view! {
+                <div>
+                    <Button
+                        variant=Variant::Secondary
+                        size=Size::Sm
+                        label=text.clone()
+                        on_click=Callback::new(move |_| on_new.run(()))
+                    >
+                        <Lucide icon=Icon::Plus size=14 />
+                        {text}
+                    </Button>
+                </div>
+            })}
         </section>
     }
 }

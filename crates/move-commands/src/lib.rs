@@ -41,6 +41,8 @@ pub fn run(service: &Service, cmd: &str, args: Value) -> Option<Result<Value, St
         "move_today" => text("date").and_then(|d| ok(service.today(&d))),
         "move_settings" => ok(service.settings()),
         "move_save_settings" => arg(args, "settings").and_then(|s| ok(service.save_settings(s))),
+        "move_layout" => ok(service.layout()),
+        "move_save_layout" => arg(args, "layout").and_then(|l| ok(service.save_layout(l))),
         "move_workouts" => ok(service.workouts(120)),
         "move_save_exercise" => arg(args, "draft").and_then(|d| ok(service.save_exercise(d))),
         "move_delete_exercise" => text("id").and_then(|id| ok(service.delete_exercise(&id))),

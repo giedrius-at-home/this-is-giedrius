@@ -18,9 +18,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::api;
+use crate::api::Loaded;
 pub(crate) use crate::browser as js;
 pub use crate::dates::{day_label, shift_day};
-use crate::shell::{AppFrame, AppTabs};
+use crate::layout::tabs::{OwnPage, Tabs};
+use crate::layout::{App, LayoutState, PageView, PanelDef};
+use crate::shell::{AppFrame, owned};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -34,25 +37,62 @@ pub enum Tab {
 impl Tab {
     const ALL: [Self; 5] = [Self::Today, Self::Gym, Self::Food, Self::Body, Self::Plan];
 
-    fn label(self) -> &'static str {
+    /// Its id in the saved layout; its page has the same one.
+    fn id(self) -> &'static str {
         match self {
-            Self::Today => "Today",
-            Self::Gym => "Gym",
-            Self::Food => "Food & drink",
-            Self::Body => "Body",
-            Self::Plan => "Plan & watch",
+            Self::Today => "today",
+            Self::Gym => "gym",
+            Self::Food => "food",
+            Self::Body => "body",
+            Self::Plan => "plan",
         }
     }
+}
+
+/// Move, as the owner may arrange it.
+pub static MOVE: App = App {
+    tabs: &[
+        ("today", "Today"),
+        ("gym", "Gym"),
+        ("food", "Food & drink"),
+        ("body", "Body"),
+        ("plan", "Plan & watch"),
+    ],
+    keep: "today",
+    panels,
+    read: "move_layout",
+    save: "move_save_layout",
+    plots: false,
+};
+
+/// Every page's panels, in registry order.
+fn panels() -> Vec<&'static PanelDef> {
+    today::PANELS
+        .iter()
+        .chain(gym::PANELS)
+        .chain(food::PANELS)
+        .chain(body::PANELS)
+        .chain(plan::PANELS)
+        .collect()
 }
 
 /// What every Move screen can reach.
 #[derive(Clone, Copy, Debug)]
 pub struct MoveState {
     pub tab: RwSignal<Tab>,
+    /// Some(id): a tab the owner added is shown instead of `tab`.
+    pub own_tab: RwSignal<Option<String>>,
     /// Bumped after every write so screens reload their data.
     pub revision: RwSignal<u32>,
     /// Today on this device.
     pub today: StoredValue<String>,
+}
+
+impl MoveState {
+    pub fn go(&self, tab: Tab) {
+        self.own_tab.set(None);
+        self.tab.set(tab);
+    }
 }
 
 pub fn state() -> MoveState {
@@ -93,40 +133,63 @@ pub fn Refusal(error: RwSignal<Option<String>>) -> impl IntoView {
     }
 }
 
+/// The panels of `tab`'s page.
+fn page_panels(tab: Tab) -> impl IntoView {
+    let id = tab.id();
+    let name = MOVE.tabs.iter().find(|(t, _)| *t == id).map_or(id, |t| t.1);
+    view! { <PageView tab=id tab_name=name page=id /> }
+}
+
+/// The panels of `tab`'s page; while `data`, which they show, cannot be read,
+/// the reason instead. They stay behind it, with what was typed in them.
+fn panels_of<T: Send + Sync + 'static>(tab: Tab, data: Loaded<T>) -> impl IntoView {
+    let why = Memo::new(move |_| data.data.with(|d| d.as_ref()?.as_ref().err().cloned()));
+    view! {
+        {move || why.get().map(|why| view! { <today::Unavailable why /> })}
+        <div class=move || if why.with(Option::is_some) { "hidden" } else { "contents" }>
+            {page_panels(tab)}
+        </div>
+    }
+}
+
 /// The Move app: header, tabs and the chosen screen.
 #[component]
 pub fn Move(on_home: Callback<()>) -> impl IntoView {
     let app = MoveState {
         tab: RwSignal::new(Tab::Today),
+        own_tab: RwSignal::new(None),
         revision: RwSignal::new(0),
         today: StoredValue::new(js::local_today()),
     };
     provide_context(app);
+    provide_context(LayoutState::load(&MOVE));
     // A reload keeps the section on screen (until the app is closed).
     js::keep_choice("move.tab", app.tab, &Tab::ALL);
-    let names = Tab::ALL.iter().map(|t| t.label().to_owned()).collect();
-    let chosen = Signal::derive(move || {
-        Tab::ALL
-            .iter()
-            .position(|t| *t == app.tab.get())
-            .unwrap_or(0)
-    });
     view! {
         <AppFrame name="Move" title="Your body" note=move || day_label(&app.today.get_value()) on_home>
-            <AppTabs
+            <Tabs
                 label="Move sections"
-                names
-                chosen
-                on_choose=Callback::new(move |i: usize| app.tab.set(Tab::ALL[i]))
+                keep="move.own-tab"
+                own=app.own_tab
+                chosen=Signal::derive(move || app.tab.get().id().to_owned())
+                on_choose=Callback::new(move |id: String| {
+                    if let Some(tab) = Tab::ALL.into_iter().find(|t| t.id() == id) {
+                        app.go(tab);
+                    }
+                })
+                page_of=Callback::new(|id: String| id)
             />
             <div role="tabpanel" class="page-stack mt-0 min-w-0">
-                {move || match app.tab.get() {
-                    Tab::Today => today::Today().into_any(),
-                    Tab::Gym => gym::Gym().into_any(),
-                    Tab::Food => food::FoodPage().into_any(),
-                    Tab::Body => body::BodyPage().into_any(),
-                    Tab::Plan => plan::Plan().into_any(),
-                }}
+                {move || owned(|| match app.own_tab.get() {
+                    Some(id) => view! { <OwnPage id /> }.into_any(),
+                    None => match app.tab.get() {
+                        Tab::Today => today::Today().into_any(),
+                        Tab::Gym => gym::Gym().into_any(),
+                        Tab::Food => food::FoodPage().into_any(),
+                        Tab::Body => body::BodyPage().into_any(),
+                        Tab::Plan => plan::Plan().into_any(),
+                    },
+                })}
             </div>
         </AppFrame>
     }
@@ -135,6 +198,37 @@ pub fn Move(on_home: Callback<()>) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Initial;
+
+    #[test]
+    fn the_tabs_are_the_ones_the_layout_knows() {
+        assert!(
+            MOVE.tabs
+                .iter()
+                .map(|(id, _)| *id)
+                .eq(Tab::ALL.map(Tab::id))
+        );
+        assert!(MOVE.shipped().has_tab(MOVE.keep));
+    }
+
+    #[test]
+    fn registry_is_sound() {
+        let defs = panels();
+        let ids: std::collections::HashSet<_> = defs.iter().map(|d| d.id).collect();
+        assert_eq!(ids.len(), defs.len()); // ids are unique
+        for d in &defs {
+            // An id starts with its page's, which is its tab's.
+            assert!(d.id.starts_with(&format!("{}.", d.page)), "{}", d.id);
+            assert!(MOVE.shipped().has_tab(d.page), "{}", d.id);
+        }
+        for (page, _) in MOVE.tabs {
+            assert!(
+                defs.iter()
+                    .any(|d| d.page == *page && d.initial == Initial::Open),
+                "{page} opens empty"
+            );
+        }
+    }
 
     #[test]
     fn numbers_take_a_comma() {
