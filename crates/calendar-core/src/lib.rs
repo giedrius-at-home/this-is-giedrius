@@ -8,7 +8,7 @@ mod entries;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use calendar_types::{CalendarInfo, Role};
+use calendar_types::{CalendarInfo, GeneralNote, Role};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub type Res<T> = Result<T, String>;
@@ -44,6 +44,9 @@ fn role_of(text: &str) -> Role {
         _ => Role::NotRead,
     }
 }
+
+/// The settings key the general note is kept under, as JSON.
+const GENERAL_NOTE: &str = "general_note";
 
 /// The settings key that marks a calendar not read since it became
 /// readable: added, back in Google's list, or read again after Not read.
@@ -205,6 +208,38 @@ impl Service {
         ))?;
         let rows = db(stmt.query_map([], |r| r.get(0)))?;
         db(rows.collect())
+    }
+
+    /// What the owner can and cannot do for now; empty before they say.
+    pub fn general_note(&self) -> Res<GeneralNote> {
+        match self.setting(GENERAL_NOTE)? {
+            Some(json) => serde_json::from_str(&json)
+                .map_err(|e| format!("The note could not be read ({e}).")),
+            None => Ok(GeneralNote::default()),
+        }
+    }
+
+    /// Replace the note with `can` and `cannot`, saved on `today`. Both
+    /// empty clears it.
+    pub fn save_general_note(&self, can: &str, cannot: &str, today: &str) -> Res<GeneralNote> {
+        let side = |text: &str| {
+            let text = text.trim();
+            if text.chars().count() > GeneralNote::MAX {
+                return Err(format!(
+                    "Keep each side of the note under {} characters.",
+                    GeneralNote::MAX
+                ));
+            }
+            Ok(text.to_owned())
+        };
+        let note = GeneralNote {
+            can: side(can)?,
+            cannot: side(cannot)?,
+            updated_on: today.to_owned(),
+        };
+        let json = serde_json::to_string(&note).map_err(|e| e.to_string())?;
+        self.set_setting(GENERAL_NOTE, &json)?;
+        Ok(note)
     }
 
     pub fn setting(&self, key: &str) -> Res<Option<String>> {

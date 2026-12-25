@@ -127,6 +127,10 @@ pub fn run(
         "calendar_entries" => {
             text("from").and_then(|from| ok(service.entries_between(&from, &text("to")?)))
         }
+        "calendar_note" => ok(service.general_note()),
+        "calendar_save_note" => {
+            text("can").and_then(|can| ok(service.save_general_note(&can, &text("cannot")?, today)))
+        }
         _ => return None,
     })
 }

@@ -497,6 +497,8 @@ pub struct Brief {
     pub usual: Vec<(String, u32)>,
     /// The kinds the two weeks have too much of.
     pub week_over: Vec<String>,
+    /// What the owner says they can and cannot do; empty: nothing said.
+    pub can_do: String,
     /// Everything else Move knows, summed up (`Service::state`).
     pub state: Vec<crate::newsletter::Section>,
 }
@@ -626,9 +628,18 @@ pub fn prompt(next: &NextMeal, brief: &Brief) -> String {
              come first, and nothing here is to be repeated:\n{state}\n"
         )
     };
+    let can_do = if brief.can_do.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "What they say they can and cannot do these days; never suggest what they cannot: {}\n",
+            brief.can_do
+        )
+    };
     format!(
         "What should this person have next today?\n\n\
          Their goal: {goal}.\n\
+         {can_do}\
          It is {hour}:00. Next comes {when}.\n\
          Still to get today: {left}.\n\
          {aim}\n\
@@ -1022,6 +1033,7 @@ impl Service {
                 today: todays,
                 usual,
                 week_over,
+                can_do: self.can_do(),
                 state: Vec::new(),
             },
         ))
@@ -1032,7 +1044,7 @@ impl Service {
     /// the model's text; it is asked once for the ideas and, when the
     /// Dutch food table has foods that could be them, once more to pick
     /// which ([`products::pick_prompt`]). The answer is kept until the
-    /// day's log, the meal or what is offered changes, so the same page
+    /// day's log, the meal, what is offered or the owner's note changes, so the same page
     /// asks once.
     pub fn meal_advice(
         &self,
@@ -1046,7 +1058,7 @@ impl Service {
         }
         let model = self.settings()?.text_model;
         let state = format!(
-            "{}|{}|{model}|{}|{}",
+            "{}|{}|{model}|{}|{}|{}",
             next.date,
             next.meal,
             brief
@@ -1060,6 +1072,7 @@ impl Service {
                 .map(|p| p.food.name.as_str())
                 .collect::<Vec<_>>()
                 .join(","),
+            brief.can_do,
         );
         let kept = Self::kv(&self.conn(), "meal_advice")?
             .and_then(|kept| serde_json::from_str::<(String, MealAdvice)>(&kept).ok());
@@ -1500,6 +1513,7 @@ mod tests {
             }],
             usual: vec![("Skyr".into(), 12)],
             week_over: Vec::new(),
+            can_do: "Cannot do: \"Dairy\".".into(),
             state: vec![crate::newsletter::Section {
                 heading: "Gym".into(),
                 lines: vec!["2 of 3 planned sessions.".into()],
@@ -1508,6 +1522,7 @@ mod tests {
         let prompt = prompt(&next, &brief);
         for part in [
             "Their goal: Lose fat.",
+            "What they say they can and cannot do these days; never suggest what they cannot: Cannot do: \"Dairy\".",
             "It is 15:00. Next comes a snack; dinner is usually around 18:00.",
             "protein: 80 g to go (60 of 140)",
             "about 25 g of protein within about 300 kcal",

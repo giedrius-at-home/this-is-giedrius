@@ -1142,6 +1142,7 @@ impl Service {
         let news = news(&facts.date);
         let persona = self.brief_settings()?;
         facts.about = crate::brief::speakable(&persona.about);
+        facts.can_do = crate::brief::speakable(&self.can_do());
         facts.move_habits = news.moves.habits;
         facts.state.moves = news.moves.state;
         facts.state.learn = news.learn;

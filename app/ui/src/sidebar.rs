@@ -90,7 +90,8 @@ fn links<T: Copy + PartialEq>(all: &[T], label: fn(T) -> &'static str, now: T) -
 }
 
 /// The apps, as the sidebar and the phone's bar show them.
-const APPS: [(Which, Icon, &str); 3] = [
+const APPS: [(Which, Icon, &str); 4] = [
+    (Which::Day, Icon::CalendarDays, "My day"),
     (Which::Money, Icon::Wallet, "Money"),
     (Which::Move, Icon::Activity, "Move"),
     (Which::Learn, Icon::GraduationCap, "Learn"),
@@ -105,6 +106,7 @@ const ROW: &str = "flex w-full min-w-0 items-center rounded-md text-left transit
 /// The colour of an app (`data-accent` in the design tokens).
 fn accent(app: Which) -> &'static str {
     match app {
+        Which::Day => "day",
         Which::Move => "personal",
         Which::Learn => "learn",
         _ => "finance",

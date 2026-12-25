@@ -61,6 +61,7 @@ export function picked_picture(input, max) {
   });
 }
 export function local_hour() { return new Date().getHours(); }
+export function local_minutes() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
 // An RFC 3339 time on this device's clock, `YYYY-MM-DDTHH:MM`; empty when
 // it cannot be read.
 export function local_moment(at) {
@@ -139,6 +140,8 @@ extern "C" {
     pub fn local_today() -> String;
     /// The hour on this device's clock, 0 to 23.
     pub fn local_hour() -> u8;
+    /// The minutes since midnight on this device's clock.
+    pub fn local_minutes() -> u32;
     /// An RFC 3339 time on this device's clock, `YYYY-MM-DDTHH:MM`; empty
     /// when it cannot be read.
     pub fn local_moment(at: &str) -> String;

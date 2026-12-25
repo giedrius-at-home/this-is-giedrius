@@ -239,6 +239,20 @@ impl Service {
         self.calendar.lock().ok().and_then(|c| c.clone())
     }
 
+    /// What the owner says they can and cannot do for now, as a model is
+    /// told it: the note of My day, handed to Move and Learn too. Empty
+    /// without a note, a calendar or when it cannot be read.
+    pub fn can_do(&self) -> String {
+        self.calendar()
+            .and_then(|c| {
+                c.general_note()
+                    .inspect_err(|why| eprintln!("calendar: the note was not read ({why})"))
+                    .ok()
+            })
+            .map(|note| note.told())
+            .unwrap_or_default()
+    }
+
     /// Tests: reconcile after an owner's write as of `today`.
     #[cfg(test)]
     pub(crate) fn pin_today(&self, today: Date) {

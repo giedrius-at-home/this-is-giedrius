@@ -107,6 +107,41 @@ pub struct Status {
     pub coming_up: Vec<Entry>,
 }
 
+/// What the owner can and cannot do for now, in their own words: one note
+/// for every app, true until they change it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralNote {
+    pub can: String,
+    pub cannot: String,
+    /// The day it was last saved, `YYYY-MM-DD`; empty before the first.
+    pub updated_on: String,
+}
+
+impl GeneralNote {
+    /// The longest either side may be, in characters.
+    pub const MAX: usize = 600;
+
+    pub fn is_empty(&self) -> bool {
+        self.can.trim().is_empty() && self.cannot.trim().is_empty()
+    }
+
+    /// The note as a model is told it, on one line; empty without one.
+    pub fn told(&self) -> String {
+        let quoted = |text: &str| {
+            let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            line.replace('"', "'")
+        };
+        [("Can do", &self.can), ("Cannot do", &self.cannot)]
+            .into_iter()
+            .map(|(what, text)| (what, quoted(text)))
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(what, text)| format!("{what}: \"{text}\"."))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 /// The Google OAuth client the owner saves, and the app's address. Its
 /// `Debug` leaves the secret out.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +164,26 @@ impl std::fmt::Debug for ClientDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_told_on_one_line() {
+        let note = GeneralNote {
+            can: "Long walks,\nswimming".into(),
+            cannot: "Anything \"heavy\"".into(),
+            updated_on: "2026-12-20".into(),
+        };
+        assert_eq!(
+            note.told(),
+            "Can do: \"Long walks, swimming\". Cannot do: \"Anything 'heavy'\"."
+        );
+        let one_side = GeneralNote {
+            cannot: "Run".into(),
+            ..GeneralNote::default()
+        };
+        assert_eq!(one_side.told(), "Cannot do: \"Run\".");
+        assert!(!one_side.is_empty());
+        assert_eq!(GeneralNote::default().told(), "");
+    }
 
     #[test]
     fn a_role_has_a_label() {

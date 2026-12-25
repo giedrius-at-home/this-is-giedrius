@@ -631,6 +631,9 @@ pub struct BriefFacts {
     /// What the owner wrote about themselves in the settings.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub about: String,
+    /// What the owner says they can and cannot do for now (My day's note).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub can_do: String,
     /// The whole picture behind the facts above.
     #[serde(skip_serializing_if = "State::is_empty")]
     pub state: State,

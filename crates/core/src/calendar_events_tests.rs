@@ -1559,6 +1559,18 @@ mod service {
     }
 
     #[test]
+    fn the_note_reaches_the_service_and_goes_with_the_calendar() {
+        let f = fixture("note");
+        assert_eq!(f.service.can_do(), "");
+        f.calendar
+            .save_general_note("Swim", "Run", "2026-12-15")
+            .unwrap();
+        assert_eq!(f.service.can_do(), "Can do: \"Swim\". Cannot do: \"Run\".");
+        f.service.set_calendar(None);
+        assert_eq!(f.service.can_do(), "");
+    }
+
+    #[test]
     fn a_sync_then_two_reconciles_make_each_event_once() {
         let f = fixture("twice");
         synced(&f);
