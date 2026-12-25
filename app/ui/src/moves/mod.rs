@@ -20,6 +20,7 @@ use serde::de::DeserializeOwned;
 use crate::api;
 pub(crate) use crate::browser as js;
 pub use crate::dates::{day_label, shift_day};
+use crate::ds::Pages;
 use crate::shell::{AppFrame, AppTabs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,14 +120,18 @@ pub fn Move(on_home: Callback<()>) -> impl IntoView {
                 chosen
                 on_choose=Callback::new(move |i: usize| app.tab.set(Tab::ALL[i]))
             />
-            <div role="tabpanel" class="page-stack mt-0 min-w-0">
-                {move || match app.tab.get() {
-                    Tab::Today => today::Today().into_any(),
-                    Tab::Gym => gym::Gym().into_any(),
-                    Tab::Food => food::FoodPage().into_any(),
-                    Tab::Body => body::BodyPage().into_any(),
-                    Tab::Plan => plan::Plan().into_any(),
-                }}
+            <div role="tabpanel" class="mt-0 min-w-0">
+                <Pages
+                    shown=Signal::derive(move || app.tab.get().label().to_owned())
+                    page=Callback::new(|label: String| match Tab::ALL.into_iter().find(|t| t.label() == label) {
+                        Some(Tab::Today) => today::Today().into_any(),
+                        Some(Tab::Gym) => gym::Gym().into_any(),
+                        Some(Tab::Food) => food::FoodPage().into_any(),
+                        Some(Tab::Body) => body::BodyPage().into_any(),
+                        Some(Tab::Plan) => plan::Plan().into_any(),
+                        None => ().into_any(),
+                    })
+                />
             </div>
         </AppFrame>
     }

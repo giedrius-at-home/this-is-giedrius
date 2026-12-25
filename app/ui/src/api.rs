@@ -186,7 +186,8 @@ where
         set_loading.set(true);
         spawn_local(async move {
             let result = invoke::<T>(cmd, &args).await;
-            if generation.get_value() == mine {
+            // Gone when the screen was left before the answer came.
+            if generation.try_get_value() == Some(mine) {
                 set_data.set(Some(result));
                 set_loading.set(false);
             }

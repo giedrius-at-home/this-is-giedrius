@@ -92,6 +92,17 @@ beside the copy: to see calendar entries on a copy, copy `calendar.sqlite3` besi
 Before the first write of each session the app saves a copy of the database
 to `~/Library/Application Support/this-is-giedrius/backups/` (the last ten are kept).
 
+### Editing beside the page
+
+What is edited opens in the side panel (`SidePanel` in `app/ui/src/ds/side.rs`,
+laid out in `app/ui/styles/side.css`), not in a box over the page: the page
+stays in use, "Enlarge" gives the panel the whole window, and what is typed
+stays while something else is looked at, also on another tab of the same app
+(`Pages` keeps the tab the panel belongs to). From 1024 px the page makes room
+for it, from 640 px it lies over the right of the page, and on a phone it fills
+the screen. Escape leaves a field first, then closes the panel. `Popup` is for
+what only shows something: Food's figures, the voice brief, "Measuring day".
+
 ## Bank sync
 
 Banks sync straight from Enable Banking, replacing the old importer and
@@ -172,8 +183,8 @@ the server (`app/server/README.md`).
 - **Gym**: the day's session is logged while it happens, by taps. Pick
   the kind of session and last time's session of that kind is laid out:
   one line for each exercise. A tap on "Set 1" logs the next set and the
-  tick logs all that are left, saved at once. A tap on the name opens a
-  box with every set filled in from last time: repetitions, kilograms or
+  tick logs all that are left, saved at once. A tap on the name opens the
+  side panel with every set filled in from last time: repetitions, kilograms or
   time, by steps or typed over, and a weight changed for one set changes
   it for the sets after it. "All sets done" saves them; "Keep for later"
   keeps them as the plan. "Add an exercise" lists those done before; any
@@ -216,7 +227,7 @@ the server (`app/server/README.md`).
   stands on a pack or the food table at a written amount; under them a
   tile for each section (the meals, what to have next, the score, the
   pace, the goal, the two weeks) with its main figure. A tile opens its
-  section over the page, and the rings open which foods gave the most of
+  section over the page (the meals, where foods are changed, beside it), and the rings open which foods gave the most of
   each. A portion is a standard serving
   of a kind (`PORTIONS` in `crates/move-core/src/nutrition.rs`): a food
   with a weight counts by it (shared between its kinds, but not with a

@@ -24,7 +24,6 @@ mod shell;
 
 use leptos::ev;
 use leptos::prelude::*;
-use leptos::tachys::reactive_graph::OwnedView;
 use this_is_giedrius_types::report::Dashboard;
 
 use crate::api::{Loaded, NoArgs, load};
@@ -33,7 +32,7 @@ use crate::ds::arrange::{
 };
 use crate::ds::patterns::{ERROR_LINE, PHONE_TAB_BAR, TAB_ROW, TAB_SCROLL};
 use crate::ds::{
-    Button, Eyebrow, Heading, Icon, Lucide, SegmentedControl, Size, TABS_LIST, TABS_TRIGGER,
+    Button, Eyebrow, Heading, Icon, Lucide, Pages, SegmentedControl, Size, TABS_LIST, TABS_TRIGGER,
     TabChip, Variant, cn,
 };
 use crate::layout::edit::{self, PageRef, TabView};
@@ -497,17 +496,18 @@ fn Money() -> impl IntoView {
             {move || (layout.editing().get() && layout.save_failed().get()).then(|| view! {
                 <p role="alert" class=ERROR_LINE>"Could not save the layout. Your changes are kept until you close the app."</p>
             })}
-            <div role="tabpanel" class="page-stack mt-0 min-w-0">
-                {move || {
-                    owned(|| match app.own_tab.get() {
-                        Some(id) => {
+            <div role="tabpanel" class="mt-0 min-w-0">
+                <Pages
+                    shown=Signal::derive(move || app.shown_id())
+                    page=Callback::new(move |id: String| match Tab::from_id(&id) {
+                        None => {
                             let name = tabs.with_untracked(|t| {
                                 t.iter().find(|v| v.id == id).map(|v| v.name.clone())
                             });
                             let name = name.unwrap_or_default();
                             view! { <PageView tab=id.clone() tab_name=name page=id /> }.into_any()
                         }
-                        None => match app.tab.get() {
+                        Some(tab) => match tab {
                             Tab::Overview => pages::overview::Overview().into_any(),
                             Tab::Transactions => pages::transactions::Transactions().into_any(),
                             Tab::Spending => view! { <SpendingTabs /> }.into_any(),
@@ -517,7 +517,7 @@ fn Money() -> impl IntoView {
                             Tab::Manage => view! { <ManageTabs /> }.into_any(),
                         },
                     })
-                }}
+                />
             </div>
             <pages::brief_popup::BriefPopup />
         </AppFrame>
@@ -815,11 +815,15 @@ fn SpendingTabs() -> impl IntoView {
                 items=SpendingSection::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
             />
         </div>
-        {move || owned(|| match app.spending.get() {
-            SpendingSection::PlanPatterns => pages::spending::PlanPatterns().into_any(),
-            SpendingSection::Organise => pages::spending::Organise().into_any(),
-            SpendingSection::History => pages::spending::History().into_any(),
-        })}
+        <Pages
+            shown=Signal::derive(move || app.spending.get().label().to_owned())
+            page=Callback::new(|label: String| match SpendingSection::ALL.into_iter().find(|s| s.label() == label) {
+                Some(SpendingSection::PlanPatterns) => pages::spending::PlanPatterns().into_any(),
+                Some(SpendingSection::Organise) => pages::spending::Organise().into_any(),
+                Some(SpendingSection::History) => pages::spending::History().into_any(),
+                None => ().into_any(),
+            })
+        />
     }
 }
 
@@ -840,12 +844,16 @@ fn ManageTabs() -> impl IntoView {
                 items=ManageSection::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
             />
         </div>
-        {move || owned(|| match app.manage.get() {
-            ManageSection::Banks => pages::manage::Banks().into_any(),
-            ManageSection::CloseMonth => pages::manage::CloseMonth().into_any(),
-            ManageSection::Import => pages::manage::Import().into_any(),
-            ManageSection::Status => pages::manage::Status().into_any(),
-        })}
+        <Pages
+            shown=Signal::derive(move || app.manage.get().label().to_owned())
+            page=Callback::new(|label: String| match ManageSection::ALL.into_iter().find(|s| s.label() == label) {
+                Some(ManageSection::Banks) => pages::manage::Banks().into_any(),
+                Some(ManageSection::CloseMonth) => pages::manage::CloseMonth().into_any(),
+                Some(ManageSection::Import) => pages::manage::Import().into_any(),
+                Some(ManageSection::Status) => pages::manage::Status().into_any(),
+                None => ().into_any(),
+            })
+        />
     }
 }
 
@@ -974,14 +982,6 @@ pub fn tab_focus_after(edited: TabEdited, id: &str, tabs: &[TabView]) -> String 
         TabEdited::Deleted => return "button[aria-current=page]".into(),
     };
     in_tab(id, &label)
-}
-
-/// Renders `f` under its own owner: the contexts a page provides (Overview's
-/// `PanelState`, …) end with it instead of reaching the next page.
-fn owned<V>(f: impl FnOnce() -> V) -> OwnedView<V> {
-    let owner = Owner::new();
-    let view = owner.with(f);
-    OwnedView::new_with_owner(view, owner)
 }
 
 /// The tab to show after `gone` disappears (deleted or hidden while on screen): the first visible one.

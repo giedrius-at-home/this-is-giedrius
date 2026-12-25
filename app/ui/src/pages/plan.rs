@@ -32,7 +32,7 @@ use crate::ds::patterns::{
 use crate::ds::sync_value;
 use crate::ds::{
     BOARD, BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Eyebrow, Facts,
-    FactsRow, Field, Help, Icon, Lucide, Money, MonthSwitcher, Popup, Size, Tone, Variant,
+    FactsRow, Field, Help, Icon, Lucide, Money, MonthSwitcher, SidePanel, Size, Tone, Variant,
     card_class, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
@@ -81,7 +81,7 @@ struct Ui {
     due_on: RwSignal<String>,
     /// The purchase an expected income pays back, when it does.
     reimbursement_for: RwSignal<String>,
-    /// The plan whose box is open over the page.
+    /// The plan whose box is open beside the page.
     open_plan: RwSignal<Option<String>>,
     /// The plan being dragged, and whether it is one paid by hand.
     dragging: RwSignal<Option<(String, bool)>>,
@@ -310,15 +310,27 @@ pub fn Plan() -> impl IntoView {
     });
     provide_context(ui);
     provide_context(month);
+    let shown = Memo::new(move |_| {
+        let id = ui.open_plan.get()?;
+        month.with(|m| m.as_ref()?.plans.iter().find(|p| p.plan_id == id).cloned())
+    });
+    let is_open = Memo::new(move |_| shown.with(Option::is_some));
+    let title = Signal::derive(move || {
+        shown.with(|p| p.as_ref().map(|p| p.name.clone()).unwrap_or_default())
+    });
+    let close = Callback::new(move |()| {
+        ui.archive_id.set(None);
+        ui.open_plan.set(None);
+    });
     view! {
         // Outside the panels: "Add" starts folded, and a removal happens on the board.
         {feedback(ui, "plan-removed".into())}
         <PageView tab="plan" tab_name="Plan" page=PAGE />
-        {move || {
-            let id = ui.open_plan.get()?;
-            let plan = month.with(|m| m.as_ref()?.plans.iter().find(|p| p.plan_id == id).cloned())?;
-            Some(plan_popup(ui, plan))
-        }}
+        {move || is_open.get().then(|| view! {
+            <SidePanel title=title on_close=close>
+                {move || shown.get().map(|plan| plan_details(ui, plan))}
+            </SidePanel>
+        })}
         <PaymentPicker
             ask=ui.ask
             busy=ui.plan_busy
@@ -1267,7 +1279,7 @@ fn stored(plan: &PlannedPaymentView) -> bool {
     !plan.plan_id.starts_with("recurring-")
 }
 
-/// A plan as a box on the board: click opens it over the page; an unpaid
+/// A plan as a box on the board: click opens it beside the page; an unpaid
 /// one can be dragged to Paid, one paid by hand back to To pay.
 fn plan_card(ui: Ui, plan: &PlannedPaymentView) -> Boxed {
     let inflow = plan.direction == Direction::Inflow;
@@ -1323,9 +1335,9 @@ fn plan_card(ui: Ui, plan: &PlannedPaymentView) -> Boxed {
     (column, day, counted, view)
 }
 
-/// A plan opened over the page: what it is, how it stands, and what can be
+/// A plan opened beside the page: what it is, how it stands, and what can be
 /// done with it.
-fn plan_popup(ui: Ui, plan: PlannedPaymentView) -> impl IntoView {
+fn plan_details(ui: Ui, plan: PlannedPaymentView) -> impl IntoView {
     let inflow = plan.direction == Direction::Inflow;
     let paid = plan.status == PlanStatus::Paid;
     let amount = crate::ds::money(plan.amount.amount, &plan.amount.currency);
@@ -1493,18 +1505,12 @@ fn plan_popup(ui: Ui, plan: PlannedPaymentView) -> impl IntoView {
         }
         .into_any()
     };
-    let close = Callback::new(move |()| {
-        ui.archive_id.set(None);
-        ui.open_plan.set(None);
-    });
     view! {
-        <Popup title=plan.name.clone() on_close=close>
-            <Facts rows=detail class="max-w-none" />
-            {candidates}
-            <div class="flex flex-wrap items-center justify-end gap-2">{pick}{untie}{action}</div>
-            {feedback(ui, "board".into())}
-            {feedback(ui, format!("plan:{id}"))}
-        </Popup>
+        <Facts rows=detail class="max-w-none" />
+        {candidates}
+        <div class="flex flex-wrap items-center justify-end gap-2">{pick}{untie}{action}</div>
+        {feedback(ui, "board".into())}
+        {feedback(ui, format!("plan:{id}"))}
     }
 }
 

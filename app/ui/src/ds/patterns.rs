@@ -103,7 +103,7 @@ pub const ITEM_TITLE: &str = "block text-sm font-semibold";
 pub const FILTER_ROW: &str = "flex flex-wrap items-end gap-2";
 
 /// A one-row form inside a wish (join, plan, buy).
-pub const INLINE_FORM_ROW: &str = "grid items-end gap-2 sm:grid-cols-4";
+pub const INLINE_FORM_ROW: &str = "grid items-end gap-2 sm:grid-cols-4 beside:grid-cols-2";
 
 /// A padded row of a nested list.
 pub const SUB_ROW: &str = "grid gap-2 py-3";
@@ -200,7 +200,7 @@ pub const METER_SCALE: &str = "flex justify-between text-xs text-fg-muted";
 pub const CHECK_LABEL_START: &str = "flex items-center gap-2.5 text-sm sm:col-start-1";
 
 /// A one-row form inside an event, below its content.
-pub const EVENT_FORM_ROW: &str = "mt-3 grid items-end gap-2 sm:grid-cols-4";
+pub const EVENT_FORM_ROW: &str = "mt-3 grid items-end gap-2 sm:grid-cols-4 beside:grid-cols-2";
 
 /// A checkbox with a multi-line label, spaced from what follows.
 pub const OPTION_SPACED: &str = "mb-5 flex items-start gap-2.5 text-sm leading-relaxed";
@@ -466,9 +466,6 @@ pub const PLOT_UNREADABLE: &str = "rounded-lg bg-card-muted px-4 py-3 text-sm te
 
 /// Under a plot: its period over the insight sentence.
 pub const PLOT_CAPTION: &str = "grid gap-1";
-
-/// A popup wide enough for a builder or an editor with a preview.
-pub const WIDE_POPUP: &str = "w-[min(94vw,60rem)]";
 
 /// The plot builder's body: its rows, preview and name, one under another.
 pub const BUILDER: &str = "grid min-w-0 gap-5";
