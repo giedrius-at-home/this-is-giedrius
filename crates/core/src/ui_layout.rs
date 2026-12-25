@@ -73,6 +73,7 @@ mod tests {
                     panel: "a".into(),
                     folded: true,
                     half: false,
+                    side: false,
                 }],
                 removed: vec![],
             }],
@@ -197,6 +198,7 @@ mod tests {
                 panel: format!("plot:{}", p.id),
                 folded: false,
                 half: false,
+                side: false,
             })
             .collect();
         db.write(|w, _| save(w, &big)).unwrap();

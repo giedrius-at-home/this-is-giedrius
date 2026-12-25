@@ -56,10 +56,14 @@ pub fn EditBar(
     #[prop(into)] first: Signal<bool>,
     #[prop(into)] last: Signal<bool>,
     #[prop(into)] half: Signal<bool>,
+    /// It is in the side column, where every panel has the column's width.
+    #[prop(into)]
+    side: Signal<bool>,
     on_grab: Callback<bool>,
     on_up: Callback<()>,
     on_down: Callback<()>,
     on_half: Callback<()>,
+    on_side: Callback<()>,
     on_remove: Callback<()>,
 ) -> impl IntoView {
     let icon = cn([
@@ -114,16 +118,32 @@ pub fn EditBar(
             >
                 <Lucide icon=Icon::ArrowDown size=14 />
             </button>
+            {
+                let (title, word) = (title.clone(), word.clone());
+                move || (!side.get()).then(|| {
+                    let title = title.clone();
+                    view! {
+                        <button
+                            type="button"
+                            class=word.clone()
+                            aria-label=move || half_label(&title, half.get())
+                            on:click=move |_| on_half.run(())
+                        >
+                            {move || if half.get() { "Full" } else { "Half" }}
+                        </button>
+                    }
+                })
+            }
             <button
                 type="button"
                 class=word
                 aria-label={
                     let title = title.clone();
-                    move || half_label(&title, half.get())
+                    move || side_label(&title, side.get())
                 }
-                on:click=move |_| on_half.run(())
+                on:click=move |_| on_side.run(())
             >
-                {move || if half.get() { "Full" } else { "Half" }}
+                {move || if side.get() { "Main" } else { "Side" }}
             </button>
             <button
                 type="button"
@@ -570,45 +590,66 @@ pub fn half_label(title: &str, half: bool) -> String {
     )
 }
 
+/// The Side/Main control's label.
+pub fn side_label(title: &str, side: bool) -> String {
+    format!(
+        "Move {title} to the {}",
+        if side { "main column" } else { "side" }
+    )
+}
+
+/// A page's panel for `focus_after`: (id, title, half, side).
+pub type Placed<'a> = (&'a str, &'a str, bool, bool);
+
 /// What was just done to the panel titled `title`, for `focus_after`.
 #[derive(Clone, Copy, Debug)]
 pub enum Edited {
     Up,
     Down,
     Half,
+    Side,
     /// It was at this index.
     Removed(usize),
     Added,
 }
 
-/// The first enabled edit control of the panel at `at` of `len` (the grip is not tabbable).
-fn first_control(title: &str, at: usize, len: usize, half: bool) -> String {
-    match moves(at, len) {
+/// "Move up" and "Move down" for the panel at `at` (see [`moves_beside`]).
+fn placed_moves(items: &[Placed<'_>], at: usize) -> (Option<usize>, Option<usize>) {
+    let sides: Vec<bool> = items.iter().map(|i| i.3).collect();
+    moves_beside(&sides, at)
+}
+
+/// The first enabled edit control of the panel at `at` (the grip is not tabbable).
+fn first_control(items: &[Placed<'_>], at: usize) -> String {
+    let (_, title, half, side) = items[at];
+    match placed_moves(items, at) {
         (Some(_), _) => format!("Move {title} up"),
         (None, Some(_)) => format!("Move {title} down"),
+        (None, None) if side => side_label(title, side),
         (None, None) => half_label(title, half),
     }
 }
 
 /// The selector of the control that takes focus after an edit of panel `id`
 /// titled `title`, so it is not lost when the pressed control is redrawn,
-/// disabled or gone. `items` are the page's (id, title, half) after the edit.
-pub fn focus_after(edited: Edited, id: &str, title: &str, items: &[(&str, &str, bool)]) -> String {
-    let len = items.len();
-    let at = items.iter().position(|(i, _, _)| *i == id);
-    let half = at.is_some_and(|p| items[p].2);
+/// disabled or gone. `items` are the page's panels after the edit.
+pub fn focus_after(edited: Edited, id: &str, title: &str, items: &[Placed<'_>]) -> String {
+    let at = items.iter().position(|i| i.0 == id);
+    let (_, _, half, side) = at.map_or((id, title, false, false), |p| items[p]);
+    let (up, down) = at.map_or((None, None), |p| placed_moves(items, p));
     let label = match (edited, at) {
-        (Edited::Up, Some(0)) => format!("Move {title} down"),
+        (Edited::Up, _) if up.is_none() => format!("Move {title} down"),
         (Edited::Up, _) => format!("Move {title} up"),
-        (Edited::Down, Some(p)) if p + 1 == len => format!("Move {title} up"),
+        (Edited::Down, _) if down.is_none() => format!("Move {title} up"),
         (Edited::Down, _) => format!("Move {title} down"),
         (Edited::Half, _) => half_label(title, half),
+        (Edited::Side, _) => side_label(title, side),
         (Edited::Removed(i), _) => match items.get(i) {
-            Some((next, t, h)) => return in_panel(next, &first_control(t, i, len, *h)),
+            Some(next) => return in_panel(next.0, &first_control(items, i)),
             // Nothing after it: its button in "Add a panel".
             None => format!("Add {title}"),
         },
-        (Edited::Added, Some(p)) => first_control(title, p, len, half),
+        (Edited::Added, Some(p)) => first_control(items, p),
         (Edited::Added, None) => format!("Add {title}"),
     };
     in_panel(id, &label)
@@ -644,10 +685,20 @@ pub fn focus_on(selector: String) {
     );
 }
 
-/// The `to` of "Move up" and "Move down" for the item at `at` of `len`; None
-/// disables the control.
-pub fn moves(at: usize, len: usize) -> (Option<usize>, Option<usize>) {
-    (at.checked_sub(1), (at + 1 < len).then_some(at + 1))
+/// The `to` of "Move up" and "Move down" for the panel at `at`: past its
+/// neighbour in the same column (`sides`: whether each panel is in the side
+/// one), so a press always shows; None disables the control.
+pub fn moves_beside(sides: &[bool], at: usize) -> (Option<usize>, Option<usize>) {
+    let Some(side) = sides.get(at) else {
+        return (None, None);
+    };
+    (
+        sides[..at].iter().rposition(|s| s == side),
+        sides[at + 1..]
+            .iter()
+            .position(|s| s == side)
+            .map(|p| at + 1 + p),
+    )
 }
 
 #[cfg(test)]
@@ -672,10 +723,14 @@ mod tests {
         assert_eq!(drop_move(0, 2, true), Some(2));
     }
 
-    const AFTER: [(&str, &str, bool); 3] = [("a", "A", false), ("b", "B", true), ("c", "C", false)];
+    const AFTER: [Placed<'static>; 3] = [
+        ("a", "A", false, false),
+        ("b", "B", true, false),
+        ("c", "C", false, false),
+    ];
 
     /// `focus_after` for the panel whose id is its title in lower case.
-    fn after(e: Edited, title: &str, items: &[(&str, &str, bool)]) -> String {
+    fn after(e: Edited, title: &str, items: &[Placed<'_>]) -> String {
         focus_after(e, &title.to_lowercase(), title, items)
     }
 
@@ -695,6 +750,35 @@ mod tests {
         assert_eq!(
             after(Edited::Half, "C", &AFTER),
             in_panel("c", "Make C half width")
+        );
+    }
+
+    #[test]
+    fn a_panel_moves_past_its_own_column_only() {
+        // main, side, main, side
+        let sides = [false, true, false, true];
+        assert_eq!(moves_beside(&sides, 0), (None, Some(2)));
+        assert_eq!(moves_beside(&sides, 1), (None, Some(3)));
+        assert_eq!(moves_beside(&sides, 2), (Some(0), None));
+        assert_eq!(moves_beside(&sides, 3), (Some(1), None));
+        assert_eq!(moves_beside(&sides, 4), (None, None));
+    }
+
+    #[test]
+    fn focus_follows_a_panel_to_the_other_column() {
+        let items = [("a", "A", false, false), ("b", "B", false, true)];
+        assert_eq!(
+            after(Edited::Side, "B", &items),
+            in_panel("b", "Move B to the main column")
+        );
+        // Alone in its column it cannot move, and a side panel has no Half control.
+        assert_eq!(
+            after(Edited::Added, "B", &items),
+            in_panel("b", "Move B to the main column")
+        );
+        assert_eq!(
+            after(Edited::Added, "A", &items),
+            in_panel("a", "Make A half width")
         );
     }
 
@@ -720,14 +804,17 @@ mod tests {
             in_panel("c", "Move C up")
         );
         assert_eq!(
-            after(Edited::Added, "A", &[("a", "A", true)]),
+            after(Edited::Added, "A", &[("a", "A", true, false)]),
             in_panel("a", "Make A full width")
         );
     }
 
     #[test]
     fn focus_finds_the_edited_panel_when_titles_repeat() {
-        let two = [("plot:p1", "Food", false), ("plot:p2", "Food", false)];
+        let two = [
+            ("plot:p1", "Food", false, false),
+            ("plot:p2", "Food", false, false),
+        ];
         assert_eq!(
             focus_after(Edited::Up, "plot:p2", "Food", &two),
             in_panel("plot:p2", "Move Food up")
@@ -749,9 +836,9 @@ mod tests {
 
     #[test]
     fn the_ends_cannot_move_past_the_list() {
-        assert_eq!(moves(0, 3), (None, Some(1)));
-        assert_eq!(moves(1, 3), (Some(0), Some(2)));
-        assert_eq!(moves(2, 3), (Some(1), None));
-        assert_eq!(moves(0, 1), (None, None));
+        assert_eq!(moves_beside(&[false; 3], 0), (None, Some(1)));
+        assert_eq!(moves_beside(&[false; 3], 1), (Some(0), Some(2)));
+        assert_eq!(moves_beside(&[false; 3], 2), (Some(1), None));
+        assert_eq!(moves_beside(&[false; 1], 0), (None, None));
     }
 }

@@ -274,7 +274,11 @@ pub fn BarChart(
                     <div class="flex text-eyebrow text-chart-axis" style=format!("margin-left:{y_axis_width}px;margin-right:8px")>
                         {categories
                             .iter()
-                            .map(|c| view! { <span class="flex-1 truncate pt-2 text-center">{c.clone()}</span> })
+                            .map(|c| {
+                                // A label of several words wraps in a narrow chart instead of losing its end.
+                                let fit = if c.contains(' ') { "line-clamp-3" } else { "truncate" };
+                                view! { <span class=cn(["flex-1 mt-2 text-center", fit])>{c.clone()}</span> }
+                            })
                             .collect_view()}
                     </div>
                 }

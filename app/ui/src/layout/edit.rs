@@ -145,13 +145,14 @@ pub fn panel_added(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &s
     if !exists(l, at) {
         return;
     }
-    let half = match plot_id_of(panel) {
-        Some(id) => has_plot(&l.plots, id).then_some(false),
+    let place = match plot_id_of(panel) {
+        Some(id) => has_plot(&l.plots, id).then_some((false, false)),
         None => def(defs, panel)
             .filter(|d| d.page == at.page || d.movable)
-            .map(|d| d.half),
+            // Its shipped side is its home page's: a guest starts in the main column.
+            .map(|d| (d.half, d.side && d.page == at.page)),
     };
-    let Some(half) = half else {
+    let Some((half, side)) = place else {
         return;
     };
     let mut items = resolve(defs, &l.plots, &at.page, l.page(&at.page));
@@ -162,6 +163,7 @@ pub fn panel_added(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &s
         panel: panel.into(),
         folded: false,
         half,
+        side,
     });
     let page = page_entry(l, &at.tab, &at.tab_name, &at.page);
     page.items = items;
@@ -189,6 +191,18 @@ pub fn panel_half_set(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel:
     write_page(l, defs, (&at.tab, &at.tab_name, &at.page), |i| {
         if i.panel == panel {
             i.half = half;
+        }
+    });
+}
+
+/// `panel` put in the page's side column, or back in its main one.
+pub fn panel_side_set(l: &mut UiLayout, defs: &[&PanelDef], at: &PageRef, panel: &str, side: bool) {
+    if !exists(l, at) {
+        return;
+    }
+    write_page(l, defs, (&at.tab, &at.tab_name, &at.page), |i| {
+        if i.panel == panel {
+            i.side = side;
         }
     });
 }
@@ -415,6 +429,7 @@ mod tests {
             movable,
             initial: Initial::Open,
             half: false,
+            side: false,
             render: || ().into_any(),
             summary: None,
             shown: None,
@@ -540,6 +555,24 @@ mod tests {
     }
 
     #[test]
+    fn a_side_panel_stays_there_through_a_move_and_leaves_it_with_its_page() {
+        let r = reg();
+        let d: Vec<&PanelDef> = r.iter().collect();
+        let mut l = UiLayout::default();
+        panel_added(&mut l, &d, &p1(), "m");
+        panel_side_set(&mut l, &d, &p1(), "m", true);
+        panel_moved(&mut l, &d, &p1(), "m", 0);
+        let items = &l.page("p1").unwrap().items;
+        assert_eq!(items[0].panel, "m");
+        assert!(items[0].side);
+        assert!(!items[1].side);
+        // Removed and added again, a guest starts in the main column.
+        panel_removed(&mut l, &d, &p1(), "m");
+        panel_added(&mut l, &d, &p1(), "m");
+        assert!(l.page("p1").unwrap().items.iter().all(|i| !i.side));
+    }
+
+    #[test]
     fn sending_a_movable_panel_moves_it() {
         let r = reg();
         let d: Vec<&PanelDef> = r.iter().collect();
@@ -633,6 +666,7 @@ mod tests {
             panel: "b".into(),
             folded: false,
             half: false,
+            side: false,
         });
         assert!(
             !resolve(&d, &l.plots, "p2", l.page("p2"))
@@ -791,6 +825,7 @@ mod tests {
                 panel: "s".into(),
                 folded: true,
                 half: false,
+                side: false,
             }],
             removed: vec![],
         }];
@@ -942,6 +977,7 @@ mod tests {
             panel: plot_panel_id("p1"),
             folded: false,
             half: false,
+            side: false,
         });
         page.removed.push(plot_panel_id("p2"));
         assert_eq!(plot_saved(&mut l, None, "A", &spec(1)).unwrap(), "p3");

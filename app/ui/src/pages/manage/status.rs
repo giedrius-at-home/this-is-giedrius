@@ -56,6 +56,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || {
             let ops = expect_context::<Page>().ops;
             with_workspace(move |ws| view! { <Connections ws=ws ops=ops /> })
@@ -70,6 +71,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: true,
+        side: false,
         render: || {
             let review = expect_context::<Page>().review;
             view! { <CategoryReview review=review /> }.into_any()
@@ -84,6 +86,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: true,
+        side: false,
         render: || health().into_any(),
         summary: None,
         shown: None,

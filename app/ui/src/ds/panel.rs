@@ -9,13 +9,26 @@ use super::arrange::{DROP_TARGET, DropTarget, drag_after, drag_left};
 use super::{CardTitle, Heading, Icon, Lucide, Size, Variant, button_class, cn};
 
 /// Two columns from `md`, one below; the gap is `.page-stack`'s 1.5rem.
-pub const PANEL_LIST: &str = "grid min-w-0 gap-6 md:grid-cols-2";
+const PANEL_LIST: &str = "grid min-w-0 gap-6 md:grid-cols-2";
+/// From this window width (1200px) a page has room for a side column.
+/// `SIDE_LIST`, `SIDE_MAIN` and `SIDE_COLUMN` say it as `min-[75rem]`.
+const SIDE_FROM: f64 = 1200.0;
+/// A page with a side column: the main column and a 20rem one beside it.
+const SIDE_LIST: &str =
+    "min-[75rem]:grid-cols-[minmax(0,1fr)_20rem] min-[75rem]:items-start min-[75rem]:gap-x-8";
+/// The two columns. Below `SIDE_FROM` they are no boxes at all: their panels
+/// are the list's own, in the saved order (`order`).
+const COLUMN: &str = "contents";
+const SIDE_MAIN: &str = "min-w-0 gap-6 min-[75rem]:grid min-[75rem]:grid-cols-2";
+const SIDE_COLUMN: &str = "min-w-0 gap-6 min-[75rem]:grid min-[75rem]:grid-cols-1";
 /// Safety net: an open panel whose body rendered nothing takes no room. A
 /// panel's `shown` is the primary way to draw nothing.
 const EMPTY_OPEN_HIDDEN: &str = "has-[>[aria-expanded=true]+div:empty]:hidden";
 /// A full-width panel spans both columns; a half one takes one.
 const PANEL_FULL: &str = "relative min-w-0 md:col-span-2";
 const PANEL_HALF: &str = "relative min-w-0";
+/// In the side column a panel has the column's width.
+const PANEL_SIDE: &str = "relative min-w-0 col-span-full";
 /// A panel's own action and Edit layout's controls: in the gap above the
 /// section's top rule, left of the fold button.
 const PANEL_TOOLS: &str = "absolute bottom-full right-7 flex items-center gap-0.5";
@@ -28,9 +41,32 @@ const FOLDED_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 te
 /// Edit layout, a panel with nothing to show now: one muted row on the rule.
 const QUIET_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 text-fg-muted";
 
+/// The window is wide enough for the side column to stand beside the main one.
+pub fn side_beside() -> bool {
+    window()
+        .inner_width()
+        .ok()
+        .and_then(|w| w.as_f64())
+        .is_some_and(|w| w >= SIDE_FROM)
+}
+
+/// A page's panels: `main`, and `side` beside it on a wide window while
+/// `columns` (both have a panel). Each panel says its place in the saved
+/// order (`PanelFrame`'s `order`).
 #[component]
-pub fn PanelList(children: Children) -> impl IntoView {
-    view! { <div class=PANEL_LIST>{children()}</div> }
+pub fn PanelList(
+    #[prop(into)] columns: Signal<bool>,
+    main: Children,
+    side: Children,
+) -> impl IntoView {
+    let class =
+        move |on: &'static str, base: &'static str| cn([base, if columns.get() { on } else { "" }]);
+    view! {
+        <div class=move || class(SIDE_LIST, PANEL_LIST)>
+            <div class=move || class(SIDE_MAIN, COLUMN)>{main()}</div>
+            <div class=move || class(SIDE_COLUMN, COLUMN)>{side()}</div>
+        </div>
+    }
 }
 
 /// One panel. `children` mount the first time it is open and stay mounted,
@@ -47,6 +83,12 @@ pub fn PanelFrame(
     #[prop(into)] folded: Signal<bool>,
     on_toggle: Callback<()>,
     #[prop(optional, into)] half: Signal<bool>,
+    /// In the page's side column.
+    #[prop(optional)]
+    side: bool,
+    /// Its place in the page's saved order.
+    #[prop(optional, into)]
+    order: Signal<usize>,
     /// Edit layout is on: an open panel with an empty body stays drawn, so it can be edited.
     #[prop(optional, into)]
     editing: Signal<bool>,
@@ -71,7 +113,13 @@ pub fn PanelFrame(
     let over = move || drop.is_some_and(|d| d.over.get());
     let class = move || {
         cn([
-            if half.get() { PANEL_HALF } else { PANEL_FULL },
+            if side {
+                PANEL_SIDE
+            } else if half.get() {
+                PANEL_HALF
+            } else {
+                PANEL_FULL
+            },
             if editing.get() { "" } else { EMPTY_OPEN_HIDDEN },
             if over() { DROP_TARGET } else { "" },
         ])
@@ -105,7 +153,7 @@ pub fn PanelFrame(
     };
     if quiet {
         return view! {
-            <section class=class data-panel=panel.clone() on:dragover=on_dragover on:dragleave=on_dragleave on:drop=on_drop>
+            <section class=class style:order=move || order.get().to_string() data-panel=panel.clone() on:dragover=on_dragover on:dragleave=on_dragleave on:drop=on_drop>
                 {edit.clone()}
                 <div class=QUIET_ROW>
                     <CardTitle level=Heading::Span class="min-w-0 truncate">{move || title.get()}</CardTitle>
@@ -124,7 +172,7 @@ pub fn PanelFrame(
         FOLD_BUTTON,
     ]);
     view! {
-        <section class=class data-panel=panel.clone() on:dragover=on_dragover on:dragleave=on_dragleave on:drop=on_drop>
+        <section class=class style:order=move || order.get().to_string() data-panel=panel.clone() on:dragover=on_dragover on:dragleave=on_dragleave on:drop=on_drop>
             {edit.clone()}
             // One button for both states, so focus stays on it across a toggle.
             <button

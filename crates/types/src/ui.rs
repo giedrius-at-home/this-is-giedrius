@@ -62,6 +62,9 @@ pub struct PanelItem {
     pub folded: bool,
     #[serde(default)]
     pub half: bool,
+    /// In the page's side column, where the window has room for one.
+    #[serde(default)]
+    pub side: bool,
 }
 
 impl UiLayout {
@@ -202,6 +205,7 @@ mod tests {
                 panel: "spending.habits.outlook".into(),
                 folded: true,
                 half: false,
+                side: false,
             });
         l.page_mut("spending", "Spending", "spending.history");
         assert_eq!(l.tabs.len(), 1);
@@ -246,6 +250,7 @@ mod tests {
             panel: p.into(),
             folded: false,
             half: false,
+            side: false,
         };
         let layout = |items: Vec<PanelItem>, removed: Vec<String>| {
             let mut l = UiLayout::default();
@@ -328,6 +333,7 @@ mod tests {
             panel: p.into(),
             folded: false,
             half: false,
+            side: false,
         };
         let mut l = UiLayout {
             plots: vec![
