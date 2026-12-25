@@ -9,7 +9,9 @@ use this_is_giedrius_types::plot::{PlotSpec, ready_made};
 use this_is_giedrius_types::ui::{PageLayout, PanelItem, SavedPlot, UiLayout};
 
 use crate::api::{self, NoArgs};
-use crate::ds::arrange::{Edited, drop_move, focus_after, focus_on, in_panel, moves};
+use crate::ds::arrange::{
+    Edited, Placed, drop_move, focus_after, focus_on, in_panel, moves_beside,
+};
 use crate::ds::patterns::{ACTIONS, PLOT_UNREADABLE};
 use crate::ds::{
     Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery,
@@ -102,6 +104,8 @@ pub struct PanelDef {
     pub movable: bool,
     pub initial: Initial,
     pub half: bool,
+    /// Starts in the side column of its home page.
+    pub side: bool,
     pub render: fn() -> AnyView,
     /// The line a folded panel shows. Runs reactively, as `shown` does.
     pub summary: Option<fn() -> Option<String>>,
@@ -120,6 +124,7 @@ fn item_from_def(d: &PanelDef, folded: bool) -> PanelItem {
         panel: d.id.to_string(),
         folded,
         half: d.half,
+        side: d.side,
     }
 }
 
@@ -587,15 +592,22 @@ pub fn PageView(
     let refocus = move |edited: Edited, id: &str| {
         let shown = items.get_untracked();
         let (title, after) = state.layout.with_untracked(|l| {
-            let after: Vec<(String, String, bool)> = shown
+            let after: Vec<(String, String, bool, bool)> = shown
                 .iter()
-                .filter_map(|i| Some((i.panel.clone(), app.panel_title(l, &i.panel)?, i.half)))
+                .filter_map(|i| {
+                    Some((
+                        i.panel.clone(),
+                        app.panel_title(l, &i.panel)?,
+                        i.half,
+                        i.side,
+                    ))
+                })
                 .collect();
             (app.panel_title(l, id).unwrap_or_default(), after)
         });
-        let after: Vec<(&str, &str, bool)> = after
+        let after: Vec<Placed<'_>> = after
             .iter()
-            .map(|(i, t, h)| (i.as_str(), t.as_str(), *h))
+            .map(|(i, t, h, s)| (i.as_str(), t.as_str(), *h, *s))
             .collect();
         focus_on(focus_after(edited, id, &title, &after));
     };
@@ -608,6 +620,8 @@ pub fn PageView(
         })
     };
     let target = RwSignal::new(None::<(String, bool)>);
+    // The page is wide enough to draw its side column.
+    let beside = RwSignal::new(false);
     // The plot builder, while open.
     let building = RwSignal::new(None::<Building>);
     // Why "Add a panel" refused the last pick.
@@ -618,6 +632,7 @@ pub fn PageView(
         if def.is_none() && plot.is_none() {
             return None;
         }
+        let item_side = item.side;
         let id = StoredValue::new(item.panel);
         let is = move |panel: &str| id.with_value(|id| id == panel);
         let title = Memo::new(move |_| {
@@ -633,10 +648,13 @@ pub fn PageView(
             None => insight.get(),
         });
         let half = Signal::derive(move || items.with(|v| v.iter().any(|i| is(&i.panel) && i.half)));
+        // The column it is drawn in: a change of side draws it anew in the other.
+        let side = item_side;
+        let order = Signal::derive(move || id.with_value(|id| position(id)).unwrap_or_default());
         let ends = Memo::new(move |_| {
-            let len = items.with(Vec::len);
+            let sides: Vec<bool> = items.with(|v| v.iter().map(|i| i.side).collect());
             id.with_value(|id| position(id))
-                .map_or((None, None), |p| moves(p, len))
+                .map_or((None, None), |p| moves_beside(&sides, p))
         });
         let moved = move |to: Option<usize>, edited: Edited| {
             if let Some(to) = to {
@@ -654,6 +672,7 @@ pub fn PageView(
                         first=Signal::derive(move || ends.get().0.is_none())
                         last=Signal::derive(move || ends.get().1.is_none())
                         half=half
+                        side=side
                         on_grab=Callback::new(move |on: bool| {
                             state.carried.set(on.then(|| (at.get_value(), id.get_value())));
                             target.set(None);
@@ -665,6 +684,12 @@ pub fn PageView(
                             id.with_value(|id| {
                                 edit(&|l, d, a| edit::panel_half_set(l, d, a, id, to));
                                 refocus(Edited::Half, id);
+                            });
+                        })
+                        on_side=Callback::new(move |()| {
+                            id.with_value(|id| {
+                                edit(&|l, d, a| edit::panel_side_set(l, d, a, id, !side));
+                                refocus(Edited::Side, id);
                             });
                         })
                         on_remove=Callback::new(move |()| {
@@ -700,11 +725,23 @@ pub fn PageView(
                 else {
                     return;
                 };
+                // Beside the main column, a drop also takes the panel to the target's column.
+                let crosses = beside.get_untracked()
+                    && items
+                        .with_untracked(|v| v.iter().any(|i| i.panel == from && i.side != side));
+                let to = position(&from)
+                    .zip(id.with_value(|id| position(id)))
+                    .and_then(|(f, o)| drop_move(f, o, after));
                 // A drop where it already is writes nothing.
-                if let (Some(f), Some(o)) = (position(&from), id.with_value(|id| position(id)))
-                    && let Some(to) = drop_move(f, o, after)
-                {
-                    edit(&|l, d, a| edit::panel_moved(l, d, a, &from, to));
+                if crosses || to.is_some() {
+                    edit(&|l, d, a| {
+                        if let Some(to) = to {
+                            edit::panel_moved(l, d, a, &from, to);
+                        }
+                        if crosses {
+                            edit::panel_side_set(l, d, a, &from, side);
+                        }
+                    });
                 }
                 state.carried.set(None);
                 target.set(None);
@@ -753,6 +790,8 @@ pub fn PageView(
                         id.with_value(|id| at.with_value(|a| state.toggle(&a.tab, &a.tab_name, &a.page, id)))
                     })
                     half=half
+                    side=side
+                    order=order
                     editing=editing
                     edit=bar
                     action=action
@@ -868,6 +907,19 @@ pub fn PageView(
             />
         })
     };
+    let in_column = move |side: bool| {
+        let mut v = listed();
+        v.retain(|i| i.side == side);
+        v
+    };
+    // One column with nothing in it: the other has the whole page.
+    let columns = Memo::new(move |_| {
+        let v = listed();
+        v.iter().any(|i| i.side) && v.iter().any(|i| !i.side)
+    });
+    let column = move |side: bool| {
+        view! { <For each=move || in_column(side) key=|i| i.panel.clone() children=panel /> }
+    };
     // Panels wait for the saved layout, so one saved folded never mounts.
     let ready = move || state.load.get() != Load::Loading;
     move || {
@@ -887,9 +939,12 @@ pub fn PageView(
                         </Button>
                     </div>
                 })}
-                <PanelList>
-                    <For each=listed key=|i| i.panel.clone() children=panel />
-                </PanelList>
+                <PanelList
+                    columns=columns
+                    beside=beside
+                    main=Box::new(move || column(false).into_any())
+                    side=Box::new(move || column(true).into_any())
+                />
                 {builder}
                 {move || (own && !editing.get() && items.with(Vec::is_empty)).then(|| view! {
                     <EmptyState
@@ -975,6 +1030,7 @@ mod tests {
             movable: false,
             initial,
             half,
+            side: false,
             render: || ().into_any(),
             summary: None,
             shown: None,
@@ -995,6 +1051,7 @@ mod tests {
             panel: panel.into(),
             folded,
             half: false,
+            side: false,
         }
     }
 
@@ -1030,7 +1087,8 @@ mod tests {
                 PanelItem {
                     panel: "b".into(),
                     folded: true,
-                    half: true
+                    half: true,
+                    side: false,
                 }
             ]
         );

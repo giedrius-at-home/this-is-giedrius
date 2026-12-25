@@ -620,6 +620,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Open,
         half: false,
+        side: false,
         render: || with_data(board).into_any(),
         summary: None,
         shown: None,
@@ -631,6 +632,7 @@ pub const PANELS: &[PanelDef] = &[
         movable: false,
         initial: Initial::Folded,
         half: false,
+        side: false,
         render: || {
             with_data(|ui, own, d| {
                 let form = add_form(ui, own, d.view.currency.clone());
