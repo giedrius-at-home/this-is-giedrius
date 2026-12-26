@@ -6,9 +6,7 @@
 use leptos::prelude::*;
 
 use crate::ds::patterns::PHONE_TAB_BAR;
-use crate::ds::{
-    EmptyState, Eyebrow, Heading, Icon, Size, TABS_LIST, TABS_TRIGGER, Variant, button_class, cn,
-};
+use crate::ds::{EmptyState, Eyebrow, Heading, Icon, TABS_LIST, TABS_TRIGGER, cn};
 use crate::settings::SettingsButton;
 use crate::sidebar::Nav;
 
@@ -18,14 +16,6 @@ pub const SHEET_WRAP: &str =
 
 /// The one main element of a screen: a centered sheet (`.sheet` in glass.css).
 pub const SHEET: &str = "sheet mx-auto w-full min-w-0 max-w-[80rem] px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(2rem+env(safe-area-inset-top))] sm:px-10 sm:py-10";
-
-/// A header button: an icon alone on a phone, with its words from `sm`.
-pub fn header_button() -> String {
-    cn([
-        button_class(Variant::Secondary, Size::Md).as_str(),
-        "size-9 px-0 sm:size-auto sm:h-10 sm:px-4",
-    ])
-}
 
 /// An app's page: its header over its screens.
 #[component]

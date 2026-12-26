@@ -17,6 +17,7 @@ use crate::ds::patterns::{FIELD, FIELD_LABEL, SELECT_CHEVRON, SELECT_WRAP, STEP_
 use crate::ds::{CONTROL, Icon, Lucide, card_class, cn};
 use crate::format;
 
+pub use crate::ds::TextLink;
 pub use crate::ds::patterns::{ACTIONS, ERROR, ERROR_LINE, INLINE_FORM, SMALL};
 
 pub const FOOTNOTE: &str = "text-sm leading-relaxed text-fg-muted";
@@ -26,7 +27,6 @@ pub const LIST: &str = "grid divide-y divide-line";
 pub const SUBHEADING: &str = "mt-2 text-sm font-semibold";
 /// A field inside an inline form: grows from 11rem and wraps below that.
 pub const GROW: &str = "min-w-0 flex-1 basis-44";
-pub const LINK: &str = "font-medium underline underline-offset-2 hover:text-fg";
 
 /// The revision conflict the backend reports; the screen reloads the month.
 pub const CONFLICT: &str = "month closure changed; refresh";
@@ -171,18 +171,6 @@ pub fn TextBox(
                 }
             }
         />
-    }
-}
-
-/// An in-app link styled like the site's `<a className={linkClass}>`.
-#[component]
-pub fn TextLink(on_click: Callback<()>, children: Children) -> impl IntoView {
-    view! {
-        <button type="button" class=LINK on:click=move |_| {
-            let _ = on_click.try_run(());
-        }>
-            {children()}
-        </button>
     }
 }
 

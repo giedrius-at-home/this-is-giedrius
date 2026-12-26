@@ -162,14 +162,18 @@ pub fn Learn() -> impl IntoView {
     sidebar::list_pages(
         move || {
             let now = app.place.get();
-            [("Map", Place::Map), ("Review", Place::Review)]
-                .into_iter()
-                .map(|(name, place)| sidebar::PageLink {
-                    id: name.into(),
-                    name: name.into(),
-                    on: now == place,
-                })
-                .collect()
+            [
+                (Icon::Map, "Map", Place::Map),
+                (Icon::Repeat, "Review", Place::Review),
+            ]
+            .into_iter()
+            .map(|(icon, name, place)| sidebar::PageLink {
+                id: name.into(),
+                name: name.into(),
+                icon,
+                on: now == place,
+            })
+            .collect()
         },
         move |id| {
             app.go(if id == "Review" {

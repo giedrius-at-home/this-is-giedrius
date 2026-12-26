@@ -38,7 +38,8 @@ and the Python service's logic ported to Rust.
 The look is its own since 2026-12: a centered white sheet, near-black ink,
 Atkinson Hyperlegible Next and Okabe–Ito chart colours. Every shared piece,
 and the research behind the rules, is shown in Settings → Design system
-(`app/ui/src/pages/design.rs`).
+(`app/ui/src/pages/design.rs`). A screen reuses a piece from `app/ui/src/ds`;
+one that is missing is added there first (`CLAUDE.md` has the rule).
 
 Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026-10-26-finance-assistant-rust-design.md)
 

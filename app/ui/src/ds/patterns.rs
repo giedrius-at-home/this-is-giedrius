@@ -220,9 +220,6 @@ pub const OPTION: &str = "flex items-start gap-2.5 text-sm leading-relaxed";
 /// A divided part of a settings card.
 pub const SUBPANEL: &str = "mt-5 grid gap-3 border-t border-line pt-5";
 
-/// A secret field with its save button.
-pub const SECRET_FORM: &str = "flex flex-col gap-3 sm:flex-row sm:items-end";
-
 /// The action buttons under a block, spaced and wrapping.
 pub const ACTION_BAR: &str = "flex flex-wrap items-center gap-3";
 

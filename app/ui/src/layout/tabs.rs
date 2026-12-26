@@ -98,6 +98,7 @@ pub fn Tabs(
                     .map(|t| PageLink {
                         id: t.id.clone(),
                         name: t.name.clone(),
+                        icon: (app.icon)(&t.id),
                         on: t.id == shown,
                     })
                     .collect()

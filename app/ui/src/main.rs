@@ -34,9 +34,9 @@ use this_is_giedrius_types::report::Dashboard;
 
 use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::TAB_SCROLL;
-use crate::ds::{Eyebrow, Heading, Icon, Lucide, Pages, SegmentedControl, cn};
+use crate::ds::{Eyebrow, HeaderButton, Heading, Icon, Lucide, Pages, SegmentedControl, cn};
 use crate::layout::tabs::{Tabs, own_or_built_in, page_key};
-use crate::shell::{AppFrame, header_button};
+use crate::shell::AppFrame;
 
 /// The six primary sections (the site's top tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,18 +438,14 @@ fn Money() -> impl IntoView {
                 </span>
             }
             actions=Box::new(move || view! {
-                <button
-                    type="button"
-                    class=header_button()
-                    disabled=move || app.busy.get()
-                    aria-label=move || if app.busy.get() { "Refreshing finance report" } else { "Refresh finance report" }
-                    on:click=move |_| app.refresh()
-                >
-                    <span class=move || if app.busy.get() { "inline-flex motion-safe:animate-spin" } else { "inline-flex" }>
-                        <Lucide icon=Icon::RefreshCw size=15 />
-                    </span>
-                    <span class="sr-only sm:not-sr-only">{move || if app.busy.get() { "Refreshing…" } else { "Refresh" }}</span>
-                </button>
+                <HeaderButton
+                    icon=Icon::RefreshCw
+                    text=Signal::derive(move || if app.busy.get() { "Refreshing…" } else { "Refresh" }.to_owned())
+                    label=Signal::derive(move || if app.busy.get() { "Refreshing finance report" } else { "Refresh finance report" }.to_owned())
+                    disabled=app.busy
+                    turning=app.busy
+                    on_click=Callback::new(move |()| app.refresh())
+                />
             }.into_any())
         >
             <Tabs

@@ -7,10 +7,10 @@ use leptos::prelude::*;
 
 use crate::browser;
 use crate::ds::patterns::TAB_SCROLL;
-use crate::ds::{Icon, Lucide, Pages, SegmentedControl, Skeleton, cn};
+use crate::ds::{HeaderButton, Icon, Pages, SegmentedControl, Skeleton, TextLink, cn};
 use crate::layout::{self, LayoutState, PageView, PanelDef};
 use crate::pages::{self, closure, manage};
-use crate::shell::{AppFrame, header_button};
+use crate::shell::AppFrame;
 use crate::{AppState, Apps, Which, sidebar};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +47,19 @@ impl Section {
             Self::Money => "Money",
             Self::App => "App",
             Self::Design => "Design system",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Banks => Icon::Landmark,
+            Self::Keys => Icon::KeyRound,
+            Self::Ai => Icon::Sparkles,
+            Self::Notifications => Icon::Bell,
+            Self::Connections => Icon::Link2,
+            Self::Money => Icon::Wallet,
+            Self::App => Icon::SlidersHorizontal,
+            Self::Design => Icon::Palette,
         }
     }
 
@@ -172,16 +185,13 @@ pub fn SettingsLink(
     /// The panel of `to` it opens at; its first without one.
     #[prop(default = "")]
     panel: &'static str,
+    #[prop(optional, into)] class: String,
     children: Children,
 ) -> impl IntoView {
     view! {
-        <button
-            type="button"
-            class="font-medium underline underline-offset-2 hover:text-fg"
-            on:click=move |_| open_settings_at(to, panel)
-        >
+        <TextLink class=class on_click=Callback::new(move |()| open_settings_at(to, panel))>
             {children()}
-        </button>
+        </TextLink>
     }
 }
 
@@ -199,16 +209,11 @@ pub fn SettingsButton() -> impl IntoView {
         (true, app) => format!("Back to {}", sidebar::name_of(app)),
     };
     view! {
-        <button
-            type="button"
-            class=header_button()
-            aria-label=label
-            title=label
-            on:click=move |_| which.set(if inside { from.get_untracked() } else { Which::Settings })
-        >
-            <Lucide icon=if inside { Icon::ArrowLeft } else { Icon::Settings } size=15 />
-            <span class="sr-only sm:not-sr-only">{label}</span>
-        </button>
+        <HeaderButton
+            icon=if inside { Icon::ArrowLeft } else { Icon::Settings }
+            text=Signal::derive(label)
+            on_click=Callback::new(move |()| which.set(if inside { from.get_untracked() } else { Which::Settings }))
+        />
     }
 }
 
@@ -236,7 +241,7 @@ pub fn Settings() -> impl IntoView {
     provide_context(LayoutState::load(&pages::MONEY));
     sidebar::list_named(
         &Section::ALL,
-        Section::label,
+        |s| (s.icon(), s.label()),
         move || section.get(),
         move |s| section.set(s),
     );

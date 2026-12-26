@@ -21,7 +21,7 @@ use crate::api;
 use crate::api::Loaded;
 pub(crate) use crate::browser as js;
 pub use crate::dates::{day_label, shift_day};
-use crate::ds::Pages;
+use crate::ds::{Icon, Pages};
 use crate::layout::tabs::{Tabs, own_or_built_in, page_key};
 use crate::layout::{App, LayoutState, PageView, PanelDef};
 use crate::shell::AppFrame;
@@ -71,6 +71,14 @@ pub static MOVE: App = App {
         ("body", "Body"),
         ("plan", "Plan & watch"),
     ],
+    icon: |tab| match tab {
+        "today" => Icon::Sun,
+        "gym" => Icon::Dumbbell,
+        "food" => Icon::Utensils,
+        "body" => Icon::Ruler,
+        "plan" => Icon::ListChecks,
+        _ => Icon::Layers,
+    },
     aside: &[],
     keep: "today",
     panels,

@@ -111,6 +111,121 @@ pub fn Button(
     }
 }
 
+/// A link inside a sentence that does something in the app, so a button; it
+/// wraps with the words around it.
+#[component]
+pub fn TextLink(
+    #[prop(optional, into)] class: String,
+    /// Said instead of its words.
+    #[prop(optional, into)]
+    label: Option<String>,
+    on_click: Callback<()>,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            class=cn([
+                "rounded-sm text-left font-medium underline underline-offset-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                class.as_str(),
+            ])
+            aria-label=label
+            on:click=move |_| {
+                // The page it is on may be gone by then.
+                let _ = on_click.try_run(());
+            }
+        >
+            {children()}
+        </button>
+    }
+}
+
+/// A button of an app's header: its icon alone on a phone, with its words
+/// from `sm`.
+#[component]
+pub fn HeaderButton(
+    icon: Icon,
+    /// Its words.
+    #[prop(into)]
+    text: Signal<String>,
+    /// Said instead of its words, when they are too short to stand alone.
+    #[prop(optional, into)]
+    label: Option<Signal<String>>,
+    #[prop(optional, into)] disabled: Signal<bool>,
+    /// At work: the icon turns.
+    #[prop(optional, into)]
+    turning: Signal<bool>,
+    on_click: Callback<()>,
+) -> impl IntoView {
+    let said = label.unwrap_or(text);
+    view! {
+        <button
+            type="button"
+            class=cn([
+                button_class(Variant::Secondary, Size::Md).as_str(),
+                "size-9 px-0 sm:size-auto sm:h-10 sm:px-4",
+            ])
+            disabled=disabled
+            aria-label=said
+            title=said
+            on:click=move |_| on_click.run(())
+        >
+            <span class=move || if turning.get() { "inline-flex motion-safe:animate-spin" } else { "inline-flex" }>
+                <Lucide icon=icon size=15 />
+            </span>
+            <span class="sr-only sm:not-sr-only">{text}</span>
+        </button>
+    }
+}
+
+/// One key, password or token: a field to save or replace it, and "Remove"
+/// while there is one. What is stored is never shown.
+#[component]
+pub fn SecretField(
+    /// What it is, before the field and for a screen reader.
+    #[prop(into)]
+    label: String,
+    #[prop(into)] placeholder: String,
+    #[prop(into)] stored: Signal<bool>,
+    #[prop(optional, into)] disabled: Signal<bool>,
+    on_save: Callback<String>,
+    on_forget: Callback<()>,
+    /// Another button while it is stored.
+    #[prop(optional)]
+    on_test: Option<Callback<()>>,
+) -> impl IntoView {
+    let field = NodeRef::<html::Input>::new();
+    let save = move |e: leptos::ev::SubmitEvent| {
+        e.prevent_default();
+        let Some(el) = field.get() else { return };
+        let value = el.value();
+        el.set_value("");
+        on_save.run(value);
+    };
+    view! {
+        <form class="flex flex-col gap-3 sm:flex-row sm:items-end" on:submit=save>
+            <span class="min-w-36 text-sm font-semibold sm:self-center">{label.clone()}</span>
+            <input
+                node_ref=field
+                class=cn([CONTROL, "sm:max-w-sm"])
+                type="password"
+                autocomplete="off"
+                placeholder=move || if stored.get() { "Saved".to_owned() } else { placeholder.clone() }
+                aria-label=label
+            />
+            <Button submit=true variant=Variant::Secondary disabled=disabled>
+                {move || if stored.get() { "Replace" } else { "Save" }}
+            </Button>
+            {move || stored.get().then(|| view! {
+                {on_test.map(|test| view! {
+                    <Button variant=Variant::Ghost disabled=disabled on_click=Callback::new(move |_| test.run(()))>"Test"</Button>
+                })}
+                <Button variant=Variant::Ghost disabled=disabled on_click=Callback::new(move |_| on_forget.run(()))>"Remove"</Button>
+            })}
+        </form>
+    }
+}
+
 /// A turning ring for work in progress; still under reduced motion.
 #[component]
 pub fn Spinner(#[prop(optional, into)] class: String) -> impl IntoView {

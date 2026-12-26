@@ -14,7 +14,7 @@ use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::{CARD_GRID, CARD_TITLE, TITLE};
 use crate::ds::{
     Badge, Button, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Heading, Help, Icon, Lucide,
-    Size, Tone, Variant, cn,
+    Size, TextLink, Tone, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::with_report;
@@ -232,13 +232,7 @@ fn Connections(ws: ManageWorkspace, ops: Ops) -> impl IntoView {
             </CardHeader>
             <p class=cn([FEEDBACK, "mb-5"])>
                 "Banks sync through Enable Banking once a day while Finance is open (see Banks). Statements can also come from bank CSV files you "
-                <button
-                    type="button"
-                    class="underline underline-offset-2 hover:no-underline"
-                    on:click=move |_| open_banks(BanksPage::Import)
-                >
-                    "import"
-                </button>
+                <TextLink on_click=Callback::new(|()| open_banks(BanksPage::Import))>"import"</TextLink>
                 "."
             </p>
             <div class=CARD_GRID>

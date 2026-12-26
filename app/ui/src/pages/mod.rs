@@ -22,7 +22,7 @@ use rust_decimal::prelude::ToPrimitive;
 use this_is_giedrius_types::report::Dashboard;
 
 use crate::ds::patterns::{CARD_GRID, MUTED, SKELETON_CARD, STACK, TITLE, TITLE_BLOCK};
-use crate::ds::{Card, CardTone, Skeleton};
+use crate::ds::{Card, CardTone, Icon, Skeleton};
 use crate::layout::{App, PanelDef};
 use crate::state;
 
@@ -36,6 +36,15 @@ pub static MONEY: App = App {
         ("wishes", "Wishes"),
         ("events", "Events"),
     ],
+    icon: |tab| match tab {
+        "overview" => Icon::LayoutDashboard,
+        "transactions" => Icon::ArrowLeftRight,
+        "spending" => Icon::ChartPie,
+        "plan" => Icon::ListChecks,
+        "wishes" => Icon::Heart,
+        "events" => Icon::CalendarDays,
+        _ => Icon::Layers,
+    },
     // Settings' pages, whose folds are saved here since they were Money's
     // Manage tab.
     aside: &["manage"],

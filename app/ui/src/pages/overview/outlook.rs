@@ -16,6 +16,7 @@ use crate::ds::{
 };
 use crate::format;
 use crate::pages::{f, with_report};
+use crate::settings::{Section, SettingsLink};
 
 /// Days since 0000-03-01 (proleptic Gregorian), for date differences.
 pub fn day_number(date: &str) -> i64 {
@@ -193,16 +194,9 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
                     ("Monthly salary".to_owned(), m(s.amount.amount)),
                     ("Pay day".to_owned(), day.to_string()),
                 ] />
-                <a
-                    class="text-xs text-fg-muted underline underline-offset-2"
-                    href="?view=settings"
-                    on:click=move |e| {
-                        e.prevent_default();
-                        crate::settings::open_settings(crate::settings::Section::Money);
-                    }
-                >
-                    "Edit salary"
-                </a>
+                <p class="text-xs text-fg-muted">
+                    <SettingsLink to=Section::Money>"Edit salary"</SettingsLink>
+                </p>
             </div>
         }
     });

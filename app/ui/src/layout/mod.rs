@@ -15,7 +15,7 @@ use crate::ds::arrange::{
 };
 use crate::ds::patterns::{ACTIONS, PLOT_UNREADABLE};
 use crate::ds::{
-    Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery,
+    Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery, Icon,
     PanelAction, PanelFrame, PanelList, SectionMenu, Size, Variant, menu_beside,
 };
 use crate::plots::PlotView;
@@ -31,6 +31,8 @@ pub mod tabs;
 pub struct App {
     /// The built-in tabs (id, name), in default order.
     pub tabs: &'static [(&'static str, &'static str)],
+    /// The icon of a tab in the sidebar, the owner's own tabs included.
+    pub icon: fn(&str) -> Icon,
     /// Tabs saved with its layout that its tab bar never shows: their pages
     /// are drawn elsewhere.
     pub aside: &'static [&'static str],

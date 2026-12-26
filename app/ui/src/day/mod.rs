@@ -21,11 +21,11 @@ use crate::browser;
 use crate::dates::{day_label, shift_day};
 use crate::ds::patterns::{ACTIONS, ERROR_LINE, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, Heading, Icon, Lucide,
-    Size, Skeleton, Variant, cn, money,
+    Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, HeaderButton, Heading,
+    Icon, Lucide, Size, Skeleton, TextLink, Variant, cn, money,
 };
 use crate::settings::{self, open_settings};
-use crate::shell::{AppFrame, ServerOnly, header_button};
+use crate::shell::{AppFrame, ServerOnly};
 use crate::{Tab, open_money};
 
 /// How many days after the one on screen "Coming up" looks at.
@@ -101,14 +101,13 @@ fn entry_body(entry: Entry, event: Option<&EventRow>, span: Option<String>) -> i
             {span.map(|s| view! { <p class=HINT>{s}</p> })}
             {(!entry.location.is_empty()).then(|| view! { <p class=cn([HINT, "break-words"])>{entry.location}</p> })}
             {(!said.is_empty()).then(|| view! {
-                <button
-                    type="button"
-                    class="justify-self-start text-left text-xs text-fg-muted underline underline-offset-2 hover:text-fg"
-                    aria-label=format!("{said}. Open events in Money")
-                    on:click=move |_| open_money(Tab::Events)
+                <TextLink
+                    class="justify-self-start text-xs text-fg-muted"
+                    label=format!("{said}. Open events in Money")
+                    on_click=Callback::new(|()| open_money(Tab::Events))
                 >
                     {said.clone()}
-                </button>
+                </TextLink>
             })}
         </div>
     }
@@ -387,7 +386,7 @@ pub fn MyDay() -> impl IntoView {
             busy.set(false);
         }
     });
-    let sync = move |_| {
+    let sync = move |()| {
         error.set(None);
         busy.set(true);
         send::<Status>(
@@ -487,18 +486,14 @@ pub fn MyDay() -> impl IntoView {
             title="Your day"
             note=move || view! { <span>{note}</span> }
             actions=Box::new(move || view! {
-                <button
-                    type="button"
-                    class=header_button()
-                    disabled=move || busy.get() || !connected()
-                    aria-label="Sync with Google Calendar"
-                    on:click=sync
-                >
-                    <span class=move || if busy.get() { "inline-flex motion-safe:animate-spin" } else { "inline-flex" }>
-                        <Lucide icon=Icon::RefreshCw size=15 />
-                    </span>
-                    <span class="sr-only sm:not-sr-only">{move || if busy.get() { "Syncing…" } else { "Sync" }}</span>
-                </button>
+                <HeaderButton
+                    icon=Icon::RefreshCw
+                    text=Signal::derive(move || if busy.get() { "Syncing…" } else { "Sync" }.to_owned())
+                    label=Signal::stored("Sync with Google Calendar".to_owned())
+                    disabled=Signal::derive(move || busy.get() || !connected())
+                    turning=busy
+                    on_click=Callback::new(sync)
+                />
             }.into_any())
         >
             <div class=SECTION_GRID>

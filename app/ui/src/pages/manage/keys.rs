@@ -2,7 +2,6 @@
 //! service, one panel each. They go to the secret store and never come back:
 //! a panel only knows whether one is there.
 
-use leptos::html::Input as InputElement;
 use leptos::prelude::*;
 use serde::Serialize;
 use this_is_giedrius_types::UpdateStatus;
@@ -11,8 +10,8 @@ use this_is_giedrius_types::notify::{BriefStatus, EmailStatus, Persona};
 
 use super::ui::{Messages, Ops};
 use crate::api::{Loaded, NoArgs, load};
-use crate::ds::patterns::{LIST_STACK, SECRET_FORM, STATUS_NOTE};
-use crate::ds::{Button, CONTROL, Card, CardTitle, Heading, Help, Variant, cn};
+use crate::ds::patterns::{LIST_STACK, STATUS_NOTE};
+use crate::ds::{Card, CardTitle, Heading, Help, SecretField};
 
 #[derive(Serialize)]
 struct KeyArgs {
@@ -38,53 +37,6 @@ struct BotTokenArgs {
 #[derive(Serialize)]
 struct PersonaArgs {
     persona: Persona,
-}
-
-/// One secret: a field to save or replace it, and "Remove" while there is one.
-#[component]
-fn SecretRow(
-    /// What it is, before the field and for a screen reader.
-    label: &'static str,
-    placeholder: &'static str,
-    #[prop(into)] stored: Signal<bool>,
-    ops: Ops,
-    on_save: Callback<String>,
-    on_forget: Callback<()>,
-    /// Another button while it is stored.
-    #[prop(optional)]
-    on_test: Option<Callback<()>>,
-) -> impl IntoView {
-    let field = NodeRef::<InputElement>::new();
-    let busy = Signal::derive(move || ops.busy.get());
-    let save = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = field.get() else { return };
-        let value = el.value();
-        el.set_value("");
-        on_save.run(value);
-    };
-    view! {
-        <form class=SECRET_FORM on:submit=save>
-            <span class="min-w-36 text-sm font-semibold sm:self-center">{label}</span>
-            <input
-                node_ref=field
-                class=cn([CONTROL, "sm:max-w-sm"])
-                type="password"
-                autocomplete="off"
-                placeholder=move || if stored.get() { "Saved" } else { placeholder }
-                aria-label=label
-            />
-            <Button submit=true variant=Variant::Secondary disabled=busy>
-                {move || if stored.get() { "Replace" } else { "Save" }}
-            </Button>
-            {move || stored.get().then(|| view! {
-                {on_test.map(|test| view! {
-                    <Button variant=Variant::Ghost disabled=busy on_click=Callback::new(move |_| test.run(()))>"Test"</Button>
-                })}
-                <Button variant=Variant::Ghost disabled=busy on_click=Callback::new(move |_| on_forget.run(()))>"Remove"</Button>
-            })}
-        </form>
-    }
 }
 
 /// A card of secrets; `rows` once `status`, which says what is stored, is read.
@@ -163,19 +115,19 @@ pub fn AiKeys() -> impl IntoView {
         status,
         move || {
             view! {
-                <SecretRow
+                <SecretField
                     label="Mistral"
                     placeholder="Mistral API key"
                     stored=says(status, |s| s.mistral_key_set)
-                    ops
+                    disabled=ops.busy
                     on_save=Callback::new(move |key| change(ops, changed, "set_mistral_key", KeyArgs { key }, "Mistral key saved privately."))
                     on_forget=Callback::new(move |()| change(ops, changed, "forget_mistral_key", NoArgs {}, "Mistral key removed."))
                 />
-                <SecretRow
+                <SecretField
                     label="TypeSafe"
                     placeholder="TypeSafe API key"
                     stored=says(status, |s| s.typesafe_key_set)
-                    ops
+                    disabled=ops.busy
                     on_save=Callback::new(move |key| change(ops, changed, "set_typesafe_key", KeyArgs { key }, "TypeSafe key saved privately."))
                     on_forget=Callback::new(move |()| change(ops, changed, "forget_typesafe_key", NoArgs {}, "TypeSafe key removed."))
                 />
@@ -198,11 +150,11 @@ pub fn EmailKey() -> impl IntoView {
         status,
         move || {
             view! {
-                <SecretRow
+                <SecretField
                     label="SMTP password"
                     placeholder="SMTP password"
                     stored=says(status, |s| s.password_set)
-                    ops
+                    disabled=ops.busy
                     on_save=Callback::new(move |password| change(ops, changed, "set_smtp_password", PasswordArgs { password }, "Password saved privately."))
                     on_forget=Callback::new(move |()| change(ops, changed, "forget_smtp_password", NoArgs {}, "Password removed."))
                 />
@@ -221,11 +173,11 @@ pub fn TelegramKeys() -> impl IntoView {
     let bot = move |persona: Persona, label: &'static str, stored: fn(&BriefStatus) -> bool| {
         let name = persona.name();
         view! {
-            <SecretRow
+            <SecretField
                 label
                 placeholder="Bot token from @BotFather"
                 stored=says(status, stored)
-                ops
+                disabled=ops.busy
                 on_save=Callback::new(move |token| change(
                     ops,
                     changed,
@@ -257,11 +209,11 @@ pub fn TelegramKeys() -> impl IntoView {
             view! {
                 {bot(Persona::Gisel, "Gisel's bot", |s| s.telegram_gisel)}
                 {bot(Persona::Rafael, "Rafael's bot", |s| s.telegram_rafael)}
-                <SecretRow
+                <SecretField
                     label="GIPHY"
                     placeholder="GIPHY API key"
                     stored=says(status, |s| s.giphy)
-                    ops
+                    disabled=ops.busy
                     on_save=Callback::new(move |key| change(ops, changed, "set_giphy_key", KeyArgs { key }, "GIPHY key saved. Press Test on a bot to get a GIF."))
                     on_forget=Callback::new(move |()| change(ops, changed, "forget_giphy_key", NoArgs {}, "GIPHY key removed."))
                 />
@@ -284,11 +236,11 @@ pub fn ReleaseKey() -> impl IntoView {
         status,
         move || {
             view! {
-                <SecretRow
+                <SecretField
                     label="GitHub"
                     placeholder="github_pat_…"
                     stored=says(status, |s| s.token_set)
-                    ops
+                    disabled=ops.busy
                     on_save=Callback::new(move |token| change(ops, changed, "set_release_token", TokenArgs { token }, "Release token saved privately."))
                     on_forget=Callback::new(move |()| change(ops, changed, "forget_release_token", NoArgs {}, "Release token removed."))
                 />
