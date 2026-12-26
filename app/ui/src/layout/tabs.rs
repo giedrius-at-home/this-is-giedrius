@@ -13,6 +13,7 @@ use crate::ds::arrange::{
 };
 use crate::ds::patterns::{ERROR_LINE, PHONE_TAB_BAR, TAB_ROW};
 use crate::ds::{Button, Icon, Lucide, Size, TABS_LIST, TABS_TRIGGER, TabChip, Variant, cn};
+use crate::sidebar::{self, PageLink};
 
 /// Where the app is: a tab of its own, or else one the owner added.
 #[derive(Clone, Copy)]
@@ -88,6 +89,22 @@ pub fn Tabs(
         }
     });
     let visible = Memo::new(move |_| tabs.with(|t| visible_tabs(t, &place.shown())));
+    // The sidebar lists what the bar shows.
+    sidebar::list_pages(
+        move || {
+            let shown = place.shown();
+            visible.with(|v| {
+                v.iter()
+                    .map(|t| PageLink {
+                        id: t.id.clone(),
+                        name: t.name.clone(),
+                        on: t.id == shown,
+                    })
+                    .collect()
+            })
+        },
+        move |id| place.go(app, &id),
+    );
     // What is on screen was deleted, or hidden by an edit while it was shown.
     Effect::new(move |prev: Option<(String, bool)>| {
         let shown = place.shown();
