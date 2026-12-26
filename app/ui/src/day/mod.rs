@@ -22,7 +22,8 @@ use crate::dates::{day_label, shift_day};
 use crate::ds::patterns::{ACTIONS, ERROR_LINE, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
     Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, ExternalLink,
-    HeaderButton, Heading, Icon, Lucide, Size, Skeleton, TextLink, Variant, cn, money,
+    HeaderButton, Heading, Icon, Lucide, SWITCHER, SWITCHER_ROW, SegmentedControl, Size, Skeleton,
+    TextLink, Variant, cn, money,
 };
 use crate::settings::{self, open_settings};
 use crate::shell::{AppFrame, ServerOnly};
@@ -479,6 +480,7 @@ pub fn MyDay() -> impl IntoView {
         .into_any()
     };
 
+    let beside = RwSignal::new("apps".to_owned());
     view! {
         <AppFrame
             name="My day"
@@ -499,19 +501,31 @@ pub fn MyDay() -> impl IntoView {
                 {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}
                 {move || status.data.get().and_then(Result::ok).and_then(|s| connection(&s))}
                 <Week entries />
-                <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-[auto_1fr] lg:gap-x-10">
+                <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start lg:gap-x-10">
                     {day_card}
-                    // On a phone what the owner can and can't do comes before what comes up.
-                    <div class="grid min-w-0 content-start gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-                        <note::Note />
-                        <apps::FromApps report />
+                    <div class="grid min-w-0 content-start gap-4">
+                        <div class=SWITCHER_ROW>
+                            <SegmentedControl
+                                label="Beside the day"
+                                class=SWITCHER
+                                value=beside.into()
+                                on_change=Callback::new(move |v| beside.set(v))
+                                items=[("apps", "Apps"), ("coming", "Coming up"), ("note", "Can and can't")]
+                                    .map(|(v, l)| (v.to_owned(), l.to_owned()))
+                                    .to_vec()
+                            />
+                        </div>
+                        <div hidden=move || beside.with(|b| b != "apps")><apps::FromApps report /></div>
+                        <div hidden=move || beside.with(|b| b != "coming")>
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle level=Heading::H2>"Coming up"</CardTitle>
+                                </CardHeader>
+                                {coming_up}
+                            </Card>
+                        </div>
+                        <div hidden=move || beside.with(|b| b != "note")><note::Note /></div>
                     </div>
-                    <Card>
-                        <CardHeader>
-                            <CardTitle level=Heading::H2>"Coming up"</CardTitle>
-                        </CardHeader>
-                        {coming_up}
-                    </Card>
                 </div>
             </div>
         </AppFrame>

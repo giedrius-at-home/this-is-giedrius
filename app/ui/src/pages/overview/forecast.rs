@@ -8,8 +8,8 @@ use this_is_giedrius_types::report::outlook::DailySpendingForecast;
 
 use crate::ds::charts::{BarChart, Series, fmt};
 use crate::ds::{
-    Badge, Card, CardTitle, Eyebrow, Facts, Heading, Metric, Money, TABLE, TABLE_CONTAINER,
-    TCELL_NUM, TH, TH_NUM, TROW, Tone, cn, money,
+    Badge, Card, CardTitle, Facts, Metric, Money, TABLE, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM,
+    TROW, Tone, cn, money,
 };
 use crate::format;
 use crate::pages::f;
@@ -203,7 +203,6 @@ pub fn DailyForecastPanel(report: Dashboard, currency_code: String) -> impl Into
     let content = view! {
         <div role="region" aria-label="Daily spending forecast" class="contents">
             <header>
-                <Eyebrow level=Heading::P>"THE NEXT SEVEN DAYS"</Eyebrow>
                 <CardTitle>"Daily spending forecast"</CardTitle>
             </header>
             <div class="@container"><div class="grid gap-x-10 gap-y-6 @4xl:grid-cols-[minmax(240px,.4fr)_minmax(0,1.1fr)_minmax(260px,.5fr)]">

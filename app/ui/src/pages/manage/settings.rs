@@ -22,7 +22,7 @@ use crate::ds::patterns::{
     STATUS_LIST, STATUS_NOTE, SUBSECTION, SUBSTACK, TITLE, TITLE_BLOCK,
 };
 use crate::ds::{
-    Button, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Help, Input, Select, Size, TABLE,
+    Button, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE,
     TABLE_CONTAINER, TCELL, TH, TROW, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
@@ -416,7 +416,6 @@ fn SettingsCard(
     let revisions = ws.revisions.clone();
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"SETTINGS"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Finance preferences"</CardTitle>
             // Any edit invalidates the previewed change, as in the site.
             <form on:submit=submit on:input=move |_| preview.set(None)>
@@ -667,7 +666,6 @@ fn LocalData(ws: ManageWorkspace) -> impl IntoView {
     ];
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"THIS MAC"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Local data"</CardTitle>
             <dl class="mt-5 grid gap-4 sm:grid-cols-2 md:grid-cols-4">
                 {facts
@@ -779,7 +777,6 @@ fn ForecastModel() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"FORECASTS"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Forecast model"</CardTitle>
             {move || match status.data.get() {
                 None => view! { <p class=STATUS_NOTE>"Checking the model…"</p> }.into_any(),
@@ -905,7 +902,6 @@ fn Updates() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"APP"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Updates"</CardTitle>
             {move || match updates.data.get() {
                 None => view! { <p class=STATUS_NOTE>"Checking update state…"</p> }.into_any(),

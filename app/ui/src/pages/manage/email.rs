@@ -14,7 +14,7 @@ use crate::ds::patterns::{
     SMALL, STATUS_NOTE, SUBPANEL,
 };
 use crate::ds::{
-    Button, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Input, Select, Size, Variant, cn,
+    Button, Card, CardTitle, Checkbox, Field, Heading, Input, Select, Size, Variant, cn,
 };
 
 /// The form as typed.
@@ -300,7 +300,6 @@ pub fn EmailCard() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"EMAIL"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Daily email"</CardTitle>
             <div class=LIST_STACK>
                 <Messages ops=ops />

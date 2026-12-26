@@ -8,7 +8,7 @@ use super::ui::{Messages, Ops};
 use crate::api::{NoArgs, in_app, load};
 use crate::browser as js;
 use crate::ds::patterns::{ACTION_BAR, HINT, LIST_STACK, MUTED, STATUS_NOTE, SUBPANEL};
-use crate::ds::{Button, Card, CardTitle, Eyebrow, Heading, Size, Variant};
+use crate::ds::{Button, Card, CardTitle, Heading, Size, Variant};
 
 const CODE: &str = "break-all rounded-lg border border-line px-3 py-2 text-sm";
 
@@ -90,7 +90,6 @@ pub fn AssistantCard() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"ASSISTANT"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Claude"</CardTitle>
             <div class=LIST_STACK>
                 <Messages ops=ops />

@@ -10,8 +10,7 @@ use super::ui::{ERROR, FEEDBACK, Ops};
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{ACTIONS, CHECK_SLOT, OPTION_SPACED, SETTINGS_GRID, SMALL};
 use crate::ds::{
-    Button, Card, CardTitle, Checkbox, Eyebrow, FactsRow, Field, Heading, Help, Input, Select,
-    Variant, cn,
+    Button, Card, CardTitle, Checkbox, FactsRow, Field, Heading, Help, Input, Select, Variant, cn,
 };
 use crate::format;
 use crate::settings::{Section, SettingsLink};
@@ -188,7 +187,6 @@ pub fn AiSuggestions() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"MODELS"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"AI"</CardTitle>
             <Help text="Mistral AI (Paris, EU-hosted) suggests categories, writes Gisel's email lines and her daily brief, and speaks it. Suggestions only fill the review inbox; nothing changes a category until you approve it, unless automatic approval is on." />
             {move || lacks(|s| s.mistral_key_set).then(|| view! {

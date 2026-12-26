@@ -26,8 +26,8 @@ use crate::ds::money_plan::MoneyPlanFields;
 use crate::ds::patterns::{
     ADD_FORM, BADGE_TIGHT, BOARD_SECTION, BOARD_TITLE, BUTTON_GROUP, CARD_NAME, DATE, Disclosure,
     DisclosureKind, FEEDBACK_LINE, FIGURE, HINT, INLINE_TOOLS, LIST_STACK, META_LINE, MORE_DETAILS,
-    MUTED, NAME_ROW, PANEL_TITLE, PAYMENT_ROW, ROW_LIST, SECTION_GRID, SELECT_CHEVRON, SELECT_WRAP,
-    TRUNCATE, WARNING_LINE,
+    MUTED, NAME_ROW, PANEL_TITLE, PANEL_TITLE_HELP, PAYMENT_ROW, ROW_LIST, SECTION_GRID,
+    SELECT_CHEVRON, SELECT_WRAP, TRUNCATE, WARNING_LINE,
 };
 use crate::ds::sync_value;
 use crate::ds::{
@@ -607,10 +607,8 @@ fn payments(ui: Ui, s: &Shared, report: &Dashboard) -> AnyView {
             </div>
             <section aria-label="Payments board" class=BOARD_SECTION>
                 <div>
-                    <Eyebrow>"PAYMENTS"</Eyebrow>
-                    <h2 class=BOARD_TITLE>{s.active_label.clone()}</h2>
+                    <h2 class=PANEL_TITLE_HELP>"Payments"<Help text="Open a box for its details. Drag a payment to Paid to link the bank payment." /></h2>
                 </div>
-                <p class=HINT>"Open a box for its details. Drag a payment to Paid to link the bank payment."</p>
                 {feedback(ui, "board".into())}
                 <div class=BOARD>{board}</div>
             </section>
@@ -633,7 +631,6 @@ fn add(ui: Ui, s: &Shared, _: &Dashboard) -> AnyView {
     );
     view! {
         <Card>
-            <Eyebrow>"NEW"</Eyebrow>
             <h2 class=PANEL_TITLE>"Add a payment or income"</h2>
             {form}
         </Card>
@@ -652,7 +649,6 @@ fn bills(ui: Ui, s: &Shared, _: &Dashboard) -> AnyView {
     view! {
         <section aria-label="Bills" class=cn([card_class(CardTone::Default), BOARD_SECTION])>
             <div>
-                <Eyebrow>"EVERY MONTH"</Eyebrow>
                 <h2 class=BOARD_TITLE>"Bills"</h2>
             </div>
             {s.stale.then(|| view! {

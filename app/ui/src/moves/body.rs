@@ -18,9 +18,8 @@ use crate::api::{Loaded, invoke, load};
 use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
-    Button, CONTROL, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input,
-    Lucide, Select, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW,
-    Variant,
+    Button, CONTROL, Card, CardHeader, CardTitle, Field, Heading, Help, Icon, Input, Lucide,
+    Select, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -96,8 +95,7 @@ fn Measure(kinds: Signal<Vec<(String, String)>>) -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"Measure"</CardTitle>
-                    <CardDescription>"Fill in what you measured; the rest stays as it was."</CardDescription>
+                    <CardTitle level=Heading::H2>"Measure"<Help text="Fill in what you measured; the rest stays as it was." /></CardTitle>
                 </div>
                 <Input value=date kind="date" label="Day" class="w-40" />
             </CardHeader>
@@ -360,8 +358,7 @@ fn Pictures(photos: Signal<Vec<Photo>>) -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"Progress pictures"</CardTitle>
-                    <CardDescription>"Kept on your server only; never sent anywhere else."</CardDescription>
+                    <CardTitle level=Heading::H2>"Progress pictures"<Help text="Kept on your server only; never sent anywhere else." /></CardTitle>
                 </div>
             </CardHeader>
             <div class="grid gap-4">
@@ -525,8 +522,7 @@ fn Scans(scans: Signal<Vec<Scan>>) -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"Body scans"</CardTitle>
-                    <CardDescription>"Take a picture of the gym's scan sheet (InBody and the like). Mistral reads the figures; you check them before they are saved."</CardDescription>
+                    <CardTitle level=Heading::H2>"Body scans"<Help text="Take a picture of the gym's scan sheet (InBody and the like). Mistral reads the figures; you check them before they are saved." /></CardTitle>
                 </div>
             </CardHeader>
             <div class="grid gap-4">

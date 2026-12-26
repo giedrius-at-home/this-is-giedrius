@@ -22,15 +22,15 @@ use this_is_giedrius_types::report::wishes::{
 
 use crate::api::{NoArgs, invoke, load};
 use crate::ds::patterns::{
-    BADGE_TIGHT, BOARD_SECTION, BOARD_TITLE, BUTTON_GROUP, CARD_NAME, CHECK_LABEL_START, CHIPS,
-    COMPACT_FIELD, DIVIDED, Disclosure, FACT_ROW, FEEDBACK_LINE, FIGURE, FILTER_ROW, HINT,
-    IMPACT_TITLE, INLINE_FORM_ROW, INLINE_TOOLS, LIST_STACK, METER, METER_BLOCK, METER_SCALE,
-    MUTED, NAME_ROW, NESTED, PANEL_TITLE, PANEL_TITLE_HELP, SELECT_CHEVRON, SELECT_WRAP,
-    SKELETON_CARD, SKELETON_HEADER, STACK, SUB_ROW, TREE_HEAD, TREE_NAME,
+    BADGE_TIGHT, BOARD_SECTION, BUTTON_GROUP, CARD_NAME, CHECK_LABEL_START, CHIPS, COMPACT_FIELD,
+    DIVIDED, Disclosure, FACT_ROW, FEEDBACK_LINE, FIGURE, FILTER_ROW, HINT, IMPACT_TITLE,
+    INLINE_FORM_ROW, INLINE_TOOLS, LIST_STACK, METER, METER_BLOCK, METER_SCALE, MUTED, NAME_ROW,
+    NESTED, PANEL_TITLE, PANEL_TITLE_HELP, SELECT_CHEVRON, SELECT_WRAP, SKELETON_CARD,
+    SKELETON_HEADER, STACK, SUB_ROW, TREE_HEAD, TREE_NAME,
 };
 use crate::ds::{
-    BOARD, BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Checkbox, Eyebrow,
-    Facts, FactsRow, Field, Help, Icon, Lucide, SidePanel, Size, Skeleton, Stat, Tone, Variant,
+    BOARD, BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Checkbox, Facts,
+    FactsRow, Field, Help, Icon, Lucide, SidePanel, Size, Skeleton, Stat, Tone, Variant,
     card_class, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
@@ -1299,11 +1299,9 @@ fn board(ui: Ui, d: &Data) -> AnyView {
     view! {
         <section aria-label="Wishes board" class=cn([card_class(CardTone::Default), BOARD_SECTION])>
             <div>
-                <Eyebrow>"WISHES"</Eyebrow>
-                <h2 class=BOARD_TITLE>"From someday to bought"</h2>
+                <h2 class=PANEL_TITLE_HELP>"Wishes"<Help text="Open a box for its details. Drag one to Bought to name the payment that bought it." /></h2>
             </div>
             {savings}
-            <p class=HINT>"Open a box for its details. Drag one to Bought to name the payment that bought it."</p>
             {feedback(ui, "dropped".into())}
             <div class=BOARD>{board}</div>
             {empty.then(|| view! { <p class=MUTED>"No wishes yet."</p> })}
@@ -1335,7 +1333,6 @@ fn add(ui: Ui, d: &Data) -> AnyView {
     );
     view! {
         <Card>
-            <Eyebrow>"NEW WISH"</Eyebrow>
             <h2 class=PANEL_TITLE>"Add a wish"</h2>
             {form}
         </Card>
@@ -1769,8 +1766,7 @@ fn card_strip(
     };
     view! {
         <Card>
-            <Eyebrow>"CREDIT CARDS"</Eyebrow>
-            <h2 class=PANEL_TITLE_HELP>"What the wishes may lean on"<Help text="Charges fill the cards in this order." /></h2>
+            <h2 class=PANEL_TITLE_HELP>"Credit cards"<Help text="What the wishes may lean on. Charges fill the cards in this order." /></h2>
             {stale}
             <form class=LIST_STACK on:submit=submit>
                 <For each=move || rows.get() key=|r| r.key children=row_view />
@@ -1859,8 +1855,7 @@ fn fund_block(ui: Ui, view: &WishesView, shared: SettingsForms) -> impl IntoView
     };
     view! {
         <Card>
-            <Eyebrow>"EMERGENCY FUND"</Eyebrow>
-            <h2 class=PANEL_TITLE_HELP>"Months of bare living to hold"<Help text="A savings goal without a date: it takes what the wishes leave. Rent changes and new subscriptions planned as wishes move its target. The held amount is the savings pot beyond what is saved for wishes." /></h2>
+            <h2 class=PANEL_TITLE_HELP>"Emergency fund"<Help text="Months of bare living to hold. A savings goal without a date: it takes what the wishes leave. Rent changes and new subscriptions planned as wishes move its target. The held amount is the savings pot beyond what is saved for wishes." /></h2>
             {summary}
             <form class="mt-4 grid items-start gap-3 sm:grid-cols-[8rem_1fr_auto]" on:submit=submit>
                 <Field label="Months" id="fund-months" hint="0 switches it off.">

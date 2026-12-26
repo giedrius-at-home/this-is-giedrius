@@ -24,9 +24,8 @@ use crate::ds::patterns::{
     TRAILING, WRAP_TEXT,
 };
 use crate::ds::{
-    Button, CardTone, EmptyState, Eyebrow, Field, Heading, Icon, Lucide, METRIC_STRIP, Metric,
-    Money, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
-    card_class, cn,
+    Button, CardTone, EmptyState, Field, Icon, Lucide, METRIC_STRIP, Metric, Money, Size, Skeleton,
+    TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, card_class, cn,
 };
 use crate::state;
 
@@ -376,7 +375,6 @@ pub fn TransactionSearch() -> impl IntoView {
     view! {
         <section class=cn([card_class(CardTone::Default), SECTION_GRID]) aria-label="All transactions">
             <div>
-                <Eyebrow level=Heading::P>"SEARCH"</Eyebrow>
                 <h2 class=SECTION_HEADING>"All transactions"</h2>
             </div>
             <div class=FILTER_ROW>
@@ -391,7 +389,6 @@ pub fn TransactionSearch() -> impl IntoView {
                 </Field>
                 <Button
                     variant=Variant::Secondary
-                    class="sm:hidden"
                     attr:aria-expanded=move || show_filters.get().to_string()
                     on_click=Callback::new(move |_| show_filters.update(|o| *o = !*o))
                 >
@@ -404,7 +401,7 @@ pub fn TransactionSearch() -> impl IntoView {
             </div>
             <div class=move || cn([
                 "flex-wrap items-end gap-2",
-                if show_filters.get() { "flex" } else { "hidden sm:flex" },
+                if show_filters.get() { "flex" } else { "hidden" },
             ])>
                 <Field label="Account" id="tx-search-account" class="min-w-0 basis-40">
                     <Choice

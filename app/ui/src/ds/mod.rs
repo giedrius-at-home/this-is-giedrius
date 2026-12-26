@@ -15,7 +15,9 @@ pub mod suggest;
 pub use arrange::{Confirm, DropTarget, EditBar, Gallery, TabChip};
 pub use cn::cn;
 pub use icons::{Icon, Lucide};
-pub use panel::{PanelAction, PanelFrame, PanelList, SectionMenu, menu_beside};
+pub use panel::{
+    PanelAction, PanelFrame, PanelList, SWITCHER, SWITCHER_ROW, SectionMenu, menu_beside,
+};
 pub use side::{Pages, SidePanel, on_screen};
 pub use suggest::{SUGGESTION_GRID, Suggestion};
 

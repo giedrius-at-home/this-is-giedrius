@@ -27,9 +27,9 @@ use crate::ds::patterns::{
     SECTION_STACK, SUBLINE, TOOLBAR,
 };
 use crate::ds::{
-    Badge, Button, CONTROL, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Field, Heading, Help,
-    Input, Select, Size, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone, Variant,
-    cn, money,
+    Badge, Button, CONTROL, Card, CardHeader, CardTitle, FactsRow, Field, Heading, Help, Input,
+    Select, Size, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone, Variant, cn,
+    money,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::closure::bank_sync::SyncArgs;
@@ -333,7 +333,6 @@ fn connections() -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <Eyebrow level=Heading::P>"THIS MAC"</Eyebrow>
                     <CardTitle level=Heading::H2 class="mt-1">"Bank connections"</CardTitle>
                 </div>
                 <div class="flex items-center gap-2.5">
@@ -896,7 +895,6 @@ fn ConsentCard(
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"BANK CONSENT"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Connect or renew"</CardTitle>
             <Help text="Approve access at the bank in your browser. The bank then opens the redirect address registered with Enable Banking; that page may not load, its address is all the app needs." />
             <div class="grid items-end gap-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto]">
@@ -1043,7 +1041,6 @@ fn KeyCard(
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"ENABLE BANKING"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Application key"</CardTitle>
             <Help text="Every bank request is signed with your Enable Banking application key. The id and key stay in a private file on this Mac that only your user can read." />
             {move || if stored() {

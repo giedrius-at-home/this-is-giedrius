@@ -11,8 +11,8 @@ use serde_json::json;
 use crate::api::{self, load};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Skeleton,
-    Switch, Variant,
+    Button, Card, CardHeader, CardTitle, Field, Heading, Help, Input, Select, Skeleton, Switch,
+    Variant,
 };
 use crate::moves::Refusal;
 
@@ -134,8 +134,7 @@ pub fn GymReminder() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"Gym reminder"</CardTitle>
-                        <CardDescription>"A notification that asks whether you want to go."</CardDescription>
+                        <CardTitle level=Heading::H2>"Gym reminder"<Help text="A notification that asks whether you want to go." /></CardTitle>
                     </div>
                 </CardHeader>
                 <div class="grid gap-3">
@@ -185,8 +184,7 @@ pub fn MeasuringReminder() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"Measuring reminder"</CardTitle>
-                        <CardDescription>"Once a week, in the morning: what is due to be measured."</CardDescription>
+                        <CardTitle level=Heading::H2>"Measuring reminder"<Help text="Once a week, in the morning: what is due to be measured." /></CardTitle>
                     </div>
                 </CardHeader>
                 <div class="grid gap-3">
@@ -229,8 +227,7 @@ pub fn WeightForecast() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"Weight forecast"</CardTitle>
-                        <CardDescription>"Where the weight is in four weeks, on Food under \"Weight a week\"."</CardDescription>
+                        <CardTitle level=Heading::H2>"Weight forecast"<Help text="Where the weight is in four weeks, on Food under \"Weight a week\"." /></CardTitle>
                     </div>
                 </CardHeader>
                 <div class="grid gap-3">
@@ -284,8 +281,7 @@ pub fn WeekOnTelegram() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"The week on Telegram"</CardTitle>
-                        <CardDescription>"A newsletter of the last seven days: gym against the plan and new bests, the kinds of food, alcohol, body and watch."</CardDescription>
+                        <CardTitle level=Heading::H2>"The week on Telegram"<Help text="A newsletter of the last seven days: gym against the plan and new bests, the kinds of food, alcohol, body and watch." /></CardTitle>
                     </div>
                 </CardHeader>
                 <div class="grid gap-3">
@@ -332,8 +328,7 @@ pub fn Models() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"Mistral models"</CardTitle>
-                        <CardDescription>"Which models read what you give Move. The key is the Mistral one in Keys."</CardDescription>
+                        <CardTitle level=Heading::H2>"Mistral models"<Help text="Which models read what you give Move. The key is the Mistral one in Keys." /></CardTitle>
                     </div>
                 </CardHeader>
                 <div class=FIELD_ROW>

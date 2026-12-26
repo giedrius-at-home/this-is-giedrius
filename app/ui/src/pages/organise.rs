@@ -235,7 +235,6 @@ fn BulkPayments(payments: Vec<BulkPaymentSummary>) -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <Eyebrow level=Heading::P>"Bulk payments"</Eyebrow>
                     <CardTitle level=Heading::H2 class="mt-1">"Purchases paid together later"</CardTitle>
                 </div>
                 <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Transactions))>
@@ -348,7 +347,6 @@ fn OwnerCategoryGroups() -> impl IntoView {
         <Card class=STACK>
             <CardHeader class="mb-0">
                 <div>
-                    <Eyebrow level=Heading::P>"YOUR CATEGORY GROUPS"</Eyebrow>
                     <CardTitle level=Heading::H2>"Organise spending"</CardTitle>
                 </div>
                 <Badge tone=Tone::Outline>{badge}</Badge>

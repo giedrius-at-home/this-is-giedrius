@@ -18,8 +18,8 @@ use crate::ds::patterns::{
     ACTIONS, CHECK_SLOT, MUTED, OPTION, ROW_TITLE, SUBLINE, TITLE, WARNING_LINE,
 };
 use crate::ds::{
-    Button, CONTROL, Card, CardTitle, CardTone, Checkbox, Eyebrow, Field, Heading, Help, Money,
-    Select, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, cn,
+    Button, CONTROL, Card, CardTitle, CardTone, Checkbox, Field, Heading, Help, Money, Select,
+    TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::state;
@@ -218,7 +218,6 @@ fn ImportCard(
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"BANK CSV IMPORT"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Import transactions"</CardTitle>
             <Help text="Choose a file, review the result, then confirm." />
             {if ws.csv_enabled {

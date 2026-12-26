@@ -14,8 +14,8 @@ use super::{Refusal, Tab, js, send, state};
 use crate::api::{Loaded, in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, ChoiceChip, Field, Heading, Input,
-    Select, Size, Skeleton, Variant,
+    Button, Card, CardHeader, CardTitle, ChoiceChip, Field, Heading, Help, Input, Select, Size,
+    Skeleton, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 use crate::settings::{Section, SettingsLink};
@@ -286,8 +286,7 @@ fn the_plan() -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"The plan"</CardTitle>
-                    <CardDescription>"How often you mean to go, and how much you mean to drink at most."</CardDescription>
+                    <CardTitle level=Heading::H2>"The plan"<Help text="How often you mean to go, and how much you mean to drink at most." /></CardTitle>
                 </div>
             </CardHeader>
             {move || match settings.data.get() {
@@ -306,10 +305,7 @@ fn watch_says() -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"What the watch says"</CardTitle>
-                    <CardDescription>
-                        "The last seven days against the three weeks before, your exercise week by week, and each day of the last four weeks."
-                    </CardDescription>
+                    <CardTitle level=Heading::H2>"What the watch says"<Help text="The last seven days against the three weeks before, your exercise week by week, and each day of the last four weeks." /></CardTitle>
                 </div>
             </CardHeader>
             {move || match watch.data.get() {
@@ -328,10 +324,7 @@ pub fn phone() -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"The phone's connection"</CardTitle>
-                    <CardDescription>
-                        "Samsung Health has no login a server can use, so the phone sends the watch's data itself: Samsung Health syncs to Health Connect, and a small app posts what is new to this server."
-                    </CardDescription>
+                    <CardTitle level=Heading::H2>"The phone's connection"<Help text="Samsung Health has no login a server can use, so the phone sends the watch's data itself: Samsung Health syncs to Health Connect, and a small app posts what is new to this server." /></CardTitle>
                 </div>
             </CardHeader>
             {move || match watch.data.get() {

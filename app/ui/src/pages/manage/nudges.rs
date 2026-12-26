@@ -12,7 +12,7 @@ use crate::api::{NoArgs, load};
 use crate::ds::patterns::{
     CHECK_SLOT, HINT, LIST_STACK, MUTED, OPTION, SMALL, STATUS_NOTE, SUBPANEL,
 };
-use crate::ds::{Card, CardTitle, Checkbox, Eyebrow, Heading};
+use crate::ds::{Card, CardTitle, Checkbox, Heading};
 
 #[derive(Serialize)]
 struct TickArgs {
@@ -72,7 +72,6 @@ pub fn AvoidableCard() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"SUMMARY"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Avoidable spending"</CardTitle>
             <p class=MUTED>
                 "Purchases in ticked groups are named in the evening summary on a day that went over, each with something to do instead. Defaults come from the group's name; groceries, rent and bills never count."
@@ -149,7 +148,6 @@ pub fn TimingCard() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"BANKS"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"When you buy"</CardTitle>
             <p class=MUTED>
                 "Banks report dates only. Card receipts from Swedbank and ABN AMRO carry the time; other purchases are placed between two syncs. The busiest hours get an extra sync soon after, so alerts arrive sooner."
