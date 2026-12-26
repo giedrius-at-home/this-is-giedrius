@@ -13,8 +13,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::api::{NoArgs, load};
-use crate::ds::Popup;
 use crate::ds::patterns::{HINT, MUTED};
+use crate::ds::{Button, Popup, Size};
 
 #[wasm_bindgen(inline_js = "
 // The MP3 as a blob URL: Safari's player wants byte ranges, which the
@@ -136,13 +136,9 @@ pub fn BriefPopup() -> impl IntoView {
                     {move || {
                         let label = label.clone();
                         src.get().map(|url| view! {
-                            <button
-                                type="button"
-                                class="flex w-full items-center justify-center gap-2 rounded-xl bg-contrast px-5 py-4 text-lg font-semibold text-fg-on-contrast hover:bg-contrast/90"
-                                on:click=move |_| brief_toggle(PLAYER)
-                            >
-                                {move || if playing.get() { "❚❚ Pause".to_owned() } else { format!("▶ Play {label}") }}
-                            </button>
+                            <Button size=Size::Lg class="w-full" on_click=Callback::new(move |_| brief_toggle(PLAYER))>
+            {move || if playing.get() { "❚❚ Pause".to_owned() } else { format!("▶ Play {label}") }}
+        </Button>
                             <audio
                                 id=PLAYER
                                 class="w-full"

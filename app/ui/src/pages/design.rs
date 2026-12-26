@@ -17,12 +17,12 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     Alert, BOARD, BOARD_CARD, Badge, BoardColumn, Button, Card, CardDescription, CardHeader,
-    CardTitle, CardTone, Checkbox, Confirm, EmptyState, Eyebrow, Facts, FactsRow, Field,
-    HeaderButton, Heading, Help, Icon, Input, Lucide, METRIC_STRIP, Metric, Money, MonthSwitcher,
-    MultiSelect, Popup, SUGGESTION_GRID, SecretField, SegmentedControl, Select, Size, Skeleton,
-    Slider, Spinner, Stat, StepState, Suggestion, Switch, TABLE, TABLE_CONTAINER, TABS_LIST,
-    TABS_TRIGGER, TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, TextLink, Tone, Variant, cn,
-    step_class,
+    CardTitle, CardTone, Checkbox, ChoiceChip, Confirm, EmptyState, ExternalLink, Eyebrow, Facts,
+    FactsRow, Field, GoButton, HeaderButton, Heading, Help, Icon, Input, Lucide, METRIC_STRIP,
+    Metric, Money, MonthSwitcher, MultiSelect, Popup, SUGGESTION_GRID, SecretField,
+    SegmentedControl, Select, Size, Skeleton, Slider, Spinner, Stat, StepState, Suggestion, Switch,
+    TABLE, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW,
+    TextLink, Tone, Variant, cn, step_class,
 };
 
 const PARTS: [&str; 8] = [
@@ -173,7 +173,7 @@ fn Principles() -> impl IntoView {
                                 <dt class="text-lg font-semibold">{*rule}</dt>
                                 <dd class="text-sm">{*does}</dd>
                                 <dd class=HINT>
-                                    <a class="underline underline-offset-2" href=*link target="_blank" rel="noreferrer">{*source}</a>
+                                    <ExternalLink href=*link>{*source}</ExternalLink>
                                 </dd>
                             </div>
                         }
@@ -339,6 +339,12 @@ fn Actions() -> impl IntoView {
             <Row name="In a sentence">
                 <p class=MUTED>"The key is in "<TextLink on_click=Callback::new(|()| {})>"Keys"</TextLink>"."</p>
             </Row>
+            <Row name="Another site">
+                <p class=MUTED>"From "<ExternalLink href="https://lucide.dev">"Lucide"</ExternalLink>"."</p>
+            </Row>
+            <Row name="Go">
+                <GoButton text="Edit plan" on_click=Callback::new(|()| {}) />
+            </Row>
             <Row name="Confirm">
                 <Confirm label="Delete" question="Delete it?" on_yes=Callback::new(|()| {}) />
             </Row>
@@ -438,6 +444,10 @@ fn Inputs() -> impl IntoView {
             </Row>
             <Row name="Month">
                 <MonthSwitcher month=month.into() on_change=Callback::new(move |v| month.set(v)) />
+            </Row>
+            <Row name="Choices">
+                <ChoiceChip on=on on_click=Callback::new(move |()| on.update(|o| *o = !*o))>"Monday"</ChoiceChip>
+                <ChoiceChip on=false on_click=Callback::new(|()| {})>"Tuesday"</ChoiceChip>
             </Row>
             <Row name="Chips">
                 <MultiSelect value=many options=["Groceries", "Transport", "Rent"].map(str::to_owned).to_vec() label="Categories" />

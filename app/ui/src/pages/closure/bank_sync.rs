@@ -9,11 +9,11 @@ use serde::Serialize;
 use this_is_giedrius_types::bank::BankSyncResult;
 pub use this_is_giedrius_types::bank::{BANKS, bank_name};
 
-use super::ui::{ACTIONS, LIST, SMALL, TextLink};
+use super::ui::{ACTIONS, LIST, SMALL};
 use crate::api::invoke;
 use crate::ds::charts::ProgressBar;
 use crate::ds::patterns::SECTION_BODY;
-use crate::ds::{Button, Size, Variant, cn};
+use crate::ds::{Button, Size, TextLink, Variant, cn};
 use crate::settings::{BanksPage, open_banks};
 use crate::state;
 
@@ -144,20 +144,20 @@ pub fn BankSyncPanel(
                         {(bad && !is_running).then(|| view! {
                             <div class=cn([ACTIONS, "basis-full"])>
                                 <TextLink on_click=Callback::new(move |_| open_banks(BanksPage::Import))>"Upload statement CSV"</TextLink>
-                                <button
-                                    type="button"
-                                    class=crate::ds::button_class(Variant::Secondary, Size::Sm)
-                                    aria-pressed=move || marked().to_string()
-                                    on:click=move |_| csv_imported.update(|c| {
+                                <Button
+                                    variant=Variant::Secondary
+                                    size=Size::Sm
+                                    attr:aria-pressed=move || marked().to_string()
+                                    on_click=Callback::new(move |_| csv_imported.update(|c| {
                                         if c.contains(&bank) {
                                             c.retain(|b| *b != bank);
                                         } else {
                                             c.push(bank);
                                         }
-                                    })
+                                    }))
                                 >
                                     {move || if marked() { "✓ CSV imported — undo" } else { "Mark CSV imported" }}
-                                </button>
+                                </Button>
                                 <small class=cn([SMALL, "basis-full"])>
                                     {move || if marked() { "Counts as synced." } else { "Will be recorded as missing." }}
                                 </small>

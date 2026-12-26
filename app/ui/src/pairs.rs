@@ -6,7 +6,7 @@ use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::browser;
-use crate::ds::{Icon, Lucide, Size, Variant, button_class, cn};
+use crate::ds::{Button, Icon, Lucide, Size, Variant, cn};
 use crate::sidebar::{self, Nav};
 use crate::split::Split;
 use crate::{Apps, Which};
@@ -126,20 +126,20 @@ pub fn SavePair() -> impl IntoView {
             .is_some_and(|pair| pairs.with(|p| p.contains(&pair)))
     };
     view! {
-        <button
-            type="button"
-            class=button_class(Variant::Ghost, Size::Sm)
+        <Button
+            variant=Variant::Ghost
+            size=Size::Sm
             title="Keep these two pages in the sidebar, to open both at once"
-            aria-pressed=move || saved().to_string()
-            disabled=move || on_screen.with(Option::is_none)
-            on:click=move |_| {
+            attr:aria-pressed=move || saved().to_string()
+            disabled=Signal::derive(move || on_screen.with(Option::is_none))
+            on_click=Callback::new(move |_| {
                 if let Some(pair) = on_screen.get_untracked() {
                     pairs.update(|p| toggle(p, pair));
                 }
-            }
+            })
         >
             {move || if saved() { "Saved" } else { "Save pair" }}
-        </button>
+        </Button>
     }
 }
 

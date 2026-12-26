@@ -14,8 +14,8 @@ use super::{Refusal, Tab, js, send, state};
 use crate::api::{Loaded, in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, Select, Size,
-    Skeleton, StepState, Variant, step_class,
+    Button, Card, CardDescription, CardHeader, CardTitle, ChoiceChip, Field, Heading, Input,
+    Select, Size, Skeleton, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 use crate::settings::{Section, SettingsLink};
@@ -101,16 +101,14 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                             let day = i as u8 + 1;
                             let on = move || days.with(|d| d.contains(&day));
                             view! {
-                                <button
-                                    type="button"
-                                    aria-pressed=move || on().to_string()
-                                    class=move || step_class(if on() { StepState::Current } else { StepState::Upcoming })
-                                    on:click=move |_| days.update(|d| {
+                                <ChoiceChip
+                                    on=Signal::derive(on)
+                                    on_click=Callback::new(move |()| days.update(|d| {
                                         if d.contains(&day) { d.retain(|x| *x != day) } else { d.push(day) }
-                                    })
+                                    }))
                                 >
                                     {*name}
-                                </button>
+                                </ChoiceChip>
                             }
                         }).collect_view()}
                     </div>

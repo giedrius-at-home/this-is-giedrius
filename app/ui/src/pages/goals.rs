@@ -11,8 +11,8 @@ use this_is_giedrius_types::report::wishes::{GoalOutlook, GoalStatus, HabitCut, 
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{HINT, PAGE_SECTION, TITLE_BLOCK};
 use crate::ds::{
-    Badge, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Field, Input, METRIC_STRIP, Metric,
-    Size, TABLE, TABLE_CONTAINER, TCELL, TH, TH_NUM, TROW, Tone, Variant, button_class, cn,
+    Badge, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Field, GoButton, Input, METRIC_STRIP,
+    Metric, TABLE, TABLE_CONTAINER, TCELL, TH, TH_NUM, TROW, Tone, cn,
 };
 use crate::{Tab, format, state};
 
@@ -553,13 +553,7 @@ fn card(view: &WishesView, hours: RwSignal<String>) -> Option<AnyView> {
                             <Eyebrow><span title=HABITS_NOTE>"WHAT YOUR GOALS ASK OF YOUR SPENDING"</span></Eyebrow>
                             <CardTitle>"Goals"</CardTitle>
                         </div>
-                        <button
-                            type="button"
-                            class=button_class(Variant::Ghost, Size::Sm)
-                            on:click=move |_| app.go(Tab::Wishes)
-                        >
-                            "Edit wishes and the fund →"
-                        </button>
+                        <GoButton text="Edit wishes and the fund" on_click=Callback::new(move |()| app.go(Tab::Wishes)) />
                     </CardHeader>
                     {figures}
                     {bar}

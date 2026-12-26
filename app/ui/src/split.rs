@@ -11,7 +11,7 @@ use leptos::ev;
 use leptos::prelude::*;
 
 use crate::browser;
-use crate::ds::{Icon, Lucide, Size, Variant, button_class};
+use crate::ds::{Button, Icon, Lucide, Size, Variant};
 use crate::pairs::{self, Page, SavePair};
 use crate::sidebar::{self, Nav};
 use crate::{Apps, Which};
@@ -386,15 +386,15 @@ pub fn SplitPane() -> impl IntoView {
                     <div class="flex items-center justify-between gap-2 border-b border-border bg-card-muted px-3 py-1.5 [.glass_&]:pt-10">
                         <span class="truncate text-sm font-semibold">{name}</span>
                         <span class="ml-auto shrink-0"><SavePair /></span>
-                        <button
-                            type="button"
-                            aria-label="Close the second side"
+                        <Button
+                            variant=Variant::Ghost
+                            size=Size::IconSm
+                            label="Close the second side"
                             title="Close the second side"
-                            class=button_class(Variant::Ghost, Size::IconSm)
-                            on:click=move |_| split.shown.set(None)
+                            on_click=Callback::new(move |_| split.shown.set(None))
                         >
                             <Lucide icon=Icon::X size=16 />
-                        </button>
+                        </Button>
                     </div>
                     <iframe title=format!("{name}, second side") src=view.address_on(turn) class="min-h-0 w-full flex-1 border-0"></iframe>
                 </aside>

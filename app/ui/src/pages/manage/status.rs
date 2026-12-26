@@ -13,8 +13,8 @@ use super::ui::{
 use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::{CARD_GRID, CARD_TITLE, TITLE};
 use crate::ds::{
-    Badge, Button, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Heading, Help, Icon, Lucide,
-    Size, TextLink, Tone, Variant, cn,
+    Badge, Button, Card, CardHeader, CardTitle, Eyebrow, FactsRow, GoButton, Heading, Help, Icon,
+    Lucide, Size, TextLink, Tone, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::with_report;
@@ -286,14 +286,7 @@ fn CategoryReview(review: Loaded<ReviewReport>) -> impl IntoView {
                     <h3 class=TITLE>
                         {if count == 0 { "Nothing to review" } else { "Waiting for you" }}
                     </h3>
-                    <button
-                        type="button"
-                        class=cn([crate::ds::button_class(Variant::Ghost, Size::Sm).as_str(), "-ml-3 mt-2 text-accent"])
-                        on:click=move |_| open_money(crate::Tab::Transactions)
-                    >
-                        "Review in Transactions "
-                        <Lucide icon=Icon::ArrowRight size=14 />
-                    </button>
+                    <GoButton text="Review in Transactions" class="-ml-3 mt-2" on_click=Callback::new(move |()| open_money(crate::Tab::Transactions)) />
                 }
             }}
         </Card>

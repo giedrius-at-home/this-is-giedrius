@@ -21,8 +21,8 @@ use crate::browser;
 use crate::dates::{day_label, shift_day};
 use crate::ds::patterns::{ACTIONS, ERROR_LINE, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, HeaderButton, Heading,
-    Icon, Lucide, Size, Skeleton, TextLink, Variant, cn, money,
+    Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, ExternalLink,
+    HeaderButton, Heading, Icon, Lucide, Size, Skeleton, TextLink, Variant, cn, money,
 };
 use crate::settings::{self, open_settings};
 use crate::shell::{AppFrame, ServerOnly};
@@ -439,7 +439,7 @@ pub fn MyDay() -> impl IntoView {
                     <div>
                         <CardTitle level=Heading::H2>{day_label(&day)}</CardTitle>
                         <CardDescription>
-                            <a class="underline underline-offset-2 hover:text-fg" href=link target="_blank" rel="noreferrer">"Add or change in Google Calendar"</a>
+                            <ExternalLink href=link>"Add or change in Google Calendar"</ExternalLink>
                         </CardDescription>
                     </div>
                     {move || (app.day.get() != app.today.get()).then(|| view! {
@@ -462,13 +462,12 @@ pub fn MyDay() -> impl IntoView {
                     let to = on.clone();
                     view! {
                         <li class="grid gap-1 border-t border-line py-3 first:border-t-0 first:pt-0 sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-3">
-                            <button
-                                type="button"
-                                class="justify-self-start text-left text-sm font-semibold underline-offset-2 hover:underline"
-                                on:click=move |_| { app.day.set(to.clone()); browser::scroll_to_top(); }
+                            <TextLink
+                                class="justify-self-start text-sm font-semibold"
+                                on_click=Callback::new(move |()| { app.day.set(to.clone()); browser::scroll_to_top(); })
                             >
                                 {day_label(&on)}
-                            </button>
+                            </TextLink>
                             <ul class="grid gap-0.5 text-sm">
                                 {lines.into_iter().map(|l| view! { <li class="break-words">{l}</li> }).collect_view()}
                             </ul>

@@ -24,8 +24,8 @@ use crate::ds::patterns::{
     TRAILING, WRAP_TEXT,
 };
 use crate::ds::{
-    CardTone, EmptyState, Eyebrow, Field, Heading, Icon, Lucide, METRIC_STRIP, Metric, Money, Size,
-    Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, button_class,
+    Button, CardTone, EmptyState, Eyebrow, Field, Heading, Icon, Lucide, METRIC_STRIP, Metric,
+    Money, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
     card_class, cn,
 };
 use crate::state;
@@ -389,18 +389,18 @@ pub fn TransactionSearch() -> impl IntoView {
                         placeholder="Name, description, category or account"
                     />
                 </Field>
-                <button
-                    type="button"
-                    class=cn([button_class(Variant::Secondary, Size::Md).as_str(), "sm:hidden"])
-                    aria-expanded=move || show_filters.get().to_string()
-                    on:click=move |_| show_filters.update(|o| *o = !*o)
+                <Button
+                    variant=Variant::Secondary
+                    class="sm:hidden"
+                    attr:aria-expanded=move || show_filters.get().to_string()
+                    on_click=Callback::new(move |_| show_filters.update(|o| *o = !*o))
                 >
                     <Lucide icon=Icon::SlidersHorizontal size=15 />
                     {move || {
                         let n = filters.with(Filters::filter_count);
                         if n > 0 { format!("Filters ({n})") } else { "Filters".into() }
                     }}
-                </button>
+                </Button>
             </div>
             <div class=move || cn([
                 "flex-wrap items-end gap-2",
@@ -444,9 +444,12 @@ pub fn TransactionSearch() -> impl IntoView {
                 <Field label="Max amount" id="tx-search-max" class="basis-28">
                     <TextInput id="tx-search-max" inputmode="decimal" value=max />
                 </Field>
-                <button type="button" class=button_class(Variant::Ghost, Size::Md) on:click=move |_| clear()>
+                <Button
+                    variant=Variant::Ghost
+                    on_click=Callback::new(move |_| clear())
+                >
                     "Clear"
-                </button>
+                </Button>
             </div>
             {move || {
                 let r = result.get()?;
@@ -482,13 +485,13 @@ pub fn TransactionSearch() -> impl IntoView {
                 (!e.is_empty()).then(|| view! {
                     <div role="alert" class="flex flex-wrap items-center gap-3 text-sm text-negative-fg">
                         {e}
-                        <button
-                            type="button"
-                            class=button_class(Variant::Secondary, Size::Sm)
-                            on:click=move |_| retry.update(|n| *n += 1)
+                        <Button
+                            variant=Variant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| retry.update(|n| *n += 1))
                         >
                             "Retry"
-                        </button>
+                        </Button>
                     </div>
                 })
             }}
@@ -506,9 +509,12 @@ pub fn TransactionSearch() -> impl IntoView {
                         <EmptyState
                             title="No transactions match"
                             action=Box::new(move || view! {
-                                <button type="button" class=button_class(Variant::Secondary, Size::Md) on:click=move |_| clear()>
+                                <Button
+                                    variant=Variant::Secondary
+                                    on_click=Callback::new(move |_| clear())
+                                >
                                     "Clear filters"
-                                </button>
+                                </Button>
                             }.into_any())
                         />
                     }
@@ -605,14 +611,14 @@ pub fn TransactionSearch() -> impl IntoView {
                                     <span class=MUTED role="status">
                                         {if busy { "Loading more…".to_owned() } else { format!("Showing {shown} of {total}") }}
                                     </span>
-                                    <button
-                                        type="button"
-                                        class=button_class(Variant::Secondary, Size::Sm)
+                                    <Button
+                                        variant=Variant::Secondary
+                                        size=Size::Sm
                                         disabled=busy
-                                        on:click=move |_| load_more()
+                                        on_click=Callback::new(move |_| load_more())
                                     >
                                         "Load more"
-                                    </button>
+                                    </Button>
                                 </div>
                             })}
                         }
