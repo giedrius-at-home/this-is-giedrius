@@ -27,7 +27,7 @@ const MENU_FROM: f64 = 1024.0;
 /// The menu beside the chosen section.
 const MENU_PAGE: &str = "grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-8";
 const MENU: &str = "flat-section sticky top-10 grid gap-1";
-const MENU_ITEM: &str = "min-h-9 w-full rounded-sm px-3 py-1.5 text-left text-sm text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=on]:bg-card-strong data-[state=on]:font-medium data-[state=on]:text-fg data-[state=on]:shadow-xs";
+const MENU_ITEM: &str = "min-h-9 w-full rounded-sm px-3 py-1.5 text-left text-sm text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=on]:bg-contrast data-[state=on]:font-medium data-[state=on]:text-fg-on-contrast";
 /// Safety net: an open panel whose body rendered nothing takes no room. A
 /// panel's `shown` is the primary way to draw nothing.
 const EMPTY_OPEN_HIDDEN: &str = "has-[>[aria-expanded=true]+div:empty]:hidden";
