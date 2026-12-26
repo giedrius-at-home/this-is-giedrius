@@ -527,7 +527,7 @@ fn CurrencyOverview(
                 .collect();
             view! {
                 <div class="grid min-w-0 content-start gap-1.5">
-                    <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{title}</span>
+                    <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{title}</span>
                     <Facts rows=rows />
                 </div>
             }

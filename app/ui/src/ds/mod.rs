@@ -43,6 +43,7 @@ pub enum Size {
     Sm,
     #[default]
     Md,
+    Lg,
     Icon,
     IconSm,
     Inline,
@@ -51,7 +52,9 @@ pub enum Size {
 pub fn button_class(variant: Variant, size: Size) -> String {
     let variant = match variant {
         Variant::Primary => "bg-contrast text-fg-on-contrast hover:bg-contrast/90",
-        Variant::Secondary => "border border-border bg-card-strong text-fg hover:bg-soft",
+        Variant::Secondary => {
+            "border border-fg-muted/40 bg-card-strong text-fg hover:border-fg hover:bg-soft"
+        }
         Variant::Ghost => "text-fg-muted hover:bg-soft hover:text-fg",
         Variant::Accent => "bg-accent-strong text-fg-on-accent hover:bg-accent-strong/90",
         Variant::Danger => "border border-negative/40 text-negative-fg hover:bg-negative/10",
@@ -61,12 +64,13 @@ pub fn button_class(variant: Variant, size: Size) -> String {
     let size = match size {
         Size::Sm => "h-8 px-3 font-sans text-xs font-medium",
         Size::Md => "h-10 px-4 font-sans text-sm font-medium",
+        Size::Lg => "h-12 px-6 font-sans text-base font-semibold",
         Size::Icon => "size-10 font-sans text-sm font-medium",
         Size::IconSm => "size-8 font-sans text-sm font-medium",
         Size::Inline => "rounded-sm",
     };
     cn([
-        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-pill transition-colors duration-150 ease-standard focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0",
+        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-pill transition-[color,background-color,border-color,scale] duration-150 ease-standard active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0",
         variant,
         size,
     ])
@@ -78,6 +82,9 @@ pub fn Button(
     #[prop(optional)] size: Size,
     #[prop(optional, into)] class: String,
     #[prop(optional, into)] disabled: Signal<bool>,
+    /// Waiting for its own action: a spinner shows and it takes no clicks.
+    #[prop(optional, into)]
+    loading: Signal<bool>,
     #[prop(optional, into)] title: Option<String>,
     #[prop(optional, into)] label: Option<String>,
     #[prop(optional)] submit: bool,
@@ -88,7 +95,8 @@ pub fn Button(
         <button
             type=if submit { "submit" } else { "button" }
             class=cn([button_class(variant, size).as_str(), class.as_str()])
-            disabled=move || disabled.get()
+            disabled=move || disabled.get() || loading.get()
+            aria-busy=move || loading.get().then_some("true")
             title=title
             aria-label=label
             on:click=move |e| {
@@ -97,8 +105,46 @@ pub fn Button(
                 }
             }
         >
+            {move || loading.get().then(|| view! { <Spinner /> })}
             {children()}
         </button>
+    }
+}
+
+/// A turning ring for work in progress; still under reduced motion.
+#[component]
+pub fn Spinner(#[prop(optional, into)] class: String) -> impl IntoView {
+    view! {
+        <span
+            aria-hidden="true"
+            class=cn(["size-4 shrink-0 animate-spin rounded-pill border-2 border-current border-r-transparent", class.as_str()])
+        ></span>
+    }
+}
+
+/// A boxed message in one of the status tones.
+#[component]
+pub fn Alert(
+    #[prop(optional)] tone: Tone,
+    #[prop(into)] title: String,
+    #[prop(optional, into)] class: String,
+    #[prop(optional)] children: Option<Children>,
+) -> impl IntoView {
+    let (tone, icon) = match tone {
+        Tone::Positive => ("border-positive bg-positive/10", Icon::CircleCheck),
+        Tone::Negative => ("border-negative bg-negative/10", Icon::CircleX),
+        Tone::Warning => ("border-warning bg-warning/10", Icon::TriangleAlert),
+        Tone::Accent => ("border-accent bg-accent-soft", Icon::Info),
+        Tone::Neutral | Tone::Outline => ("border-fg-muted bg-card-muted", Icon::Info),
+    };
+    view! {
+        <div role="status" class=cn(["flex gap-3 rounded-lg border-l-4 px-4 py-3 text-sm text-fg", tone, class.as_str()])>
+            <span aria-hidden="true" class="mt-0.5"><Lucide icon=icon size=16 /></span>
+            <div class="grid min-w-0 gap-1">
+                <strong class="font-semibold">{title}</strong>
+                {children.map(|c| c())}
+            </div>
+        </div>
     }
 }
 
@@ -190,7 +236,7 @@ pub fn Eyebrow(
     heading(
         level.unwrap_or(Heading::Span),
         cn([
-            "text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted",
+            "text-eyebrow font-semibold tracking-eyebrow text-fg-muted",
             class.as_str(),
         ]),
         children,
@@ -294,7 +340,7 @@ pub fn Metric(
     let chip = chip.filter(|(_, text)| !text.eq_ignore_ascii_case(&label));
     view! {
         <div class=cn(["grid min-w-0 content-start gap-1.5", class.as_str()])>
-            <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{label}</span>
+            <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{label}</span>
             <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <strong class=cn(["font-semibold tabular-nums tracking-tight", size.unwrap_or("text-xl sm:text-2xl")])>
                     {children()}
@@ -343,7 +389,7 @@ pub fn FactsRow(
                     .map(|(label, value)| {
                         view! {
                             <div class="grid gap-0.5">
-                                <dt class="text-eyebrow font-semibold uppercase tracking-eyebrow text-fg-muted">{label}</dt>
+                                <dt class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{label}</dt>
                                 <dd class="tabular-nums">{value}</dd>
                             </div>
                         }
@@ -409,7 +455,7 @@ pub fn BoardColumn(
         >
             <header class="flex items-center gap-2 px-1 pt-0.5">
                 <i aria-hidden="true" class=cn(["size-2 rounded-pill", dot])></i>
-                <h3 class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{title}</h3>
+                <h3 class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{title}</h3>
                 <span class="rounded-pill bg-card-strong px-1.5 text-xs tabular-nums text-fg-muted">{count}</span>
                 {total.map(|t| view! { <span class="ml-auto text-xs font-medium tabular-nums">{t}</span> })}
             </header>
@@ -514,10 +560,10 @@ pub fn Slider(
     }
 }
 
-pub const CONTROL: &str = "h-10 w-full rounded-sm border border-border bg-card-strong px-3 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-invalid:border-negative disabled:cursor-not-allowed disabled:opacity-50";
+pub const CONTROL: &str = "h-10 w-full rounded-md border border-fg-muted/50 bg-card-strong px-3 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-invalid:border-negative disabled:cursor-not-allowed disabled:opacity-50";
 
 /// [`CONTROL`] for a few lines of text.
-pub const TEXT_AREA: &str = "min-h-24 w-full rounded-sm border border-border bg-card-strong px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+pub const TEXT_AREA: &str = "min-h-24 w-full rounded-md border border-fg-muted/50 bg-card-strong px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 /// Keep an input's text equal to `value` without rewriting it on every
 /// keystroke. Writing `value` to a number input while the owner types
@@ -903,7 +949,7 @@ pub fn SegmentedControl(
                             aria-pressed=move || on().to_string()
                             data-state=move || if on2() { "on" } else { "off" }
                             class=cn([
-                                "inline-flex items-center gap-1.5 rounded-pill px-3.5 text-sm text-fg-muted transition-colors hover:text-fg data-[state=on]:bg-card-strong data-[state=on]:text-fg data-[state=on]:shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                                "inline-flex items-center gap-1.5 rounded-pill px-3.5 text-sm text-fg-muted transition-colors hover:text-fg data-[state=on]:bg-contrast data-[state=on]:text-fg-on-contrast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                                 size,
                             ])
                             on:click=move |_| on_change.run(v.clone())
@@ -917,8 +963,8 @@ pub fn SegmentedControl(
     }
 }
 
-pub const TABS_LIST: &str = "inline-flex items-center gap-1 rounded-pill bg-contrast p-1";
-pub const TABS_TRIGGER: &str = "inline-flex min-h-9 items-center rounded-pill px-4 text-xs font-semibold text-fg-on-contrast/75 transition-colors hover:bg-fg-on-contrast/10 hover:text-fg-on-contrast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg-on-contrast data-[state=active]:bg-page data-[state=active]:text-fg";
+pub const TABS_LIST: &str = "inline-flex items-center gap-1 rounded-pill bg-soft p-1";
+pub const TABS_TRIGGER: &str = "inline-flex min-h-10 items-center rounded-pill px-4 text-sm font-semibold text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=active]:bg-contrast data-[state=active]:text-fg-on-contrast";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepState {
@@ -962,7 +1008,7 @@ pub fn Popup(
     on_cleanup(move || handle.remove());
     view! {
         <div
-            class="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain bg-[oklch(0.15_0_0/0.55)] p-4"
+            class="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain bg-[oklch(0.18_0.012_260/0.6)] p-4"
             on:click=move |_| on_close.run(())
         >
             <div
@@ -970,7 +1016,7 @@ pub fn Popup(
                 aria-modal="true"
                 aria-label=label
                 class=cn([
-                    "relative m-auto grid w-[min(94vw,36rem)] gap-4 rounded-xl border border-border bg-card-strong p-6 text-fg shadow-pop",
+                    "popup relative m-auto grid w-[min(94vw,36rem)] gap-6 rounded-xl border border-border bg-card-strong p-6 text-fg shadow-pop sm:p-8",
                     class.as_str(),
                 ])
                 on:click=move |e| e.stop_propagation()
@@ -994,9 +1040,9 @@ pub fn Popup(
 }
 
 pub const TABLE: &str = "group/table w-full border-collapse text-sm text-fg";
-pub const TH: &str =
-    "px-2 pb-2 text-eyebrow font-semibold uppercase tracking-eyebrow text-fg-muted";
-pub const TH_NUM: &str = "px-2 pb-2 text-eyebrow font-semibold uppercase tracking-eyebrow text-fg-muted text-right tabular-nums";
+pub const TH: &str = "px-2 pb-2 text-eyebrow font-semibold tracking-eyebrow text-fg-muted";
+pub const TH_NUM: &str =
+    "px-2 pb-2 text-eyebrow font-semibold tracking-eyebrow text-fg-muted text-right tabular-nums";
 pub const TROW: &str = "border-t border-line";
 pub const TCELL: &str = "px-2 py-2.5 align-top group-data-[density=sm]/table:py-1.5";
 pub const TCELL_NUM: &str = "px-2 py-2.5 align-top group-data-[density=sm]/table:py-1.5 text-right tabular-nums whitespace-nowrap";

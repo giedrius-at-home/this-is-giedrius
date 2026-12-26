@@ -4,6 +4,7 @@ pub mod adjustments;
 pub mod brief_popup;
 pub mod category_trends;
 pub mod closure;
+pub mod design;
 pub mod events;
 pub mod goals;
 pub mod manage;

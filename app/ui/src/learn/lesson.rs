@@ -226,7 +226,7 @@ fn Player(lesson: Lesson) -> impl IntoView {
                 <div id="lesson-end" class="scroll-mt-4">
                     <Card tone=CardTone::Contrast class="grid gap-4">
                         <div class="grid gap-1">
-                            <span class="text-eyebrow font-bold uppercase tracking-eyebrow opacity-75">"Lesson done"</span>
+                            <span class="text-eyebrow font-semibold tracking-eyebrow opacity-75">"Lesson done"</span>
                             <strong class="text-2xl font-semibold tracking-tight">{title.get_value()}</strong>
                             {move || (asked.get() > 0).then(|| view! {
                                 <span class="text-sm opacity-80">
