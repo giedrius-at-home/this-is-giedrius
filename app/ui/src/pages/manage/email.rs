@@ -1,9 +1,8 @@
-//! Manage → Settings → Daily email: the email the persona lays out each
+//! Settings → Notifications → Daily email: the email the persona lays out each
 //! day from Money, Move and Learn (the mail settings are the Python
 //! service's `PFA_SPENDING_EMAIL_*` and `PFA_SMTP_*`), with the SMTP
 //! password kept in the secret store and a "Send test" button.
 
-use leptos::html::Input as InputElement;
 use leptos::prelude::*;
 use serde::Serialize;
 use this_is_giedrius_types::notify::{EmailSettings, EmailStatus, SmtpSecurity};
@@ -11,15 +10,16 @@ use this_is_giedrius_types::notify::{EmailSettings, EmailStatus, SmtpSecurity};
 use super::ui::{FIELDSET, Messages, Ops, local_date};
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{
-    ACTION_BAR, CHECK_SLOT, DD_NUM, DETAILS_LIST, HINT, LIST_STACK, MUTED, OPTION, SECRET_FORM,
-    SETTINGS_GRID, SMALL, STATUS_NOTE, SUBPANEL,
+    ACTION_BAR, CHECK_SLOT, DD_NUM, DETAILS_LIST, HINT, LIST_STACK, MUTED, OPTION, SETTINGS_GRID,
+    SMALL, STATUS_NOTE, SUBPANEL,
 };
 use crate::ds::{
-    Button, CONTROL, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Input, Select, Size,
-    Variant, cn,
+    Button, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Input, Select, Size, Variant, cn,
 };
 
 /// The form as typed.
+use crate::settings::{Section, SettingsLink};
+
 #[derive(Clone, Copy, Debug)]
 struct Draft {
     enabled: RwSignal<bool>,
@@ -119,11 +119,6 @@ struct SettingsArgs {
     settings: EmailSettings,
 }
 
-#[derive(Serialize)]
-struct PasswordArgs {
-    password: String,
-}
-
 /// One checkbox line, as the preferences card has them.
 fn check(
     label: &'static str,
@@ -176,28 +171,6 @@ pub fn EmailCard() -> impl IntoView {
             ),
             Err(e) => ops.error.set(e),
         }
-    };
-    let password = NodeRef::<InputElement>::new();
-    let save_password = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = password.get() else { return };
-        let value = el.value();
-        el.set_value("");
-        ops.run(
-            "set_smtp_password",
-            PasswordArgs { password: value },
-            move |(): ()| {
-                ops.notice
-                    .set("Password saved privately on this Mac.".into());
-                changed.update(|n| *n += 1);
-            },
-        );
-    };
-    let forget_password = move |_| {
-        ops.run("forget_smtp_password", NoArgs {}, move |(): ()| {
-            ops.notice.set("Password removed from this Mac.".into());
-            changed.update(|n| *n += 1);
-        });
     };
     let send_test = move |_| {
         ops.run("send_test_email", NoArgs {}, move |message: String| {
@@ -285,40 +258,13 @@ pub fn EmailCard() -> impl IntoView {
                     </Button>
                 </fieldset>
             </form>
-            <div class=SUBPANEL>
-                <p class=MUTED>
-                    {if password_set {
-                        "An SMTP password is saved privately on this Mac. For Gmail, use an app password."
-                    } else {
-                        "No SMTP password saved. For Gmail, create an app password; it is kept privately on this Mac."
-                    }}
+            {(!password_set).then(|| view! {
+                <p class=cn([MUTED, "mt-5"])>
+                    "No SMTP password saved: add it in "
+                    <SettingsLink to=Section::Keys panel="settings.keys.email">"Keys"</SettingsLink>
+                    "."
                 </p>
-                <form class=SECRET_FORM on:submit=save_password>
-                    <input
-                        node_ref=password
-                        class=cn([CONTROL, "sm:max-w-sm"])
-                        type="password"
-                        autocomplete="off"
-                        placeholder="SMTP password"
-                        aria-label="SMTP password"
-                    />
-                    <Button submit=true variant=Variant::Secondary disabled=Signal::derive(move || busy.get())>
-                        {if password_set { "Replace password" } else { "Save password" }}
-                    </Button>
-                    {password_set
-                        .then(|| {
-                            view! {
-                                <Button
-                                    variant=Variant::Ghost
-                                    disabled=Signal::derive(move || busy.get())
-                                    on_click=Callback::new(forget_password)
-                                >
-                                    "Remove password"
-                                </Button>
-                            }
-                        })}
-                </form>
-            </div>
+            })}
             <div class=SUBPANEL>
                 <dl class=DETAILS_LIST>
                     {facts

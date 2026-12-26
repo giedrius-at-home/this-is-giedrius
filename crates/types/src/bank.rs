@@ -251,7 +251,7 @@ pub struct BankLinkConfirm {
 }
 
 /// When in the day the owner buys things, and the extra syncs it sets
-/// (Manage → Banks).
+/// (Settings → Banks).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PurchaseTiming {

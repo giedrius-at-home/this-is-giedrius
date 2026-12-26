@@ -11,6 +11,13 @@ One repository and one app for the owner's own tools, written in Rust
 - **Learn**: the owner's courses towards ML and data infrastructure. See
   [Learn](#learn).
 
+**Settings** is not one of them: the button in every app's header opens it,
+and there is one for all of them, sorted by what is set up and not by app
+(`app/ui/src/settings.rs`): Banks (with closing a month, the import and the
+status), Keys (every key, password and token), AI, Notifications,
+Connections (Google Calendar, the phone and watch, Claude), Money, App and
+Design system. What an app plans with (budgets, Move's plan) stays in the app.
+
 All are the same build: one server, one web app, one Mac app, behind one
 login at giedriusathome.com (`/#day`, `/#money`, `/#move` and `/#learn` open an app
 directly; the sidebar (a bottom bar on a phone) switches between them, and on a wide
@@ -115,11 +122,11 @@ what only shows something: Food's figures, the voice brief, "Measuring day".
 ## Bank sync
 
 Banks sync straight from Enable Banking, replacing the old importer and
-Firefly. Set up once in Manage → Banks:
+Firefly. Set up once in Settings:
 
-1. **Application key**: the Enable Banking application id and its `.pem`
+1. **Application key** (Keys → Enable Banking): the Enable Banking application id and its `.pem`
    private key. Both go to the secret store (owner-only files).
-2. **Consents**: "Use saved consents" takes over the consents the old
+2. **Consents** (Banks): "Use saved consents", beside the key, takes over the consents the old
    importer saved on this Mac, with their run history. To connect a bank or
    renew an expiring consent, use "Connect or renew": approve in the browser,
    paste the address the bank returns to (registered redirect, default
@@ -136,7 +143,7 @@ bank's entry reference) and flags closed months that received late ones.
 
 Daily spending, group month-end totals and the three-month outlook use
 TimesFM 3.0 when its weights are on this Mac (Hugging Face cache, or
-Settings → Money → Forecast model downloads them to
+Settings → AI → Forecast model downloads them to
 `~/Library/Application Support/this-is-giedrius/models/timesfm-3.0/`). Each method is
 backtested against the old service's simple forecast on recent history and
 kept only where it wins. Screens never wait: they show the simple forecast
@@ -145,7 +152,7 @@ TimesFM's answers for the current data.
 
 ## Suggestions, alerts and email
 
-All off until switched on in Settings (the third app on the home screen):
+All off until switched on in Settings:
 
 - **AI suggestions**: Mistral (EU-hosted) or Jev (TypeSafe) proposes categories
   for new transactions after each sync; proposals at 0.90 or more are applied
@@ -166,7 +173,7 @@ All off until switched on in Settings (the third app on the home screen):
   visited, I paid for nearly everything"), and are never roasted. Limits are
   taken as your own choice: a low one is never called too small, only going
   ahead of it is a problem, and days without spending are praised. "About
-  you" (Settings → Money → Daily voice brief) is background in your own
+  you" (Settings → Notifications → Daily voice brief) is background in your own
   words for the brief, the daily email and Move's newsletter; next to it they
   read what an everyday day costs you at home and away, worked out each day
   from the last half year. With "Also send it on Telegram",
@@ -218,7 +225,7 @@ the server (`app/server/README.md`).
   columns. A whole line typed into the
   food field ("9g of chocolate, chicken curry with rice and a beer") is
   taken too. A Mistral model (the key from
-  Settings → General → AI) cuts each line into its foods: a name
+  Settings → Keys) cuts each line into its foods: a name
   ("Chocolate"), the amount as written (9 g), what it weighs when the
   amount is a count ("2 eggs": the model's estimate of the grams), the
   dish it belongs to ("Chicken curry": chicken, rice, sauce) and its
@@ -374,14 +381,14 @@ the server (`app/server/README.md`).
 - **Body**: weight and tape measurements (any kind, any unit), progress
   pictures, and the gym's body composition scans. A picture of the scan
   sheet (InBody and the like) is read by a Mistral vision model (the key
-  from Settings → General → AI), and the owner checks every figure
+  from Settings → Keys), and the owner checks every figure
   before it is saved. Progress pictures are never sent anywhere.
 - **Gym reminder**: "You have been 3 days off the gym. Do you want to go
   today?", as a push notification to every phone with notifications on
-  (Settings → General → Phone notifications): after the chosen number
+  (Settings → Notifications → Phone notifications): after the chosen number
   of days off, or on a planned gym day, once a day at the chosen hour.
 - **The week on Telegram**: a newsletter of the last seven days, on the
-  chosen day and hour (Move → Plan & watch; off until turned on, with "Send
+  chosen day and hour (Settings → Notifications; off until turned on, with "Send
   it now"): how the habits are going (the week's day scores against the
   week before, the two weeks' score for the goal, the kinds of food that
   are where they should be and what is furthest off), gym against the
@@ -391,7 +398,7 @@ the server (`app/server/README.md`).
   own. Gisel or Rafael, whoever speaks Money's daily brief, writes an
   opening and a closing on Mistral, in words without numbers (an answer
   with a digit in it is dropped, and the sections go out alone); it comes
-  from that persona's Telegram bot, set up in Settings → Money → Daily voice
+  from that persona's Telegram bot, set up in Settings → Notifications → Daily voice
   brief. Only the newsletter's own lines are sent to Mistral.
 - **Move in the daily brief**: Money's daily voice brief also says how
   the gym and food habits are going, in a sentence or two, what goes well
@@ -405,7 +412,7 @@ the server (`app/server/README.md`).
   phone sends the watch's data itself. Samsung Health syncs to Health
   Connect, and the HC Webhook app (Google Play,
   github.com/mcnaveen/health-connect-webhook) posts what is new to
-  `POST /move/health-hook` with its own token (Move → Plan & watch makes
+  `POST /move/health-hook` with its own token (Settings → Connections makes
   it; see `app/server/README.md`). Kept: steps, distance, active and
   total calories, sleep with its stages (deep, REM, light, awake),
   resting pulse, heart rate variability, exercise sessions (with their
@@ -463,7 +470,7 @@ the server (`app/server/README.md`).
   the body; a quick log (a food line, a workout as one would say it, a
   weighing) that saves to the same places as the pages do; how the day's
   food is going; today's workout; and the weeks against the plan. On the
-  measuring day of the week (Settings → Move), while something is due, a
+  measuring day of the week (Settings → Notifications), while something is due, a
   box over the page says what to measure, once a day on that device.
 - **A missed log does not throw things off**: a session the watch
   recorded (twenty minutes or more, not a walk) counts as trained without
@@ -478,13 +485,13 @@ the server (`app/server/README.md`).
   amounts were kept is cut again the same way, 25 names a call: a line
   that is one food keeps the kinds it had, a line cut into several takes
   the model's.
-- **Weight forecast** (Settings → Move, off until turned on): where the
+- **Weight forecast** (Settings → AI, off until turned on): where the
   weight is in four weeks, made once a day from the daily weights. The
   fitted line and TimesFM both forecast the last two weeks from what
   came before; the model's answer is used only when it was the closer
   one, and the line answers when the model's weights are not on the
   server. It needs twenty weighings over eight weeks.
-- **Measuring reminder** (Settings → Move, off until turned on): once a
+- **Measuring reminder** (Settings → Notifications, off until turned on): once a
   week on the chosen morning, a notification naming what is due: weight
   and body composition on the watch and the waist when the last is a week
   old, a body scan when the last is older than the chosen weeks.
@@ -501,7 +508,7 @@ Then open `http://127.0.0.1:1430/#move`.
 ## My day
 
 One day of the calendar at a time (`/#day`), read from Google Calendar as
-Settings → General → Google Calendar has it.
+Settings → Connections → Google Calendar has it.
 
 - **The day**: all-day entries first, then the timed ones in order on this
   device's clock, the free time between them (08:00 to 22:00, half an hour
@@ -677,8 +684,8 @@ The owner's one-time steps in Google's console:
 5. Clients: a Web application client with the redirect address
    `https://giedriusathome.com/google/callback`. Google shows the client
    secret only when the client is created.
-6. In the app: Settings, General, Google Calendar: paste the client ID and
-   the secret, Save, Connect.
+6. In the app: Settings → Keys → Google: paste the client ID and the secret,
+   Save. Then Settings → Connections → Google Calendar: Connect.
 
 ## Checks
 
@@ -710,7 +717,7 @@ The installed app checks at launch and every 15 minutes, installs a new
 release by itself and restarts into it once its window is not in front. It
 reads the releases with a fine-grained GitHub token with read-only
 **Contents** access to this repository (from when the repository was
-private); paste it once under **Settings → General → Updates** (stored in
+private); paste it once under **Settings → Keys → App updates** (stored in
 the secret store). Updates whose signature does not match the public key in
 `tauri.conf.json` are rejected.
 

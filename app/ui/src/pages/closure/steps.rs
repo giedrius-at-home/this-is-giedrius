@@ -20,14 +20,14 @@ use crate::ds::{
     Button, Checkbox, Size, TABLE, TABLE_CONTAINER, TCELL, TH, TROW, Variant, card_class, cn,
 };
 use crate::pages::plural;
-use crate::{ManageSection, Tab, state};
+use crate::settings::{BanksPage, open_banks};
+use crate::{Tab, open_money};
 
 /// One banner per newly detected account, plus transfers that look like an
 /// unknown savings account.
 #[component]
 pub fn UnclassifiedAccounts(data: Unclassified, goals: Vec<(String, String)>) -> impl IntoView {
     let wizard = expect_context::<Wizard>();
-    let app = state();
     let disabled = Signal::derive(move || wizard.busy.get());
     if data.accounts.is_empty() && data.suspected.is_empty() {
         return ().into_any();
@@ -100,7 +100,7 @@ pub fn UnclassifiedAccounts(data: Unclassified, goals: Vec<(String, String)>) ->
                         "{} went to an account the app does not know. Looks like a savings account — re-authorize Revolut in ",
                         plural(count, "outgoing transfer"),
                     )}
-                    <TextLink on_click=Callback::new(move |_| app.go_manage(ManageSection::Banks))>"Banks"</TextLink>
+                    <TextLink on_click=Callback::new(move |_| open_banks(BanksPage::Banks))>"Banks"</TextLink>
                     "."
                 </p>
                 <small class=SMALL>{format!("Transactions: {ids}")}</small>
@@ -162,7 +162,6 @@ pub fn ReviewStep(
     names: ReviewNames,
     balances: Vec<BalanceStatus>,
 ) -> impl IntoView {
-    let app = state();
     let accounts: Vec<AccountReview> = review
         .accounts
         .into_iter()
@@ -197,7 +196,7 @@ pub fn ReviewStep(
                                 if groups == 1 { " has" } else { "s have" },
                                 if groups == 1 { "it is" } else { "they are" },
                             )}
-                            <TextLink on_click=Callback::new(move |_| app.go(Tab::Overview))>"Assign in the budget"</TextLink>
+                            <TextLink on_click=Callback::new(move |_| open_money(Tab::Overview))>"Assign in the budget"</TextLink>
                         </p>
                         <small class=SMALL>{group_names.join(", ")}</small>
                     </li>
@@ -209,7 +208,7 @@ pub fn ReviewStep(
                                 "{payments} planned payment{} no account. ",
                                 if payments == 1 { " has" } else { "s have" },
                             )}
-                            <TextLink on_click=Callback::new(move |_| app.go(Tab::Plan))>"Assign in Plans"</TextLink>
+                            <TextLink on_click=Callback::new(move |_| open_money(Tab::Plan))>"Assign in Plans"</TextLink>
                         </p>
                         <small class=SMALL>{payment_names.join(", ")}</small>
                     </li>

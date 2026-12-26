@@ -1,4 +1,4 @@
-//! Manage → Banks: the site's bank control (`owner-banks.tsx`) over the
+//! Settings → Banks: the site's bank control (`owner-banks.tsx`) over the
 //! app's own Enable Banking sync: per-bank status and sync, consent renewal,
 //! plus the application key (the site kept it in the importer container) and
 //! each bank's ledger accounts.
@@ -33,6 +33,7 @@ use crate::ds::{
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::closure::bank_sync::SyncArgs;
+use crate::settings::{Section, SettingsLink};
 use crate::{format, state};
 
 #[wasm_bindgen(inline_js = "
@@ -99,7 +100,7 @@ fn status_label(status: SyncStatus) -> (&'static str, &'static str) {
         }
         SyncStatus::MissingCredentials => (
             "Application key missing",
-            "Add the Enable Banking application key below.",
+            "Add the Enable Banking application key in Keys.",
         ),
         SyncStatus::ProviderPaginationError => (
             "Last sync failed",
@@ -264,7 +265,7 @@ pub fn Banks() -> impl IntoView {
                 Some(Err(e)) => Some(view! { <p role="alert" class=ERROR>{e}</p> }),
                 _ => None,
             }}
-            <PageView tab="manage" tab_name="Manage" page=PAGE />
+            <PageView tab="manage" tab_name="Settings" page=PAGE />
         </div>
     }
 }
@@ -282,11 +283,11 @@ struct Page {
     reconcile: Callback<(String, i64)>,
 }
 
-const PAGE: &str = "manage.banks";
+const PAGE: &str = "settings.banks";
 
 pub const PANELS: &[PanelDef] = &[
     PanelDef {
-        id: "manage.banks.connections",
+        id: "settings.banks.connections",
         title: "Bank connections",
         page: PAGE,
         movable: false,
@@ -298,7 +299,7 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.banks.consent",
+        id: "settings.banks.consent",
         title: "Connect or renew",
         page: PAGE,
         movable: false,
@@ -308,21 +309,6 @@ pub const PANELS: &[PanelDef] = &[
         render: || {
             let p = expect_context::<Page>();
             view! { <ConsentCard ops=p.ops busy=p.busy report=p.status.data /> }.into_any()
-        },
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.banks.key",
-        title: "Application key",
-        page: PAGE,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || {
-            let p = expect_context::<Page>();
-            view! { <KeyCard ops=p.ops busy=p.busy report=p.status.data /> }.into_any()
         },
         summary: None,
         shown: None,
@@ -372,7 +358,9 @@ fn connections() -> impl IntoView {
                 report().filter(|r| !r.credentials).map(|_| {
                     view! {
                         <p role="status" class=FEEDBACK>
-                            "Add the Enable Banking application key below to start syncing. Each bank then syncs once a day while Finance is open."
+                            "Add the Enable Banking application key in "
+                            <SettingsLink to=Section::Keys panel="settings.keys.banks">"Keys"</SettingsLink>
+                            " to start syncing. Each bank then syncs once a day while Finance is open."
                         </p>
                     }
                 })
@@ -962,6 +950,23 @@ fn ConsentCard(
                 </form>
             </Disclosure>
         </Card>
+    }
+}
+
+/// Settings → Keys → Enable Banking.
+#[component]
+pub fn BankKey() -> impl IntoView {
+    let app = state();
+    let ops = Ops::new();
+    let status = load::<BankSyncReport, _>("bank_sync_status", move || {
+        app.revision.track();
+        NoArgs {}
+    });
+    view! {
+        <div class=SECTION_STACK>
+            <Messages ops=ops />
+            <KeyCard ops=ops busy=Signal::derive(move || ops.busy.get()) report=status.data />
+        </div>
     }
 }
 

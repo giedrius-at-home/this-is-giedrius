@@ -35,9 +35,11 @@ pub static MONEY: App = App {
         ("plan", "Plan"),
         ("wishes", "Wishes"),
         ("events", "Events"),
-        ("manage", "Manage"),
     ],
-    keep: "manage",
+    // Settings' pages, whose folds are saved here since they were Money's
+    // Manage tab.
+    aside: &["manage"],
+    keep: "overview",
     panels,
     read: "ui_layout",
     save: "save_ui_layout",
@@ -54,7 +56,7 @@ fn panels() -> Vec<&'static PanelDef> {
         .chain(plan::PANELS)
         .chain(wishes::PANELS)
         .chain(events::PANELS)
-        .chain(manage::panels())
+        .chain(crate::settings::panels())
         .collect()
 }
 
@@ -133,7 +135,7 @@ mod tests {
     use crate::layout::Initial;
 
     /// The page ids of every tab.
-    const PAGES: [&str; 14] = [
+    const PAGES: [&str; 18] = [
         "overview",
         "transactions",
         "spending.habits",
@@ -142,12 +144,16 @@ mod tests {
         "plan",
         "wishes",
         "events",
-        "manage.banks",
-        "manage.close",
-        "manage.import",
-        "manage.status",
-        "manage.settings",
-        "manage.general",
+        "settings.banks",
+        "settings.close",
+        "settings.import",
+        "settings.status",
+        "settings.keys",
+        "settings.ai",
+        "settings.notifications",
+        "settings.connections",
+        "settings.money",
+        "settings.app",
     ];
 
     #[test]
@@ -155,7 +161,7 @@ mod tests {
         let defs = panels();
         let ids: std::collections::HashSet<_> = defs.iter().map(|d| d.id).collect();
         assert_eq!(ids.len(), defs.len()); // ids are unique
-        assert_eq!(defs.len(), 55); // the spec's 48, plus Today, phone notifications, avoidable spending, buying hours, the voice brief settings, Google Calendar and Claude
+        assert_eq!(defs.len(), 66); // Money's own 33 and Settings' 33
         for d in &defs {
             assert!(
                 d.id.starts_with(d.page) && PAGES.contains(&d.page),

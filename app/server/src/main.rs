@@ -698,8 +698,8 @@ fn send_newsletter(app: &App, issue: &move_core::newsletter::Issue) -> Result<()
     let brief = app.service.brief_settings()?;
     let persona = brief.persona;
     let api = app.telegram.as_ref().ok_or("Telegram is not set up.")?;
-    let token = telegram_token(persona)
-        .map_err(|why| format!("{why} Add it in Settings → Money → Daily voice brief."))?;
+    let token =
+        telegram_token(persona).map_err(|why| format!("{why} Add it in Settings → Keys."))?;
     let bot = Bot { api, token: &token };
     let chat = telegram_chat(app, &bot)?;
     let about = format!("{} {}", brief.about, app.service.can_do().replace('"', "'"));
@@ -771,7 +771,7 @@ fn run(app: &App, cmd: &str, args: Value) -> Result<Value, String> {
             let client = app
                 .assistant
                 .mistral(TEXT_TIMEOUT)
-                .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
+                .map_err(|_| "Save the Mistral key first (Settings → Keys).".to_owned())?;
             Ok(learn_commands::MistralTutor {
                 client: client.attempts(1),
                 model: chat_model(app),
@@ -1497,7 +1497,7 @@ fn gym_reminder(app: &App) -> Result<(), String> {
 }
 
 /// "Measuring day": what is due to be measured, to every phone with
-/// notifications on, on the morning of the measuring day (Settings → Move).
+/// notifications on, on the morning of the measuring day (Settings → Notifications).
 fn measure_reminder(app: &App) -> Result<(), String> {
     let (Some(moves), Some(pusher)) = (moves_now(app), &app.pusher) else {
         return Ok(());

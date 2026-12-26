@@ -31,6 +31,9 @@ pub mod tabs;
 pub struct App {
     /// The built-in tabs (id, name), in default order.
     pub tabs: &'static [(&'static str, &'static str)],
+    /// Tabs saved with its layout that its tab bar never shows: their pages
+    /// are drawn elsewhere.
+    pub aside: &'static [&'static str],
     /// The built-in tab that cannot be hidden, so one always shows.
     pub keep: &'static str,
     /// Every page's panels, in registry order.
@@ -48,6 +51,7 @@ impl App {
         Shipped {
             defs: (self.panels)(),
             tabs: self.tabs,
+            aside: self.aside,
             keep: self.keep,
         }
     }
@@ -74,6 +78,7 @@ impl App {
 pub struct Shipped<'a> {
     pub defs: Vec<&'a PanelDef>,
     pub tabs: &'static [(&'static str, &'static str)],
+    pub aside: &'static [&'static str],
     pub keep: &'static str,
 }
 
@@ -85,6 +90,11 @@ impl<'a> Shipped<'a> {
     /// `id` is one of the built-in tabs.
     pub fn has_tab(&self, id: &str) -> bool {
         self.tabs.iter().any(|(t, _)| *t == id)
+    }
+
+    /// `id` is a tab saved here but drawn elsewhere (see [`App::aside`]).
+    pub fn is_aside(&self, id: &str) -> bool {
+        self.aside.contains(&id)
     }
 }
 
@@ -553,9 +563,9 @@ fn menu_key(page: &str) -> String {
     format!("menu.{page}")
 }
 
-/// The menu of `page` starts at its first section again, for a link to it.
-pub fn menu_from_the_top(page: &str) {
-    browser::session_set(&menu_key(page), "");
+/// The menu of `page` starts at `panel`, for a link to it; empty is its first.
+pub fn menu_at(page: &str, panel: &str) {
+    browser::session_set(&menu_key(page), panel);
 }
 
 /// The section a menu shows: the one picked while the page has it, else the first.
@@ -615,7 +625,7 @@ pub fn PageView(
         }
     };
     let all_folded = move || visible().iter().all(|i| i.folded);
-    // Nothing drawn (e.g. a Manage workspace still loading): no "Fold all".
+    // Nothing drawn (e.g. Settings' workspace still loading): no "Fold all".
     // A memo, so only the control redraws when the first panel shows.
     let any_drawn = Memo::new(move |_| !visible().is_empty());
     let edit = move |f: &dyn Fn(&mut UiLayout, &Shipped, &PageRef)| {
@@ -1107,6 +1117,7 @@ mod tests {
         Shipped {
             defs: defs.iter().collect(),
             tabs: MONEY.tabs,
+            aside: MONEY.aside,
             keep: MONEY.keep,
         }
     }

@@ -170,7 +170,7 @@ const SHOP_DAYS: i64 = 180;
 /// The shops named to the model, at most.
 const SHOPS_NAMED: usize = 4;
 /// What the owner is told when no Mistral key is saved where this runs.
-pub const NO_KEY: &str = "Save the Mistral key first (Settings → General → AI).";
+pub const NO_KEY: &str = "Save the Mistral key first (Settings → Keys).";
 
 /// What Move's model and web commands need besides Move's file: Money's
 /// ledger (the shops the owner pays at) and the assistant that holds the

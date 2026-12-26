@@ -606,7 +606,7 @@ fn OptionsForm(
                     <Select value=top options=rungs id="tutor-top" on_change=save />
                 </Field>
             </div>
-            <p class="mt-3 text-fg-muted">"Which model answers, its key and its name are in Settings → General → AI."</p>
+            <p class="mt-3 text-fg-muted">"Which model answers, its key and its name are in Settings, under AI and Keys."</p>
             <label class="mt-3 flex items-center gap-2.5 text-fg-muted">
                 <Switch
                     checked=Signal::from(practice)

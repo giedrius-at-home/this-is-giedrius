@@ -8,7 +8,7 @@ mod food;
 mod gym;
 mod next;
 mod nutrition;
-mod plan;
+pub(crate) mod plan;
 mod today;
 mod viz;
 mod watch;
@@ -71,6 +71,7 @@ pub static MOVE: App = App {
         ("body", "Body"),
         ("plan", "Plan & watch"),
     ],
+    aside: &[],
     keep: "today",
     panels,
     read: "move_layout",

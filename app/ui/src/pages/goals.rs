@@ -534,7 +534,7 @@ fn card(view: &WishesView, hours: RwSignal<String>) -> Option<AnyView> {
     let setup = outlook.overtime.is_none().then(|| {
         view! {
             <p class=cn([HINT, "mt-6"])>
-                "To see what overtime would change, enter your hourly rate and the tax on extra pay under Manage, Settings."
+                "To see what overtime would change, enter your hourly rate and the tax on extra pay in Settings → Money."
             </p>
         }
     });

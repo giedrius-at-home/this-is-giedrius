@@ -1,4 +1,4 @@
-//! Manage → Settings: which spending groups count as avoidable in the
+//! Settings → Money: which spending groups count as avoidable in the
 //! evening overspend summary, and when in the day purchases happen (which
 //! sets the extra bank syncs).
 

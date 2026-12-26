@@ -1,5 +1,5 @@
 //! Where the weight is heading, four weeks on: off until the owner turns
-//! it on (Settings → Move), since it needs a couple of months of weighings
+//! it on (Settings → AI), since it needs a couple of months of weighings
 //! to mean anything.
 //!
 //! Two ways to say it: the fitted line of the last four weeks continued

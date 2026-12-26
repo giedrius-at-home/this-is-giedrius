@@ -1,9 +1,7 @@
-//! Manage → Settings → "AI": the Mistral key (categories, Gisel's emails
-//! and his daily brief), which model proposes categories (off, Mistral or
+//! Settings → AI: which model proposes categories (off, Mistral or
 //! TypeSafe "Jev"), which model Learn's tutor asks, research and automatic
-//! approval. Keys go to the secret store and never come back.
+//! approval. The keys are in Settings → Keys.
 
-use leptos::html::Input as InputElement;
 use leptos::prelude::*;
 use serde::Serialize;
 use this_is_giedrius_types::ai::{AiSettings, AiStatus, Classifier, TutorModel};
@@ -12,19 +10,15 @@ use super::ui::{ERROR, FEEDBACK, Ops};
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{ACTIONS, CHECK_SLOT, OPTION_SPACED, SETTINGS_GRID, SMALL};
 use crate::ds::{
-    Button, CONTROL, Card, CardTitle, Checkbox, Eyebrow, FactsRow, Field, Heading, Help, Input,
-    Select, Size, Variant, cn,
+    Button, Card, CardTitle, Checkbox, Eyebrow, FactsRow, Field, Heading, Help, Input, Select,
+    Variant, cn,
 };
 use crate::format;
+use crate::settings::{Section, SettingsLink};
 
 #[derive(Serialize)]
 struct SettingsArgs {
     settings: AiSettings,
-}
-
-#[derive(Serialize)]
-struct KeyArgs {
-    key: String,
 }
 
 fn classifier_value(c: Classifier) -> &'static str {
@@ -163,47 +157,9 @@ pub fn AiSuggestions() -> impl IntoView {
             },
         );
     };
-    let key_input = NodeRef::<InputElement>::new();
-    let save_key = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = key_input.get() else { return };
-        let key = el.value();
-        el.set_value("");
-        ops.run("set_typesafe_key", KeyArgs { key }, move |(): ()| {
-            ops.notice.set("TypeSafe key saved privately.".into());
-            changed.update(|n| *n += 1);
-        });
-    };
-    let forget_key = move |_| {
-        ops.run("forget_typesafe_key", NoArgs {}, move |(): ()| {
-            changed.update(|n| *n += 1);
-        });
-    };
-    let mistral_input = NodeRef::<InputElement>::new();
-    let save_mistral = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = mistral_input.get() else {
-            return;
-        };
-        let key = el.value();
-        el.set_value("");
-        ops.run("set_mistral_key", KeyArgs { key }, move |(): ()| {
-            ops.notice.set("Mistral key saved privately.".into());
-            changed.update(|n| *n += 1);
-        });
-    };
-    let forget_mistral = move |_| {
-        ops.run("forget_mistral_key", NoArgs {}, move |(): ()| {
-            changed.update(|n| *n += 1);
-        });
-    };
-    let mistral_set = move || {
-        status
-            .data
-            .get()
-            .and_then(Result::ok)
-            .is_some_and(|s| s.mistral_key_set)
-    };
+    // A key is missing once the status says so, not while it loads.
+    let lacks =
+        move |key: fn(&AiStatus) -> bool| status.data.with(|s| matches!(s, Some(Ok(s)) if !key(s)));
     let is = move |value: &'static str| move || d.classifier.get() == value;
 
     let last_run = move || {
@@ -230,45 +186,14 @@ pub fn AiSuggestions() -> impl IntoView {
             view! { <FactsRow rows=rows /> }
         })
     };
-    let key_set = move || {
-        status
-            .data
-            .get()
-            .and_then(Result::ok)
-            .is_some_and(|s| s.typesafe_key_set)
-    };
-
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"CATEGORIES"</Eyebrow>
+            <Eyebrow level=Heading::P>"MODELS"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"AI"</CardTitle>
             <Help text="Mistral AI (Paris, EU-hosted) suggests categories, writes Gisel's email lines and her daily brief, and speaks it. Suggestions only fill the review inbox; nothing changes a category until you approve it, unless automatic approval is on." />
-            {move || if mistral_set() {
-                view! {
-                    <div class="mb-5 flex flex-wrap items-center gap-2">
-                        <Help text="Mistral key is saved privately on the server." />
-                        <Button variant=Variant::Ghost size=Size::Sm disabled=Signal::derive(move || busy.get()) on_click=Callback::new(forget_mistral)>
-                            "Remove key"
-                        </Button>
-                    </div>
-                }.into_any()
-            } else {
-                view! {
-                    <form class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end" on:submit=save_mistral>
-                        <input
-                            node_ref=mistral_input
-                            class=cn([CONTROL, "sm:max-w-sm"])
-                            type="password"
-                            autocomplete="off"
-                            placeholder="Mistral API key"
-                            aria-label="Mistral API key"
-                        />
-                        <Button submit=true variant=Variant::Secondary disabled=Signal::derive(move || busy.get())>
-                            "Save Mistral key"
-                        </Button>
-                    </form>
-                }.into_any()
-            }}
+            {move || lacks(|s| s.mistral_key_set).then(|| view! {
+                <p class=cn([SMALL, "mb-5"])>"There is no Mistral key yet: add it in " <SettingsLink to=Section::Keys>"Keys"</SettingsLink> "."</p>
+            })}
             <div class=SETTINGS_GRID>
                 <Field label="Classifier" id="ai-classifier">
                     <Select
@@ -310,33 +235,8 @@ pub fn AiSuggestions() -> impl IntoView {
                     </span>
                 </label>
             </Show>
-            <Show when=is("typesafe")>
-                {move || if key_set() {
-                    view! {
-                        <div class="mb-5 flex flex-wrap items-center gap-2">
-                            <Help text="TypeSafe key is saved privately." />
-                            <Button variant=Variant::Ghost size=Size::Sm disabled=Signal::derive(move || busy.get()) on_click=Callback::new(forget_key)>
-                                "Remove key"
-                            </Button>
-                        </div>
-                    }.into_any()
-                } else {
-                    view! {
-                        <form class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end" on:submit=save_key>
-                            <input
-                                node_ref=key_input
-                                class=cn([CONTROL, "sm:max-w-sm"])
-                                type="password"
-                                autocomplete="off"
-                                placeholder="TypeSafe API key"
-                                aria-label="TypeSafe API key"
-                            />
-                            <Button submit=true variant=Variant::Secondary disabled=Signal::derive(move || busy.get())>
-                                "Save key"
-                            </Button>
-                        </form>
-                    }.into_any()
-                }}
+            <Show when=move || d.classifier.get() == "typesafe" && lacks(|s| s.typesafe_key_set)>
+                <p class=cn([SMALL, "mb-5"])>"There is no TypeSafe key yet: add it in " <SettingsLink to=Section::Keys>"Keys"</SettingsLink> "."</p>
             </Show>
             <label class="mb-3 flex items-start gap-2.5 text-sm leading-relaxed">
                 <span class=CHECK_SLOT>

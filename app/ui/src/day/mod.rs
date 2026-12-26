@@ -24,8 +24,9 @@ use crate::ds::{
     Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, Heading, Icon, Lucide,
     Size, Skeleton, Variant, cn, money,
 };
+use crate::settings::{self, open_settings};
 use crate::shell::{AppFrame, ServerOnly, header_button};
-use crate::{Tab, open_money, open_settings, settings};
+use crate::{Tab, open_money};
 
 /// How many days after the one on screen "Coming up" looks at.
 const AHEAD: i64 = 7;
@@ -286,7 +287,7 @@ fn coming(day: &str, entries: &[Entry], dues: &[apps::Due]) -> Vec<(String, Vec<
 
 /// Not connected, or Google no longer lets the server in.
 fn connection(status: &Status) -> Option<AnyView> {
-    let to_settings = || Callback::new(|_| open_settings(settings::Section::General));
+    let to_settings = || Callback::new(|_| open_settings(settings::Section::Connections));
     if !status.connected {
         return Some(
             view! {

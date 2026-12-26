@@ -14,7 +14,8 @@ use crate::api::invoke;
 use crate::ds::charts::ProgressBar;
 use crate::ds::patterns::SECTION_BODY;
 use crate::ds::{Button, Size, Variant, cn};
-use crate::{ManageSection, state};
+use crate::settings::{BanksPage, open_banks};
+use crate::state;
 
 #[derive(Serialize)]
 pub struct SyncArgs<'a> {
@@ -142,7 +143,7 @@ pub fn BankSyncPanel(
                         <span class=tone>{label}</span>
                         {(bad && !is_running).then(|| view! {
                             <div class=cn([ACTIONS, "basis-full"])>
-                                <TextLink on_click=Callback::new(move |_| app.go_manage(ManageSection::Import))>"Upload statement CSV"</TextLink>
+                                <TextLink on_click=Callback::new(move |_| open_banks(BanksPage::Import))>"Upload statement CSV"</TextLink>
                                 <button
                                     type="button"
                                     class=crate::ds::button_class(Variant::Secondary, Size::Sm)

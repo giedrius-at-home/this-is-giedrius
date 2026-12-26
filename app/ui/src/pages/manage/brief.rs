@@ -1,11 +1,10 @@
-//! Manage → Settings → Daily voice brief: once a day at the chosen hour,
+//! Settings → Notifications → Daily voice brief: once a day at the chosen hour,
 //! Gisel or Rafael (Mistral) talks through what is left, what is close to
 //! its limit, the bills coming and how your habits moved; Voxtral speaks it
 //! and the phone gets a push that plays it in a pop-up, and a voice
 //! message on Telegram from that persona's own bot when that is on. Every
 //! dial is here, with "Preview" to hear the form as it stands before saving.
 
-use leptos::html::Input as InputElement;
 use leptos::prelude::*;
 use serde::Serialize;
 use this_is_giedrius_types::notify::{
@@ -16,33 +15,17 @@ use this_is_giedrius_types::notify::{
 use super::ui::{ERROR, FEEDBACK, Ops};
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{
-    ACTIONS, CHECK_SLOT, HINT, MUTED, OPTION_SPACED, SECRET_FORM, SETTINGS_GRID, SMALL,
-    STATUS_NOTE, SUBPANEL,
+    ACTIONS, CHECK_SLOT, HINT, MUTED, OPTION_SPACED, SETTINGS_GRID, SMALL, STATUS_NOTE, SUBPANEL,
 };
 use crate::ds::{
-    Button, CONTROL, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Help, Input, Select,
-    TEXT_AREA, Variant, cn,
+    Button, Card, CardTitle, Checkbox, Eyebrow, Field, Heading, Help, Input, Select, TEXT_AREA,
+    Variant, cn,
 };
+use crate::settings::{Section, SettingsLink};
 
 #[derive(Serialize)]
 struct SettingsArgs {
     settings: BriefSettings,
-}
-
-#[derive(Serialize)]
-struct PersonaArgs {
-    persona: Persona,
-}
-
-#[derive(Serialize)]
-struct KeyArgs {
-    key: String,
-}
-
-#[derive(Serialize)]
-struct TokenArgs {
-    persona: Persona,
-    token: String,
 }
 
 #[derive(Clone, Copy)]
@@ -213,131 +196,6 @@ fn voice_label(v: &VoiceOption) -> String {
     format!("{}{details}{mine}", v.name)
 }
 
-/// One persona's Telegram bot: its token (kept in the server's secret
-/// store, never shown again), and a test message from it.
-fn bot_row(
-    persona: Persona,
-    stored: Signal<bool>,
-    ops: Ops,
-    bots: RwSignal<(bool, bool)>,
-) -> impl IntoView {
-    let busy = ops.busy;
-    let token = NodeRef::<InputElement>::new();
-    let name = persona.name();
-    let keep = move |s: BriefStatus| bots.set((s.telegram_gisel, s.telegram_rafael));
-    let save = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = token.get() else { return };
-        let value = el.value();
-        el.set_value("");
-        ops.run(
-            "set_telegram_token",
-            TokenArgs {
-                persona,
-                token: value,
-            },
-            move |s: BriefStatus| {
-                keep(s);
-                ops.notice.set(format!(
-                    "{name}'s bot is saved. Send it any message in Telegram, then press Test."
-                ));
-            },
-        );
-    };
-    let forget = move |_| {
-        ops.run(
-            "forget_telegram_token",
-            PersonaArgs { persona },
-            move |s: BriefStatus| {
-                keep(s);
-                ops.notice.set(format!("{name}'s bot token is removed."));
-            },
-        );
-    };
-    let test = move |_| {
-        ops.run(
-            "telegram_test",
-            PersonaArgs { persona },
-            move |m: String| {
-                ops.notice.set(m);
-            },
-        );
-    };
-    view! {
-        <form class=SECRET_FORM on:submit=save>
-            <span class="min-w-20 text-sm font-semibold">{name}</span>
-            <input
-                node_ref=token
-                class=cn([CONTROL, "sm:max-w-sm"])
-                type="password"
-                autocomplete="off"
-                placeholder=move || if stored.get() { "Token saved" } else { "Bot token from @BotFather" }
-                aria-label=format!("{name}'s Telegram bot token")
-            />
-            <Button submit=true variant=Variant::Secondary disabled=Signal::derive(move || busy.get())>
-                {move || if stored.get() { "Replace" } else { "Save token" }}
-            </Button>
-            {move || stored.get().then(|| view! {
-                <Button variant=Variant::Ghost disabled=Signal::derive(move || busy.get()) on_click=Callback::new(test)>
-                    "Test"
-                </Button>
-                <Button variant=Variant::Ghost disabled=Signal::derive(move || busy.get()) on_click=Callback::new(forget)>
-                    "Remove"
-                </Button>
-            })}
-        </form>
-    }
-}
-
-/// The GIPHY key for the GIF after the Telegram brief (kept in the
-/// server's secret store, never shown again).
-fn giphy_row(stored: RwSignal<bool>, ops: Ops) -> impl IntoView {
-    let busy = ops.busy;
-    let key = NodeRef::<InputElement>::new();
-    let save = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = key.get() else { return };
-        let value = el.value();
-        el.set_value("");
-        ops.run(
-            "set_giphy_key",
-            KeyArgs { key: value },
-            move |s: BriefStatus| {
-                stored.set(s.giphy);
-                ops.notice
-                    .set("GIPHY key saved. Press Test on a bot to get a GIF.".into());
-            },
-        );
-    };
-    let forget = move |_| {
-        ops.run("forget_giphy_key", NoArgs {}, move |s: BriefStatus| {
-            stored.set(s.giphy);
-            ops.notice.set("GIPHY key removed.".into());
-        });
-    };
-    view! {
-        <form class=SECRET_FORM on:submit=save>
-            <span class="min-w-20 text-sm font-semibold">"GIPHY"</span>
-            <input
-                node_ref=key
-                class=cn([CONTROL, "sm:max-w-sm"])
-                type="password"
-                autocomplete="off"
-                placeholder=move || if stored.get() { "Key saved" } else { "API key from developers.giphy.com" }
-                aria-label="GIPHY API key"
-            />
-            <Button submit=true variant=Variant::Secondary disabled=Signal::derive(move || busy.get())>
-                {move || if stored.get() { "Replace" } else { "Save key" }}
-            </Button>
-            {move || stored.get().then(|| view! {
-                <Button variant=Variant::Ghost disabled=Signal::derive(move || busy.get()) on_click=Callback::new(forget)>
-                    "Remove"
-                </Button>
-            })}
-        </form>
-    }
-}
-
 #[component]
 pub fn BriefCard() -> impl IntoView {
     let status = load::<BriefStatus, _>("brief_status", || NoArgs {});
@@ -481,7 +339,7 @@ pub fn BriefCard() -> impl IntoView {
         <Card>
             <Eyebrow level=Heading::P>{move || persona().name().to_uppercase()}</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Daily voice brief"</CardTitle>
-            <Help text="Once a day your coach talks you through what is left, what is close to its limit, the bills coming and whether your habits are changing, with one thing to do differently. Written and spoken by Mistral (needs the Mistral key under AI). Only totals, plan groups and bill names are sent; never accounts or merchants. Try the dials with Preview: nothing is saved or sent until you save." />
+            <Help text="Once a day your coach talks you through what is left, what is close to its limit, the bills coming and whether your habits are changing, with one thing to do differently. Written and spoken by Mistral (needs the Mistral key). Only totals, plan groups and bill names are sent; never accounts or merchants. Try the dials with Preview: nothing is saved or sent until you save." />
             {check(
                 "Send the brief every day",
                 "A push to every phone with notifications on; tap it to listen.",
@@ -559,18 +417,32 @@ pub fn BriefCard() -> impl IntoView {
             )}
             {move || draft.telegram.get().then(|| view! {
                 <div class=SUBPANEL>
-                    <p class=MUTED>
-                        "Make a bot for each in Telegram with @BotFather (/newbot), paste its token here, then send the bot any message so it knows your chat. Tokens are kept privately on the server."
-                    </p>
-                    {bot_row(Persona::Gisel, Signal::derive(move || bots.get().0), ops, bots)}
-                    {bot_row(Persona::Rafael, Signal::derive(move || bots.get().1), ops, bots)}
+                    {move || {
+                        let missing = match persona() {
+                            Persona::Gisel => !bots.get().0,
+                            Persona::Rafael => !bots.get().1,
+                        };
+                        missing.then(|| view! {
+                            <p class=MUTED>
+                                {format!("{} has no Telegram bot yet: add its token in ", persona().name())}
+                                <SettingsLink to=Section::Keys panel="settings.keys.telegram">"Keys"</SettingsLink>
+                                "."
+                            </p>
+                        })
+                    }}
                     {check(
                         "Send a GIF after it",
                         "A reaction GIF that fits the day, picked by the persona and found on GIPHY (rated up to R). Needs a free GIPHY API key.",
                         draft.gif,
                         busy,
                     )}
-                    {move || draft.gif.get().then(|| giphy_row(giphy, ops))}
+                    {move || (draft.gif.get() && !giphy.get()).then(|| view! {
+                        <p class=MUTED>
+                            "There is no GIPHY key yet: add it in "
+                            <SettingsLink to=Section::Keys panel="settings.keys.telegram">"Keys"</SettingsLink>
+                            "."
+                        </p>
+                    })}
                     {move || {
                         let chat = draft.telegram_chat.get();
                         (!chat.is_empty()).then(|| view! { <p class=HINT>{format!("Sending to chat {chat}.")}</p> })

@@ -1,5 +1,5 @@
 //! The way around "This is Giedrius": a sidebar beside every app with the
-//! apps, the pages of the one on screen and Settings. Between a phone and a
+//! apps and the pages of the one on screen. Between a phone and a
 //! wide window, or folded by the owner, it is a rail of icons and the app's
 //! own tab bar shows its pages; on a phone it is a bar at the bottom.
 
@@ -157,7 +157,6 @@ const APPS: [(Which, Icon, &str); 4] = [
     (Which::Move, Icon::Activity, "Move"),
     (Which::Learn, Icon::GraduationCap, "Learn"),
 ];
-const SETTINGS: (Which, Icon, &str) = (Which::Settings, Icon::Settings, "Settings");
 
 /// Where the fold is kept on this device.
 const FOLDED: &str = "sidebar.folded";
@@ -175,10 +174,10 @@ pub fn accent(app: Which) -> &'static str {
 }
 
 pub fn name_of(app: Which) -> &'static str {
-    APPS.iter()
-        .chain([&SETTINGS])
-        .find(|a| a.0 == app)
-        .map_or("", |a| a.2)
+    if app == Which::Settings {
+        return "Settings";
+    }
+    APPS.iter().find(|a| a.0 == app).map_or("", |a| a.2)
 }
 
 /// The sidebar, from `sm` up.
@@ -228,18 +227,14 @@ pub fn Sidebar() -> impl IntoView {
                 ])
                 // ⌘-click opens it on the right, as dragging it there does.
                 on:click=move |e| {
-                    if (e.meta_key() || e.ctrl_key()) && to != Which::Settings {
+                    if e.meta_key() || e.ctrl_key() {
                         split.open(to, String::new());
                     } else {
                         nav.wanted.set(None);
                         which.set(to);
                     }
                 }
-                on:pointerdown=move |e| {
-                    if to != Which::Settings {
-                        split.hold(&e, to, String::new(), name.to_owned(), false);
-                    }
-                }
+                on:pointerdown=move |e| split.hold(&e, to, String::new(), name.to_owned(), false)
             >
                 <span
                     data-accent=accent(to)
@@ -359,7 +354,6 @@ pub fn Sidebar() -> impl IntoView {
                         <Lucide icon=Icon::PanelLeft size=17 />
                     </button>
                 })}
-                {app(SETTINGS)}
             </div>
         </nav>
     }
@@ -392,7 +386,6 @@ pub fn PhoneBar() -> impl IntoView {
             class="grid shrink-0 auto-cols-fr grid-flow-col gap-1 border-t border-border bg-card-muted px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] sm:hidden"
         >
             {APPS.map(app).collect_view()}
-            {app(SETTINGS)}
         </nav>
     }
 }

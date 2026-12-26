@@ -1,4 +1,4 @@
-//! Manage → Settings → Phone notifications: Web Push from the server to the
+//! Settings → Notifications → Phone notifications: Web Push from the server to the
 //! web app installed on the phone (budget alerts and the evening overspend
 //! summary). The browser's side is the service worker (`sw.js`) and the
 //! JS below; the server keeps the subscriptions and signs every push.

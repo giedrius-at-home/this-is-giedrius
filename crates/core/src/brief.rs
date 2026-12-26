@@ -225,7 +225,7 @@ in celebration. Exaggerate for the laugh, but every fact stays exact."
     }
 }
 
-/// The owner's own words on the persona's style (Manage → Settings), added
+/// The owner's own words on the persona's style (Settings → Notifications), added
 /// to the prompt: at most this many characters, no digits.
 pub const MAX_STYLE: usize = 300;
 

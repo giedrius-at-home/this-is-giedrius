@@ -1453,7 +1453,7 @@ fn plan_details(ui: Ui, plan: PlannedPaymentView) -> impl IntoView {
                 variant=Variant::Ghost
                 on_click=Callback::new(move |_| {
                     ui.open_plan.set(None);
-                    crate::open_settings(crate::settings::Section::Money);
+                    crate::settings::open_settings(crate::settings::Section::Money);
                 })
             >
                 "Edit salary"

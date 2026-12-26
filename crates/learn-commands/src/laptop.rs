@@ -121,7 +121,7 @@ impl Local {
         self.answer(cmd, args, chosen, || {
             let client = assistant
                 .mistral(TEXT_TIMEOUT)
-                .map_err(|_| "Save the Mistral key first (Settings → General → AI).".to_owned())?;
+                .map_err(|_| "Save the Mistral key first (Settings → Keys).".to_owned())?;
             Ok(MistralTutor {
                 client: client.attempts(1),
                 model,

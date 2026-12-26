@@ -198,7 +198,7 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
                     href="?view=settings"
                     on:click=move |e| {
                         e.prevent_default();
-                        crate::open_settings(crate::settings::Section::Money);
+                        crate::settings::open_settings(crate::settings::Section::Money);
                     }
                 >
                     "Edit salary"
