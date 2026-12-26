@@ -515,6 +515,8 @@ mod tests {
             revision: 0,
             reviewed_through: None,
             reopened_at: None,
+            after_close: None,
+            first_cutoff_at: None,
         }];
         let resolver = PeriodResolver::new(&periods, HashMap::new(), TimeZone::UTC);
         let transactions = [

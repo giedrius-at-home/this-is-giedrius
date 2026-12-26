@@ -176,13 +176,15 @@ pub struct PanelState {
     notice: RwSignal<String>,
     confirm_remove: RwSignal<bool>,
     add_button: NodeRef<html::Button>,
+    /// A save's refresh draws the button anew: the new one takes the focus.
+    refocus: RwSignal<bool>,
     /// The spending trajectory's group (`all` for every group).
     trajectory: RwSignal<String>,
 }
 
 impl PanelState {
     pub fn new() -> Self {
-        Self {
+        let state = Self {
             selection: RwSignal::new(String::new()),
             editor: RwSignal::new(None),
             busy: RwSignal::new(false),
@@ -190,8 +192,19 @@ impl PanelState {
             notice: RwSignal::new(String::new()),
             confirm_remove: RwSignal::new(false),
             add_button: NodeRef::new(),
+            refocus: RwSignal::new(false),
             trajectory: RwSignal::new("all".to_owned()),
-        }
+        };
+        Effect::new(move |_| {
+            if state.add_button.get().is_some() && state.refocus.get_untracked() {
+                state.refocus.set(false);
+                // Not when the owner has gone on to something else.
+                if document().active_element() == document().body().map(Into::into) {
+                    state.focus_add();
+                }
+            }
+        });
+        state
     }
 
     fn edit(&self, plan: &BudgetPlan, group: Option<&BudgetGroup>) {
@@ -229,13 +242,22 @@ impl PanelState {
         });
     }
 
+    /// Back to the button that opened the editor, once it is enabled again:
+    /// a disabled button takes no focus.
+    fn focus_add(&self) {
+        let add = self.add_button;
+        request_animation_frame(move || {
+            if let Some(button) = add.try_get_untracked().flatten() {
+                let _ = button.focus();
+            }
+        });
+    }
+
     fn close(&self) {
         self.editor.set(None);
         self.confirm_remove.set(false);
         self.error.set(String::new());
-        if let Some(button) = self.add_button.get_untracked() {
-            let _ = button.focus();
-        }
+        self.focus_add();
     }
 
     fn save(self, remove: bool) {
@@ -296,10 +318,9 @@ impl PanelState {
                     } else {
                         format!("Saved for {month}.")
                     });
+                    self.refocus.set(true);
                     app.refresh();
-                    if let Some(button) = self.add_button.get_untracked() {
-                        let _ = button.focus();
-                    }
+                    self.focus_add();
                 }
                 Err(e) => self.error.set(if e.is_empty() {
                     "Could not save this budget.".into()

@@ -946,8 +946,37 @@ pub fn period_or_new(
             revision: 0,
             reviewed_through: None,
             reopened_at: None,
+            after_close: None,
+            first_cutoff_at: None,
             balance_checks: BTreeMap::new(),
         })
+}
+
+/// When closing `period` now ends it before its last day: the moment the
+/// next month would start. A month closed before keeps its first close;
+/// one reopened before that was kept has only its split's time.
+pub fn early_close(
+    period: &MonthPeriod,
+    now: &Zoned,
+    zone: &jiff::tz::TimeZone,
+) -> Option<Timestamp> {
+    let at = first_close(period)
+        .and_then(parse_instant)
+        .unwrap_or_else(|| now.timestamp());
+    let day = at.to_zoned(zone.clone()).date();
+    (day < day_of(&period.month)?.last_of_month()).then_some(at)
+}
+
+/// When the month was first closed, as stored.
+pub(crate) fn first_close(period: &MonthPeriod) -> Option<&str> {
+    period
+        .first_cutoff_at
+        .as_deref()
+        .or(period
+            .reopened_at
+            .as_ref()
+            .and(period.settled_at.as_deref()))
+        .or(period.cutoff_at.as_deref())
 }
 
 /// Own-account transfers since the split, when the split has any transfer.
@@ -1039,6 +1068,7 @@ pub fn closure_view(
         suggestion,
         accounts: account_role_views(&accounts_by_id(&snap.accounts), &roles),
         transfer_candidates: candidates(snap, &period),
+        early_close: early_close(&period, now, &snap.zone).map(stored_instant),
         period,
     })
 }

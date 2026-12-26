@@ -16,8 +16,8 @@ use std::sync::LazyLock;
 use this_is_giedrius_types::gateway::{AccountRole, Direction, PlannedPayment, Wish, WishStatus};
 use this_is_giedrius_types::report::UnitMoney;
 use this_is_giedrius_types::report::closure::{
-    AccountRoleDraft, AllocationLine, BalanceCheck, ClosureAction, ClosureReview, ClosureStatus,
-    LineKind, MonthPeriod, TransferStatus,
+    AccountRoleDraft, AfterClose, AllocationLine, BalanceCheck, ClosureAction, ClosureReview,
+    ClosureStatus, LineKind, MonthPeriod, TransferStatus,
 };
 
 use super::{Writer, invalid};
@@ -25,9 +25,9 @@ use crate::closure::transfers::{
     mark_transfer, match_transfers, reroute_pending, unmark_transfer, with_transfer_targets,
 };
 use crate::closure::{
-    BANKS, PLANNED_PURCHASE_CATEGORY, candidates, day_of, load_periods, load_pots, load_roles,
-    normalized_currency, parse_month, period_or_new, plan_due_month, review_month, stored_instant,
-    transactions_by_id, validate_allocations, wish_caps,
+    BANKS, PLANNED_PURCHASE_CATEGORY, candidates, day_of, early_close, first_close, load_periods,
+    load_pots, load_roles, normalized_currency, parse_month, period_or_new, plan_due_month,
+    review_month, stored_instant, transactions_by_id, validate_allocations, wish_caps,
 };
 use crate::load::parse_instant;
 use crate::model::Kind;
@@ -63,6 +63,7 @@ pub fn prepare(w: &Writer<'_>, snap: &Snapshot, action: &ClosureAction) -> Resul
         month,
         revision,
         missing_banks,
+        ..
     }) = action
     else {
         return Ok(());
@@ -88,8 +89,9 @@ pub fn act(w: &Writer<'_>, snap: &Snapshot, action: ClosureAction) -> Result<Dat
         ClosureAction::Finalize {
             revision,
             missing_banks,
+            after_close,
             ..
-        } => finalize(w, snap, month, revision, &missing_banks),
+        } => finalize(w, snap, month, revision, &missing_banks, after_close),
         ClosureAction::Resettle {
             revision, lines, ..
         } => resettle(w, snap, month, revision, lines),
@@ -485,6 +487,7 @@ pub fn refresh_after_sync(w: &Writer<'_>, snap: &Snapshot) -> Result<()> {
     let all = periods(w)?;
     let resolver = resolver(snap, &all);
     let transactions = transactions_by_id(&snap.transactions);
+    let today = w.now.with_time_zone(snap.zone.clone()).date();
     for period in all {
         // Settled months are matched by finalize itself; touching them here
         // would bump their revision under the wizard.
@@ -494,13 +497,20 @@ pub fn refresh_after_sync(w: &Writer<'_>, snap: &Snapshot) -> Result<()> {
         if !matches!(period.status, Closed | ChangedAfterClose) {
             continue;
         }
+        let month = day_of(&period.month);
+        // A month that keeps its later transactions expects them: what they
+        // changed is assigned once, when the month is over.
+        let running = period.after_close == Some(AfterClose::SameMonth)
+            && month.is_some_and(|m| today <= m.last_of_month());
         let allocations =
             match_transfers(&period.allocations, &transactions, settled_at, &snap.zone);
         let mut status = period.status;
         // A month already flagged only has its transfers ticked off.
-        if let (Some(cutoff), Closed) =
-            (period.cutoff_at.as_deref().and_then(parse_instant), status)
-        {
+        if let (Some(cutoff), Closed, false) = (
+            period.cutoff_at.as_deref().and_then(parse_instant),
+            status,
+            running,
+        ) {
             let reviewed = cutoff.max(
                 period
                     .reviewed_through
@@ -508,7 +518,6 @@ pub fn refresh_after_sync(w: &Writer<'_>, snap: &Snapshot) -> Result<()> {
                     .and_then(parse_instant)
                     .unwrap_or(cutoff),
             );
-            let month = day_of(&period.month);
             // Transfers move money without changing leftover, so a late
             // transfer leg alone never reopens a closed month.
             let late = snap.transactions.iter().any(|t| {
@@ -710,17 +719,19 @@ fn delta_lines(
 }
 
 /// Close the month: tick off transfers, buffer any change since the split,
-/// and set the cutoff (later bookings belong to the next month). Run
-/// [`prepare`] first.
+/// and set the cutoff. `after_close` says where later transactions go when
+/// the month closes before its last day; after it they are the next month's.
+/// Run [`prepare`] first.
 pub fn finalize(
     w: &Writer<'_>,
     snap: &Snapshot,
     month: Date,
     revision: u32,
     missing_banks: &[String],
+    after_close: Option<AfterClose>,
 ) -> Result<()> {
     let missing = check_banks(missing_banks)?;
-    let (all, period) = period(w, snap, month)?;
+    let (mut all, period) = period(w, snap, month)?;
     require(&period, &[Settled], revision)?;
     require_no_later_closure(&all, month)?;
     let (Some(settled_at), Some(baseline)) = (
@@ -729,6 +740,23 @@ pub fn finalize(
     ) else {
         return Err(invalid("settled month is missing its snapshot"));
     };
+    let early = early_close(&period, &w.now, &snap.zone);
+    if early.is_some() && after_close.is_none() {
+        return Err(invalid(
+            "say where transactions after the close go: this month or the next",
+        ));
+    }
+    let after_close = after_close.filter(|_| early.is_some());
+    let cutoff_at = match (early, after_close) {
+        (Some(at), Some(AfterClose::NextMonth)) => stored_instant(at),
+        _ => stamp(w),
+    };
+    // The month as it closes: a second close hands what came in since the
+    // first one to the next month, so the split must not hold it.
+    for p in all.iter_mut().filter(|p| p.month == period.month) {
+        p.cutoff_at = Some(cutoff_at.clone());
+        p.after_close = after_close;
+    }
     let review = review_month(snap, &all, month, &w.now);
     let mut allocations = match_transfers(
         &period.allocations,
@@ -757,7 +785,8 @@ pub fn finalize(
         w,
         MonthPeriod {
             status: Closed,
-            cutoff_at: Some(stamp(w)),
+            cutoff_at: Some(cutoff_at),
+            after_close,
             settled_snapshot: Some(review),
             allocations,
             missing_banks: banks,
@@ -938,7 +967,8 @@ pub fn confirm_balance(
     Ok(())
 }
 
-/// Undo the final close of the latest closed month; its split stays.
+/// Undo the final close of the latest closed month; its split stays, and so
+/// does the moment it first closed.
 pub fn reopen(w: &Writer<'_>, snap: &Snapshot, month: Date, revision: u32) -> Result<()> {
     let (all, period) = period(w, snap, month)?;
     require(&period, &[Closed, ChangedAfterClose], revision)?;
@@ -969,11 +999,13 @@ pub fn reopen(w: &Writer<'_>, snap: &Snapshot, month: Date, revision: u32) -> Re
         }
         return Err(invalid("next month is already settled"));
     }
+    let first_cutoff_at = first_close(&period).map(str::to_owned);
     save(
         w,
         MonthPeriod {
             status: Settled,
             cutoff_at: None,
+            first_cutoff_at,
             reopened_at: Some(stamp(w)),
             ..period
         },

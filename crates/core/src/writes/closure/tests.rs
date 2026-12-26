@@ -245,7 +245,7 @@ fn resplit_keeps_settle_time_so_earlier_transfers_still_match() {
     let settled = stored(&conn, "2026-09-01");
     assert_eq!(settled.settled_at.as_deref(), Some("2026-09-29T10:00:00Z"));
     write(&mut conn, "2026-09-30T10:00:00Z", |w| {
-        finalize(w, &snap, sept(), 3, &[])
+        finalize(w, &snap, sept(), 3, &[], None)
     })
     .unwrap();
     let closed = stored(&conn, "2026-09-01");
@@ -384,7 +384,7 @@ fn refinalize_after_reopen_adds_delta_lines_with_new_ids() {
             .push(tx(key, "abn", Kind::Inflow, "10", "2026-09-10T00:00:00Z"));
         let revision = stored(&conn, "2026-09-01").revision;
         write(&mut conn, now, |w| {
-            finalize(w, &snap, sept(), revision, &[])
+            finalize(w, &snap, sept(), revision, &[], None)
         })
         .unwrap();
         let closed = stored(&conn, "2026-09-01");
@@ -1072,8 +1072,17 @@ fn finalizing_a_settled_month_leaves_the_wish_saved_alone() {
     settle_wish(&mut db, &id, "40").unwrap();
     let before = wish(&db, &id);
     let revision = stored(db.store.connection(), "2026-10-01").revision;
-    db.write(|w, snap| finalize(w, snap, october(), revision, &[]))
-        .unwrap();
+    db.write(|w, snap| {
+        finalize(
+            w,
+            snap,
+            october(),
+            revision,
+            &[],
+            Some(AfterClose::NextMonth),
+        )
+    })
+    .unwrap();
     assert_eq!(
         stored(db.store.connection(), "2026-10-01").status,
         ClosureStatus::Closed
@@ -1128,8 +1137,17 @@ fn settle_move(db: &mut crate::writes::fixture::Db, moved: &str) -> Result<()> {
 
 fn finalize_october(db: &mut crate::writes::fixture::Db) {
     let revision = stored(db.store.connection(), "2026-10-01").revision;
-    db.write(|w, snap| finalize(w, snap, october(), revision, &[]))
-        .unwrap();
+    db.write(|w, snap| {
+        finalize(
+            w,
+            snap,
+            october(),
+            revision,
+            &[],
+            Some(AfterClose::NextMonth),
+        )
+    })
+    .unwrap();
     assert_eq!(
         stored(db.store.connection(), "2026-10-01").status,
         ClosureStatus::Closed
@@ -1309,4 +1327,153 @@ fn a_resettle_delta_move_gets_its_own_transfer() {
         stored(db.store.connection(), "2026-11-01").status,
         ClosureStatus::ChangedAfterClose
     );
+}
+
+/// September split on the 26th, with a payment made on the 25th that the
+/// bank only listed on the 28th.
+fn early_close_db() -> (Connection, Snapshot) {
+    let conn = db();
+    put(
+        &conn,
+        &MonthPeriod {
+            settled_at: Some("2026-09-26T10:00:00Z".into()),
+            settled_snapshot: Some(review("100")),
+            revision: 1,
+            ..period("2026-09-01", ClosureStatus::Settled)
+        },
+    );
+    let roles = [role("abn", "spending", None, None)];
+    let mut snap = snapshot(
+        vec![account("abn")],
+        vec![tx(
+            "salary",
+            "abn",
+            Kind::Inflow,
+            "100",
+            "2026-09-10T00:00:00Z",
+        )],
+        &roles,
+    );
+    snap.first_observed
+        .insert("salary".into(), "2026-09-10T08:00:00Z".parse().unwrap());
+    (conn, snap)
+}
+
+fn late_payment(snap: &mut Snapshot) {
+    snap.transactions.push(tx(
+        "late",
+        "abn",
+        Kind::Outflow,
+        "30",
+        "2026-09-25T10:00:00Z",
+    ));
+    snap.first_observed
+        .insert("late".into(), "2026-09-28T08:00:00Z".parse().unwrap());
+}
+
+fn left(snap: &Snapshot, conn: &Connection) -> Decimal {
+    let now = "2026-09-28T12:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .to_zoned(snap.zone.clone());
+    review_month(snap, &load_periods(conn).unwrap(), sept(), &now).accounts[0].leftover
+}
+
+#[test]
+fn an_early_close_asks_and_stays_closed_when_the_next_month_takes_the_rest() {
+    let (mut conn, mut snap) = early_close_db();
+    let unasked = write(&mut conn, "2026-09-26T12:00:00Z", |w| {
+        finalize(w, &snap, sept(), 1, &[], None)
+    });
+    assert_eq!(
+        error(unasked),
+        "say where transactions after the close go: this month or the next"
+    );
+    write(&mut conn, "2026-09-26T12:00:00Z", |w| {
+        finalize(w, &snap, sept(), 1, &[], Some(AfterClose::NextMonth))
+    })
+    .unwrap();
+    late_payment(&mut snap);
+    for when in ["2026-09-28T12:00:00Z", "2026-10-02T12:00:00Z"] {
+        write(&mut conn, when, |w| refresh_after_sync(w, &snap)).unwrap();
+        assert_eq!(stored(&conn, "2026-09-01").status, Closed);
+    }
+    assert_eq!(left(&snap, &conn), d("100"));
+}
+
+#[test]
+fn a_month_that_keeps_the_rest_is_flagged_once_it_is_over() {
+    let (mut conn, mut snap) = early_close_db();
+    write(&mut conn, "2026-09-26T12:00:00Z", |w| {
+        finalize(w, &snap, sept(), 1, &[], Some(AfterClose::SameMonth))
+    })
+    .unwrap();
+    late_payment(&mut snap);
+    write(&mut conn, "2026-09-30T12:00:00Z", |w| {
+        refresh_after_sync(w, &snap)
+    })
+    .unwrap();
+    assert_eq!(stored(&conn, "2026-09-01").status, Closed);
+    assert_eq!(left(&snap, &conn), d("70"));
+    write(&mut conn, "2026-10-01T12:00:00Z", |w| {
+        refresh_after_sync(w, &snap)
+    })
+    .unwrap();
+    assert_eq!(stored(&conn, "2026-09-01").status, ChangedAfterClose);
+}
+
+#[test]
+fn closing_again_keeps_the_first_close() {
+    let (mut conn, mut snap) = early_close_db();
+    write(&mut conn, "2026-09-26T12:00:00Z", |w| {
+        finalize(w, &snap, sept(), 1, &[], Some(AfterClose::SameMonth))
+    })
+    .unwrap();
+    late_payment(&mut snap);
+    write(&mut conn, "2026-09-28T12:00:00Z", |w| {
+        reopen(w, &snap, sept(), 2)
+    })
+    .unwrap();
+    // The month is over by now, but it first closed early: still asked.
+    let again = |conn: &mut Connection, after| {
+        write(conn, "2026-10-02T12:00:00Z", |w| {
+            finalize(w, &snap, sept(), 3, &[], after)
+        })
+    };
+    assert!(again(&mut conn, None).is_err());
+    again(&mut conn, Some(AfterClose::NextMonth)).unwrap();
+    let closed = stored(&conn, "2026-09-01");
+    assert_eq!(closed.cutoff_at.as_deref(), Some("2026-09-26T12:00:00Z"));
+    assert_eq!(closed.after_close, Some(AfterClose::NextMonth));
+    // The late payment is October's, in the review the close kept too.
+    assert_eq!(left(&snap, &conn), d("100"));
+    assert_eq!(
+        closed.settled_snapshot.unwrap().accounts[0].leftover,
+        d("100")
+    );
+}
+
+#[test]
+fn a_month_reopened_before_the_first_close_was_kept_falls_back_to_its_split() {
+    let zone = jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap();
+    let now = "2026-09-29T12:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .to_zoned(zone.clone());
+    let reopened = MonthPeriod {
+        settled_at: Some("2026-09-26T10:00:00Z".into()),
+        reopened_at: Some("2026-09-28T10:00:00Z".into()),
+        ..period("2026-09-01", ClosureStatus::Settled)
+    };
+    assert_eq!(
+        early_close(&reopened, &now, &zone).map(stored_instant),
+        Some("2026-09-26T10:00:00Z".into())
+    );
+    let last_day = now.tomorrow().unwrap();
+    let open = period("2026-09-01", ClosureStatus::Settled);
+    assert_eq!(
+        early_close(&open, &now, &zone).map(stored_instant),
+        Some("2026-09-29T12:00:00Z".into())
+    );
+    assert_eq!(early_close(&open, &last_day, &zone), None);
 }
