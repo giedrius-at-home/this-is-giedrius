@@ -91,6 +91,7 @@ export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
 export function origin() { return location.origin; }
 export function set_accent(name) { document.documentElement.dataset.accent = name; }
+export function set_sidebar(state) { document.documentElement.dataset.sidebar = state; }
 export function set_title(title) { document.title = title; }
 export function host_name() { return location.hostname; }
 // Leave for `address` in this tab (a sign-in that comes back here).
@@ -160,6 +161,8 @@ extern "C" {
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
+    /// `open` or `folded`: styles read it as `data-sidebar`.
+    pub fn set_sidebar(state: &str);
     pub fn set_title(title: &str);
     pub fn host_name() -> String;
     /// Open `address` in this tab.

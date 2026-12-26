@@ -95,11 +95,13 @@ pub enum Icon {
     Lightbulb,
     Terminal,
     BookOpen,
+    PanelLeft,
 }
 
 impl Icon {
     /// Every icon, for the design system's page.
-    pub const ALL: [Self; 88] = [
+    pub const ALL: [Self; 89] = [
+        Self::PanelLeft,
         Self::Activity,
         Self::ArrowDownLeft,
         Self::ArrowLeft,
@@ -416,6 +418,9 @@ impl Icon {
             }
             Self::BookOpen => {
                 r#"<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>"#
+            }
+            Self::PanelLeft => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#
             }
             Self::History => {
                 r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>"#

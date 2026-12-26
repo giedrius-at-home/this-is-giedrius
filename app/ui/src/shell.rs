@@ -1,15 +1,15 @@
 //! What every app of "This is Giedrius" is drawn in: the page surface with
-//! the window's drag strip, the header (the app's name, its title, a note
-//! and the way back to all apps) and a plain tab bar. Money, Move,
+//! the window's drag strip, the header (the app's name, its title and a
+//! note) and a plain tab bar. The way to the other apps is `sidebar`. Money, Move,
 //! Settings and Learn share it, so an app is only its own screens.
 
 use leptos::prelude::*;
 
 use crate::ds::patterns::PHONE_TAB_BAR;
 use crate::ds::{
-    EmptyState, Eyebrow, Heading, Icon, Lucide, Size, TABS_LIST, TABS_TRIGGER, Variant,
-    button_class, cn,
+    EmptyState, Eyebrow, Heading, Icon, Size, TABS_LIST, TABS_TRIGGER, Variant, button_class, cn,
 };
+use crate::sidebar::Nav;
 
 /// Room around the sheet: the "desk" it lies on. None on a phone.
 pub const SHEET_WRAP: &str =
@@ -36,35 +36,28 @@ pub fn AppFrame(
     /// The small line under the title.
     #[prop(optional, into)]
     note: ViewFn,
-    /// Back to the home screen.
-    on_home: Callback<()>,
-    /// More header buttons, after "All apps".
+    /// The header's buttons.
     #[prop(optional)]
     actions: Option<Children>,
     children: Children,
 ) -> impl IntoView {
+    let nav = expect_context::<Nav>();
     view! {
         <div class="app-surface h-full overflow-y-auto font-sans text-fg">
             // The window's drag strip: only in the app window, or it would take taps on a phone's tab bar.
             <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
             <div class=SHEET_WRAP>
                 <main class=SHEET>
-                <div class="mb-8 flex items-start justify-between gap-4 sm:items-center" data-tauri-drag-region="">
+                <div class="page-head mb-8 flex items-start justify-between gap-4 sm:items-center" data-tauri-drag-region="">
                     <div class="min-w-0" data-tauri-drag-region="">
                         <Eyebrow level=Heading::P>{name}</Eyebrow>
-                        <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">{title}</h1>
+                        <h1 class="page-title-app mt-1.5 text-display font-semibold leading-none tracking-tight">{title}</h1>
+                        {move || nav.page_name().map(|page| view! {
+                            <h1 class="page-title-page mt-0.5 hidden text-2xl font-semibold leading-tight tracking-tight">{page}</h1>
+                        })}
                         <div class="mt-2 text-xs text-fg-muted">{note.run()}</div>
                     </div>
                     <div class="flex shrink-0 items-center gap-2">
-                        <button
-                            type="button"
-                            class=header_button()
-                            aria-label="All apps"
-                            on:click=move |_| on_home.run(())
-                        >
-                            <Lucide icon=Icon::House size=15 />
-                            <span class="sr-only sm:not-sr-only">"All apps"</span>
-                        </button>
                         {actions.map(|a| a())}
                     </div>
                 </div>
@@ -86,7 +79,7 @@ pub fn AppTabs(
     on_choose: Callback<usize>,
 ) -> impl IntoView {
     view! {
-        <div class="contents sm:mb-8 sm:flex">
+        <div class="tab-row contents sm:mb-8 sm:flex">
             <div role="tablist" aria-label=label class=cn([TABS_LIST, PHONE_TAB_BAR])>
                 {names
                     .into_iter()

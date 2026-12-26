@@ -315,7 +315,7 @@ fn connection(status: &Status) -> Option<AnyView> {
 
 /// The My day app.
 #[component]
-pub fn MyDay(on_home: Callback<()>) -> impl IntoView {
+pub fn MyDay() -> impl IntoView {
     let today = browser::local_today();
     let app = DayState {
         day: RwSignal::new(today.clone()),
@@ -484,7 +484,6 @@ pub fn MyDay(on_home: Callback<()>) -> impl IntoView {
             name="My day"
             title="Your day"
             note=move || view! { <span>{note}</span> }
-            on_home
             actions=Box::new(move || view! {
                 <button
                     type="button"

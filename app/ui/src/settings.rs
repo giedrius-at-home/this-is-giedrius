@@ -14,11 +14,11 @@ use crate::api::{self, load};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, SECTION_GRID, TAB_SCROLL};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, SegmentedControl,
-    Select, Skeleton, Switch, Variant,
+    Select, Skeleton, Switch, Variant, cn,
 };
 use crate::moves::Refusal;
 use crate::shell::AppFrame;
-use crate::{AppState, layout, pages};
+use crate::{AppState, layout, pages, sidebar};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -43,17 +43,23 @@ impl Section {
 
 /// The Settings app: header, the sections and the chosen one.
 #[component]
-pub fn Settings(on_home: Callback<()>) -> impl IntoView {
+pub fn Settings() -> impl IntoView {
     // Money's panels read its state and its saved layout (their folds).
     let app = AppState::new();
     provide_context(app);
     provide_context(layout::LayoutState::load(&pages::MONEY));
     let section = expect_context::<RwSignal<Section>>();
+    sidebar::list_named(
+        &Section::ALL,
+        Section::label,
+        move || section.get(),
+        move |s| section.set(s),
+    );
     // The preferences list the report's categories, so they wait for it.
     let report_read = Memo::new(move |_| app.report.data.with(Option::is_some));
     view! {
-        <AppFrame name="Settings" title="Your settings" note=|| "For every app, for Money and Move, and how it all looks." on_home>
-            <div class=TAB_SCROLL>
+        <AppFrame name="Settings" title="Your settings" note=|| "For every app, for Money and Move, and how it all looks.">
+            <div class=cn([TAB_SCROLL, "page-tabs"])>
                 <SegmentedControl
                     label="Settings for"
                     class="w-max"

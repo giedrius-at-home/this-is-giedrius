@@ -4,7 +4,8 @@
 //! My day (`day`: the calendar's day with what every app has for it), Move
 //! (`moves`: gym, food and body), Learn (`learn`: the courses) or
 //! Settings (`settings`: what every app shares, and what Money and Move
-//! each need). `shell` is the frame they are all drawn in.
+//! each need). `shell` is the frame they are all drawn in, `sidebar` the
+//! way between them.
 
 mod api;
 mod browser;
@@ -23,6 +24,7 @@ mod pages;
 mod plots;
 mod settings;
 mod shell;
+mod sidebar;
 
 use leptos::ev;
 use leptos::prelude::*;
@@ -224,7 +226,7 @@ impl Which {
     }
 }
 
-/// Lets a screen inside an app go back to the home screen.
+/// Which app is on screen, for the sidebar and for a link into another app.
 #[derive(Clone, Copy, Debug)]
 struct Apps(RwSignal<Which>);
 
@@ -311,25 +313,22 @@ fn App() -> impl IntoView {
     {
         let _ = root.class_list().add_1("glass");
     }
-    move || match which.get() {
-        Which::Home => view! { <Home which /> }.into_any(),
-        Which::Day => {
-            view! { <day::MyDay on_home=Callback::new(move |()| which.set(Which::Home)) /> }
-                .into_any()
-        }
-        Which::Money => view! { <Money /> }.into_any(),
-        Which::Move => {
-            view! { <moves::Move on_home=Callback::new(move |()| which.set(Which::Home)) /> }
-                .into_any()
-        }
-        Which::Learn => {
-            view! { <learn::Learn on_home=Callback::new(move |()| which.set(Which::Home)) /> }
-                .into_any()
-        }
-        Which::Settings => {
-            view! { <settings::Settings on_home=Callback::new(move |()| which.set(Which::Home)) /> }
-                .into_any()
-        }
+    provide_context(sidebar::Nav::new());
+    view! {
+        <div class="flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
+            <sidebar::Sidebar />
+            <div class="min-h-0 min-w-0 flex-1">
+                {move || match which.get() {
+                    Which::Home => view! { <Home which /> }.into_any(),
+                    Which::Day => view! { <day::MyDay /> }.into_any(),
+                    Which::Money => view! { <Money /> }.into_any(),
+                    Which::Move => view! { <moves::Move /> }.into_any(),
+                    Which::Learn => view! { <learn::Learn /> }.into_any(),
+                    Which::Settings => view! { <settings::Settings /> }.into_any(),
+                }}
+            </div>
+            <sidebar::PhoneBar />
+        </div>
     }
 }
 
@@ -423,7 +422,6 @@ fn Money() -> impl IntoView {
     });
     on_cleanup(move || handle.remove());
 
-    let on_home = Callback::new(|()| expect_context::<Apps>().0.set(Which::Home));
     view! {
         <AppFrame
             name="Money"
@@ -440,7 +438,6 @@ fn Money() -> impl IntoView {
                     <span>{move || app.updated.get().map(|u| format!("Updated {}", format::stamp(&u))).unwrap_or_else(|| "Loading…".into())}</span>
                 </span>
             }
-            on_home
             actions=Box::new(move || view! {
                 <button
                     type="button"
