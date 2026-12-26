@@ -26,6 +26,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod split;
+mod strip;
 
 use leptos::ev;
 use leptos::prelude::*;
@@ -261,11 +262,8 @@ pub fn open_move(tab: moves::Tab) {
 /// the choice kept for it again, so it is also told.
 fn switch_to(app: Which, page: &'static str) {
     let Apps(which, nav) = expect_context::<Apps>();
+    sidebar::ask(nav, app, page);
     which.set(app);
-    set_timeout(
-        move || sidebar::go(nav, page.to_owned()),
-        std::time::Duration::ZERO,
-    );
 }
 
 /// Leave the app on screen for Learn.
@@ -338,7 +336,7 @@ fn App() -> impl IntoView {
                     let own = sidebar::Nav::new();
                     provide_context(own);
                     let on_screen = ds::on_screen();
-                    sidebar::show_while(own, nav, move || which.get() == app && on_screen());
+                    sidebar::show_while(own, nav, app, move || which.get() == app && on_screen());
                     match app {
                         Which::Home => view! { <Home which /> }.into_any(),
                         Which::Day => view! { <day::MyDay /> }.into_any(),
@@ -353,15 +351,19 @@ fn App() -> impl IntoView {
     };
     // The second side of a split is the app alone.
     if split::embedded() {
-        split::go_to_asked_page(nav);
+        split::go_to_asked_page(nav, which.get_untracked());
         return view! { <div class="h-full min-w-0 font-sans text-fg">{page}</div> }.into_any();
     }
     provide_context(split::Split::new());
     view! {
         <div class="flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
             <sidebar::Sidebar />
-            <div class="min-h-0 min-w-0 flex-1">{page}</div>
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-split-main="">
+                <strip::TabStrip />
+                <div class="min-h-0 flex-1">{page}</div>
+            </div>
             <split::SplitPane />
+            <split::DropZones />
             <sidebar::PhoneBar />
         </div>
     }

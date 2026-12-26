@@ -94,6 +94,32 @@ export function set_split(state) {
   window.dispatchEvent(new Event('resize'));
 }
 export function split_open() { return !!document.documentElement.dataset.split; }
+// Set while a page or the divider is dragged: the frame must not take the
+// pointer, and nothing should be selected.
+export function set_carrying(what) {
+  if (what) {
+    document.documentElement.dataset.carrying = what;
+    window.getSelection()?.removeAllRanges();
+  } else delete document.documentElement.dataset.carrying;
+}
+// The left edge of the first side, where the second begins (or would), and
+// the right edge of both; empty below `lg`, where there is no second side.
+export function split_edges() {
+  const main = document.querySelector('[data-split-main]');
+  if (!main || window.innerWidth < 1024) return new Float64Array(0);
+  const a = main.getBoundingClientRect();
+  const b = document.querySelector('.split-pane')?.getBoundingClientRect();
+  return Float64Array.of(a.left, b ? b.left : a.left + a.width / 2, b ? b.right : a.right);
+}
+export function split_width() {
+  return Math.round(document.querySelector('.split-pane')?.getBoundingClientRect().width || 0);
+}
+// What the two sides have between them.
+export function split_room() {
+  const main = document.querySelector('[data-split-main]');
+  return Math.round((main?.getBoundingClientRect().width || 0) + split_width());
+}
+export function window_width() { return window.innerWidth; }
 export function session_get(key) {
   try { return sessionStorage.getItem(sideScope + key) || ''; } catch (_) { return ''; }
 }
@@ -177,6 +203,12 @@ extern "C" {
     /// `open` or empty: styles read it as `data-split`.
     pub fn set_split(state: &str);
     pub fn split_open() -> bool;
+    /// `page`, `divider` or empty: styles read it as `data-carrying`.
+    pub fn set_carrying(what: &str);
+    pub fn split_edges() -> Vec<f64>;
+    pub fn split_width() -> i32;
+    pub fn split_room() -> i32;
+    pub fn window_width() -> i32;
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
