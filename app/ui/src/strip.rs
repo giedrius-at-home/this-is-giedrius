@@ -148,7 +148,7 @@ pub fn TabStrip() -> impl IntoView {
                 view! {
                     <div class=cn([
                         "flex min-w-24 max-w-52 shrink items-center rounded-md",
-                        if here { "bg-card-strong shadow-xs" } else { "text-fg-muted hover:bg-border" },
+                        if here { "bg-card-strong shadow-xs dark:border dark:border-fg/10 dark:bg-fg/10" } else { "text-fg-muted hover:bg-border" },
                     ])>
                         <button
                             type="button"
