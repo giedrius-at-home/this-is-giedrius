@@ -14,7 +14,7 @@ use wasm_bindgen_futures::JsFuture;
 use super::ui::{Messages, Ops};
 use crate::api::{NoArgs, invoke, load};
 use crate::ds::patterns::{ACTION_BAR, HINT, LIST_STACK, MUTED, STATUS_NOTE, SUBPANEL};
-use crate::ds::{Button, Card, CardTitle, Eyebrow, Heading, Size, Variant};
+use crate::ds::{Button, Card, CardTitle, Heading, Size, Variant};
 
 #[wasm_bindgen(inline_js = "
 export function push_support() {
@@ -252,7 +252,6 @@ pub fn PushCard() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"PHONE"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"Phone notifications"</CardTitle>
             <div class=LIST_STACK>
                 <Messages ops=ops />

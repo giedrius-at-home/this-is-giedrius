@@ -13,8 +13,8 @@ use super::ui::{
 use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::{CARD_GRID, CARD_TITLE, TITLE};
 use crate::ds::{
-    Badge, Button, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Heading, Help, Icon, Lucide,
-    Size, Tone, Variant, cn,
+    Badge, Button, Card, CardHeader, CardTitle, FactsRow, Heading, Help, Icon, Lucide, Size, Tone,
+    Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::with_report;
@@ -217,7 +217,6 @@ fn Connections(ws: ManageWorkspace, ops: Ops) -> impl IntoView {
         <Card>
             <CardHeader class="flex-wrap">
                 <div>
-                    <Eyebrow level=Heading::P>"STATUS"</Eyebrow>
                     <CardTitle level=Heading::H2 class="mt-1">"Connections"</CardTitle>
                 </div>
                 <Button

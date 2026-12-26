@@ -21,8 +21,8 @@ use crate::api::{Loaded, load};
 use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, CHIPS, HINT, MUTED};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input, Lucide,
-    Select, SidePanel, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
+    Button, Card, CardHeader, CardTitle, Field, Heading, Help, Icon, Input, Lucide, Select,
+    SidePanel, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -1375,8 +1375,7 @@ fn Progress() -> impl IntoView {
         <Card>
             <CardHeader class="flex-wrap">
                 <div>
-                    <CardTitle level=Heading::H2>"Progress"</CardTitle>
-                    <CardDescription>"The best set of each day: the heaviest weight, the least help, or the longest time."</CardDescription>
+                    <CardTitle level=Heading::H2>"Progress"<Help text="The best set of each day: the heaviest weight, the least help, or the longest time." /></CardTitle>
                 </div>
                 <div class="w-full sm:w-56"><Select value=picked options label="Exercise" /></div>
             </CardHeader>
@@ -1516,8 +1515,7 @@ fn session_panel() -> impl IntoView {
                         } else {
                             format!("Session of {}", day_label(&date.get()))
                         }}
-                    </CardTitle>
-                    <CardDescription>"Tick what you have done; tap a name to change its sets."</CardDescription>
+                    <Help text="Tick what you have done; tap a name to change its sets." /></CardTitle>
                 </div>
             </CardHeader>
             <Session date workouts=day.all() known describing describe_on />

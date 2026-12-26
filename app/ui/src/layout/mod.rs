@@ -16,7 +16,8 @@ use crate::ds::arrange::{
 use crate::ds::patterns::{ACTIONS, PLOT_UNREADABLE};
 use crate::ds::{
     Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery,
-    PanelAction, PanelFrame, PanelList, SectionMenu, Size, Variant, menu_beside,
+    PanelAction, PanelFrame, PanelList, SWITCHER, SWITCHER_ROW, SectionMenu, SegmentedControl,
+    Size, Variant, menu_beside,
 };
 use crate::plots::PlotView;
 use crate::plots::builder::{FilterOptions, PlotBuilder, Saving};
@@ -295,6 +296,8 @@ pub struct LayoutState {
     busy: RwSignal<bool>,
     /// The panel being dragged, with the page it is on.
     carried: RwSignal<Option<(PageRef, String)>>,
+    /// Counts links that asked for a section, so a drawn page shows it.
+    asked: RwSignal<u32>,
 }
 
 impl LayoutState {
@@ -310,6 +313,7 @@ impl LayoutState {
             save_error: RwSignal::new(None),
             busy: RwSignal::new(false),
             carried: RwSignal::new(None),
+            asked: RwSignal::new(0),
         };
         spawn_local(async move {
             match api::invoke::<UiLayout>(app.read, &NoArgs {}).await {
@@ -402,8 +406,10 @@ impl LayoutState {
         self.change(|l| toggled(l, &self.app.shipped(), (tab, tab_name, page), panel));
     }
 
-    /// Unfolds `panel`, for a link that points at it; nothing when it is open.
+    /// Shows `panel`, for a link that points at it.
     pub fn open(&self, tab: &str, tab_name: &str, page: &str, panel: &str) {
+        browser::session_set(&menu_key(page), panel);
+        self.asked.update(|n| *n += 1);
         let app = self.app.shipped();
         let folded = self.layout.with_untracked(|l| {
             resolve(&app.defs, &l.plots, page, l.page(page))
@@ -546,8 +552,9 @@ fn plot_body(
     .into_any()
 }
 
-/// A page's panels, as its saved layout says, with "Fold all / Open all"; in
-/// Edit layout also each panel's controls, "Add a panel" and "Reset this tab".
+/// A page's panels, as its saved layout says: one at a time, picked above it,
+/// so sections never stack. In Edit layout they are all listed, with each
+/// panel's controls, "Fold all", "Add a panel" and "Reset this tab".
 /// Where this session keeps the section chosen in `page`'s menu.
 fn menu_key(page: &str) -> String {
     format!("menu.{page}")
@@ -573,8 +580,8 @@ pub fn PageView(
     #[prop(into)] tab: String,
     #[prop(into)] tab_name: String,
     #[prop(into)] page: String,
-    /// On a wide window, a menu of the page's sections with one shown at a
-    /// time; the saved folds are for the stack a narrower one shows.
+    /// On a wide window the sections are a menu beside the page, not a row
+    /// above it.
     #[prop(optional)]
     menu: bool,
 ) -> impl IntoView {
@@ -595,15 +602,16 @@ pub fn PageView(
         })
     });
     let editing = state.editing;
-    let in_menu: Signal<bool> = if menu {
-        Signal::from(menu_beside())
-    } else {
-        Signal::from(false)
-    };
+    // One section at a time, except while the page is being arranged.
+    let single = Signal::derive(move || !editing.get());
+    let wide_menu = menu.then(menu_beside);
+    let in_menu = Signal::derive(move || single.get() && wide_menu.is_some_and(|w| w.get()));
     // The section the menu shows. A reload keeps it, as it keeps the page.
     let picked = RwSignal::new(at.with_value(|a| browser::session_get(&menu_key(&a.page))));
-    // One not drawn yet (its data is loading) stays chosen.
-    let chosen = Memo::new(move |_| items.with(|v| picked.with(|p| menu_choice(v, p))));
+    Effect::new(move |_| {
+        state.asked.track();
+        picked.set(at.with_value(|a| browser::session_get(&menu_key(&a.page))));
+    });
     // Read inside reactive closures, so `shown` may track signals.
     let visible = move || items.with(|v| drawn(v, |id| app.is_shown(id)));
     // Edit layout lists every item: one with nothing to show is a muted row.
@@ -614,6 +622,11 @@ pub fn PageView(
             visible()
         }
     };
+    // The picked section while it draws something, else the first that does.
+    let chosen = Memo::new(move |_| {
+        let drawn = visible();
+        picked.with(|p| menu_choice(&drawn, p))
+    });
     let all_folded = move || visible().iter().all(|i| i.folded);
     // Nothing drawn (e.g. a Manage workspace still loading): no "Fold all".
     // A memo, so only the control redraws when the first panel shows.
@@ -673,7 +686,7 @@ pub fn PageView(
             id.with_value(|id| state.layout.with(|l| app.panel_title(l, id)))
                 .unwrap_or_default()
         });
-        let menu_place = Signal::derive(move || in_menu.get().then(|| chosen.with(|c| is(c))));
+        let menu_place = Signal::derive(move || single.get().then(|| chosen.with(|c| is(c))));
         let folded = Signal::derive(move || match menu_place.get() {
             Some(chosen) => !chosen,
             None => items.with(|v| v.iter().any(|i| is(&i.panel) && i.folded)),
@@ -961,17 +974,21 @@ pub fn PageView(
     // One column with nothing in it: the other has the whole page.
     let columns = Memo::new(move |_| {
         let v = listed();
-        v.iter().any(|i| i.side) && v.iter().any(|i| !i.side)
+        !single.get() && v.iter().any(|i| i.side) && v.iter().any(|i| !i.side)
     });
     let column = move |side: bool| {
         view! { <For each=move || in_column(side) key=|i| i.panel.clone() children=panel /> }
     };
+    let choose = Callback::new(move |id: String| {
+        at.with_value(|a| browser::session_set(&menu_key(&a.page), &id));
+        picked.set(id);
+    });
     // Panels wait for the saved layout, so one saved folded never mounts.
     let ready = move || state.load.get() != Load::Loading;
     move || {
         ready().then(|| {
             view! {
-                {move || (any_drawn.get() && !in_menu.get()).then(|| view! {
+                {move || (any_drawn.get() && editing.get()).then(|| view! {
                     <div class="flex justify-end">
                         <Button
                             variant=Variant::Ghost
@@ -985,14 +1002,22 @@ pub fn PageView(
                         </Button>
                     </div>
                 })}
+                {move || (single.get() && !in_menu.get() && sections.with(|s| s.len() > 1)).then(|| view! {
+                    <div class=SWITCHER_ROW>
+                        <SegmentedControl
+                            label="Sections"
+                            class=SWITCHER
+                            value=Signal::from(chosen)
+                            on_change=choose
+                            items=sections.get()
+                        />
+                    </div>
+                })}
                 <SectionMenu
                     on=in_menu
                     items=sections
                     chosen=chosen
-                    on_choose=Callback::new(move |id: String| {
-                        at.with_value(|a| browser::session_set(&menu_key(&a.page), &id));
-                        picked.set(id);
-                    })
+                    on_choose=choose
                 >
                     <PanelList
                         columns=columns

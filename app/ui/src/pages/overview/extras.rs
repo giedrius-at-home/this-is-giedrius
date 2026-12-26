@@ -11,8 +11,8 @@ use this_is_giedrius_types::report::plans::{PlanStatus, PlannedPaymentView};
 use crate::ds::charts::{BarTone, ProgressBar};
 use crate::ds::patterns::ROW_LIST;
 use crate::ds::{
-    CardTone, Eyebrow, Facts, Heading, Icon, Lucide, Metric, Money, Size, Variant, button_class,
-    card_class, cn, money,
+    CardTone, Facts, Icon, Lucide, Metric, Money, Size, Variant, button_class, card_class, cn,
+    money,
 };
 use crate::pages::f;
 use crate::{Tab, state};
@@ -106,7 +106,6 @@ pub fn BudgetExtras(
         <section class=card_class(CardTone::Default) aria-label="Extra income and payments">
             <header class="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
                 <div>
-                    <Eyebrow level=Heading::P>"THIS MONTH ONLY"</Eyebrow>
                     <h3 class="mb-3.5 mt-1.5 text-base font-medium">"Extra income & payments"</h3>
                 </div>
                 <button

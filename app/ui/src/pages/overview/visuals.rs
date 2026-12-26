@@ -551,7 +551,6 @@ pub fn BudgetVisuals(
             view! {
                 <CardHeader class="flex-wrap">
                     <div class="min-w-0">
-                        <Eyebrow level=Heading::P>"SPENDING TRAJECTORY"</Eyebrow>
                         <CardTitle>{name}</CardTitle>
                     </div>
                     <div class="w-52 max-w-full">

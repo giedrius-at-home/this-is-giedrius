@@ -22,6 +22,10 @@ const SIDE_LIST: &str = "grid min-w-0 grid-cols-[minmax(0,1fr)_20rem] items-star
 const COLUMN: &str = "contents";
 const SIDE_MAIN: &str = "grid min-w-0 grid-cols-2 gap-6";
 const SIDE_COLUMN: &str = "grid min-w-0 grid-cols-1 gap-6";
+/// The row that picks which of a page's sections is shown.
+pub const SWITCHER_ROW: &str = "mb-6 flex justify-center";
+/// Its pills wrap rather than scroll, so every section is in sight.
+pub const SWITCHER: &str = "max-w-full flex-wrap justify-center rounded-xl";
 /// From this window width (1180px) a page with a section menu shows it: below
 /// it, the menu and the app sidebar leave the section too little room.
 const MENU_FROM: f64 = 1180.0;
@@ -197,7 +201,7 @@ pub fn PanelFrame(
         cn([
             if side {
                 PANEL_SIDE
-            } else if half.get() {
+            } else if half.get() && in_menu.get().is_none() {
                 PANEL_HALF
             } else {
                 PANEL_FULL

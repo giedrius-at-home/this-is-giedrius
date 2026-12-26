@@ -21,8 +21,8 @@ use crate::api::invoke;
 use crate::ds::charts::{BudgetBar, ProgressBar, fmt};
 use crate::ds::sync_value;
 use crate::ds::{
-    Badge, CONTROL, Card, CardTone, Checkbox, Eyebrow, Heading, Help, Icon, Lucide, METRIC_STRIP,
-    Metric, Select, Size, Tone, Variant, button_class, cn, money,
+    Badge, CONTROL, Card, CardTone, Checkbox, Help, Icon, Lucide, METRIC_STRIP, Metric, Select,
+    Size, Tone, Variant, button_class, cn, money,
 };
 use crate::format;
 use crate::pages::{f, with_report};
@@ -793,7 +793,6 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
         <section class="flat-section min-w-0 text-fg" aria-label="Monthly budget">
             <header class="flex flex-col items-start justify-between gap-5 pb-6 sm:flex-row sm:items-center">
                 <div>
-                    <Eyebrow level=Heading::P>"YOUR PLAN"</Eyebrow>
                     <h2 class=PAGE_TITLE>"Monthly budget"</h2>
                 </div>
                 <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto">
