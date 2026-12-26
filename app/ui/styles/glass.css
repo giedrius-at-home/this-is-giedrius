@@ -79,6 +79,7 @@ html.glass {
     .page-title-page {
       display: block;
     }
+    .page-eyebrow:has(~ .page-title-page),
     .page-title-app:has(+ .page-title-page) {
       display: none;
     }

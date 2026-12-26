@@ -818,8 +818,7 @@ fn board(ui: Ui, _: Own, d: &Data) -> AnyView {
     view! {
         <section aria-label="Events board" class=cn([card_class(CardTone::Default), BOARD_SECTION])>
             <div>
-                <Eyebrow>"EVENTS"</Eyebrow>
-                <h2 class=BOARD_TITLE>"Planned days and trips"</h2>
+                <h2 class=BOARD_TITLE>"Events"</h2>
             </div>
             <div class="grid items-start gap-3 md:grid-cols-3">{board}</div>
             {empty}

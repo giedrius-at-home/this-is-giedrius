@@ -334,7 +334,6 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
         <div role="region" aria-label="Three-month savings forecast" class="contents">
             <header class=TOOLBAR>
                 <div>
-                    <Eyebrow level=Heading::P>"NEXT THREE MONTHS"</Eyebrow>
                     <CardTitle>{title}</CardTitle>
                 </div>
                 <Badge tone=status_tone>{status}</Badge>

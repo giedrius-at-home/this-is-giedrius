@@ -8,7 +8,7 @@ use this_is_giedrius_types::notify::DaySummary;
 
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{HINT, MUTED, STATUS_NOTE};
-use crate::ds::{Card, CardTitle, Eyebrow, Heading, cn, money};
+use crate::ds::{Card, CardTitle, Heading, cn, money};
 
 #[component]
 pub fn OverviewToday() -> impl IntoView {
@@ -101,7 +101,6 @@ pub fn OverviewToday() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"Today"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"What today cost"</CardTitle>
             {move || match summary.data.get() {
                 None => view! { <p class=STATUS_NOTE>"Loading today…"</p> }.into_any(),

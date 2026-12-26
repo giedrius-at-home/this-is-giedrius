@@ -86,7 +86,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "Compare categories",
         page: HISTORY,
         movable: true,
-        initial: Initial::Open,
+        initial: Initial::Folded,
         half: false,
         side: false,
         render: compare,
@@ -170,7 +170,6 @@ fn SpendingAnalysis(trend: CurrencyTrends, variable_only: bool) -> impl IntoView
                     summary_class="flex items-center justify-between gap-4 px-4 py-3.5 [&::-webkit-details-marker]:hidden"
                     summary=view! {
                         <div class=TITLE_BLOCK>
-                            <Eyebrow>"SECONDARY PATTERN"</Eyebrow>
                             <strong class="font-semibold">"Spending by weekday"</strong>
                         </div>
                         <span class=HINT>"View details"</span>

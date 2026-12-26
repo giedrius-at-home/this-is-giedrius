@@ -971,7 +971,7 @@ pub fn PageView(
     move || {
         ready().then(|| {
             view! {
-                {move || (any_drawn.get() && !in_menu.get()).then(|| view! {
+                {move || (any_drawn.get() && !in_menu.get() && editing.get()).then(|| view! {
                     <div class="flex justify-end">
                         <Button
                             variant=Variant::Ghost

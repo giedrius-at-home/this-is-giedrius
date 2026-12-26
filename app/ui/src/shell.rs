@@ -50,7 +50,7 @@ pub fn AppFrame(
                 <main class=SHEET>
                 <div class="page-head mb-8 flex items-start justify-between gap-4 sm:items-center" data-tauri-drag-region="">
                     <div class="min-w-0" data-tauri-drag-region="">
-                        <Eyebrow level=Heading::P>{name}</Eyebrow>
+                        <Eyebrow level=Heading::P class="page-eyebrow">{name}</Eyebrow>
                         <h1 class="page-title-app mt-1.5 text-display font-semibold leading-none tracking-tight">{title}</h1>
                         {move || nav.page_name().map(|page| view! {
                             <h1 class="page-title-page mt-0.5 hidden text-2xl font-semibold leading-tight tracking-tight">{page}</h1>

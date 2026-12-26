@@ -763,7 +763,6 @@ fn CurrencyHeading(
         <Card class="min-w-0">
             <header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
                 <div class="min-w-0">
-                    <Eyebrow level=Heading::P>"VARIABLE SPENDING FORECAST"</Eyebrow>
                     <CardTitle level=Heading::H2 class="mt-1">"Where this month is heading"</CardTitle>
                 </div>
                 <button

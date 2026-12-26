@@ -15,8 +15,8 @@ use crate::api::{Loaded, load};
 use crate::ds::charts::{BarChart, Series};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, ROW_LIST};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, METRIC_STRIP,
-    Metric, Popup, Size, Skeleton, Variant,
+    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Help, Input,
+    METRIC_STRIP, Metric, Popup, Size, Skeleton, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -225,8 +225,7 @@ fn QuickLog() -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"Quick log"</CardTitle>
-                    <CardDescription>"For today, a line each. Amounts, sets and other measurements are on their own pages."</CardDescription>
+                    <CardTitle level=Heading::H2>"Quick log"<Help text="For today, a line each. Amounts, sets and other measurements are on their own pages." /></CardTitle>
                 </div>
             </CardHeader>
             <div class="grid gap-4">
@@ -286,7 +285,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "Food today",
         page: "today",
         movable: true,
-        initial: Initial::Open,
+        initial: Initial::Folded,
         half: false,
         side: false,
         render: || food_today().into_any(),
@@ -298,7 +297,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "Today's workout",
         page: "today",
         movable: true,
-        initial: Initial::Open,
+        initial: Initial::Folded,
         half: false,
         side: false,
         render: || workout_today().into_any(),
@@ -310,7 +309,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "Gym visits a week",
         page: "today",
         movable: true,
-        initial: Initial::Open,
+        initial: Initial::Folded,
         half: false,
         side: false,
         render: || visits().into_any(),
@@ -352,8 +351,7 @@ fn food_today() -> impl IntoView {
         <Card>
             <CardHeader>
                 <div>
-                    <CardTitle level=Heading::H2>"Food today"</CardTitle>
-                    <CardDescription>"How the day is going, what to change, and how much of your targets is met."</CardDescription>
+                    <CardTitle level=Heading::H2>"Food today"<Help text="How the day is going, what to change, and how much of your targets is met." /></CardTitle>
                 </div>
                 <div class=ACTIONS>
                     <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Food))>"Open Food & drink"</Button>
@@ -423,8 +421,7 @@ fn visits() -> impl IntoView {
             <Card>
                 <CardHeader>
                     <div>
-                        <CardTitle level=Heading::H2>"Gym visits a week"</CardTitle>
-                        <CardDescription>"The last 12 weeks against the plan; weeks start on Monday."</CardDescription>
+                        <CardTitle level=Heading::H2>"Gym visits a week"<Help text="The last 12 weeks against the plan; weeks start on Monday." /></CardTitle>
                     </div>
                 </CardHeader>
                 {if been {

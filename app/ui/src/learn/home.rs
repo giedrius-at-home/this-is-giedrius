@@ -12,8 +12,8 @@ use crate::dates::day_label;
 use crate::ds::charts::{BarChart, ProgressBar, Series, fmt};
 use crate::ds::patterns::{ACTIONS, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, CardTone, Eyebrow, Heading, Icon,
-    Lucide, METRIC_STRIP, Metric, Skeleton, Tone, Variant,
+    Badge, Button, Card, CardDescription, CardHeader, CardTitle, CardTone, Eyebrow, Heading, Help,
+    Icon, Lucide, METRIC_STRIP, Metric, Skeleton, Tone, Variant,
 };
 
 /// "1 day", "3 days".
@@ -55,7 +55,7 @@ fn CourseTile(course: CourseCard, number: usize) -> impl IntoView {
                 {status}
             </span>
             <span class="text-lg font-semibold leading-tight tracking-tight">{course.title.clone()}</span>
-            <span class="text-sm text-fg-muted">{course.about.clone()}</span>
+            <span class="line-clamp-2 text-sm text-fg-muted" title=course.about.clone()>{course.about.clone()}</span>
             {course.ready.then(|| view! {
                 <ProgressBar
                     value=f64::from(course.lessons_done)
@@ -80,21 +80,26 @@ fn CourseTile(course: CourseCard, number: usize) -> impl IntoView {
     }
 }
 
-fn stage_view(stage: Stage, number: usize, first_course: usize) -> impl IntoView {
+fn stage_view(stage: Stage, number: usize, first_course: usize, open: bool) -> impl IntoView {
+    let done: u32 = stage.courses.iter().map(|c| c.lessons_done).sum();
+    let lessons: u32 = stage.courses.iter().map(|c| c.lessons).sum();
     view! {
         <Card>
-            <CardHeader>
-                <div>
-                    <Eyebrow>{format!("Stage {number}")}</Eyebrow>
-                    <CardTitle level=Heading::H2 class="mt-1 text-xl">{stage.title}</CardTitle>
-                    <CardDescription>{stage.about}</CardDescription>
+            <details open=open>
+                <summary class="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                    <span class="flex items-baseline gap-2">
+                        <Eyebrow>{format!("Stage {number}")}</Eyebrow>
+                        <CardTitle level=Heading::H2 class="text-xl">{stage.title}</CardTitle>
+                        <Help text=stage.about />
+                    </span>
+                    <span class="text-sm text-fg-muted">{format!("{done} of {lessons} lessons")}</span>
+                </summary>
+                <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {stage.courses.into_iter().enumerate().map(|(i, course)| view! {
+                        <CourseTile course number=first_course + i />
+                    }).collect_view()}
                 </div>
-            </CardHeader>
-            <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {stage.courses.into_iter().enumerate().map(|(i, course)| view! {
-                    <CourseTile course number=first_course + i />
-                }).collect_view()}
-            </div>
+            </details>
         </Card>
     }
 }
@@ -164,6 +169,7 @@ pub fn Map() -> impl IntoView {
             let steps = home.days.iter().map(|d| Some(f64::from(d.steps))).collect();
             let any = home.days.iter().any(|d| d.steps > 0);
             let due = home.due;
+            let studied = home.next.as_ref().map(|n| n.course_title.clone());
             let mut first = 1;
             let stages = home
                 .stages
@@ -172,7 +178,11 @@ pub fn Map() -> impl IntoView {
                 .map(|(i, stage)| {
                     let start = first;
                     first += stage.courses.len();
-                    stage_view(stage, i + 1, start)
+                    let open = match &studied {
+                        Some(title) => stage.courses.iter().any(|c| &c.title == title),
+                        None => i == 0,
+                    };
+                    stage_view(stage, i + 1, start, open)
                 })
                 .collect_view();
             view! {
