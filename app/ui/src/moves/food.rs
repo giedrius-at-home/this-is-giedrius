@@ -21,7 +21,7 @@ use move_types::{
 };
 use serde_json::json;
 
-use super::dash::{NutrientDetail, NutrientPanel, Section, Tiles};
+use super::dash::{NutrientDetail, NutrientPanel, Opened, Section, Tiles};
 use super::nutrition::{ForYourGoal, load_pace, pace_view};
 use super::viz::{
     Dot, FIGURE_TITLE, METERS, Meter, ScoreRing, ShareBar, group_color, kind_color, share_of,
@@ -31,8 +31,8 @@ use crate::api::{Loaded, invoke, load};
 use crate::ds::charts::{BarChart, Heatmap, Series, fmt};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, CONTROL, Field, Icon, Input, Lucide, Popup, Select, Size, Skeleton, StepState,
-    Tone, Variant, button_class, cn, step_class,
+    Badge, Button, CONTROL, Field, Icon, Input, Lucide, Popup, Select, SidePanel, Size, Skeleton,
+    StepState, Tone, Variant, button_class, cn, step_class,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -64,6 +64,9 @@ pub(super) fn meal_at(hour: u8) -> &'static str {
 #[derive(Clone, Copy)]
 struct Form {
     id: RwSignal<String>,
+    /// The day it goes under: the one shown when it was opened, also while
+    /// another day is looked at.
+    date: RwSignal<String>,
     name: RwSignal<String>,
     meal: RwSignal<String>,
     /// How much, as one reads it: "9 g", "2 slices", "2".
@@ -77,12 +80,16 @@ struct Form {
     /// The owner changed the kinds by hand.
     kinds_touched: RwSignal<bool>,
     error: RwSignal<Option<String>>,
+    /// A new food half typed when an entry was opened to change: it comes
+    /// back after that.
+    aside: StoredValue<Option<Food>>,
 }
 
 impl Form {
-    fn new(meal: &str) -> Self {
+    fn new(meal: &str, date: String) -> Self {
         Self {
             id: RwSignal::new(String::new()),
+            date: RwSignal::new(date),
             name: RwSignal::new(String::new()),
             meal: RwSignal::new(meal.to_owned()),
             amount: RwSignal::new(String::new()),
@@ -92,12 +99,50 @@ impl Form {
             kinds: RwSignal::new(None),
             kinds_touched: RwSignal::new(false),
             error: RwSignal::new(None),
+            aside: StoredValue::new(None),
         }
+    }
+
+    /// Open the entry `food` to change it. One that is open already stays
+    /// as it is typed.
+    fn change(&self, food: &Food) {
+        let id = self.id.get_untracked();
+        if id == food.id {
+            return;
+        }
+        if id.is_empty() && !self.name.with_untracked(|n| n.trim().is_empty()) {
+            // An amount that cannot be read yet is dropped, the food is not.
+            let (amount, unit) = amount_from(&self.amount.get_untracked())
+                .ok()
+                .flatten()
+                .map_or((None, String::new()), |(a, unit)| {
+                    (Some(a), unit.to_owned())
+                });
+            self.aside.set_value(Some(Food {
+                date: self.date.get_untracked(),
+                meal: self.meal.get_untracked(),
+                name: self.name.get_untracked(),
+                amount,
+                unit,
+                product: self.product.get_untracked(),
+                ..Food::default()
+            }));
+        }
+        self.fill(food);
+    }
+
+    /// A new food for `date`; what is typed of one already stays.
+    fn start(&self, date: String) {
+        if !self.id.with_untracked(String::is_empty) {
+            self.clear();
+        }
+        self.date.set(date);
     }
 
     /// `food` as the entry to change.
     fn fill(&self, food: &Food) {
         self.id.set(food.id.clone());
+        self.date.set(food.date.clone());
         self.meal.set(food.meal.clone());
         self.name.set(food.name.clone());
         self.amount
@@ -111,19 +156,28 @@ impl Form {
     }
 
     fn clear(&self) {
-        let meal = self.meal.get_untracked();
-        self.fill(&Food::default());
-        self.meal.set(meal);
+        let changed = !self.id.with_untracked(String::is_empty);
+        let next = self
+            .aside
+            .try_update_value(Option::take)
+            .flatten()
+            .filter(|_| changed)
+            .unwrap_or_else(|| Food {
+                date: self.date.get_untracked(),
+                meal: self.meal.get_untracked(),
+                ..Food::default()
+            });
+        self.fill(&next);
     }
 
     /// The entry to save. The kinds go along only when the owner set them:
     /// otherwise the server keeps or finds them. What the amount weighs is
     /// the server's to work out.
-    fn food(&self, date: String) -> Result<Food, String> {
+    fn food(&self) -> Result<Food, String> {
         let amount = amount_from(&self.amount.get_untracked())?;
         Ok(Food {
             id: self.id.get_untracked(),
-            date,
+            date: self.date.get_untracked(),
             meal: self.meal.get_untracked(),
             name: self.name.get_untracked(),
             drinks: super::number(&self.drinks.get_untracked())?,
@@ -406,7 +460,7 @@ fn again_chip(
 fn entry_buttons(
     food: &Food,
     form: Form,
-    open: RwSignal<Option<Section>>,
+    open: Opened,
     error: RwSignal<Option<String>>,
 ) -> impl IntoView + use<> {
     let (id, kept) = (food.id.clone(), StoredValue::new(food.clone()));
@@ -414,8 +468,8 @@ fn entry_buttons(
         <span class="flex items-center gap-1">
             <Button variant=Variant::Ghost size=Size::IconSm label=format!("Change {}", food.name)
                 on_click=Callback::new(move |_| {
-                    form.fill(&kept.get_value());
-                    open.set(Some(Section::Add));
+                    form.change(&kept.get_value());
+                    open.show(Section::Add);
                 })>
                 <Lucide icon=Icon::Pencil size=14 />
             </Button>
@@ -437,7 +491,7 @@ fn food_row(
     key: String,
     most: f64,
     form: Form,
-    open: RwSignal<Option<Section>>,
+    open: Opened,
     error: RwSignal<Option<String>>,
     opened: RwSignal<Vec<String>>,
 ) -> AnyView {
@@ -803,16 +857,11 @@ fn two_weeks(d: &FoodDay, met: &[DayMet]) -> AnyView {
 }
 
 /// The form: a new food, or the one being changed. Its fields are the
-/// page's, so what is typed stays when the popup is closed.
+/// page's, so what is typed stays when the panel is closed.
 #[component]
-fn AddFood(
-    date: RwSignal<String>,
-    form: Form,
-    day: Loaded<FoodDay>,
-    open: RwSignal<Option<Section>>,
-) -> impl IntoView {
+fn AddFood(form: Form, day: Loaded<FoodDay>, open: Opened) -> impl IntoView {
     let loaded = move || day.data.get().and_then(Result::ok);
-    // What was last added, to say so: the list is behind the popup.
+    // What was last added, to say so.
     let added = RwSignal::new(None::<String>);
     // What a lookup found; `None` until one was asked for.
     let found = RwSignal::new(None::<Vec<Product>>);
@@ -831,7 +880,7 @@ fn AddFood(
             looking.set(false);
         });
     };
-    let save = move |_| match form.food(date.get_untracked()) {
+    let save = move |_| match form.food() {
         Ok(food) => {
             let changed = !food.id.is_empty();
             send::<Food>(
@@ -842,7 +891,7 @@ fn AddFood(
                     form.clear();
                     if changed {
                         // Back to the list it was opened from.
-                        open.set(Some(Section::Meals));
+                        open.show(Section::Meals);
                     } else {
                         found.set(None);
                         added.set(Some(food.name));
@@ -943,7 +992,7 @@ fn AddFood(
                 {move || editing().then(|| view! {
                     <Button variant=Variant::Ghost on_click=Callback::new(move |_| {
                         form.clear();
-                        open.set(Some(Section::Meals));
+                        open.show(Section::Meals);
                     })>"Cancel"</Button>
                 })}
             </div>
@@ -1005,7 +1054,7 @@ fn AddFood(
                     again_chip(None, dish.name, Some(format!("{} foods", dish.items.len())), title, move || {
                         send::<u32>(
                             "move_log_dish",
-                            json!({ "name": name.clone(), "date": date.get_untracked(), "meal": form.meal.get_untracked() }),
+                            json!({ "name": name.clone(), "date": form.date.get_untracked(), "meal": form.meal.get_untracked() }),
                             form.error,
                             {
                                 let name = name.clone();
@@ -1022,7 +1071,7 @@ fn AddFood(
                     again_chip(Some(color), food.name.clone(), detail, title, move || {
                         let entry = Food {
                             id: String::new(),
-                            date: date.get_untracked(),
+                            date: form.date.get_untracked(),
                             meal: form.meal.get_untracked(),
                             dish: String::new(),
                             ..food.clone()
@@ -1047,7 +1096,7 @@ fn AddFood(
 /// The day's foods, each meal under its name, and what still waits to be
 /// cut into foods.
 #[component]
-fn MealList(form: Form, day: Loaded<FoodDay>, open: RwSignal<Option<Section>>) -> impl IntoView {
+fn MealList(form: Form, day: Loaded<FoodDay>, open: Opened) -> impl IntoView {
     let loaded = move || day.data.get().and_then(Result::ok);
     let list_error = RwSignal::new(None::<String>);
     // The foods of the list that are open to their entries.
@@ -1145,7 +1194,7 @@ struct FoodPanels {
     met: Signal<Vec<DayMet>>,
     /// The day is not over yet.
     so_far: Signal<bool>,
-    open: RwSignal<Option<Section>>,
+    open: Opened,
 }
 
 fn rings_panel() -> impl IntoView {
@@ -1210,7 +1259,7 @@ fn sections_panel() -> impl IntoView {
 pub fn FoodPage() -> impl IntoView {
     let app = state();
     let date = RwSignal::new(app.today.get_value());
-    let form = Form::new(meal_at(super::js::local_hour()));
+    let form = Form::new(meal_at(super::js::local_hour()), date.get_untracked());
     let day = load::<FoodDay, _>("move_food_day", move || {
         app.revision.track();
         json!({ "date": date.get() })
@@ -1252,7 +1301,7 @@ pub fn FoodPage() -> impl IntoView {
     let is_today = move || date.get() == app.today.get_value();
     // Today counts as a whole day from the evening on.
     let so_far = move || is_today() && super::js::local_hour() < DAY_OVER_HOUR;
-    let open = RwSignal::new(None::<Section>);
+    let open = Opened::new();
     provide_context(FoodPanels {
         day,
         next,
@@ -1267,20 +1316,44 @@ pub fn FoodPage() -> impl IntoView {
         if !form.id.get_untracked().is_empty() {
             form.clear();
         }
-        open.set(None);
+        open.side.set(None);
     });
-    // Only the section itself rebuilds the popup: fresh figures change it
-    // from inside, and what is typed or scrolled to stays.
-    let popup = move || {
-        let section = open.get()?;
-        let title = if section == Section::Add && !form.id.get_untracked().is_empty() {
-            "Change the food"
-        } else {
-            section.title()
+    let is_open = Memo::new(move |_| open.side.with(Option::is_some));
+    let side_title = Signal::derive(move || match open.side.get() {
+        Some(Section::Add) if form.id.with(|id| !id.is_empty()) => "Change the food".to_owned(),
+        Some(section) => section.title().to_owned(),
+        None => String::new(),
+    });
+    // The page may show another day meanwhile: the panel says which is its own.
+    let side_about = Signal::derive(move || {
+        let section = open.side.get()?;
+        let day = match section {
+            Section::Add => form.date.get(),
+            _ => date.get(),
         };
+        Some(format!("{}. {}", day_label(&day), section.about()))
+    });
+    let panel = move || {
+        is_open.get().then(|| {
+            view! {
+                <SidePanel title=side_title description=side_about on_close=close>
+                    {move || match open.side.get() {
+                        Some(Section::Add) => view! { <AddFood form day open /> }.into_any(),
+                        Some(_) => view! { <MealList form day open /> }.into_any(),
+                        None => ().into_any(),
+                    }}
+                </SidePanel>
+            }
+        })
+    };
+    let close_popup = Callback::new(move |()| open.over.set(None));
+    // Only the section itself rebuilds the popup: fresh figures change it
+    // from inside, and what is scrolled to stays.
+    let popup = move || {
+        let section = open.over.get()?;
         let body = match section {
-            Section::Add => view! { <AddFood date form day open /> }.into_any(),
-            Section::Meals => view! { <MealList form day open /> }.into_any(),
+            // These open beside the page.
+            Section::Add | Section::Meals => return None,
             Section::Nutrients => {
                 view! { <NutrientDetail day=Signal::derive(loaded) met /> }.into_any()
             }
@@ -1299,13 +1372,11 @@ pub fn FoodPage() -> impl IntoView {
             Section::Weeks => (move || loaded().map(|d| two_weeks(&d, &met.get()))).into_any(),
         };
         let wide = match section {
-            Section::Add | Section::Meals | Section::Nutrients | Section::Next => {
-                "w-[min(94vw,44rem)] p-4 sm:p-6"
-            }
+            Section::Nutrients | Section::Next => "w-[min(94vw,44rem)] p-4 sm:p-6",
             _ => "w-[min(94vw,60rem)] p-4 sm:p-6",
         };
         Some(view! {
-            <Popup title description=section.about() class=wide on_close=close>
+            <Popup title=section.title() description=section.about() class=wide on_close=close_popup>
                 <div class="min-w-0">{body}</div>
             </Popup>
         })
@@ -1327,7 +1398,10 @@ pub fn FoodPage() -> impl IntoView {
                     <Lucide icon=Icon::ChevronRight size=16 />
                 </Button>
             </div>
-            <Button on_click=Callback::new(move |_| open.set(Some(Section::Add)))>
+            <Button on_click=Callback::new(move |_| {
+                form.start(date.get_untracked());
+                open.show(Section::Add);
+            })>
                 <Lucide icon=Icon::Plus size=16 />
                 "Add food"
             </Button>
@@ -1342,6 +1416,7 @@ pub fn FoodPage() -> impl IntoView {
             })
         }}
         {popup}
+        {panel}
     }
 }
 

@@ -9,12 +9,14 @@ pub mod icons;
 pub mod money_plan;
 pub mod panel;
 pub mod patterns;
+pub mod side;
 pub mod suggest;
 
 pub use arrange::{Confirm, DropTarget, EditBar, Gallery, TabChip};
 pub use cn::cn;
 pub use icons::{Icon, Lucide};
 pub use panel::{PanelAction, PanelFrame, PanelList, SectionMenu, menu_beside};
+pub use side::{Pages, SidePanel};
 pub use suggest::{SUGGESTION_GRID, Suggestion};
 
 use leptos::html;
@@ -937,7 +939,8 @@ pub fn step_class(state: StepState) -> String {
     ])
 }
 
-/// A box opened over the page: `on_close` runs on the backdrop, the close
+/// A box opened over the page, for something to read or answer; what is
+/// edited opens in a [`SidePanel`] instead. `on_close` runs on the backdrop, the close
 /// button and Escape. The caller renders it only while it is open.
 #[component]
 pub fn Popup(
@@ -951,6 +954,8 @@ pub fn Popup(
     // Escape closes it wherever focus is, not only inside the box.
     let handle = window_event_listener(leptos::ev::keydown, move |e| {
         if e.key() == "Escape" {
+            // Taken: a side panel under the box stays open.
+            e.prevent_default();
             on_close.run(());
         }
     });

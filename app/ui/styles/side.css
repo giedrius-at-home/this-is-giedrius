@@ -1,0 +1,130 @@
+/* The side panel (`src/ds/side.rs`): what is edited opens beside the page.
+   Unlayered, like the rest of the glass rules it has to win over.
+
+   - from 64rem the page makes room, so nothing of it is covered;
+   - from 40rem up to there the panel lies over the right of the page, which
+     still scrolls and takes clicks;
+   - below 40rem (a phone) it comes up from the bottom and takes the screen.
+   Enlarged, it takes the whole window. Where the page is covered entirely it
+   is hidden, so that the keyboard does not wander off behind the panel. */
+:root {
+  --side-panel-width: clamp(25rem, 36vw, 36rem);
+}
+.side-panel {
+  position: fixed;
+  inset-block: 0;
+  right: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  background: var(--ds-card-strong);
+  outline: none;
+  animation: side-panel-up 240ms var(--ease-standard);
+}
+.side-panel[data-leaving] {
+  animation: side-panel-down 180ms var(--ease-standard) forwards;
+}
+.side-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: calc(1rem + env(safe-area-inset-top)) 1rem 1rem;
+  border-bottom: 1px solid var(--ds-line);
+}
+.side-panel-body {
+  container: side-panel / inline-size;
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 1rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1rem calc(1.5rem + env(safe-area-inset-bottom));
+}
+.side-panel-body > * {
+  min-width: 0;
+}
+/* Below the window's own buttons and drag strip. */
+html.glass .side-panel-head {
+  padding-top: 2.75rem;
+}
+/* On a phone it fills the screen already. */
+.side-panel-enlarge {
+  display: none;
+}
+
+.app-surface {
+  transition: margin-right 240ms var(--ease-standard);
+}
+
+@media (width < 40rem) {
+  html:has(.side-panel:not([data-leaving])) .app-surface {
+    visibility: hidden;
+    transition: visibility 0s 240ms;
+  }
+}
+
+@media (width >= 40rem) {
+  .side-panel {
+    width: var(--side-panel-width);
+    border-left: 1px solid var(--ds-border);
+    box-shadow: var(--shadow-pop);
+    transition: width 240ms var(--ease-standard);
+    animation-name: side-panel-in;
+  }
+  .side-panel[data-leaving] {
+    animation-name: side-panel-out;
+  }
+  .side-panel-head {
+    padding-inline: 1.5rem;
+  }
+  .side-panel-body {
+    padding-inline: 1.5rem;
+  }
+  .side-panel-enlarge {
+    display: inline-flex;
+  }
+  .side-panel[data-enlarged] {
+    width: 100%;
+  }
+  /* Lines stay readable: the content keeps to the middle. */
+  .side-panel[data-enlarged] > * {
+    padding-inline: max(1.5rem, calc((100% - 60rem) / 2));
+  }
+  html:has(.side-panel[data-enlarged]:not([data-leaving])) .app-surface {
+    visibility: hidden;
+    transition:
+      margin-right 240ms var(--ease-standard),
+      visibility 0s 240ms;
+  }
+}
+
+@media (width >= 64rem) {
+  html:has(.side-panel:not([data-leaving])) .app-surface {
+    margin-right: var(--side-panel-width);
+  }
+}
+
+@keyframes side-panel-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes side-panel-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes side-panel-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes side-panel-down {
+  to {
+    transform: translateY(100%);
+  }
+}
