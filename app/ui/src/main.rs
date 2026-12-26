@@ -334,7 +334,7 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
         view! {
             <button
                 type="button"
-                class="glass-card group grid content-start gap-3 rounded-xl border border-border bg-card-muted p-6 text-left transition-colors hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-8"
+                class="group grid content-start gap-3 rounded-lg border border-border bg-card-strong p-6 text-left transition-colors hover:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 on:click=move |_| which.set(to)
             >
                 <span class="flex size-10 items-center justify-center rounded-pill bg-contrast text-fg-on-contrast">
@@ -351,10 +351,11 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
     view! {
         <div class="app-surface h-full overflow-y-auto font-sans text-fg">
             <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
-            <main class="mx-auto w-full max-w-4xl px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(4rem+env(safe-area-inset-top))] sm:px-8 sm:pt-[calc(6rem+env(safe-area-inset-top))]">
+            <div class="flex min-h-full items-center justify-center sm:p-6">
+            <main class="sheet w-full max-w-3xl px-4 py-[calc(3rem+env(safe-area-inset-top))] text-center sm:p-12">
                 <Eyebrow level=Heading::P>"This is Giedrius"</Eyebrow>
                 <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">"Your apps"</h1>
-                <div class="mt-8 grid gap-4 sm:grid-cols-2">
+                <div class="mt-10 grid gap-4 text-left sm:grid-cols-2">
                     {card(Which::Day, Icon::CalendarDays, "My day", "Your calendar, what every app has for the day, and what you can and can't do.")}
                     {card(Which::Money, Icon::Wallet, "Money", "Spending, plans, wishes and the banks.")}
                     {card(Which::Move, Icon::Activity, "Move", "Gym, food and drink, body and the watch.")}
@@ -362,6 +363,7 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
                     {card(Which::Settings, Icon::Settings, "Settings", "The Mistral key, notifications and updates, and what Money and Move each need.")}
                 </div>
             </main>
+            </div>
         </div>
     }
 }

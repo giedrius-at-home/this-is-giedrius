@@ -252,7 +252,7 @@ pub fn BuildPage(id: String) -> impl IntoView {
             view! {
                 <Back to=Place::Course(build.course.clone()) label=build.course_title.clone() />
                 <header class="grid gap-2">
-                    <span class="inline-flex items-center gap-1.5 text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">
+                    <span class="inline-flex items-center gap-1.5 text-eyebrow font-semibold tracking-eyebrow text-fg-muted">
                         <Lucide icon=Icon::Hammer size=12 />
                         "The build"
                     </span>

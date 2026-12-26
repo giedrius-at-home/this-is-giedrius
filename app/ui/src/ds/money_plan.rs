@@ -259,7 +259,7 @@ pub fn MoneyPlanFields(
             .collect_view();
         view! {
             <div class="grid gap-1">
-                <div class="text-xs font-medium uppercase tracking-wide text-fg-muted">"Bills that change, estimated"</div>
+                <div class="text-xs font-medium tracking-wide text-fg-muted">"Bills that change, estimated"</div>
                 {rows}
             </div>
         }

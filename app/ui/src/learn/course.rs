@@ -80,7 +80,7 @@ pub fn CoursePage(id: String) -> impl IntoView {
                     <Card>
                         <CardHeader>
                             <div>
-                                <span class="inline-flex items-center gap-1.5 text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">
+                                <span class="inline-flex items-center gap-1.5 text-eyebrow font-semibold tracking-eyebrow text-fg-muted">
                                     <Lucide icon=Icon::Hammer size=12 />
                                     "The build"
                                 </span>
@@ -118,7 +118,7 @@ pub fn CoursePage(id: String) -> impl IntoView {
                 <Back to=Place::Map label="Map" />
                 <header class="grid gap-2">
                     <div class="flex flex-wrap items-center gap-2">
-                        <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{course.stage.clone()}</span>
+                        <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{course.stage.clone()}</span>
                         {(!course.ready).then(|| view! { <Badge tone=Tone::Outline>"Planned"</Badge> })}
                     </div>
                     <h2 class=PAGE_TITLE>{course.title.clone()}</h2>
@@ -177,7 +177,7 @@ pub fn CoursePage(id: String) -> impl IntoView {
                     <Card>
                         <CardHeader>
                             <div>
-                                <span class="inline-flex items-center gap-1.5 text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">
+                                <span class="inline-flex items-center gap-1.5 text-eyebrow font-semibold tracking-eyebrow text-fg-muted">
                                     <Lucide icon=Icon::BookOpen size=12 />
                                     "Reading"
                                 </span>

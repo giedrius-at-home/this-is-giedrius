@@ -443,10 +443,10 @@ pub const TAB_ROW: &str = "tab-row pointer-events-none contents sm:sticky sm:top
 /// The tab bar itself. Below `sm` it is full width, sticks to the top (under
 /// the drag strip in the app window) and scrolls sideways, so every tab keeps
 /// its whole name; from `sm` it is the pill in `TAB_ROW`.
-pub const PHONE_TAB_BAR: &str = "page-tabs glass-bar sticky top-[max(0.5rem,env(safe-area-inset-top))] z-30 mb-2 flex w-full min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [.glass_&]:top-10 sm:static sm:z-auto sm:mb-0 sm:inline-flex sm:w-auto sm:gap-1 sm:overflow-visible";
+pub const PHONE_TAB_BAR: &str = "page-tabs tab-bar sticky top-[max(0.5rem,env(safe-area-inset-top))] z-30 mb-2 flex w-full min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [.glass_&]:top-10 sm:static sm:z-auto sm:mb-0 sm:inline-flex sm:w-auto sm:gap-1 sm:overflow-visible";
 
 /// A sortable table heading's button: the heading's look, an arrow when sorted.
-pub const SORT_BUTTON: &str = "inline-flex items-center gap-1 uppercase tracking-eyebrow hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+pub const SORT_BUTTON: &str = "inline-flex items-center gap-1 tracking-eyebrow hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /// The name cell at the start of a data table's row.
 pub const TABLE_ROW_HEAD: &str =

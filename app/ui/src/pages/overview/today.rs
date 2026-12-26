@@ -101,7 +101,7 @@ pub fn OverviewToday() -> impl IntoView {
     };
     view! {
         <Card>
-            <Eyebrow level=Heading::P>"TODAY"</Eyebrow>
+            <Eyebrow level=Heading::P>"Today"</Eyebrow>
             <CardTitle level=Heading::H2 class="mt-1">"What today cost"</CardTitle>
             {move || match summary.data.get() {
                 None => view! { <p class=STATUS_NOTE>"Loading today…"</p> }.into_any(),

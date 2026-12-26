@@ -25,21 +25,23 @@ pub enum Section {
     General,
     Money,
     Move,
+    Design,
 }
 
 impl Section {
-    pub(crate) const ALL: [Self; 3] = [Self::General, Self::Money, Self::Move];
+    pub(crate) const ALL: [Self; 4] = [Self::General, Self::Money, Self::Move, Self::Design];
 
     fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Money => "Money",
             Self::Move => "Move",
+            Self::Design => "Design system",
         }
     }
 }
 
-/// The Settings app: header, the three sections and the chosen one.
+/// The Settings app: header, the sections and the chosen one.
 #[component]
 pub fn Settings() -> impl IntoView {
     // Money's panels read its state and its saved layout (their folds).
@@ -56,7 +58,7 @@ pub fn Settings() -> impl IntoView {
     // The preferences list the report's categories, so they wait for it.
     let report_read = Memo::new(move |_| app.report.data.with(Option::is_some));
     view! {
-        <AppFrame name="Settings" title="Your settings" note=|| "For every app, for Money and for Move.">
+        <AppFrame name="Settings" title="Your settings" note=|| "For every app, for Money and Move, and how it all looks.">
             <div class=cn([TAB_SCROLL, "page-tabs"])>
                 <SegmentedControl
                     label="Settings for"
@@ -73,6 +75,7 @@ pub fn Settings() -> impl IntoView {
             <div class="page-stack mt-0 min-w-0">
                 {move || match section.get() {
                     Section::Move => view! { <MoveSection /> }.into_any(),
+                    Section::Design => view! { <pages::design::DesignSystem /> }.into_any(),
                     _ if !report_read.get() => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
                     Section::General => pages::manage::GeneralSettings().into_any(),
                     Section::Money => pages::manage::MoneySettings().into_any(),
