@@ -61,6 +61,33 @@ html.glass {
   margin-bottom: 0;
 }
 
+/* The open sidebar lists the app's pages, so its tab bar would say them
+   twice. Folded, or below `lg`, the sidebar is a rail and the bar stays. */
+@media (min-width: 64rem) {
+  :root[data-sidebar="open"] {
+    .page-tabs {
+      display: none;
+    }
+    .tab-row {
+      justify-content: flex-end;
+      margin-bottom: 0.5rem;
+    }
+    .tab-row:not(:has(> :not(.page-tabs))) {
+      display: none;
+    }
+    /* The header is compact too: the app's name over the page's. */
+    .page-title-page {
+      display: block;
+    }
+    .page-title-app:has(+ .page-title-page) {
+      display: none;
+    }
+    .page-head {
+      margin-bottom: 1.25rem;
+    }
+  }
+}
+
 /* A section sits on the page itself: a rule above it and no box, so the
    design fills the window instead of floating in cards. */
 .flat-section {
@@ -223,5 +250,14 @@ html.glass :is([role="tooltip"], [role="dialog"]) {
   select,
   textarea {
     font-size: max(16px, 1em);
+  }
+}
+
+/* Beside the sidebar the tabs may not all fit: they scroll, short of the
+   buttons on their row. */
+@media (width >= 40rem) {
+  .tab-row .page-tabs {
+    min-width: 0;
+    overflow-x: auto;
   }
 }
