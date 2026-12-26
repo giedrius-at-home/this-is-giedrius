@@ -294,7 +294,7 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
                 let fix = r.fix(&outlook.signal, &unit);
                 view! {
                     <li class="grid min-w-0 content-start gap-1.5 rounded-lg border border-border bg-card-strong p-3">
-                        <span class="flex items-center justify-between gap-3 text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">
+                        <span class="flex items-center justify-between gap-3 text-eyebrow font-semibold tracking-eyebrow text-fg-muted">
                             {r.why}
                             <Badge tone=Tone::Warning>{format!("\u{2212}{} points", r.points)}</Badge>
                         </span>

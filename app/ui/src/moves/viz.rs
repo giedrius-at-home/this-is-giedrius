@@ -121,7 +121,7 @@ pub fn ScoreRing(
                 </div>
             </div>
             <div class="grid min-w-0 justify-items-start gap-1.5">
-                <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">{label}</span>
+                <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{label}</span>
                 <Badge tone=tone>{standing}</Badge>
             </div>
         </div>
@@ -241,7 +241,7 @@ pub const METERS: &str =
     "grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]";
 
 /// A small heading over a figure inside a card.
-pub const FIGURE_TITLE: &str = "text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted";
+pub const FIGURE_TITLE: &str = "text-eyebrow font-semibold tracking-eyebrow text-fg-muted";
 
 #[cfg(test)]
 mod tests {

@@ -70,7 +70,7 @@ fn Sitting(due: Vec<Review>) -> impl IntoView {
         view! {
             <Card class="mx-auto grid w-full max-w-3xl gap-4">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <span class="text-eyebrow font-bold uppercase tracking-eyebrow text-fg-muted">
+                    <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">
                         {format!("Question {} of {total}", now + 1)}
                     </span>
                     <button
