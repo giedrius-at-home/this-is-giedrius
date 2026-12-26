@@ -138,7 +138,9 @@ Firefly. Set up once in Settings:
 While the app is open it checks every 15 minutes and syncs each bank once a
 day (hourly retries after a failure, six hours after a rate limit). Each sync
 downloads the last 30 days, writes booked transactions it has not seen (by the
-bank's entry reference) and flags closed months that received late ones.
+bank's entry reference) and flags closed months that received late ones. A month
+closed before its last day asks where later transactions count: in the next
+month, and it stays closed, or in the same one, flagged once it is over.
 
 ## Forecasts
 

@@ -179,6 +179,8 @@ pub(crate) fn period(month: &str, status: ClosureStatus) -> MonthPeriod {
         revision: 0,
         reviewed_through: None,
         reopened_at: None,
+        after_close: None,
+        first_cutoff_at: None,
     }
 }
 

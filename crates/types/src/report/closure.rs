@@ -42,6 +42,20 @@ impl ClosureStatus {
     }
 }
 
+/// Where a month closed before its last day sends what comes in after the
+/// close. The owner is asked at the close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AfterClose {
+    /// The next month starts at the close, and whatever arrives later counts
+    /// there, also a payment made before the close: the month stays closed.
+    NextMonth,
+    /// The month runs to its calendar end; what came in since is assigned
+    /// once it is over.
+    SameMonth,
+}
+
 /// Whether a line (or hop) needs a bank transfer and whether it was seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -272,6 +286,14 @@ pub struct MonthPeriod {
     pub reviewed_through: Option<String>,
     #[serde(default)]
     pub reopened_at: Option<String>,
+    /// Set when the month closed before its last day; months closed before
+    /// this was asked have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_close: Option<AfterClose>,
+    /// When a reopened month first closed: closing it again keeps that
+    /// moment as the start of the next month.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_cutoff_at: Option<String>,
     /// The owner's confirmed bank balance per account (`account_id` → check).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub balance_checks: BTreeMap<String, BalanceCheck>,
@@ -548,6 +570,10 @@ pub struct ClosureView {
     /// Where the money should go now, from the current balances.
     #[serde(default)]
     pub plan: Option<MoneyPlan>,
+    /// Closing now ends the month before its last day: the moment the next
+    /// one would start, and the close asks where later transactions go.
+    #[serde(default)]
+    pub early_close: Option<String>,
 }
 
 /// An account with no role yet.
@@ -612,11 +638,15 @@ pub enum ClosureAction {
         lines: Vec<AllocationLine>,
     },
     /// Close the month: tick off transfers and buffer any late change.
+    /// `after_close` is needed when the month closes before its last day
+    /// (the view's `early_close` is set): ask the owner.
     Finalize {
         month: String,
         revision: u32,
         #[serde(default)]
         missing_banks: Vec<String>,
+        #[serde(default)]
+        after_close: Option<AfterClose>,
     },
     /// Assign the leftover change of a month that changed after its close.
     Resettle {
