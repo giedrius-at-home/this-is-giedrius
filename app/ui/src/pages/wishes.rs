@@ -30,7 +30,7 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     BOARD, BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Checkbox, Eyebrow,
-    Facts, FactsRow, Field, Help, Icon, Lucide, Popup, Size, Skeleton, Stat, Tone, Variant,
+    Facts, FactsRow, Field, Help, Icon, Lucide, SidePanel, Size, Skeleton, Stat, Tone, Variant,
     card_class, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
@@ -668,7 +668,7 @@ fn parse_repeat(value: &str) -> Repeat {
 }
 
 /// A bill the page can name or change.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct BillOption {
     id: String,
     name: String,
@@ -698,7 +698,7 @@ fn changeable_bills(
 }
 
 /// What the page reads from the dashboard.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Context {
     /// Spendable accounts: (id, name).
     accounts: Vec<(String, String)>,
@@ -809,6 +809,9 @@ pub(crate) struct Ui {
     pub(crate) parent: RwSignal<String>,
     /// The add form's "Must happen".
     pub(crate) must: RwSignal<bool>,
+    /// "Saved so far" as typed and not saved yet, by wish: it stays while
+    /// another wish is looked at.
+    pub(crate) saving: RwSignal<HashMap<String, String>>,
     /// The wish whose "Bought" form is open.
     pub(crate) buying: RwSignal<Option<String>>,
     pub(crate) buy_amount: RwSignal<String>,
@@ -834,7 +837,7 @@ pub(crate) struct Ui {
     /// The wish whose "Add to event" form is open, and the event chosen.
     pub(crate) joining: RwSignal<Option<String>>,
     pub(crate) join_event: RwSignal<String>,
-    /// The board box that is open over the page.
+    /// The board box that is open beside the page.
     pub(crate) selected: RwSignal<Option<String>>,
     /// The wish being dragged on the board.
     pub(crate) dragging: RwSignal<Option<String>>,
@@ -854,6 +857,7 @@ impl Ui {
             source: RwSignal::new("card".into()),
             parent: RwSignal::new(String::new()),
             must: RwSignal::new(false),
+            saving: RwSignal::new(HashMap::new()),
             buying: RwSignal::new(None),
             buy_amount: RwSignal::new(String::new()),
             buy_on: RwSignal::new(String::new()),
@@ -884,6 +888,12 @@ impl Ui {
         self.starting.set(None);
         self.eventing.set(None);
         self.joining.set(None);
+    }
+
+    /// The side panel is closed: its forms go, with what was typed.
+    pub(crate) fn leave(self) {
+        self.close_forms();
+        self.saving.update(HashMap::clear);
     }
 
     pub(crate) fn set_message(self, target: &str, text: impl Into<String>, error: bool) {
@@ -1086,7 +1096,7 @@ impl Data {
 }
 
 /// The page state and each load by context; the picked wish and the payment
-/// picker open over the page, outside the panels.
+/// picker open beside the page, outside the panels.
 #[component]
 pub fn Wishes() -> impl IntoView {
     let ui = Ui::new();
@@ -1113,23 +1123,37 @@ pub fn Wishes() -> impl IntoView {
     );
     provide_context(ui);
     provide_context(data);
-    let picked = move || {
+    // A memo: a load that brings nothing new for the picked wish leaves its
+    // forms, and what is being typed in them, alone.
+    let shown = Memo::new(move |_| {
         let id = ui.selected.get()?;
-        let (row, months, ctx) = data.with(|d| {
+        data.with(|d| {
             let d = d.as_ref()?;
             let row = d.open.iter().find(|r| r.wish.wish_id == id).cloned()?;
             Some((row, d.view.months.clone(), d.ctx.clone()))
-        })?;
-        let (months, ctx) = (StoredValue::new(months), StoredValue::new(ctx));
-        let title = row.wish.name.clone();
-        let close = Callback::new(move |()| {
-            ui.close_forms();
-            ui.selected.set(None);
-        });
-        Some(view! {
-            <Popup title=title class="w-[min(94vw,60rem)]" on_close=close>
-                <div class="grid">{wish_row(ui, row, months, ctx)}</div>
-            </Popup>
+        })
+    });
+    let is_open = Memo::new(move |_| shown.with(Option::is_some));
+    let title = Signal::derive(move || {
+        shown.with(|s| {
+            s.as_ref()
+                .map(|(row, ..)| row.wish.name.clone())
+                .unwrap_or_default()
+        })
+    });
+    let close = Callback::new(move |()| {
+        ui.leave();
+        ui.selected.set(None);
+    });
+    let picked = move || {
+        is_open.get().then(|| {
+            view! {
+                <SidePanel title=title on_close=close>
+                    {move || shown.get().map(|(row, months, ctx)| {
+                        wish_row(ui, row, StoredValue::new(months), StoredValue::new(ctx))
+                    })}
+                </SidePanel>
+            }
         })
     };
     let buy = Callback::new(move |(ask, paid): (Ask, SearchRow)| {
@@ -1198,7 +1222,7 @@ fn has(f: fn(&Data) -> bool) -> bool {
 }
 
 /// The board: every wish a box in the column of its state; the box picked
-/// opens over the page with all its controls. A wish dragged to Bought asks
+/// opens beside the page with all its controls. A wish dragged to Bought asks
 /// for the payment that bought it.
 fn board(ui: Ui, d: &Data) -> AnyView {
     let view = &d.view;
@@ -1509,7 +1533,7 @@ fn wish_box(ui: Ui, row: &WishRow, ctx: &Context) -> impl IntoView + use<> {
                 }
                 on:dragend=move |_| ui.dragging.set(None)
                 on:click=move |_| {
-                    ui.close_forms();
+                    // A form left open in another one keeps what is typed.
                     ui.selected.set(Some(pick.clone()));
                 }
             >
@@ -2257,7 +2281,8 @@ fn wish_body(
     let recurring = matches!(wish.kind, WishKind::Recurring { .. });
     let target = format!("wish:{}", wish.wish_id);
     let suggested = row.suggested_saved;
-    let saved = RwSignal::new(suggested.to_string());
+    let typed = ui.saving.with_untracked(|s| s.get(&wish.wish_id).cloned());
+    let saved = RwSignal::new(typed.unwrap_or_else(|| suggested.to_string()));
     let suggestion_hint = (suggested != wish.saved).then(|| {
         format!(
             "Suggested, +{} this month",
@@ -2281,7 +2306,11 @@ fn wish_body(
                     saved: value,
                 },
                 "Saved amount updated.",
-                || {},
+                move || {
+                    ui.saving.update(|s| {
+                        id.with_value(|id| s.remove(id));
+                    });
+                },
             );
         }
     };
@@ -2533,7 +2562,13 @@ fn wish_body(
                             pattern=AMOUNT_PATTERN
                             class=cn([CONTROL, "h-8 w-28"])
                             prop:value=move || saved.get()
-                            on:input=move |e| saved.set(event_target_value(&e))
+                            on:input=move |e| {
+                                let text = event_target_value(&e);
+                                ui.saving.update(|s| {
+                                    s.insert(id.get_value(), text.clone());
+                                });
+                                saved.set(text);
+                            }
                         />
                     </div>
                     <Button submit=true size=Size::Sm variant=Variant::Secondary disabled=Signal::derive(move || ui.busy.get())>

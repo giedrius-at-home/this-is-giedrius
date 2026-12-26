@@ -65,6 +65,30 @@ impl Section {
     }
 }
 
+/// What is open of the page: a section to change something in beside it, one
+/// to look at over it. Looking at one leaves what is typed in the other.
+#[derive(Clone, Copy)]
+pub struct Opened {
+    pub side: RwSignal<Option<Section>>,
+    pub over: RwSignal<Option<Section>>,
+}
+
+impl Opened {
+    pub fn new() -> Self {
+        Self {
+            side: RwSignal::new(None),
+            over: RwSignal::new(None),
+        }
+    }
+
+    pub fn show(self, section: Section) {
+        match section {
+            Section::Add | Section::Meals => self.side.set(Some(section)),
+            _ => self.over.set(Some(section)),
+        }
+    }
+}
+
 /// The energy and the nutrients, in the order shown: key, label, unit, and
 /// whether more than the aim is as good as the aim.
 pub const NUTRIENTS: [(&str, &str, &str, bool); 5] = [
@@ -242,13 +266,13 @@ fn sure_words(entries: &[Food]) -> Option<String> {
 
 /// A section's tile: its name, its figure, and the whole of it a button.
 #[component]
-fn Tile(section: Section, open: RwSignal<Option<Section>>, children: Children) -> impl IntoView {
+fn Tile(section: Section, open: Opened, children: Children) -> impl IntoView {
     view! {
         <button
             type="button"
             aria-haspopup="dialog"
             class="glass-card group flex min-h-40 min-w-0 cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card-strong p-4 text-left text-sm shadow-xs transition hover:-translate-y-0.5 hover:border-accent hover:shadow-pop focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transform-none sm:p-5"
-            on:click=move |_| open.set(Some(section))
+            on:click=move |_| open.show(section)
         >
             <span class="flex w-full items-center justify-between gap-3">
                 <span class="min-w-0 truncate text-base font-semibold">{section.title()}</span>
@@ -262,7 +286,7 @@ fn Tile(section: Section, open: RwSignal<Option<Section>>, children: Children) -
 /// The panel at the top: the rings, opening what each is made of.
 #[component]
 pub fn NutrientPanel(
-    open: RwSignal<Option<Section>>,
+    open: Opened,
     met: Vec<DayMet>,
     gives: Option<DayGives>,
     entries: Vec<Food>,
@@ -274,7 +298,7 @@ pub fn NutrientPanel(
                 aria-haspopup="dialog"
                 aria-label="Energy and nutrients: see which foods they are from"
                 class="block w-full cursor-pointer rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-                on:click=move |_| open.set(Some(Section::Nutrients))
+                on:click=move |_| open.show(Section::Nutrients)
             >
                 {rings(&met, gives)}
             </button>
@@ -309,7 +333,7 @@ fn meal_kcal(meals: &[(String, Vec<Food>)]) -> Vec<(String, f64)> {
 /// The tiles under the rings. `meals` are the day's foods by meal.
 #[component]
 pub fn Tiles(
-    open: RwSignal<Option<Section>>,
+    open: Opened,
     day: FoodDay,
     meals: Vec<(String, Vec<Food>)>,
     /// What comes next; today only.

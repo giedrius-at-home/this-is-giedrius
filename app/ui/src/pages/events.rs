@@ -26,7 +26,7 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Checkbox, Eyebrow, Facts,
-    FactsRow, Field, Icon, Lucide, Popup, Size, Skeleton, Tone, Variant, card_class, cn,
+    FactsRow, Field, Icon, Lucide, SidePanel, Size, Skeleton, Tone, Variant, card_class, cn,
 };
 use crate::format;
 use crate::layout::{Initial, PageView, PanelDef};
@@ -244,7 +244,7 @@ pub fn link_question(e: &EventRow) -> Option<String> {
     ))
 }
 
-/// The event the popup shows: the one picked, or, once a link has merged
+/// The event the side panel shows: the one picked, or, once a link has merged
 /// it away, the event it became.
 pub fn shown_event<'a>(
     events: &'a [EventRow],
@@ -660,7 +660,7 @@ struct Data {
     ctx: Context,
 }
 
-/// The page state and each load by context; the picked event opens over the
+/// The page state and each load by context; the picked event opens beside the
 /// page, outside the panels.
 #[component]
 pub fn Events() -> impl IntoView {
@@ -712,10 +712,12 @@ pub fn Events() -> impl IntoView {
             ui.selected.set(Some(follow));
         }
     });
-    let picked = move || {
+    // A memo: a load that brings nothing new for the picked event leaves its
+    // forms, and what is being typed in them, alone.
+    let shown = Memo::new(move |_| {
         let id = ui.selected.get()?;
         let follow = own.follow.get();
-        let (event, months, ctx, currency) = data.with(|d| {
+        data.with(|d| {
             let d = d.as_ref()?;
             let event = shown_event(&d.view.events, &id, follow.as_deref()).cloned()?;
             Some((
@@ -724,26 +726,38 @@ pub fn Events() -> impl IntoView {
                 d.ctx.clone(),
                 d.view.currency.clone(),
             ))
-        })?;
-        let title = event.row.wish.name.clone();
-        let close = Callback::new(move |()| {
-            ui.close_forms();
-            own.open.set(None);
-            own.follow.set(None);
-            ui.selected.set(None);
-        });
-        let block = event_block(
-            ui,
-            own,
-            &event,
-            StoredValue::new(months),
-            StoredValue::new(ctx),
-            &currency,
-        );
-        Some(view! {
-            <Popup title=title class="w-[min(94vw,60rem)]" on_close=close>
-                {block}
-            </Popup>
+        })
+    });
+    let is_open = Memo::new(move |_| shown.with(Option::is_some));
+    let title = Signal::derive(move || {
+        shown.with(|s| {
+            s.as_ref()
+                .map(|(event, ..)| event.row.wish.name.clone())
+                .unwrap_or_default()
+        })
+    });
+    let close = Callback::new(move |()| {
+        ui.leave();
+        own.open.set(None);
+        own.follow.set(None);
+        ui.selected.set(None);
+    });
+    let picked = move || {
+        is_open.get().then(|| {
+            view! {
+                <SidePanel title=title on_close=close>
+                    {move || shown.get().map(|(event, months, ctx, currency)| {
+                        event_block(
+                            ui,
+                            own,
+                            &event,
+                            StoredValue::new(months),
+                            StoredValue::new(ctx),
+                            &currency,
+                        )
+                    })}
+                </SidePanel>
+            }
         })
     };
     // None while loading, then the error, if any.
@@ -907,7 +921,7 @@ fn event_box(ui: Ui, event: &EventRow, code: &str) -> impl IntoView + use<> {
             type="button"
             class=cn([BOARD_CARD, "text-left transition-colors hover:border-accent"])
             on:click=move |_| {
-                ui.close_forms();
+                // A form left open in another one keeps what is typed.
                 ui.selected.set(Some(id.clone()));
             }
         >

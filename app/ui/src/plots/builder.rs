@@ -21,10 +21,9 @@ use crate::ds::builder::{
 };
 use crate::ds::patterns::{
     BUILDER, BUILDER_FIELD, CONTROL_GROUP, CONTROL_ROW, ERROR_LINE, FIELD_ROW, MUTED, SUBPANEL,
-    WIDE_POPUP,
 };
 use crate::ds::{
-    Button, Confirm, Field, Icon, Input, Lucide, Popup, SegmentedControl, Size, Variant,
+    Button, Confirm, Field, Icon, Input, Lucide, SegmentedControl, SidePanel, Size, Variant,
 };
 
 /// Over the plot being edited, or as a new plot.
@@ -125,7 +124,7 @@ const BASES: [(PeriodBasis, &str, &str); 2] = [
     (PeriodBasis::Budget, "budget", "Budget months"),
 ];
 
-/// The builder in a popup. `name` is the saved title (empty for a new plot);
+/// The builder in the side panel. `name` is the saved title (empty for a new plot);
 /// `on_save` returns why it refused; `on_close` runs on Cancel, Esc and the
 /// close button.
 #[component]
@@ -548,7 +547,7 @@ pub fn PlotBuilder(
         }
     });
     view! {
-        <Popup title=heading_id class=WIDE_POPUP on_close=on_close>
+        <SidePanel title=heading_id on_close=on_close>
             <div class=BUILDER>
                 <div class=FIELD_ROW node_ref=first_control>
                     <SelectField
@@ -668,6 +667,6 @@ pub fn PlotBuilder(
                     </div>
                 </div>
             </div>
-        </Popup>
+        </SidePanel>
     }
 }

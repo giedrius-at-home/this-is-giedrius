@@ -8,3 +8,8 @@
 @import "./base.css";
 @import "./glass.css";
 @import "./learn.css";
+@import "./side.css";
+
+/* `beside:`: in the side panel while it is narrow (`side.css`), whatever the
+   window's width. */
+@custom-variant beside (@container side-panel (width < 40rem));

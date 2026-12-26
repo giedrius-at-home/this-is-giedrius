@@ -22,7 +22,7 @@ use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, CHIPS, HINT, MUTED};
 use crate::ds::{
     Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input, Lucide,
-    Popup, Select, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
+    Select, SidePanel, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -83,10 +83,28 @@ fn step_secs(secs: u32, more: bool) -> u32 {
     }
 }
 
-/// The exercise open in the box, with all of its sets.
+/// An exercise left with its sets half typed, for when it is opened again.
+#[derive(Clone)]
+struct Left {
+    date: String,
+    line: Option<Entry>,
+    name: String,
+    load: Load,
+    note: String,
+    rows: Vec<Row>,
+}
+
+/// The exercise open in the side panel, with all of its sets.
 #[derive(Clone, Copy)]
 struct Form {
     open: RwSignal<bool>,
+    /// The day it is of, and that day's kind of session: another day may be
+    /// looked at while it is open.
+    date: RwSignal<String>,
+    kind: RwSignal<String>,
+    /// The line it was opened from, as it was then.
+    line: StoredValue<Option<Entry>>,
+    left: StoredValue<Vec<Left>>,
     /// The line it was opened from; empty for an exercise being added.
     key: RwSignal<String>,
     /// Its id once saved.
@@ -105,6 +123,10 @@ impl Form {
     fn new() -> Self {
         Self {
             open: RwSignal::new(false),
+            date: RwSignal::new(String::new()),
+            kind: RwSignal::new(String::new()),
+            line: StoredValue::new(None),
+            left: StoredValue::new(Vec::new()),
             key: RwSignal::new(String::new()),
             id: RwSignal::new(String::new()),
             name: RwSignal::new(String::new()),
@@ -133,21 +155,63 @@ impl Form {
         }
     }
 
+    /// Keep what is typed of the open exercise, for when it is opened again.
+    fn put_aside(&self) {
+        if !self.open.get_untracked() {
+            return;
+        }
+        let left = Left {
+            date: self.date.get_untracked(),
+            line: self.line.get_value(),
+            name: self.name.get_untracked(),
+            load: self.load.get_untracked(),
+            note: self.note.get_untracked(),
+            rows: self.rows.get_untracked(),
+        };
+        self.left.update_value(|all| {
+            all.retain(|l| !same_exercise(l, &left));
+            all.push(left);
+        });
+        self.open.set(false);
+    }
+
+    /// Put back what was typed of an exercise, unless it has changed since.
+    fn take_back(&self, line: Option<&Entry>, name: &str) {
+        let date = self.date.get_untracked();
+        let left = self.left.try_update_value(|all| {
+            let at = all.iter().position(|l| {
+                l.date == date
+                    && l.line.as_ref() == line
+                    && (line.is_some() || line_key(&l.name) == line_key(name))
+            })?;
+            Some(all.remove(at))
+        });
+        if let Some(left) = left.flatten() {
+            self.name.set(left.name);
+            self.load.set(left.load);
+            self.note.set(left.note);
+            self.rows.set(left.rows);
+        }
+    }
+
     /// Open a line of the session: the sets done, then the ones to do.
     fn edit(&self, line: &Entry) {
         self.show(line.load, line.done(), &line.todo);
+        self.line.set_value(Some(line.clone()));
         self.key.set(line.key.clone());
         self.name.set(line.name.clone());
         if let Some(saved) = &line.saved {
             self.id.set(saved.id.clone());
             self.note.set(saved.note.clone());
         }
+        self.take_back(Some(line), &line.name);
     }
 
     /// Open an exercise that is not in the session yet.
     fn add(&self, name: &str, load: Load, sets: &[LiftSet]) {
         self.show(load, &[], sets);
         self.name.set(name.trim().to_owned());
+        self.take_back(None, name);
     }
 
     fn show(&self, load: Load, done: &[LiftSet], todo: &[LiftSet]) {
@@ -159,6 +223,7 @@ impl Form {
         }
         self.rows.set(rows);
         self.load.set(load);
+        self.line.set_value(None);
         self.key.set(String::new());
         self.id.set(String::new());
         self.note.set(String::new());
@@ -230,6 +295,15 @@ impl Form {
     }
 }
 
+/// Whether both are what was typed of the same exercise on the same day.
+fn same_exercise(a: &Left, b: &Left) -> bool {
+    let key = |l: &Left| match &l.line {
+        Some(line) => line.key.clone(),
+        None => line_key(&l.name),
+    };
+    a.date == b.date && key(a) == key(b)
+}
+
 /// What a first time starts from: three sets of eight, or half a minute.
 fn usual_sets(load: Load) -> Vec<LiftSet> {
     match load {
@@ -280,7 +354,7 @@ fn stepper(what: String, step: Callback<bool>, fields: impl IntoView) -> impl In
     }
 }
 
-/// The columns of the sets in the box, by what they hold.
+/// The columns of the sets in the panel, by what they hold.
 fn set_columns(load: Load) -> &'static str {
     match load {
         Load::Body => "grid grid-cols-[1.25rem_minmax(0,1fr)_2rem] items-center gap-1.5",
@@ -289,7 +363,7 @@ fn set_columns(load: Load) -> &'static str {
     }
 }
 
-/// One set in the box, every number of it open to change.
+/// One set in the panel, every number of it open to change.
 fn set_row(form: Form, i: usize, row: Row) -> impl IntoView {
     let set = i + 1;
     let step_reps = Callback::new(move |more: bool| {
@@ -357,7 +431,7 @@ fn set_row(form: Form, i: usize, row: Row) -> impl IntoView {
     }
 }
 
-/// All the sets of one exercise in one box: saved as done with one tap, or
+/// All the sets of one exercise: saved as done with one tap, or
 /// kept as the plan for the sets still to come.
 #[component]
 fn ExerciseForm(
@@ -373,7 +447,7 @@ fn ExerciseForm(
     let sets = move || form.rows.with(Vec::len);
     let to_do = move || form.rows.with(|r| r.iter().any(|r| !r.done));
     view! {
-        // Every exercise opens in this one box: a number typed for one must
+        // Every exercise opens in this one panel: a number typed for one must
         // not be put back as the draft of another.
         <div class="grid gap-4" data-no-draft="">
             <div class="grid gap-2">
@@ -478,7 +552,7 @@ fn Picker(offered: Memo<Vec<KnownExercise>>, on_pick: Callback<String>) -> impl 
                     {format!("Add “{}”", typed.get())}
                 </Button>
             })}
-            <ul class="m-0 max-h-[55dvh] list-none overflow-y-auto overscroll-contain p-0">
+            <ul class="m-0 list-none p-0">
                 {move || found().into_iter().map(|k| {
                     let name = k.name.clone();
                     view! {
@@ -688,7 +762,7 @@ fn last_of_kind(all: &[Workout], kind: &str, date: &str) -> Option<(String, Vec<
 /// The day's session, logged while it happens: pick the kind and last
 /// time's session of that kind is laid out, one line for each exercise.
 /// A tap logs its next set or all of them, saved at once; a tap on the
-/// name opens its sets in a box.
+/// name opens its sets beside the page, one exercise at a time.
 #[component]
 fn Session(
     date: RwSignal<String>,
@@ -696,6 +770,8 @@ fn Session(
     known: Signal<Vec<KnownExercise>>,
     /// Opens the session to describe in words.
     describing: RwSignal<bool>,
+    /// The day that is described: the one shown when it was opened.
+    describe_on: RwSignal<String>,
 ) -> impl IntoView {
     let form = Form::new();
     let kind = RwSignal::new(String::new());
@@ -724,19 +800,30 @@ fn Session(
             added.set(Vec::new());
             skipped.set(Vec::new());
             plans.set(Vec::new());
-            form.open.set(false);
         }
         date
     });
-    Effect::new(move |_| {
-        let (name, about) = day.with(|d| {
+    // The day "How it went" is about, and what was saved of it when its
+    // fields were filled: what is typed stays until that changes.
+    let about_day = RwSignal::new(None::<(String, String, String)>);
+    let open_about = move || {
+        let saved = day.with_untracked(|d| {
             d.as_ref()
                 .map(|w| (w.title.clone(), w.note.clone()))
                 .unwrap_or_default()
         });
-        title.set(name);
-        note.set(about);
-    });
+        let now = (date.get_untracked(), saved.0, saved.1);
+        if about_day.with_untracked(|d| d.as_ref() != Some(&now)) {
+            title.set(now.1.clone());
+            note.set(now.2.clone());
+            about_day.set(Some(now));
+        }
+        error.set(None);
+        form.put_aside();
+        picking.set(false);
+        describing.set(false);
+        about.set(true);
+    };
     // A save ends with the workouts loaded anew or a refusal.
     Effect::new(move |_| {
         workouts.track();
@@ -773,17 +860,24 @@ fn Session(
         offered.retain(|k| !k.last_sets.is_empty() && !inside.contains(&line_key(&k.name)));
         offered
     });
+    // The exercise in the panel: its day and its name when it was opened.
+    let opened = RwSignal::new((String::new(), String::new()));
+    let is_open = move |key: &str| {
+        form.open.get_untracked()
+            && form.key.with_untracked(|k| k == key)
+            && form.date.get_untracked() == date.get_untracked()
+    };
     let plan_for = move |key: String, todo: Vec<LiftSet>| {
         plans.update(|p| {
             p.retain(|(k, _)| *k != key);
             p.push((key, todo));
         });
     };
-    let put = move |exercise: Exercise, saved: Box<dyn FnOnce()>| {
+    let put = move |(on, kind): (String, String), exercise: Exercise, saved: Box<dyn FnOnce()>| {
         busy.set(true);
         let draft = json!({ "draft": {
-            "date": date.get_untracked(),
-            "kind": kind.get_untracked(),
+            "date": on,
+            "kind": kind,
             "exercise": exercise,
         } });
         send::<Workout>("move_save_exercise", draft, error, move |_| saved());
@@ -803,7 +897,8 @@ fn Session(
             ..saved
         };
         let (key, rest) = (l.key.clone(), rest.to_vec());
-        put(exercise, Box::new(move || plan_for(key, rest)));
+        let of = (date.get_untracked(), kind.get_untracked());
+        put(of, exercise, Box::new(move || plan_for(key, rest)));
     };
     let leave_out = move |key: &str| {
         added.update(|a| a.retain(|(name, _)| line_key(name) != key));
@@ -814,8 +909,11 @@ fn Session(
         busy.set(true);
         // A day left with nothing done and nothing said is no visit: it
         // goes with its last exercise, name and all.
-        let emptied = day
-            .get_untracked()
+        let emptied = workouts
+            .with_untracked(|all| {
+                let on = form.date.get_untracked();
+                all.iter().find(|w| w.date == on).cloned()
+            })
             .filter(|w| w.exercises.len() == 1 && w.note.trim().is_empty());
         let (cmd, id) = match emptied {
             Some(workout) => ("move_delete_workout", workout.id),
@@ -823,14 +921,18 @@ fn Session(
         };
         send::<()>(cmd, json!({ "id": id }), error, move |()| done());
     };
+    // What is planned is of the day shown, which may not be the form's.
+    let on_its_day = move || form.date.get_untracked() == date.get_untracked();
     let remove = Callback::new(move |()| {
         let (key, id) = (form.key.get_untracked(), form.id.get_untracked());
         if busy.get_untracked() {
             return;
         }
         let gone = move || {
-            leave_out(&key);
-            skipped.update(|s| s.push(key));
+            if on_its_day() {
+                leave_out(&key);
+                skipped.update(|s| s.push(key));
+            }
             form.open.set(false);
         };
         if id.is_empty() {
@@ -865,6 +967,9 @@ fn Session(
         let nothing_done = exercise.sets.is_empty();
         let (name, load) = (exercise.name.clone(), exercise.load);
         let settled = move || {
+            if !on_its_day() {
+                return form.open.set(false);
+            }
             // A line of the plan goes by its name, and keeps its place.
             let key = if was.starts_with('#') && !nothing_done {
                 was
@@ -885,14 +990,31 @@ fn Session(
             form.open.set(false);
         };
         match (nothing_done, id.is_empty()) {
-            (false, _) => put(exercise, Box::new(settled)),
+            (false, _) => {
+                let of = (form.date.get_untracked(), form.kind.get_untracked());
+                put(of, exercise, Box::new(settled));
+            }
             (true, true) => settled(),
             (true, false) => delete(id, Box::new(settled)),
         }
     });
-    let edit = move |l: &Entry| {
+    // One panel at a time: what is typed in the one before is kept.
+    let only_form = move || {
         error.set(None);
+        form.put_aside();
+        picking.set(false);
+        about.set(false);
+        describing.set(false);
+        form.date.set(date.get_untracked());
+        form.kind.set(kind.get_untracked());
+    };
+    let edit = move |l: &Entry| {
+        if is_open(&l.key) {
+            return;
+        }
+        only_form();
         form.edit(l);
+        opened.set((form.date.get_untracked(), l.name.clone()));
     };
     let pick = Callback::new(move |name: String| {
         picking.set(false);
@@ -903,24 +1025,36 @@ fn Session(
         {
             return edit(&line);
         }
-        error.set(None);
+        only_form();
         let before =
             known.with_untracked(|all| all.iter().find(|k| line_key(&k.name) == key).cloned());
         match before {
             Some(k) => form.add(&k.name, k.load, &k.last_sets),
             None => form.add(&name, Load::guess(&name), &[]),
         }
+        opened.set((form.date.get_untracked(), name));
     });
     let save_about = move |_| {
         let name = Some(title.get_untracked())
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| kind.get_untracked());
-        let args =
-            json!({ "date": date.get_untracked(), "title": name, "note": note.get_untracked() });
+        let on = about_day
+            .with_untracked(|d| d.as_ref().map(|d| d.0.clone()))
+            .unwrap_or_else(|| date.get_untracked());
+        let args = json!({ "date": on, "title": name, "note": note.get_untracked() });
         send::<Workout>("move_save_workout", args, error, move |_| about.set(false));
     };
     let row = move |l: Entry| {
         let name = l.name.clone();
+        // While its sets are open beside the page they are logged there: a
+        // tap here would log them twice.
+        let key = StoredValue::new(l.key.clone());
+        let held = Signal::derive(move || {
+            busy.get()
+                || form.open.get()
+                    && key.with_value(|key| form.key.with(|k| k == key))
+                    && form.date.with(|d| date.with(|on| d == on))
+        });
         let (done, left) = (l.done().len(), l.todo.len());
         let complete = done > 0 && left == 0;
         let summary = match (done, left) {
@@ -942,7 +1076,7 @@ fn Session(
                     role="checkbox"
                     aria-checked=complete.to_string()
                     aria-label=format!("All sets of {name} done")
-                    disabled=move || busy.get() || left == 0
+                    disabled=move || held.get() || left == 0
                     data-state=if complete { "checked" } else { "unchecked" }
                     class="flex size-11 shrink-0 items-center justify-center rounded-full border border-fg-muted bg-card-strong text-fg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=checked]:border-contrast data-[state=checked]:bg-contrast data-[state=checked]:text-fg-on-contrast"
                     on:click=move |_| line.with_value(|l| log(l, MAX_SETS))
@@ -962,7 +1096,7 @@ fn Session(
                 {next.filter(|_| left > 1).map(|next| view! {
                     <button
                         type="button"
-                        disabled=move || busy.get()
+                        disabled=move || held.get()
                         aria-label=format!("Log set {} of {name}: {next}", done + 1)
                         class="inline-flex min-h-11 shrink-0 items-center rounded-pill border border-accent bg-accent-soft px-3.5 text-sm font-medium text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
                         on:click=move |_| line.with_value(|l| log(l, 1))
@@ -974,6 +1108,21 @@ fn Session(
         }
     };
     let started = move || day.with(|d| d.as_ref().is_some_and(|w| !w.exercises.is_empty()));
+    let form_title = Signal::derive(move || {
+        // The name can be typed over in the panel; its title keeps still.
+        opened.get().1
+    });
+    let form_about = Signal::derive(move || day_label(&form.date.get()));
+    let about_when = Signal::derive(move || {
+        about_day.with(|d| d.as_ref().map(|d| day_label(&d.0)).unwrap_or_default())
+    });
+    // Memos: opened again for something else, a panel stays and its content
+    // changes.
+    let (show_form, show_picker, show_about) = (
+        Memo::new(move |_| form.open.get()),
+        Memo::new(move |_| picking.get()),
+        Memo::new(move |_| about.get()),
+    );
     let boxed = move || form.open.get() || picking.get() || about.get();
     view! {
             <div class="grid gap-5">
@@ -1002,6 +1151,9 @@ fn Session(
                 }}
                 <Button class="h-12" on_click=Callback::new(move |_| {
                     error.set(None);
+                    form.put_aside();
+                    about.set(false);
+                    describing.set(false);
                     picking.set(true);
                 })>
                     <Lucide icon=Icon::Plus size=16 />
@@ -1010,30 +1162,37 @@ fn Session(
                 {move || (!boxed()).then(|| view! { <Refusal error /> })}
                 <div class=ACTIONS>
                     {move || day.with(Option::is_some).then(|| view! {
-                        <Button variant=Variant::Secondary on_click=Callback::new(move |_| {
-                            error.set(None);
-                            about.set(true);
-                        })>"How it went"</Button>
+                        <Button variant=Variant::Secondary on_click=Callback::new(move |_| open_about())>"How it went"</Button>
                     })}
-                    <Button variant=Variant::Secondary on_click=Callback::new(move |_| describing.set(true))>
+                    <Button variant=Variant::Secondary on_click=Callback::new(move |_| {
+                        form.put_aside();
+                        picking.set(false);
+                        about.set(false);
+                        describe_on.set(date.get_untracked());
+                        describing.set(true);
+                    })>
                         "Describe it in words"
                     </Button>
                 </div>
-                {move || picking.get().then(|| view! {
-                    <Popup title="Add an exercise" class="p-4 sm:p-6" on_close=Callback::new(move |()| picking.set(false))>
+                {move || show_picker.get().then(|| view! {
+                    <SidePanel title="Add an exercise" on_close=Callback::new(move |()| picking.set(false))>
                         <Picker offered on_pick=pick />
-                    </Popup>
+                    </SidePanel>
                 })}
-                {move || form.open.get().then(|| view! {
-                    <Popup title=form.name.get_untracked() class="p-4 sm:p-6" on_close=Callback::new(move |()| {
+                {move || show_form.get().then(|| view! {
+                    <SidePanel title=form_title description=form_about on_close=Callback::new(move |()| {
                         error.set(None);
                         form.open.set(false);
                     })>
-                        <ExerciseForm form error busy on_save=save on_remove=remove />
-                    </Popup>
+                        // Drawn anew for another exercise, not for each number.
+                        {move || {
+                            opened.track();
+                            view! { <ExerciseForm form error busy on_save=save on_remove=remove /> }
+                        }}
+                    </SidePanel>
                 })}
-                {move || about.get().then(|| view! {
-                    <Popup title="How it went" class="p-4 sm:p-6" on_close=Callback::new(move |()| about.set(false))>
+                {move || show_about.get().then(|| view! {
+                    <SidePanel title="How it went" description=about_when on_close=Callback::new(move |()| about.set(false))>
                         <div class="grid gap-4" data-no-draft="">
     <Field label="Name of the session" id="gym-title">
                             <Input value=title id="gym-title" placeholder="Pull day" />
@@ -1044,7 +1203,7 @@ fn Session(
                         </div>
     <Refusal error />
                         <Button class="h-12" on_click=Callback::new(save_about)>"Save"</Button>
-                    </Popup>
+                    </SidePanel>
                 })}
             </div>
         }
@@ -1323,6 +1482,8 @@ struct GymDay {
     known: Signal<Vec<KnownExercise>>,
     /// The session is being described in words.
     describing: RwSignal<bool>,
+    /// The day that is described: the one shown when it was opened.
+    describe_on: RwSignal<String>,
 }
 
 impl GymDay {
@@ -1340,6 +1501,7 @@ fn session_panel() -> impl IntoView {
         workouts,
         known,
         describing,
+        describe_on,
     } = day;
     view! {
         <Show when=move || workouts.data.with(Option::is_none)>
@@ -1358,7 +1520,7 @@ fn session_panel() -> impl IntoView {
                     <CardDescription>"Tick what you have done; tap a name to change its sets."</CardDescription>
                 </div>
             </CardHeader>
-            <Session date workouts=day.all() known describing />
+            <Session date workouts=day.all() known describing describe_on />
         </Card>
     }
 }
@@ -1419,18 +1581,22 @@ pub fn Gym() -> impl IntoView {
         known: load_known(),
         // The session described in words, opened only when asked for.
         describing: RwSignal::new(false),
+        describe_on: RwSignal::new(app.today.get_value()),
     };
     provide_context(day);
     let GymDay {
-        date, describing, ..
+        describing,
+        describe_on,
+        ..
     } = day;
+    let show_describing = Memo::new(move |_| describing.get());
     let draft = [(); 3].map(|()| RwSignal::new(String::new()));
     view! {
         {super::panels_of(Tab::Gym, day.workouts)}
-        {move || describing.get().then(|| view! {
-            <Popup title="Describe the session" class="p-4 sm:p-6" on_close=Callback::new(move |()| describing.set(false))>
-                <SessionForm date workouts=day.all() describing draft />
-            </Popup>
+        {move || show_describing.get().then(|| view! {
+            <SidePanel title="Describe the session" on_close=Callback::new(move |()| describing.set(false))>
+                <SessionForm date=describe_on workouts=day.all() describing draft />
+            </SidePanel>
         })}
     }
 }
