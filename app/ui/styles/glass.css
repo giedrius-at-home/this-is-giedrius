@@ -236,3 +236,17 @@ html.glass :is([role="tooltip"], [role="dialog"]) {
     overflow-x: auto;
   }
 }
+
+/* The second side of a split (`src/split.rs`): from 64rem. It takes less than
+   half, so the side the sidebar belongs to stays the wider one, and is narrow
+   enough to lay itself out as on a phone. */
+.split-pane {
+  width: clamp(22rem, 38vw, 39rem);
+}
+/* A side panel of the first side slides over the second one; the page does
+   not also make room for it. */
+@media (width >= 64rem) {
+  html[data-split]:has(.side-panel:not([data-leaving])) .app-surface {
+    margin-right: 0;
+  }
+}

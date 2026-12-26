@@ -81,11 +81,19 @@ export function remember(key, value) {
 }
 // A note kept only while this window is open: a reload keeps it, closing
 // the app (or the browser tab) forgets it.
+// The second side of a split shares this storage, so it keeps its own.
+const side = new URLSearchParams(location.search);
+const sideScope = side.get('pane') === 'side' ? 'side:' : '';
+export function side_page() { return sideScope ? (side.get('page') || '') : undefined; }
+export function set_split(state) {
+  if (state) document.documentElement.dataset.split = state;
+  else delete document.documentElement.dataset.split;
+}
 export function session_get(key) {
-  try { return sessionStorage.getItem(key) || ''; } catch (_) { return ''; }
+  try { return sessionStorage.getItem(sideScope + key) || ''; } catch (_) { return ''; }
 }
 export function session_set(key, value) {
-  try { sessionStorage.setItem(key, value); } catch (_) {}
+  try { sessionStorage.setItem(sideScope + key, value); } catch (_) {}
 }
 export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
@@ -158,6 +166,10 @@ extern "C" {
     /// empty when nothing.
     pub fn session_get(key: &str) -> String;
     pub fn session_set(key: &str, value: &str);
+    /// The page asked of this window when it is the second side of a split.
+    pub fn side_page() -> Option<String>;
+    /// `open` or empty: styles read it as `data-split`.
+    pub fn set_split(state: &str);
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);

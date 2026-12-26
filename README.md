@@ -13,7 +13,8 @@ One repository and one app for the owner's own tools, written in Rust
 
 All are the same build: one server, one web app, one Mac app, behind one
 login at giedriusathome.com (`/#day`, `/#money`, `/#move` and `/#learn` open an app
-directly; the sidebar (a bottom bar on a phone) switches between them). That is the only address; the
+directly; the sidebar (a bottom bar on a phone) switches between them, and on a wide
+window opens a second page beside the first). That is the only address; the
 app would also open Money or Move straight away on a hostname that starts
 with `money.` or `move.`, but none is set up.
 

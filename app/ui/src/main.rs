@@ -5,7 +5,7 @@
 //! (`moves`: gym, food and body), Learn (`learn`: the courses) or
 //! Settings (`settings`: what every app shares, and what Money and Move
 //! each need). `shell` is the frame they are all drawn in, `sidebar` the
-//! way between them.
+//! way between them and `split` two of them side by side.
 
 mod api;
 mod browser;
@@ -25,6 +25,7 @@ mod plots;
 mod settings;
 mod shell;
 mod sidebar;
+mod split;
 
 use leptos::ev;
 use leptos::prelude::*;
@@ -308,23 +309,31 @@ fn App() -> impl IntoView {
     {
         let _ = root.class_list().add_1("glass");
     }
-    provide_context(sidebar::Nav::new());
+    let nav = sidebar::Nav::new();
+    provide_context(nav);
+    let page = move || match which.get() {
+        Which::Home => view! { <Home which /> }.into_any(),
+        Which::Day => view! { <day::MyDay /> }.into_any(),
+        Which::Money => view! { <Money /> }.into_any(),
+        Which::Move => view! { <moves::Move /> }.into_any(),
+        Which::Learn => view! { <learn::Learn /> }.into_any(),
+        Which::Settings => view! { <settings::Settings /> }.into_any(),
+    };
+    // The second side of a split is the app alone.
+    if split::embedded() {
+        split::go_to_asked_page(nav);
+        return view! { <div class="h-full min-w-0 font-sans text-fg">{page}</div> }.into_any();
+    }
+    provide_context(split::Split::new());
     view! {
         <div class="flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
             <sidebar::Sidebar />
-            <div class="min-h-0 min-w-0 flex-1">
-                {move || match which.get() {
-                    Which::Home => view! { <Home which /> }.into_any(),
-                    Which::Day => view! { <day::MyDay /> }.into_any(),
-                    Which::Money => view! { <Money /> }.into_any(),
-                    Which::Move => view! { <moves::Move /> }.into_any(),
-                    Which::Learn => view! { <learn::Learn /> }.into_any(),
-                    Which::Settings => view! { <settings::Settings /> }.into_any(),
-                }}
-            </div>
+            <div class="min-h-0 min-w-0 flex-1">{page}</div>
+            <split::SplitPane />
             <sidebar::PhoneBar />
         </div>
     }
+    .into_any()
 }
 
 /// The home screen: one card per app.
@@ -374,6 +383,7 @@ fn Money() -> impl IntoView {
     let app = AppState::new();
     let revision = app.revision;
     provide_context(app);
+    split::read_again_on_change(revision);
     // Separate from `AppState`: a layout change never bumps `revision`.
     let layout = layout::LayoutState::load(&pages::MONEY);
     provide_context(layout);
@@ -475,7 +485,7 @@ fn Money() -> impl IntoView {
                     }))
                 />
             </div>
-            <pages::brief_popup::BriefPopup />
+            {(!split::embedded()).then(|| view! { <pages::brief_popup::BriefPopup /> })}
         </AppFrame>
     }
 }

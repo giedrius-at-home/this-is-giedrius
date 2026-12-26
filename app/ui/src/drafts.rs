@@ -47,7 +47,7 @@ function keyOf(el) {
   }
   const about = [el.getAttribute('type') || '', el.name || '', el.id || '',
     el.getAttribute('placeholder') || '', el.getAttribute('aria-label') || ''].join('|');
-  return PREFIX + location.hash + '#' + path.reverse().join('/') + '#' + about;
+  return PREFIX + (location.search.includes('pane=side') ? 'side:' : '') + location.hash + '#' + path.reverse().join('/') + '#' + about;
 }
 
 function valueOf(el) {

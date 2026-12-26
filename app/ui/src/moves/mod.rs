@@ -175,6 +175,7 @@ pub fn Move() -> impl IntoView {
         today: StoredValue::new(js::local_today()),
     };
     provide_context(app);
+    crate::split::read_again_on_change(app.revision);
     provide_context(LayoutState::load(&MOVE));
     // A reload keeps the section on screen (until the app is closed).
     js::keep_choice(TAB_KEPT, app.tab, &Tab::ALL);

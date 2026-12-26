@@ -47,6 +47,7 @@ pub fn Settings() -> impl IntoView {
     // Money's panels read its state and its saved layout (their folds).
     let app = AppState::new();
     provide_context(app);
+    crate::split::read_again_on_change(app.revision);
     provide_context(layout::LayoutState::load(&pages::MONEY));
     let section = expect_context::<RwSignal<Section>>();
     sidebar::list_named(
