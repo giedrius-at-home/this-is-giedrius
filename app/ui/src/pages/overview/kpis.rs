@@ -7,7 +7,7 @@ use rust_decimal::Decimal;
 use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::report::allocation::CurrencyAllocation;
 
-use crate::ds::{Icon, Lucide, METRIC_STRIP, Metric, Tone, cn, money};
+use crate::ds::{Icon, Lucide, Metric, Tone, cn, money};
 use crate::format;
 use crate::pages::with_report;
 
@@ -184,19 +184,6 @@ fn strip(report: &Dashboard) -> Option<AnyView> {
     let savings =
         view! { <Metric label="In savings" facts=saved_facts>{saved}</Metric> }.into_any();
 
-    let week = report
-        .daily_forecasts
-        .iter()
-        .find(|d| d.currency.code == unit.code)
-        .map(|d| {
-            let value = m(super::forecast::next_week(d));
-            let facts = vec![
-                ("Habits".to_owned(), m(d.next_week_habit)),
-                ("Planned".to_owned(), m(d.next_week_planned)),
-            ];
-            view! { <Metric label="Next 7 days" facts=facts>{value}</Metric> }.into_any()
-        });
-
     let score = report
         .savings_outlooks
         .iter()
@@ -242,9 +229,8 @@ fn strip(report: &Dashboard) -> Option<AnyView> {
                     </p>
                     <div class="grid min-w-0 gap-5 text-fg sm:grid-cols-2">{spendable} {plan}</div>
                 </div>
-                <div class=cn([METRIC_STRIP, "xl:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]"])>
+                <div class="metric-strip grid grid-cols-2 gap-3 2xl:grid-cols-4">
                     {month_end}
-                    {week}
                     {unplanned}
                     {savings}
                     {score}
