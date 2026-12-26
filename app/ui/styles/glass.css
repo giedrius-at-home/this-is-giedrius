@@ -148,10 +148,35 @@ p {
   text-wrap: pretty;
 }
 
-/* Fields in a row: a rule on the left of each. */
+/* Figures side by side: a quiet box each, no rules between them. */
 .metric-strip > * {
-  border-left: 1px solid var(--ds-line);
-  padding-left: 1rem;
+  border-radius: var(--radius-md);
+  background: var(--ds-card-muted);
+  padding: 0.75rem;
+}
+@media (width >= 40rem) {
+  .metric-strip > * {
+    padding: 1rem;
+  }
+}
+/* A page's panel is a box of its own (law of common region), so no line has
+   to run across the page to say where one ends and the next begins. */
+section[data-panel] {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem 0.875rem 0.875rem;
+}
+@media (width >= 40rem) {
+  section[data-panel] {
+    padding: 1.25rem;
+  }
+}
+section[data-panel] .flat-section {
+  border-top: 0;
+  padding-top: 0;
+}
+section[data-panel]:has(> button[aria-expanded="false"]) {
+  padding-block: 0.875rem;
 }
 
 /* Popups are solid (unlayered: their bg-card-strong utility would win): text on glass behind them would show through and
