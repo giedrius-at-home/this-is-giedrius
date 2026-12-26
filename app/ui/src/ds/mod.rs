@@ -78,7 +78,7 @@ pub fn button_class(variant: Variant, size: Size) -> String {
 
 #[component]
 pub fn Button(
-    #[prop(optional)] variant: Variant,
+    #[prop(optional, into)] variant: Signal<Variant>,
     #[prop(optional)] size: Size,
     #[prop(optional, into)] class: String,
     #[prop(optional, into)] disabled: Signal<bool>,
@@ -88,13 +88,17 @@ pub fn Button(
     #[prop(optional, into)] title: Option<String>,
     #[prop(optional, into)] label: Option<String>,
     #[prop(optional)] submit: bool,
+    /// To give it the focus.
+    #[prop(optional)]
+    node_ref: NodeRef<html::Button>,
     #[prop(optional, into)] on_click: Option<Callback<leptos::ev::MouseEvent>>,
     children: Children,
 ) -> impl IntoView {
     view! {
         <button
             type=if submit { "submit" } else { "button" }
-            class=cn([button_class(variant, size).as_str(), class.as_str()])
+            node_ref=node_ref
+            class=move || cn([button_class(variant.get(), size).as_str(), class.as_str()])
             disabled=move || disabled.get() || loading.get()
             aria-busy=move || loading.get().then_some("true")
             title=title
@@ -134,6 +138,67 @@ pub fn TextLink(
                 // The page it is on may be gone by then.
                 let _ = on_click.try_run(());
             }
+        >
+            {children()}
+        </button>
+    }
+}
+
+/// A link to another site, in a tab of its own.
+#[component]
+pub fn ExternalLink(
+    #[prop(into)] href: String,
+    #[prop(optional, into)] class: String,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <a
+            href=href
+            target="_blank"
+            rel="noopener noreferrer"
+            class=cn([
+                "rounded-sm font-medium underline underline-offset-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                class.as_str(),
+            ])
+        >
+            {children()}
+        </a>
+    }
+}
+
+/// A quiet button that goes to where the thing beside it is changed.
+#[component]
+pub fn GoButton(
+    #[prop(into)] text: String,
+    #[prop(optional, into)] class: String,
+    on_click: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <Button
+            variant=Variant::Ghost
+            size=Size::Sm
+            class=cn(["shrink-0 text-accent", class.as_str()])
+            on_click=Callback::new(move |_| on_click.run(()))
+        >
+            {text}
+            <Lucide icon=Icon::ArrowRight size=14 />
+        </Button>
+    }
+}
+
+/// One of a few choices, on or off; the caller says if several can be on.
+#[component]
+pub fn ChoiceChip(
+    #[prop(into)] on: Signal<bool>,
+    on_click: Callback<()>,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            aria-pressed=move || on.get().to_string()
+            class=move || step_class(if on.get() { StepState::Current } else { StepState::Upcoming })
+            on:click=move |_| on_click.run(())
         >
             {children()}
         </button>

@@ -11,8 +11,7 @@ use this_is_giedrius_types::report::plans::{PlanStatus, PlannedPaymentView};
 use crate::ds::charts::{BarTone, ProgressBar};
 use crate::ds::patterns::ROW_LIST;
 use crate::ds::{
-    CardTone, Eyebrow, Facts, Heading, Icon, Lucide, Metric, Money, Size, Variant, button_class,
-    card_class, cn, money,
+    CardTone, Eyebrow, Facts, GoButton, Heading, Icon, Lucide, Metric, Money, card_class, cn, money,
 };
 use crate::pages::f;
 use crate::{Tab, state};
@@ -109,14 +108,7 @@ pub fn BudgetExtras(
                     <Eyebrow level=Heading::P>"THIS MONTH ONLY"</Eyebrow>
                     <h3 class="mb-3.5 mt-1.5 text-base font-medium">"Extra income & payments"</h3>
                 </div>
-                <button
-                    type="button"
-                    class=cn([button_class(Variant::Ghost, Size::Sm).as_str(), "shrink-0 text-accent"])
-                    on:click=move |_| app.go(Tab::Plan)
-                >
-                    "Add or remove in Plan "
-                    <Lucide icon=Icon::ArrowRight size=14 />
-                </button>
+                <GoButton text="Add or remove in Plan" on_click=Callback::new(move |()| app.go(Tab::Plan)) />
             </header>
             <div class="grid gap-6 py-4 sm:grid-cols-2">{summaries}</div>
             {projected}

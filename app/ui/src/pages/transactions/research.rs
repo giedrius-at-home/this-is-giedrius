@@ -8,7 +8,7 @@ use this_is_giedrius_types::ai::{MerchantResearchResult, SuggestionPass};
 
 use crate::api::{NoArgs, invoke};
 use crate::ds::patterns::{ACTION_BAR, ERROR_LINE, MUTED};
-use crate::ds::{Button, Field, Help, Input, Variant};
+use crate::ds::{Button, ExternalLink, Field, Help, Input, Variant};
 use crate::state;
 
 #[derive(Serialize)]
@@ -85,9 +85,9 @@ pub fn MerchantResearch(#[prop(into)] id: String) -> impl IntoView {
                                 <article>
                                     <p>{d.excerpt}</p>
                                     {https.then(|| view! {
-                                        <a class="font-medium text-accent hover:underline" href=d.citation.url.clone() target="_blank" rel="noreferrer">
+                                        <ExternalLink href=d.citation.url.clone()>
                                             {d.citation.title.clone()}
-                                        </a>
+                                        </ExternalLink>
                                     })}
                                 </article>
                             }

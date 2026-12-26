@@ -12,12 +12,11 @@ use this_is_giedrius_types::report::closure::{
 
 use super::Wizard;
 use super::transfer::{Hop, LegStatus, legs_of};
-use super::ui::{
-    ACTIONS, CALLOUT, Choice, ERROR_LINE, FOOTNOTE, LIST, SMALL, TextLink, money, options,
-};
+use super::ui::{ACTIONS, CALLOUT, Choice, ERROR_LINE, FOOTNOTE, LIST, SMALL, money, options};
 use crate::ds::patterns::{CARD_GRID, SECTION_BODY, STEP_TEXT, STEP_TITLE};
 use crate::ds::{
-    Button, Checkbox, Size, TABLE, TABLE_CONTAINER, TCELL, TH, TROW, Variant, card_class, cn,
+    Button, Checkbox, Size, TABLE, TABLE_CONTAINER, TCELL, TH, TROW, TextLink, Variant, card_class,
+    cn,
 };
 use crate::pages::plural;
 use crate::settings::{BanksPage, open_banks};

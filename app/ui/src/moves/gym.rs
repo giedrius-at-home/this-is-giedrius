@@ -21,8 +21,8 @@ use crate::api::{Loaded, load};
 use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, CHIPS, HINT, MUTED};
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input, Lucide,
-    Select, SidePanel, Size, Skeleton, StepState, TEXT_AREA, Variant, step_class,
+    Button, Card, CardDescription, CardHeader, CardTitle, ChoiceChip, Field, Heading, Icon, Input,
+    Lucide, Select, SidePanel, Size, Skeleton, TEXT_AREA, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -477,14 +477,12 @@ fn ExerciseForm(
                 <div class="mt-3 grid gap-3">
                     <div class=CHIPS role="group" aria-label="Counted as">
                         {Load::ALL.into_iter().map(|l| view! {
-                            <button
-                                type="button"
-                                aria-pressed=move || (form.load.get() == l).to_string()
-                                class=move || step_class(if form.load.get() == l { StepState::Current } else { StepState::Upcoming })
-                                on:click=move |_| form.count_as(l)
+                            <ChoiceChip
+                                on=Signal::derive(move || form.load.get() == l)
+                                on_click=Callback::new(move |()| form.count_as(l))
                             >
                                 {l.label()}
-                            </button>
+                            </ChoiceChip>
                         }).collect_view()}
                     </div>
                     <Input value=form.name label="Name of the exercise" placeholder="Name" />
@@ -614,16 +612,14 @@ fn KindChips(
                     let (shown, picked) = (name.clone(), name.clone());
                     let on = move || kind.with(|k| *k == name);
                     view! {
-                        <button
-                            type="button"
-                            aria-pressed={let on = on.clone(); move || on().to_string()}
-                            class={let on = on.clone(); move || step_class(if on() { StepState::Current } else { StepState::Upcoming })}
-                            on:click=move |_| kind.update(|k| {
+                        <ChoiceChip
+                            on=Signal::derive({let on = on.clone(); move || on()})
+                            on_click=Callback::new(move |()| kind.update(|k| {
                                 *k = if *k == picked { String::new() } else { picked.clone() };
-                            })
+                            }))
                         >
                             {shown}
-                        </button>
+                        </ChoiceChip>
                     }
                 }).collect_view()}
             </div>
