@@ -86,9 +86,14 @@ const side = new URLSearchParams(location.search);
 const sideScope = side.get('pane') === 'side' ? 'side:' : '';
 export function side_page() { return sideScope ? (side.get('page') || '') : undefined; }
 export function set_split(state) {
-  if (state) document.documentElement.dataset.split = state;
-  else delete document.documentElement.dataset.split;
+  const root = document.documentElement;
+  if ((root.dataset.split || '') === state) return;
+  if (state) root.dataset.split = state;
+  else delete root.dataset.split;
+  // The page's room changed, as when the window does.
+  window.dispatchEvent(new Event('resize'));
 }
+export function split_open() { return !!document.documentElement.dataset.split; }
 export function session_get(key) {
   try { return sessionStorage.getItem(sideScope + key) || ''; } catch (_) { return ''; }
 }
@@ -171,6 +176,7 @@ extern "C" {
     pub fn side_page() -> Option<String>;
     /// `open` or empty: styles read it as `data-split`.
     pub fn set_split(state: &str);
+    pub fn split_open() -> bool;
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
