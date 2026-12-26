@@ -22,8 +22,9 @@ const SIDE_LIST: &str = "grid min-w-0 grid-cols-[minmax(0,1fr)_20rem] items-star
 const COLUMN: &str = "contents";
 const SIDE_MAIN: &str = "grid min-w-0 grid-cols-2 gap-6";
 const SIDE_COLUMN: &str = "grid min-w-0 grid-cols-1 gap-6";
-/// From this window width (1024px) a page with a section menu shows it.
-const MENU_FROM: f64 = 1024.0;
+/// From this window width (1180px) a page with a section menu shows it: below
+/// it, the menu and the app sidebar leave the section too little room.
+const MENU_FROM: f64 = 1180.0;
 /// The menu beside the chosen section.
 const MENU_PAGE: &str = "grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-8";
 const MENU: &str = "flat-section sticky top-10 grid gap-1";
