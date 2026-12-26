@@ -144,8 +144,8 @@ pub fn TabStrip() -> impl IntoView {
                 let here = at == on;
                 view! {
                     <div class=cn([
-                        "flex min-w-24 max-w-52 shrink items-center rounded-t-md border border-b-0",
-                        if here { "border-border bg-card-strong" } else { "border-transparent text-fg-muted hover:bg-border" },
+                        "flex min-w-24 max-w-52 shrink items-center rounded-md",
+                        if here { "bg-card-strong shadow-xs" } else { "text-fg-muted hover:bg-border" },
                     ])>
                         <button
                             type="button"
@@ -177,7 +177,7 @@ pub fn TabStrip() -> impl IntoView {
         // Over the window's drag strip, which would take the clicks.
         <nav
             aria-label="Open tabs"
-            class="relative z-[41] hidden shrink-0 items-end gap-1 overflow-x-auto border-b border-border bg-card-muted px-2 pt-1.5 sm:flex"
+            class="tab-strip relative z-[41] hidden shrink-0 items-center gap-1 overflow-x-auto px-6 pt-2 sm:flex"
             data-tauri-drag-region=""
         >
             {tabs}
@@ -185,7 +185,7 @@ pub fn TabStrip() -> impl IntoView {
                 type="button"
                 aria-label="New tab"
                 title="New tab"
-                class="mb-0.5 flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-border focus-visible:outline-2 focus-visible:outline-ring"
+                class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-border focus-visible:outline-2 focus-visible:outline-ring"
                 on:click=open
             >
                 <Lucide icon=Icon::Plus size=15 />

@@ -275,3 +275,9 @@ html.glass :is([role="tooltip"], [role="dialog"]) {
     margin-right: 0;
   }
 }
+
+/* The page tabs lie on the same desk as the sheet (`src/strip.rs`): no line
+   between them. */
+.tab-strip {
+  background-color: var(--glass-page, var(--ds-page));
+}
