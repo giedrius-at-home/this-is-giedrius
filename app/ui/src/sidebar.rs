@@ -214,28 +214,9 @@ pub fn Sidebar() -> impl IntoView {
         }
     };
     let split = expect_context::<Split>();
-    // Open an app's page as the second side; a wide, open sidebar offers it.
-    let beside = move |to: Which, page: String, name: String| {
-        let label = format!("Open {name} beside");
-        view! {
-            <button
-                type="button"
-                aria-label=label.clone()
-                title=label
-                class=move || cn([
-                    "hidden size-8 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-border hover:text-fg focus-visible:outline-2 focus-visible:outline-ring",
-                    if folded.get() { "" } else { "lg:flex" },
-                ])
-                on:click=move |_| split.open(to, page.clone())
-            >
-                <Lucide icon=Icon::Columns2 size=15 />
-            </button>
-        }
-    };
     let app = move |(to, icon, name): (Which, Icon, &'static str)| {
         let on = move || which.get() == to;
         view! {
-            <div class="flex min-w-0 items-center gap-0.5">
             <button
                 type="button"
                 title=name
@@ -245,7 +226,20 @@ pub fn Sidebar() -> impl IntoView {
                     "min-h-12 gap-3 px-1.5",
                     if on() { "bg-card-strong shadow-xs" } else { "hover:bg-border" },
                 ])
-                on:click=move |_| { nav.wanted.set(None); which.set(to); }
+                // ⌘-click opens it on the right, as dragging it there does.
+                on:click=move |e| {
+                    if (e.meta_key() || e.ctrl_key()) && to != Which::Settings {
+                        split.open(to, String::new());
+                    } else {
+                        nav.wanted.set(None);
+                        which.set(to);
+                    }
+                }
+                on:pointerdown=move |e| {
+                    if to != Which::Settings {
+                        split.hold(&e, to, String::new(), name.to_owned(), false);
+                    }
+                }
             >
                 <span
                     data-accent=accent(to)
@@ -258,8 +252,6 @@ pub fn Sidebar() -> impl IntoView {
                 </span>
                 <span class=words("truncate text-lg font-semibold")>{name}</span>
             </button>
-            {(to != Which::Settings).then(|| beside(to, String::new(), name.to_owned()))}
-            </div>
         }
     };
     view! {
@@ -318,7 +310,6 @@ pub fn Sidebar() -> impl IntoView {
                         {move || format!("{} pages", name_of(which.get()))}
                     </span>
                     <For each=move || nav.pages.get() key=|p| (p.id.clone(), p.name.clone(), p.on) let:page>
-                        <div class="flex min-w-0 items-center gap-0.5">
                         <button
                             type="button"
                             aria-current=page.on.then_some("page")
@@ -327,9 +318,23 @@ pub fn Sidebar() -> impl IntoView {
                                 "min-h-9 px-3 text-sm",
                                 if page.on { "bg-border font-semibold" } else { "font-medium hover:bg-border" },
                             ])
+                            on:pointerdown={
+                                let (id, name) = (page.id.clone(), page.name.clone());
+                                move |e| {
+                                    let app = which.get_untracked();
+                                    if app != Which::Settings {
+                                        split.hold(&e, app, id.clone(), name.clone(), false);
+                                    }
+                                }
+                            }
                             on:click={
                                 let id = page.id.clone();
-                                move |_| {
+                                move |e| {
+                                    let app = which.get_untracked();
+                                    if (e.meta_key() || e.ctrl_key()) && app != Which::Settings {
+                                        split.open(app, id.clone());
+                                        return;
+                                    }
                                     nav.wanted.set(None);
                                     if let Some(go) = nav.choose.get_untracked() {
                                         go.run(id.clone());
@@ -339,9 +344,6 @@ pub fn Sidebar() -> impl IntoView {
                         >
                             <span class="truncate">{page.name.clone()}</span>
                         </button>
-                        {(which.get_untracked() != Which::Settings)
-                            .then(|| beside(which.get_untracked(), page.id.clone(), page.name.clone()))}
-                        </div>
                     </For>
                 </div>
             })}

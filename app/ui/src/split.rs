@@ -7,12 +7,13 @@
 //! says when something was changed (`browser::changed`) so that the other
 //! side reads again.
 
+use leptos::ev;
 use leptos::prelude::*;
 
-use crate::Which;
 use crate::browser;
 use crate::ds::{Icon, Lucide, Size, Variant, button_class};
 use crate::sidebar::{self, Nav};
+use crate::{Apps, Which};
 
 /// Where the open split is kept across a reload.
 const KEPT: &str = "split";
@@ -45,9 +46,54 @@ impl SideView {
     }
 }
 
+/// Where the owner's own width of the second side is kept, in pixels.
+const WIDTH: &str = "split.width";
+/// A press becomes a drag once the pointer has moved this far.
+const SLACK: i32 = 6;
+/// Neither side gets narrower than this.
+const NARROWEST: i32 = 320;
+/// One step of the arrow keys on the divider.
+const STEP: i32 = 40;
+
+/// Something pressed that may be dragged to a side.
+#[derive(Clone, Debug)]
+struct Held {
+    view: SideView,
+    name: String,
+    /// A tab is already on the first side, so it only goes to the second.
+    tab: bool,
+    from: (i32, i32),
+}
+
+/// Where letting go would put what is dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+    First,
+    Second,
+}
+
+/// The zone at `x`: the first side from `left` to `middle`, the second from
+/// there to `right`; none beside them, or below `lg`, where there are no edges.
+fn zone(edges: &[f64], x: i32) -> Option<Zone> {
+    let [left, middle, right] = *edges else {
+        return None;
+    };
+    let x = f64::from(x);
+    (x >= left && x <= right).then_some(if x < middle {
+        Zone::First
+    } else {
+        Zone::Second
+    })
+}
+
 /// The second side, when there is one.
 #[derive(Clone, Copy, Debug)]
-pub struct Split(RwSignal<Option<SideView>>);
+pub struct Split {
+    shown: RwSignal<Option<SideView>>,
+    held: RwSignal<Option<Held>>,
+    /// Set once what is held has moved: where the pointer is over.
+    over: RwSignal<Option<Option<Zone>>>,
+}
 
 impl Split {
     /// Open as it was left.
@@ -61,11 +107,35 @@ impl Split {
             browser::session_set(KEPT, &kept);
             browser::set_split(state);
         });
-        Self(shown)
+        Self {
+            shown,
+            held: RwSignal::new(None),
+            over: RwSignal::new(None),
+        }
     }
 
     pub fn open(self, app: Which, page: String) {
-        self.0.set(Some(SideView { app, page }));
+        self.shown.set(Some(SideView { app, page }));
+    }
+
+    /// The pointer went down on a page: moved far enough, it is dragged.
+    /// Fingers scroll instead.
+    pub fn hold(self, e: &ev::PointerEvent, app: Which, page: String, name: String, tab: bool) {
+        if e.button() != 0 || e.pointer_type() == "touch" || app == Which::Home {
+            return;
+        }
+        self.held.set(Some(Held {
+            view: SideView { app, page },
+            name,
+            tab,
+            from: (e.client_x(), e.client_y()),
+        }));
+    }
+
+    fn let_go(self) {
+        self.held.set(None);
+        self.over.set(None);
+        browser::set_carrying("");
     }
 }
 
@@ -88,16 +158,174 @@ pub fn read_again_on_change(revision: RwSignal<u32>) {
     on_cleanup(move || handle.remove());
 }
 
+/// Follows a page being dragged and shows where it would land, as an editor
+/// does: drop it on the right to split, on the left to open it there.
+#[component]
+pub fn DropZones() -> impl IntoView {
+    let split = expect_context::<Split>();
+    let Apps(which, nav) = expect_context::<Apps>();
+    let moved = window_event_listener(ev::pointermove, move |e| {
+        let Some(held) = split.held.get_untracked() else {
+            return;
+        };
+        // Let go where no event reached us.
+        if e.buttons() & 1 == 0 {
+            split.let_go();
+            return;
+        }
+        let far = (e.client_x() - held.from.0).abs() + (e.client_y() - held.from.1).abs() > SLACK;
+        if split.over.get_untracked().is_none() {
+            if !far {
+                return;
+            }
+            browser::set_carrying("page");
+        }
+        let at = zone(&browser::split_edges(), e.client_x())
+            .filter(|z| !(held.tab && *z == Zone::First));
+        if split.over.get_untracked() != Some(at) {
+            split.over.set(Some(at));
+        }
+    });
+    let dropped = window_event_listener(ev::pointerup, move |_| {
+        let Some(held) = split.held.get_untracked() else {
+            return;
+        };
+        match split.over.get_untracked().flatten() {
+            Some(Zone::Second) => split.open(held.view.app, held.view.page),
+            Some(Zone::First) => {
+                sidebar::ask(nav, held.view.app, &held.view.page);
+                which.set(held.view.app);
+            }
+            None => {}
+        }
+        split.let_go();
+    });
+    let cancelled = window_event_listener(ev::pointercancel, move |_| split.let_go());
+    let escaped = window_event_listener(ev::keydown, move |e| {
+        if e.key() == "Escape" && split.over.get_untracked().is_some() {
+            e.prevent_default();
+            split.let_go();
+        }
+    });
+    on_cleanup(move || {
+        moved.remove();
+        dropped.remove();
+        cancelled.remove();
+        escaped.remove();
+    });
+    move || {
+        let zone = split.over.get()??;
+        let name = split.held.with(|h| h.as_ref().map(|h| h.name.clone()))?;
+        let edges = browser::split_edges();
+        let [left, middle, right] = edges[..] else {
+            return None;
+        };
+        let (from, to, says) = match zone {
+            Zone::First => (left, middle, format!("Open {name} here")),
+            Zone::Second => (middle, right, format!("Open {name} on the right")),
+        };
+        Some(view! {
+            <div
+                aria-hidden="true"
+                class="pointer-events-none fixed inset-y-0 z-50 flex items-center justify-center border-2 border-accent bg-accent-soft opacity-75"
+                style:left=format!("{from}px")
+                style:width=format!("{}px", to - from)
+            >
+                <span class="rounded-md bg-card-strong px-3 py-1.5 text-sm font-semibold shadow-pop">{says}</span>
+            </div>
+        })
+    }
+}
+
+/// The line between the sides, dragged to give either more room.
+#[component]
+fn Divider(width: RwSignal<i32>) -> impl IntoView {
+    let dragging = StoredValue::new(false);
+    let set = move |wanted: i32| {
+        let widest = browser::split_room()
+            .saturating_sub(NARROWEST)
+            .max(NARROWEST);
+        width.set(wanted.clamp(NARROWEST, widest));
+    };
+    let stop = move || {
+        if dragging.get_value() {
+            dragging.set_value(false);
+            browser::set_carrying("");
+            browser::remember(WIDTH, &width.get_untracked().to_string());
+        }
+    };
+    let moved = window_event_listener(ev::pointermove, move |e| {
+        if dragging.get_value() {
+            if e.buttons() & 1 == 0 {
+                stop();
+            } else {
+                set(browser::window_width() - e.client_x());
+            }
+        }
+    });
+    let up = window_event_listener(ev::pointerup, move |_| stop());
+    on_cleanup(move || {
+        moved.remove();
+        up.remove();
+        browser::set_carrying("");
+    });
+    let now = move || {
+        let kept = width.get();
+        if kept > 0 {
+            kept
+        } else {
+            browser::split_width()
+        }
+    };
+    view! {
+        <div
+            role="separator"
+            aria-label="Resize the sides"
+            aria-orientation="vertical"
+            aria-valuenow=now
+            tabindex="0"
+            title="Drag to resize; double-click for the usual width"
+            class="split-divider"
+            on:pointerdown=move |e: ev::PointerEvent| {
+                e.prevent_default();
+                dragging.set_value(true);
+                browser::set_carrying("divider");
+            }
+            on:dblclick=move |_| {
+                width.set(0);
+                browser::remember(WIDTH, "");
+            }
+            on:keydown=move |e| {
+                let step = match e.key().as_str() {
+                    "ArrowLeft" => STEP,
+                    "ArrowRight" => -STEP,
+                    _ => return,
+                };
+                e.prevent_default();
+                set(browser::split_width() + step);
+                browser::remember(WIDTH, &width.get_untracked().to_string());
+            }
+        ></div>
+    }
+}
+
 /// The second side, on a wide window.
 #[component]
 pub fn SplitPane() -> impl IntoView {
     let split = expect_context::<Split>();
-    let shown = Memo::new(move |_| split.0.get());
+    let shown = Memo::new(move |_| split.shown.get());
+    // 0 is the usual width, from the styles.
+    let width = RwSignal::new(browser::remembered(WIDTH).parse::<i32>().unwrap_or(0));
     move || {
         shown.get().map(|view| {
             let name = sidebar::name_of(view.app);
             view! {
-                <aside aria-label="Second side" class="split-pane hidden min-h-0 shrink-0 flex-col border-l border-border lg:flex">
+                <aside
+                    aria-label="Second side"
+                    class="split-pane relative hidden min-h-0 shrink-0 flex-col border-l border-border lg:flex"
+                    style:width=move || (width.get() > 0).then(|| format!("{}px", width.get()))
+                >
+                    <Divider width />
                     <div class="flex items-center justify-between gap-2 border-b border-border bg-card-muted px-3 py-1.5 [.glass_&]:pt-10">
                         <span class="truncate text-sm font-semibold">{name}</span>
                         <button
@@ -105,7 +333,7 @@ pub fn SplitPane() -> impl IntoView {
                             aria-label="Close the second side"
                             title="Close the second side"
                             class=button_class(Variant::Ghost, Size::IconSm)
-                            on:click=move |_| split.0.set(None)
+                            on:click=move |_| split.shown.set(None)
                         >
                             <Lucide icon=Icon::X size=16 />
                         </button>
@@ -131,5 +359,14 @@ mod tests {
         assert_eq!(SideView::from_kept(&view.kept()), Some(view));
         assert_eq!(SideView::from_kept(""), None);
         assert_eq!(SideView::from_kept("|"), None);
+    }
+
+    #[test]
+    fn a_drop_lands_on_the_side_under_the_pointer() {
+        let edges = [200.0, 800.0, 1400.0];
+        assert_eq!(zone(&edges, 100), None);
+        assert_eq!(zone(&edges, 500), Some(Zone::First));
+        assert_eq!(zone(&edges, 900), Some(Zone::Second));
+        assert_eq!(zone(&[], 900), None);
     }
 }

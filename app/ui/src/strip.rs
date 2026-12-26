@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::browser;
 use crate::ds::{Icon, Lucide, cn};
 use crate::sidebar;
+use crate::split::Split;
 use crate::{Apps, Which};
 
 /// Where the tabs are kept.
@@ -81,6 +82,7 @@ impl Strip {
 #[component]
 pub fn TabStrip() -> impl IntoView {
     let Apps(which, nav) = expect_context::<Apps>();
+    let split = expect_context::<Split>();
     let strip = RwSignal::new(Strip::from_kept(&browser::remembered(KEPT)));
     // The tab on screen is wherever the owner is.
     Effect::new(move |_| {
@@ -142,6 +144,7 @@ pub fn TabStrip() -> impl IntoView {
                     _ => format!("{}: {}", sidebar::name_of(app), spot.name),
                 };
                 let here = at == on;
+                let (page, name) = (spot.page.clone(), spot.name.clone());
                 view! {
                     <div class=cn([
                         "flex min-w-24 max-w-52 shrink items-center rounded-md",
@@ -153,6 +156,11 @@ pub fn TabStrip() -> impl IntoView {
                             aria-current=here.then_some("page")
                             class="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-3 text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
                             on:click=move |_| choose(at)
+                            on:pointerdown=move |e| {
+                                if app != Which::Settings {
+                                    split.hold(&e, app, page.clone(), name.clone(), true);
+                                }
+                            }
                         >
                             <span aria-hidden="true" data-accent=sidebar::accent(app) class="size-2 shrink-0 rounded-pill bg-accent"></span>
                             <span class="truncate">{spot.name.clone()}</span>

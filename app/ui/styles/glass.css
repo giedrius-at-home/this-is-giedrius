@@ -281,3 +281,36 @@ html.glass :is([role="tooltip"], [role="dialog"]) {
 .tab-strip {
   background-color: var(--glass-page, var(--ds-page));
 }
+
+/* The divider between the sides of a split: a thin strip to grab, lit while
+   it is pointed at. */
+.split-divider {
+  position: absolute;
+  inset-block: 0;
+  left: -3px;
+  z-index: 42;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.split-divider:hover,
+.split-divider:focus-visible,
+html[data-carrying="divider"] .split-divider {
+  background: var(--ds-accent);
+  outline: none;
+}
+/* While something is dragged the frame must not take the pointer from the
+   page, and nothing is selected. */
+html[data-carrying] iframe {
+  pointer-events: none;
+}
+html[data-carrying] * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-carrying="divider"] * {
+  cursor: col-resize !important;
+}
+html[data-carrying="page"] * {
+  cursor: grabbing !important;
+}

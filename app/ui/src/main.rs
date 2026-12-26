@@ -358,11 +358,12 @@ fn App() -> impl IntoView {
     view! {
         <div class="flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
             <sidebar::Sidebar />
-            <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-split-main="">
                 <strip::TabStrip />
                 <div class="min-h-0 flex-1">{page}</div>
             </div>
             <split::SplitPane />
+            <split::DropZones />
             <sidebar::PhoneBar />
         </div>
     }
