@@ -143,20 +143,15 @@ pub fn BankSyncPanel(
                         {(bad && !is_running).then(|| view! {
                             <div class=cn([ACTIONS, "basis-full"])>
                                 <TextLink on_click=Callback::new(move |_| app.go_manage(ManageSection::Import))>"Upload statement CSV"</TextLink>
-                                <button
-                                    type="button"
-                                    class=crate::ds::button_class(Variant::Secondary, Size::Sm)
-                                    aria-pressed=move || marked().to_string()
-                                    on:click=move |_| csv_imported.update(|c| {
+                                <Button variant=Variant::Secondary size=Size::Sm attr:aria-pressed=move || marked().to_string() on_click=Callback::new(move |_| csv_imported.update(|c| {
                                         if c.contains(&bank) {
                                             c.retain(|b| *b != bank);
                                         } else {
                                             c.push(bank);
                                         }
-                                    })
-                                >
+                                    }))>
                                     {move || if marked() { "✓ CSV imported — undo" } else { "Mark CSV imported" }}
-                                </button>
+                                </Button>
                                 <small class=cn([SMALL, "basis-full"])>
                                     {move || if marked() { "Counts as synced." } else { "Will be recorded as missing." }}
                                 </small>

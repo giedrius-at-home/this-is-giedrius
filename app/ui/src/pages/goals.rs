@@ -9,10 +9,12 @@ use this_is_giedrius_types::report::Currency;
 use this_is_giedrius_types::report::wishes::{GoalOutlook, GoalStatus, HabitCut, WishesView};
 
 use crate::api::{NoArgs, load};
+use crate::ds::Button;
+use crate::ds::Table;
 use crate::ds::patterns::{HINT, PAGE_SECTION, TITLE_BLOCK};
 use crate::ds::{
     Badge, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Field, Input, METRIC_STRIP, Metric,
-    Size, TABLE, TABLE_CONTAINER, TCELL, TH, TH_NUM, TROW, Tone, Variant, button_class, cn,
+    Size, TABLE_CONTAINER, TCELL, TH, TH_NUM, TROW, Tone, Variant, cn,
 };
 use crate::{Tab, format, state};
 
@@ -345,7 +347,7 @@ fn overview(view: &WishesView, hours: u32) -> Option<AnyView> {
                     {fund_metric}
                 </div>
                 <div class=cn([TABLE_CONTAINER, "mt-6"])>
-                    <table class=TABLE>
+                    <Table>
                         <thead>
                             <tr>
                                 <th class=cn([TH, "text-left"])>"Goal"</th>
@@ -358,7 +360,7 @@ fn overview(view: &WishesView, hours: u32) -> Option<AnyView> {
                             </tr>
                         </thead>
                         <tbody>{goals}{fund_row}</tbody>
-                    </table>
+                    </Table>
                 </div>
             </section>
         }
@@ -469,7 +471,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
             <section class="min-w-0" aria-label="Where to spend less">
                 <Eyebrow><span title=CUTS_NOTE>"TO CLOSE THE GAP, A MONTH"</span></Eyebrow>
                 <div class=cn([TABLE_CONTAINER, "mt-3"])>
-                    <table class=TABLE>
+                    <Table>
                         <thead>
                             <tr>
                                 <th class=cn([TH, "text-left"])>"Group"</th>
@@ -479,7 +481,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
                             </tr>
                         </thead>
                         <tbody>{rows}</tbody>
-                    </table>
+                    </Table>
                 </div>
             </section>
         }
@@ -500,7 +502,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
                         <section class="min-w-0" aria-label="Goals at current habits">
                             <Eyebrow>"AT CURRENT HABITS"</Eyebrow>
                             <div class=cn([TABLE_CONTAINER, "mt-3"])>
-                                <table class=TABLE>
+                                <Table>
                                     <thead>
                                         <tr>
                                             <th class=cn([TH, "text-left"])>"Goal"</th>
@@ -511,7 +513,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
                                         </tr>
                                     </thead>
                                     <tbody>{goals}{fund}</tbody>
-                                </table>
+                                </Table>
                             </div>
                         </section>
                         {cuts}
@@ -553,13 +555,9 @@ fn card(view: &WishesView, hours: RwSignal<String>) -> Option<AnyView> {
                             <Eyebrow><span title=HABITS_NOTE>"WHAT YOUR GOALS ASK OF YOUR SPENDING"</span></Eyebrow>
                             <CardTitle>"Goals"</CardTitle>
                         </div>
-                        <button
-                            type="button"
-                            class=button_class(Variant::Ghost, Size::Sm)
-                            on:click=move |_| app.go(Tab::Wishes)
-                        >
+                        <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| app.go(Tab::Wishes))>
                             "Edit wishes and the fund →"
-                        </button>
+                        </Button>
                     </CardHeader>
                     {figures}
                     {bar}

@@ -5,6 +5,7 @@ use rust_decimal::{Decimal, RoundingStrategy};
 use this_is_giedrius_types::report::outlook::{SavingsOutlook, ThreeDaySignal};
 use this_is_giedrius_types::report::{Currency, Dashboard};
 
+use crate::ds::Table;
 use crate::ds::charts::{LineChart, Series, fmt, series_color};
 use crate::ds::patterns::{
     ACTION_NAME, CARD_LABEL, COLUMN, Disclosure, EXPLAINER, INSIGHT_CARD, PENDING_CARD,
@@ -12,7 +13,7 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     Badge, Card, CardDescription, CardHeader, CardTitle, Eyebrow, Facts, Heading, METRIC_STRIP,
-    Metric, Money, TABLE, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM, TROW, Tone, cn, money,
+    Metric, Money, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM, TROW, Tone, cn, money,
 };
 use crate::format;
 use crate::pages::{f, with_report};
@@ -358,7 +359,7 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
             <Disclosure class=EXPLAINER summary_class="font-medium" summary="Unplanned spending, month by month">
                 <Facts rows=evidence class="max-w-md" />
                 <div tabindex="0" role="region" aria-label="Unplanned spending by month" class=TABLE_CONTAINER>
-                    <table class=TABLE data-density="md">
+                    <Table density="md">
                         <caption class=CAPTION>"Unplanned spending by month"</caption>
                         <thead class="text-left">
                             <tr class=cn([TROW, "border-t-0"])>
@@ -370,7 +371,7 @@ pub fn SavingsOutlookPanel(report: Dashboard, currency_code: String) -> impl Int
                             </tr>
                         </thead>
                         <tbody>{history}</tbody>
-                    </table>
+                    </Table>
                 </div>
             </Disclosure>
         </div>

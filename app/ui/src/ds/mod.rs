@@ -9,6 +9,7 @@ pub mod icons;
 pub mod money_plan;
 pub mod panel;
 pub mod patterns;
+mod select;
 pub mod side;
 pub mod suggest;
 
@@ -18,6 +19,7 @@ pub use icons::{Icon, Lucide};
 pub use panel::{
     PanelAction, PanelFrame, PanelList, SWITCHER, SWITCHER_ROW, SectionMenu, menu_beside,
 };
+pub use select::{Choice, SelectBox};
 pub use side::{Pages, SidePanel, on_screen};
 pub use suggest::{SUGGESTION_GRID, Suggestion};
 
@@ -621,44 +623,32 @@ pub fn Select(
     value: RwSignal<String>,
     #[prop(into)] options: Signal<Vec<(String, String)>>,
     #[prop(optional, into)] class: String,
-    #[prop(optional, into)] id: Option<String>,
-    #[prop(optional, into)] label: Option<String>,
+    #[prop(optional, into)] id: MaybeProp<String>,
+    #[prop(optional, into)] label: MaybeProp<String>,
     #[prop(optional, into)] disabled: Signal<bool>,
     /// Runs with the picked value, after `value` is set.
     #[prop(optional)]
     on_change: Option<Callback<String>>,
 ) -> impl IntoView {
+    let picked = Callback::new(move |v: String| {
+        value.set(v.clone());
+        if let Some(f) = on_change {
+            f.run(v);
+        }
+    });
     view! {
-        <div class="relative w-full">
-            <select
-                id=id
-                aria-label=label
-                class=cn([CONTROL, "appearance-none pr-9", class.as_str()])
-                disabled=move || disabled.get()
-                on:change=move |e| {
-                    let v = event_target_value(&e);
-                    value.set(v.clone());
-                    if let Some(f) = on_change {
-                        f.run(v);
-                    }
-                }
-                prop:value=move || value.get()
-            >
-                {move || {
-                    options
-                        .get()
-                        .into_iter()
-                        .map(|(v, l)| {
-                            let selected = v == value.get_untracked();
-                            view! { <option value=v selected=selected>{l}</option> }
-                        })
-                        .collect_view()
-                }}
-            </select>
-            <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-fg-muted">
-                <Lucide icon=Icon::ChevronDown size=16 />
-            </span>
-        </div>
+        <SelectBox value=value on_change=picked class id label disabled>
+            {move || {
+                options
+                    .get()
+                    .into_iter()
+                    .map(|(v, l)| {
+                        let selected = v == value.get_untracked();
+                        view! { <option value=v selected=selected>{l}</option> }
+                    })
+                    .collect_view()
+            }}
+        </SelectBox>
     }
 }
 
@@ -1048,6 +1038,17 @@ pub const TROW: &str = "border-t border-line";
 pub const TCELL: &str = "px-2 py-2.5 align-top group-data-[density=sm]/table:py-1.5";
 pub const TCELL_NUM: &str = "px-2 py-2.5 align-top group-data-[density=sm]/table:py-1.5 text-right tabular-nums whitespace-nowrap";
 pub const TABLE_CONTAINER: &str = "w-full overflow-x-auto rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/// The one table: ruled rows in the app's type. `density` "sm" or "md" sets
+/// how tight its rows are.
+#[component]
+pub fn Table(
+    #[prop(optional, into)] class: String,
+    #[prop(optional)] density: Option<&'static str>,
+    children: Children,
+) -> impl IntoView {
+    view! { <table class=cn([TABLE, class.as_str()]) data-density=density>{children()}</table> }
+}
 
 #[component]
 pub fn MonthSwitcher(

@@ -22,14 +22,14 @@ use wasm_bindgen::prelude::*;
 
 use super::ui::{ERROR, FEEDBACK, FILE_INPUT, Messages, Ops, local_date};
 use crate::api::{Loaded, NoArgs, invoke, load};
+use crate::ds::Table;
 use crate::ds::patterns::{
     DD, DETAILS_LIST, Disclosure, FACT_ROW, FILE_FORM, HINT, LIST_STACK, MUTED, ROW_TITLE,
     SECTION_STACK, SUBLINE, TOOLBAR,
 };
 use crate::ds::{
     Badge, Button, CONTROL, Card, CardHeader, CardTitle, FactsRow, Field, Heading, Help, Input,
-    Select, Size, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone, Variant, cn,
-    money,
+    Select, Size, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone, Variant, cn, money,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::closure::bank_sync::SyncArgs;
@@ -599,7 +599,7 @@ fn BalanceCheck(
         .collect_view();
     Some(view! {
         <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label="Bank and ledger balances">
-            <table class=TABLE data-density="sm">
+            <Table density="sm">
                 <thead class="text-left">
                     <tr>
                         <th class=TH>"Synced account"</th>
@@ -610,7 +610,7 @@ fn BalanceCheck(
                     </tr>
                 </thead>
                 <tbody>{rows}</tbody>
-            </table>
+            </Table>
         </div>
     })
 }
@@ -663,7 +663,7 @@ fn AccountTable(name: String, accounts: Vec<BankAccount>) -> impl IntoView {
     let table_label = format!("{name} accounts");
     Some(view! {
         <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label=table_label>
-            <table class=TABLE data-density="sm">
+            <Table density="sm">
                 <thead class="text-left">
                     <tr>
                         <th class=TH>"Account"</th>
@@ -673,7 +673,7 @@ fn AccountTable(name: String, accounts: Vec<BankAccount>) -> impl IntoView {
                     </tr>
                 </thead>
                 <tbody>{rows}</tbody>
-            </table>
+            </Table>
         </div>
     })
 }
@@ -882,7 +882,7 @@ fn ConsentCard(
             view! {
                 <div class=LIST_STACK>
                     <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label="Shared bank accounts">
-                        <table class=TABLE data-density="sm">
+                        <Table density="sm">
                             <thead class="text-left">
                                 <tr>
                                     <th class=TH>"Bank account"</th>
@@ -890,7 +890,7 @@ fn ConsentCard(
                                 </tr>
                             </thead>
                             <tbody>{rows}</tbody>
-                        </table>
+                        </Table>
                     </div>
                     {(!required.is_empty()).then(|| view! {
                         <span title="The previous connection filled these accounts."><FactsRow rows=vec![("Keep mapped".to_owned(), required.join(", "))] /></span>

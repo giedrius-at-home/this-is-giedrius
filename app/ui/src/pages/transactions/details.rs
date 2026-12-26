@@ -11,8 +11,9 @@ use wasm_bindgen::JsValue;
 
 use super::{Choice, clean_error, options};
 use crate::api::invoke;
+use crate::ds::Button;
 use crate::ds::patterns::{ACTIONS, Disclosure, DisclosureKind, FIELD, SECTION_BODY, WARNING_LINE};
-use crate::ds::{Badge, CONTROL, Field, Help, Size, Tone, Variant, button_class, cn};
+use crate::ds::{Badge, CONTROL, Field, Help, Size, Tone, Variant, cn};
 use crate::state;
 
 const OWNER_TAGS_LIMIT: usize = 20;
@@ -320,13 +321,9 @@ pub fn TransactionDetails(
                                             {move || {
                                                 let s = s3.clone();
                                                 (get(&current().values, key) != s).then(|| view! {
-                                                    <button
-                                                        type="button"
-                                                        class=button_class(Variant::Ghost, Size::Sm)
-                                                        on:click=move |_| edit(key, s.clone())
-                                                    >
+                                                    <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| edit(key, s.clone()))>
                                                         "Use"
-                                                    </button>
+                                                    </Button>
                                                 })
                                             }}
                                         </div>
@@ -363,10 +360,7 @@ pub fn TransactionDetails(
                         view! {
                             <div class=ACTIONS>
                                 <Badge tone=Tone::Neutral>{text.get_value()}</Badge>
-                                <button
-                                    type="button"
-                                    class=button_class(Variant::Ghost, Size::Sm)
-                                    on:click=move |_| {
+                                <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| {
                                         let mut existing = if draft.with_untracked(Option::is_some) {
                                             parse_tags(&tags.get_untracked())
                                         } else {
@@ -380,10 +374,9 @@ pub fn TransactionDetails(
                                             }
                                             editing(true);
                                         }
-                                    }
-                                >
+                                    })>
                                     "Add tag"
-                                </button>
+                                </Button>
                             </div>
                         }
                     })
@@ -441,26 +434,16 @@ pub fn TransactionDetails(
                     ></textarea>
                 </Field>
                 <div class=ACTIONS>
-                    <button
-                        type="button"
-                        class=button_class(Variant::Primary, Size::Md)
-                        disabled=move || draft.get().is_none() || busy.get() || !bulk_complete()
-                        on:click=move |_| save()
-                    >
+                    <Button disabled=Signal::derive(move || draft.get().is_none() || busy.get() || !bulk_complete()) on_click=Callback::new(move |_| save())>
                         {move || if busy.get() { "Saving…" } else { "Save details" }}
-                    </button>
-                    <button
-                        type="button"
-                        class=button_class(Variant::Ghost, Size::Md)
-                        disabled=move || draft.get().is_none() || busy.get()
-                        on:click=move |_| {
+                    </Button>
+                    <Button variant=Variant::Ghost disabled=Signal::derive(move || draft.get().is_none() || busy.get()) on_click=Callback::new(move |_| {
                             draft.set(None);
                             message.set(String::new());
                             editing(false);
-                        }
-                    >
+                        })>
                         "Discard edits"
-                    </button>
+                    </Button>
                 </div>
             </fieldset>
             {move || {

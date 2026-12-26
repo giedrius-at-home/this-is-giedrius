@@ -14,12 +14,13 @@ use wasm_bindgen::prelude::*;
 use super::ui::{
     CONTROLS, FIELDSET, FILE_INPUT, Ops, frame, load_workspace, with_workspace, workspace_loaded,
 };
+use crate::ds::Table;
 use crate::ds::patterns::{
     ACTIONS, CHECK_SLOT, MUTED, OPTION, ROW_TITLE, SUBLINE, TITLE, WARNING_LINE,
 };
 use crate::ds::{
     Button, CONTROL, Card, CardTitle, CardTone, Checkbox, Field, Heading, Help, Money, Select,
-    TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, cn,
+    TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::state;
@@ -298,7 +299,7 @@ fn PreviewView(
                     .collect_view()}
             </div>
             <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label="CSV import preview">
-                <table class=TABLE data-density="md">
+                <Table density="md">
                     <thead class="text-left">
                         <tr>
                             <th class=TH>"Line"</th>
@@ -327,7 +328,7 @@ fn PreviewView(
                             })
                             .collect_view()}
                     </tbody>
-                </table>
+                </Table>
             </div>
             {more.map(|m| view! { <p class=MUTED>{m}</p> })}
             {rejected

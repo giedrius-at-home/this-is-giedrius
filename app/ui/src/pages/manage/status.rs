@@ -291,14 +291,10 @@ fn CategoryReview(review: Loaded<ReviewReport>) -> impl IntoView {
                     <h3 class=TITLE>
                         {if count == 0 { "Nothing to review" } else { "Waiting for you" }}
                     </h3>
-                    <button
-                        type="button"
-                        class=cn([crate::ds::button_class(Variant::Ghost, Size::Sm).as_str(), "-ml-3 mt-2 text-accent"])
-                        on:click=move |_| app.go(crate::Tab::Transactions)
-                    >
+                    <Button variant=Variant::Ghost size=Size::Sm class="-ml-3 mt-2 text-accent" on_click=Callback::new(move |_| app.go(crate::Tab::Transactions))>
                         "Review in Transactions "
                         <Lucide icon=Icon::ArrowRight size=14 />
-                    </button>
+                    </Button>
                 }
             }}
         </Card>

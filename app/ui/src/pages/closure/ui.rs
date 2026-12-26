@@ -13,8 +13,8 @@ use this_is_giedrius_types::report::closure::{
 use wasm_bindgen::JsValue;
 
 use crate::api::{NoArgs, invoke};
-use crate::ds::patterns::{FIELD, FIELD_LABEL, SELECT_CHEVRON, SELECT_WRAP, STEP_TITLE};
-use crate::ds::{CONTROL, Icon, Lucide, card_class, cn};
+use crate::ds::patterns::{FIELD, FIELD_LABEL, STEP_TITLE};
+use crate::ds::{CONTROL, card_class, cn};
 use crate::format;
 
 pub use crate::ds::patterns::{ACTIONS, ERROR, ERROR_LINE, INLINE_FORM, SMALL};
@@ -78,49 +78,7 @@ pub fn FieldBox(
     }
 }
 
-/// The site's `Select` with a change handler; `options` are
-/// (value, label, disabled) triples.
-#[component]
-pub fn Choice(
-    #[prop(into)] value: Signal<String>,
-    #[prop(into)] options: Signal<Vec<(String, String, bool)>>,
-    on_change: Callback<String>,
-    #[prop(optional, into)] id: Option<String>,
-    #[prop(optional, into)] label: Option<String>,
-    #[prop(optional, into)] title: Option<String>,
-    #[prop(optional, into)] disabled: Signal<bool>,
-) -> impl IntoView {
-    view! {
-        <div class=SELECT_WRAP>
-            <select
-                id=id
-                aria-label=label
-                title=title
-                class=cn([CONTROL, "appearance-none pr-9"])
-                disabled=move || disabled.get()
-                on:change=move |e| {
-                    let _ = on_change.try_run(event_target_value(&e));
-                }
-                prop:value=move || value.get()
-            >
-                {move || {
-                    let current = value.get();
-                    options
-                        .get()
-                        .into_iter()
-                        .map(|(v, l, off)| {
-                            let selected = v == current;
-                            view! { <option value=v selected=selected disabled=off>{l}</option> }
-                        })
-                        .collect_view()
-                }}
-            </select>
-            <span class=SELECT_CHEVRON>
-                <Lucide icon=Icon::ChevronDown size=16 />
-            </span>
-        </div>
-    }
-}
+pub use crate::ds::Choice;
 
 /// `(value, label)` pairs as enabled options.
 pub fn options<I, A, B>(items: I) -> Vec<(String, String, bool)>

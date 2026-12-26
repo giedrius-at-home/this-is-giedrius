@@ -11,8 +11,9 @@ use this_is_giedrius_types::report::review::{
 
 use super::{Choice, clean_error, options};
 use crate::api::invoke;
+use crate::ds::Button;
 use crate::ds::patterns::{Disclosure, DisclosureKind, FORM_FIELD, HINT, INLINE_FORM, MUTED};
-use crate::ds::{Field, Help, Size, Variant, button_class, cn};
+use crate::ds::{Field, Help, Size, Variant};
 use crate::state;
 
 #[derive(Serialize)]
@@ -154,18 +155,13 @@ pub fn CategoryConsolidation(catalog: CategoryCatalog) -> impl IntoView {
                                     <br />
                                     <small class=HINT>{pair.reason}</small>
                                 </span>
-                                <button
-                                    type="button"
-                                    class=button_class(Variant::Secondary, Size::Sm)
-                                    disabled=move || busy.get()
-                                    on:click=move |_| {
+                                <Button variant=Variant::Secondary size=Size::Sm disabled=Signal::derive(move || busy.get()) on_click=Callback::new(move |_| {
                                         source.set(s.clone());
                                         target.set(t.clone());
                                         preview.set(None);
-                                    }
-                                >
+                                    })>
                                     "Review pair"
-                                </button>
+                                </Button>
                             </div>
                         }
                     })
@@ -191,17 +187,12 @@ pub fn CategoryConsolidation(catalog: CategoryCatalog) -> impl IntoView {
                             }
                         })
                         .collect_view()}
-                    <button
-                        type="button"
-                        class=button_class(Variant::Secondary, Size::Md)
-                        disabled=move || {
+                    <Button variant=Variant::Secondary disabled=Signal::derive(move || {
                             let (s, t) = (source.get(), target.get());
                             busy.get() || s.is_empty() || t.is_empty() || s == t
-                        }
-                        on:click=move |_| submit(false)
-                    >
+                        }) on_click=Callback::new(move |_| submit(false))>
                         "Preview consolidation"
-                    </button>
+                    </Button>
                 </div>
                 {move || preview.get().map(|p| view! {
                     <div class="grid gap-3 rounded-lg border border-border bg-card-strong p-3 text-sm">
@@ -211,14 +202,9 @@ pub fn CategoryConsolidation(catalog: CategoryCatalog) -> impl IntoView {
                                 p.count, p.source, p.target
                             )}
                         </p>
-                        <button
-                            type="button"
-                            class=cn([button_class(Variant::Primary, Size::Md).as_str(), "justify-self-start"])
-                            disabled=move || busy.get()
-                            on:click=move |_| submit(true)
-                        >
+                        <Button class="justify-self-start" disabled=Signal::derive(move || busy.get()) on_click=Callback::new(move |_| submit(true))>
                             {move || if busy.get() { "Consolidating…" } else { "Confirm consolidation" }}
-                        </button>
+                        </Button>
                     </div>
                 })}
                 {move || {

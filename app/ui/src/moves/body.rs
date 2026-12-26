@@ -15,11 +15,12 @@ use serde_json::json;
 
 use super::{Refusal, Tab, day_label, js, send, state};
 use crate::api::{Loaded, invoke, load};
+use crate::ds::Table;
 use crate::ds::charts::{Line, LineChart, Series};
 use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
     Button, CONTROL, Card, CardHeader, CardTitle, Field, Heading, Help, Icon, Input, Lucide,
-    Select, Size, Skeleton, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
+    Select, Size, Skeleton, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -242,7 +243,7 @@ fn trends(body: &Body) -> impl IntoView + use<> {
         {chart}
         {compared}
         <div class=TABLE_CONTAINER>
-            <table class=TABLE>
+            <Table>
                 <thead><tr>
                     <th class=TH>"Measurement"</th>
                     <th class=TH_NUM>"Latest"</th>
@@ -279,7 +280,7 @@ fn trends(body: &Body) -> impl IntoView + use<> {
                         }
                     }).collect_view()}
                 </tbody>
-            </table>
+            </Table>
         </div>
         <Refusal error />
     }
@@ -574,7 +575,7 @@ fn Scans(scans: Signal<Vec<Scan>>) -> impl IntoView {
                     let shown = &SCAN_FIELDS[..7];
                     view! {
                         <div class=TABLE_CONTAINER>
-                            <table class=cn_scan_table()>
+                            <Table class="min-w-[40rem]">
                                 <thead><tr>
                                     <th class=TH>"Scan"</th>
                                     {shown.iter().map(|(_, label, unit)| view! {
@@ -610,7 +611,7 @@ fn Scans(scans: Signal<Vec<Scan>>) -> impl IntoView {
                                         }
                                     }).collect_view()}
                                 </tbody>
-                            </table>
+                            </Table>
                         </div>
                     }.into_any()
                 }}
@@ -618,10 +619,6 @@ fn Scans(scans: Signal<Vec<Scan>>) -> impl IntoView {
             </div>
         </Card>
     }
-}
-
-fn cn_scan_table() -> String {
-    format!("{TABLE} min-w-[40rem]")
 }
 
 /// The panels of Body. A movable one reads its own data where its page is not around it.

@@ -20,8 +20,8 @@ use crate::ds::{
     CardTitle, CardTone, Checkbox, Confirm, EmptyState, Eyebrow, Facts, FactsRow, Field, Heading,
     Help, Icon, Input, Lucide, METRIC_STRIP, Metric, Money, MonthSwitcher, MultiSelect, PanelFrame,
     Popup, SUGGESTION_GRID, SWITCHER, SegmentedControl, Select, SidePanel, Size, Skeleton, Slider,
-    Spinner, Stat, StepState, Suggestion, Switch, TABLE, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER,
-    TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Tone, Variant, cn, step_class,
+    Spinner, Stat, StepState, Suggestion, Switch, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL,
+    TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Table, Tone, Variant, cn, step_class,
 };
 
 const PARTS: [&str; 8] = [
@@ -574,7 +574,7 @@ fn Data() -> impl IntoView {
         </Group>
         <Group title="Table">
             <div class=TABLE_CONTAINER>
-                <table class=TABLE>
+                <Table>
                     <thead>
                         <tr>
                             <th class=cn([TH, "text-left"])>"Group"</th>
@@ -594,7 +594,7 @@ fn Data() -> impl IntoView {
                             })
                             .collect_view()}
                     </tbody>
-                </table>
+                </Table>
             </div>
         </Group>
         <Group title="Board and cards">
