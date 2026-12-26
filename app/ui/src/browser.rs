@@ -107,7 +107,8 @@ export function go_to(address) { location.href = address; }
 export function hash() { return location.hash; }
 // The page scrolls inside the app's surface, not the window.
 export function scroll_to_top() {
-  const page = document.querySelector('.app-surface');
+  // An app kept for its open panel is drawn too, hidden.
+  const page = [...document.querySelectorAll('.app-surface')].find((p) => p.offsetParent !== null);
   if (page) page.scrollTo({ top: 0 });
 }
 // Bring the element `id` to the top of the page, once it is drawn.

@@ -229,7 +229,7 @@ impl Which {
 
 /// Which app is on screen, for the sidebar and for a link into another app.
 #[derive(Clone, Copy, Debug)]
-struct Apps(RwSignal<Which>);
+struct Apps(RwSignal<Which>, sidebar::Nav);
 
 /// Leave the app on screen for the Settings app, at `section`.
 pub fn open_settings(section: settings::Section) {
@@ -243,13 +243,24 @@ pub fn open_money(tab: Tab) {
     let at = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0);
     browser::session_set("money.tab", &at.to_string());
     browser::session_set("money.own-tab", "");
-    expect_context::<Apps>().0.set(Which::Money);
+    switch_to(Which::Money, tab.id());
 }
 
 /// Leave the app on screen for Move, at one of its tabs.
 pub fn open_move(tab: moves::Tab) {
     moves::keep_tab(tab);
-    expect_context::<Apps>().0.set(Which::Move);
+    switch_to(Which::Move, tab.id());
+}
+
+/// Show `app` at its page `page`. One kept for its open panel does not read
+/// the choice kept for it again, so it is also told.
+fn switch_to(app: Which, page: &'static str) {
+    let Apps(which, nav) = expect_context::<Apps>();
+    which.set(app);
+    set_timeout(
+        move || sidebar::go(nav, page.to_owned()),
+        std::time::Duration::ZERO,
+    );
 }
 
 /// Leave the app on screen for Learn.
@@ -261,7 +272,9 @@ pub fn open_learn() {
 fn App() -> impl IntoView {
     let host = browser::host_name();
     let which = RwSignal::new(Which::from_address(&browser::hash(), &host));
-    provide_context(Apps(which));
+    let nav = sidebar::Nav::new();
+    provide_context(nav);
+    provide_context(Apps(which, nav));
     let settings_section = RwSignal::new(settings::Section::General);
     browser::keep_choice(
         "settings.section",
@@ -309,15 +322,29 @@ fn App() -> impl IntoView {
     {
         let _ = root.class_list().add_1("glass");
     }
-    let nav = sidebar::Nav::new();
-    provide_context(nav);
-    let page = move || match which.get() {
-        Which::Home => view! { <Home which /> }.into_any(),
-        Which::Day => view! { <day::MyDay /> }.into_any(),
-        Which::Money => view! { <Money /> }.into_any(),
-        Which::Move => view! { <moves::Move /> }.into_any(),
-        Which::Learn => view! { <learn::Learn /> }.into_any(),
-        Which::Settings => view! { <settings::Settings /> }.into_any(),
+    // An app left with a side panel open is kept, so nothing typed is lost.
+    let page = move || {
+        view! {
+            <Pages
+                shown=Signal::derive(move || which.get().hash().to_owned())
+                class="h-full min-w-0"
+                page=Callback::new(move |key: String| {
+                    let app = Which::from_address(&key, "");
+                    let own = sidebar::Nav::new();
+                    provide_context(own);
+                    let on_screen = ds::on_screen();
+                    sidebar::show_while(own, nav, move || which.get() == app && on_screen());
+                    match app {
+                        Which::Home => view! { <Home which /> }.into_any(),
+                        Which::Day => view! { <day::MyDay /> }.into_any(),
+                        Which::Money => view! { <Money /> }.into_any(),
+                        Which::Move => view! { <moves::Move /> }.into_any(),
+                        Which::Learn => view! { <learn::Learn /> }.into_any(),
+                        Which::Settings => view! { <settings::Settings /> }.into_any(),
+                    }
+                })
+            />
+        }
     };
     // The second side of a split is the app alone.
     if split::embedded() {
@@ -419,8 +446,13 @@ fn Money() -> impl IntoView {
     on_forecast.forget();
 
     // ⌘R refreshes; the tab bar has the tabs' keys.
+    let shown = ds::on_screen();
     let handle = window_event_listener(ev::keydown, move |e| {
-        if e.key() == "r" && e.meta_key() && !(e.shift_key() || e.alt_key() || e.ctrl_key()) {
+        if shown()
+            && e.key() == "r"
+            && e.meta_key()
+            && !(e.shift_key() || e.alt_key() || e.ctrl_key())
+        {
             e.prevent_default();
             app.refresh();
         }

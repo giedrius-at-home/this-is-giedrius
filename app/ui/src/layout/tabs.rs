@@ -118,7 +118,11 @@ pub fn Tabs(
         (shown, hidden.unwrap_or(true))
     });
     // ⌘1–9 pick a tab of the bar by position, Esc leaves Edit layout.
+    let shown_app = crate::ds::on_screen();
     let handle = window_event_listener(ev::keydown, move |e| {
+        if !shown_app() {
+            return;
+        }
         if e.key() == "Escape" {
             if layout.editing().get_untracked() && !escape_taken() {
                 layout.set_editing(false);

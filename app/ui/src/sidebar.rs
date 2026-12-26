@@ -51,6 +51,18 @@ impl Nav {
     }
 }
 
+/// Each app lists its pages in a `Nav` of its own, since one kept for its
+/// open panel stays drawn; the sidebar shows the list of the one on screen.
+pub fn show_while(own: Nav, sidebar: Nav, on_screen: impl Fn() -> bool + 'static) {
+    Effect::new(move |_| {
+        let (pages, choose) = (own.pages.get(), own.choose.get());
+        if on_screen() {
+            sidebar.pages.set(pages);
+            sidebar.choose.set(choose);
+        }
+    });
+}
+
 /// Take the app on screen to its page `id`.
 pub fn go(nav: Nav, id: String) {
     if let Some(choose) = nav.choose.get_untracked() {
@@ -72,8 +84,8 @@ pub fn list_pages(
         }
     });
     on_cleanup(move || {
-        nav.pages.set(Vec::new());
-        nav.choose.set(None);
+        nav.pages.try_set(Vec::new());
+        nav.choose.try_set(None);
     });
 }
 

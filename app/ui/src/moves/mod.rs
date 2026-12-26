@@ -39,7 +39,7 @@ impl Tab {
     const ALL: [Self; 5] = [Self::Today, Self::Gym, Self::Food, Self::Body, Self::Plan];
 
     /// Its id in the saved layout; its page has the same one.
-    fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::Today => "today",
             Self::Gym => "gym",

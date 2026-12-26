@@ -16,7 +16,7 @@ pub use arrange::{Confirm, DropTarget, EditBar, Gallery, TabChip};
 pub use cn::cn;
 pub use icons::{Icon, Lucide};
 pub use panel::{PanelAction, PanelFrame, PanelList};
-pub use side::{Pages, SidePanel};
+pub use side::{Pages, SidePanel, on_screen};
 pub use suggest::{SUGGESTION_GRID, Suggestion};
 
 use leptos::html;
