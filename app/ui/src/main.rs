@@ -21,6 +21,7 @@ mod layout;
 mod learn;
 mod moves;
 mod pages;
+mod pairs;
 mod plots;
 mod settings;
 mod shell;
@@ -352,9 +353,11 @@ fn App() -> impl IntoView {
     // The second side of a split is the app alone.
     if split::embedded() {
         split::go_to_asked_page(nav, which.get_untracked());
+        pairs::report(nav, which);
         return view! { <div class="h-full min-w-0 font-sans text-fg">{page}</div> }.into_any();
     }
     provide_context(split::Split::new());
+    provide_context(pairs::Pairs::new());
     view! {
         <div class="flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
             <sidebar::Sidebar />

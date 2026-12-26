@@ -12,6 +12,7 @@ use leptos::prelude::*;
 
 use crate::browser;
 use crate::ds::{Icon, Lucide, Size, Variant, button_class};
+use crate::pairs::{self, Page, SavePair};
 use crate::sidebar::{self, Nav};
 use crate::{Apps, Which};
 
@@ -30,6 +31,15 @@ impl SideView {
     /// The frame's address, relative to this page's own.
     fn address(&self) -> String {
         format!("?pane=side&page={}{}", self.page, self.app.hash())
+    }
+
+    /// The address with the load's number in it: the frame stays the same
+    /// element, and only a new address loads it again.
+    fn address_on(&self, turn: u32) -> String {
+        match turn {
+            0 => self.address(),
+            n => self.address().replacen('?', &format!("?turn={n}&"), 1),
+        }
     }
 
     fn kept(&self) -> String {
@@ -93,6 +103,10 @@ pub struct Split {
     held: RwSignal<Option<Held>>,
     /// Set once what is held has moved: where the pointer is over.
     over: RwSignal<Option<Option<Zone>>>,
+    /// What the second side says it is showing: the owner moves about in it.
+    now: RwSignal<Option<Page>>,
+    /// Bumped to load the second side again.
+    turn: RwSignal<u32>,
 }
 
 impl Split {
@@ -111,11 +125,32 @@ impl Split {
             shown,
             held: RwSignal::new(None),
             over: RwSignal::new(None),
+            now: heard(),
+            turn: RwSignal::new(0),
         }
     }
 
     pub fn open(self, app: Which, page: String) {
-        self.shown.set(Some(SideView { app, page }));
+        let asked = Some(SideView { app, page });
+        if self.shown.get_untracked() == asked {
+            // The same as last asked for, but the side has moved on since.
+            let moved = self.now.with_untracked(|n| {
+                n.as_ref().is_some_and(|n| {
+                    asked.as_ref().is_some_and(|a| {
+                        n.app() != a.app || (!a.page.is_empty() && n.page != a.page)
+                    })
+                })
+            });
+            if moved {
+                self.turn.update(|t| *t += 1);
+            }
+        }
+        self.shown.set(asked);
+    }
+
+    /// What the second side shows now, once it has said so.
+    pub fn now(self) -> Option<Page> {
+        self.now.get()
     }
 
     /// The pointer went down on a page: moved far enough, it is dragged.
@@ -137,6 +172,21 @@ impl Split {
         self.over.set(None);
         browser::set_carrying("");
     }
+}
+
+/// Listens for the second side saying what it shows (`pairs::report`).
+fn heard() -> RwSignal<Option<Page>> {
+    let now = RwSignal::new(None);
+    // Forget what an earlier frame said, so that saying it again is news.
+    browser::session_set(pairs::FROM_SIDE, "");
+    let handle = window_event_listener_untyped("storage", move |_| {
+        let said = Page::from_kept(&browser::session_get(pairs::FROM_SIDE));
+        if now.try_get_untracked().is_some_and(|was| was != said) {
+            now.try_set(said);
+        }
+    });
+    on_cleanup(move || handle.remove());
+    now
 }
 
 /// Whether this window is the second side of a split.
@@ -313,11 +363,18 @@ fn Divider(width: RwSignal<i32>) -> impl IntoView {
 #[component]
 pub fn SplitPane() -> impl IntoView {
     let split = expect_context::<Split>();
-    let shown = Memo::new(move |_| split.shown.get());
+    let shown = Memo::new(move |_| (split.shown.get(), split.turn.get()));
+    // A closed or newly loaded side has said nothing yet.
+    Effect::new(move |_| {
+        shown.track();
+        browser::session_set(pairs::FROM_SIDE, "");
+        split.now.set(None);
+    });
     // 0 is the usual width, from the styles.
     let width = RwSignal::new(browser::remembered(WIDTH).parse::<i32>().unwrap_or(0));
     move || {
-        shown.get().map(|view| {
+        let (view, turn) = shown.get();
+        view.map(|view| {
             let name = sidebar::name_of(view.app);
             view! {
                 <aside
@@ -328,6 +385,7 @@ pub fn SplitPane() -> impl IntoView {
                     <Divider width />
                     <div class="flex items-center justify-between gap-2 border-b border-border bg-card-muted px-3 py-1.5 [.glass_&]:pt-10">
                         <span class="truncate text-sm font-semibold">{name}</span>
+                        <span class="ml-auto shrink-0"><SavePair /></span>
                         <button
                             type="button"
                             aria-label="Close the second side"
@@ -338,7 +396,7 @@ pub fn SplitPane() -> impl IntoView {
                             <Lucide icon=Icon::X size=16 />
                         </button>
                     </div>
-                    <iframe title=format!("{name}, second side") src=view.address() class="min-h-0 w-full flex-1 border-0"></iframe>
+                    <iframe title=format!("{name}, second side") src=view.address_on(turn) class="min-h-0 w-full flex-1 border-0"></iframe>
                 </aside>
             }
         })
@@ -356,6 +414,10 @@ mod tests {
             page: "transactions".into(),
         };
         assert_eq!(view.address(), "?pane=side&page=transactions#money");
+        assert_eq!(
+            view.address_on(2),
+            "?turn=2&pane=side&page=transactions#money"
+        );
         assert_eq!(SideView::from_kept(&view.kept()), Some(view));
         assert_eq!(SideView::from_kept(""), None);
         assert_eq!(SideView::from_kept("|"), None);

@@ -7,6 +7,7 @@ use leptos::prelude::*;
 
 use crate::browser;
 use crate::ds::{Icon, Lucide, cn};
+use crate::pairs::SavedPairs;
 use crate::split::Split;
 use crate::{Apps, Which};
 
@@ -347,6 +348,7 @@ pub fn Sidebar() -> impl IntoView {
                     </For>
                 </div>
             })}
+            {move || (!folded.get()).then(|| view! { <SavedPairs /> })}
             <div class="mt-auto grid gap-1">
                 {move || folded.get().then(|| view! {
                     <button
