@@ -11,9 +11,7 @@ use leptos::prelude::*;
 
 use crate::browser;
 use crate::ds::patterns::{ACTIONS, CHIPS, HINT, SWITCH_FIELD};
-use crate::ds::{
-    Button, SegmentedControl, Size, Slider, StepState, Switch, Variant, cn, step_class,
-};
+use crate::ds::{Button, ChoiceChip, SegmentedControl, Size, Slider, Switch, Variant, cn};
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 
@@ -233,14 +231,12 @@ fn ControlView(controls: Memo<Vec<Control>>, at: usize, act: Callback<Action>) -
                         <span class="font-medium">{label.clone()}</span>
                         <div class=cn([CHIPS, "justify-center"]) role="group" aria-label=label>
                             {options.into_iter().enumerate().map(|(i, option)| view! {
-                                <button
-                                    type="button"
-                                    aria-pressed=move || (chosen.get() == i).to_string()
-                                    class=move || step_class(if chosen.get() == i { StepState::Current } else { StepState::Upcoming })
-                                    on:click=move |_| pick.run(i)
+                                <ChoiceChip
+                                    on=Signal::derive(move || chosen.get() == i)
+                                    on_click=Callback::new(move |()| pick.run(i))
                                 >
                                     {option}
-                                </button>
+                                </ChoiceChip>
                             }).collect_view()}
                         </div>
                     </div>

@@ -6,7 +6,7 @@
 //! "Over" is per currency: today's spending in groups with a plan limit
 //! against what those limits still allow per day (what is left of each this
 //! month, spread over the days left, today included). Which purchases are
-//! avoidable is the owner's tick per spending group (Manage → Settings → Avoidable spending),
+//! avoidable is the owner's tick per spending group (Settings → Money → Avoidable spending),
 //! defaulting from the group's name: eating out, delivery, coffee, going
 //! out, shopping, entertainment; never groceries, rent or bills.
 

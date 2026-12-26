@@ -1,8 +1,8 @@
-//! Settings → Money and Settings → General: owner preferences with preview, apply, history and
+//! The panels of Settings outside Banks, and the panels of Settings → Money
+//! and Settings → App: owner preferences with preview, apply, history and
 //! rollback (personal-site `owner-operations.tsx`, "Settings"), plus the app
 //! update panel, the forecast model and the local data facts.
 
-use leptos::html::Input as InputElement;
 use leptos::prelude::*;
 use serde::Serialize;
 use this_is_giedrius_types::gateway::OwnerSettings;
@@ -15,16 +15,18 @@ use super::ui::{
     DETAILS, FIELDSET, Ops, PREVIEW, SUMMARY, frame, load_workspace, local_date, with_workspace,
     workspace_loaded,
 };
+use super::{keys, moves};
 use crate::api::{NoArgs, load};
 use crate::ds::patterns::{
-    ACTIONS, CHECK_SLOT, DD, DD_NUM, Disclosure, HINT, MUTED, OPTION_SPACED, SECRET_FORM,
-    SETTINGS_GRID, STATUS_LIST, STATUS_NOTE, SUBSECTION, SUBSTACK, TITLE, TITLE_BLOCK,
+    ACTIONS, CHECK_SLOT, DD, DD_NUM, Disclosure, HINT, MUTED, OPTION_SPACED, SETTINGS_GRID,
+    STATUS_LIST, STATUS_NOTE, SUBSECTION, SUBSTACK, TITLE, TITLE_BLOCK,
 };
 use crate::ds::{
-    Button, CONTROL, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE,
+    Button, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE,
     TABLE_CONTAINER, TCELL, TH, TROW, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
+use crate::settings::{Section, SettingsLink};
 use crate::{format, state};
 
 fn label(key: &str) -> &str {
@@ -234,10 +236,9 @@ struct RollbackArgs {
     revision: i64,
 }
 
-/// One page of the Settings app: `PAGE` (Money's own) or `GENERAL` (what
-/// every app shares).
+/// A page of Settings whose panels read the workspace: `MONEY` or `APP`.
 #[component]
-pub fn Settings(page: &'static str) -> impl IntoView {
+pub fn WorkspacePage(page: &'static str) -> impl IntoView {
     let ops = Ops::new();
     let retry = RwSignal::new(0_u32);
     let workspace = load_workspace(retry);
@@ -259,7 +260,7 @@ pub fn Settings(page: &'static str) -> impl IntoView {
         ops,
         workspace,
         retry,
-        view! { <PageView tab="manage" tab_name="Manage" page=page menu=true /> },
+        view! { <PageView tab="manage" tab_name="Settings" page=page menu=true /> },
     )
 }
 
@@ -272,160 +273,76 @@ struct Page {
     rollback: RwSignal<Option<i64>>,
 }
 
-// Both pages are saved under Money's Manage tab, where they used to live,
-// so the folds the owner chose are kept.
-pub const PAGE: &str = "manage.settings";
-pub const GENERAL: &str = "manage.general";
+// The pages of Settings; those of Banks are in their own modules. Their folds
+// are saved under the tab Money's Manage was.
+pub const KEYS: &str = "settings.keys";
+pub const AI: &str = "settings.ai";
+pub const NOTIFICATIONS: &str = "settings.notifications";
+pub const CONNECTIONS: &str = "settings.connections";
+pub const MONEY: &str = "settings.money";
+pub const APP: &str = "settings.app";
 
-pub const PANELS: &[PanelDef] = &[
+/// A panel of Settings: it stays on its page. On a wide window the page's
+/// menu shows one at a time, so `initial` is for the stack of a narrower one.
+const fn panel(
+    page: &'static str,
+    id: &'static str,
+    title: &'static str,
+    initial: Initial,
+    render: fn() -> AnyView,
+) -> PanelDef {
     PanelDef {
-        id: "manage.settings.preferences",
-        title: "Finance preferences",
-        page: PAGE,
+        id,
+        title,
+        page,
         movable: false,
-        initial: Initial::Open,
+        initial,
         half: false,
         side: false,
-        render: || {
+        render,
+        summary: None,
+        shown: None,
+    }
+}
+
+use Initial::{Folded, Open};
+
+#[rustfmt::skip]
+pub const PANELS: &[PanelDef] = &[
+    panel(KEYS, "settings.keys.ai", "AI: Mistral, TypeSafe", Open, || keys::AiKeys().into_any()),
+    panel(KEYS, "settings.keys.banks", "Enable Banking", Open, || super::banks::BankKey().into_any()),
+    panel(KEYS, "settings.keys.google", "Google", Open, || super::calendar::ClientCard().into_any()),
+    panel(KEYS, "settings.keys.email", "Email", Open, || keys::EmailKey().into_any()),
+    panel(KEYS, "settings.keys.telegram", "Telegram and GIPHY", Open, || keys::TelegramKeys().into_any()),
+    panel(KEYS, "settings.keys.updates", "App updates", Open, || keys::ReleaseKey().into_any()),
+    panel(AI, "settings.ai.models", "Models and categories", Open, || super::ai::AiSuggestions().into_any()),
+    panel(AI, "settings.ai.move", "Models Move asks", Folded, || moves::Models().into_any()),
+    panel(AI, "settings.ai.forecast", "Forecast model", Folded, || ForecastModel().into_any()),
+    panel(AI, "settings.ai.weight", "Weight forecast", Folded, || moves::WeightForecast().into_any()),
+    panel(NOTIFICATIONS, "settings.notifications.push", "Phone notifications", Open, || super::push::PushCard().into_any()),
+    panel(NOTIFICATIONS, "settings.notifications.email", "Daily email", Folded, || super::email::EmailCard().into_any()),
+    panel(NOTIFICATIONS, "settings.notifications.brief", "Daily voice brief", Folded, || super::brief::BriefCard().into_any()),
+    panel(NOTIFICATIONS, "settings.notifications.week", "The week on Telegram", Folded, || moves::WeekOnTelegram().into_any()),
+    panel(NOTIFICATIONS, "settings.notifications.gym", "Gym reminder", Folded, || moves::GymReminder().into_any()),
+    panel(NOTIFICATIONS, "settings.notifications.measuring", "Measuring reminder", Folded, || moves::MeasuringReminder().into_any()),
+    panel(CONNECTIONS, "settings.connections.calendar", "Google Calendar", Open, || super::calendar::CalendarCard().into_any()),
+    panel(CONNECTIONS, "settings.connections.phone", "Phone and watch", Folded, || crate::moves::plan::phone().into_any()),
+    panel(CONNECTIONS, "settings.connections.claude", "Claude", Folded, || super::assistant::AssistantCard().into_any()),
+    PanelDef {
+        shown: Some(workspace_loaded),
+        ..panel(MONEY, "settings.money.preferences", "Finance preferences", Open, || {
             let p = expect_context::<Page>();
             with_workspace(move |ws| {
                 view! { <SettingsCard ws=ws ops=p.ops draft=p.draft preview=p.preview rollback=p.rollback /> }
             })
-        },
-        summary: None,
+        })
+    },
+    panel(MONEY, "settings.money.avoidable", "Avoidable spending", Folded, || super::nudges::AvoidableCard().into_any()),
+    panel(MONEY, "settings.money.timing", "When you buy", Folded, || super::nudges::TimingCard().into_any()),
+    panel(APP, "settings.app.updates", "Updates", Open, || Updates().into_any()),
+    PanelDef {
         shown: Some(workspace_loaded),
-    },
-    PanelDef {
-        id: "manage.settings.email",
-        title: "Daily email",
-        page: PAGE,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::email::EmailCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.general.push",
-        title: "Phone notifications",
-        page: GENERAL,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::push::PushCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.general.assistant",
-        title: "Claude",
-        page: GENERAL,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::assistant::AssistantCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.settings.brief",
-        title: "Daily voice brief",
-        page: PAGE,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::brief::BriefCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.settings.avoidable",
-        title: "Avoidable spending",
-        page: PAGE,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::nudges::AvoidableCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.settings.timing",
-        title: "When you buy",
-        page: PAGE,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::nudges::TimingCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.general.ai",
-        title: "AI (Mistral)",
-        page: GENERAL,
-        movable: false,
-        initial: Initial::Open,
-        half: false,
-        side: false,
-        render: || super::ai::AiSuggestions().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.general.calendar",
-        title: "Google Calendar",
-        page: GENERAL,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || super::calendar::CalendarCard().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.general.data",
-        title: "Local data",
-        page: GENERAL,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || with_workspace(|ws| view! { <LocalData ws=ws /> }),
-        summary: None,
-        shown: Some(workspace_loaded),
-    },
-    PanelDef {
-        id: "manage.settings.forecast",
-        title: "Forecast model",
-        page: PAGE,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || ForecastModel().into_any(),
-        summary: None,
-        shown: None,
-    },
-    PanelDef {
-        id: "manage.general.updates",
-        title: "Updates",
-        page: GENERAL,
-        movable: false,
-        initial: Initial::Folded,
-        half: false,
-        side: false,
-        render: || Updates().into_any(),
-        summary: None,
-        shown: None,
+        ..panel(APP, "settings.app.data", "Local data", Folded, || with_workspace(|ws| view! { <LocalData ws=ws /> }))
     },
 ];
 
@@ -768,11 +685,6 @@ fn LocalData(ws: ManageWorkspace) -> impl IntoView {
     }
 }
 
-#[derive(Serialize)]
-struct TokenArgs {
-    token: String,
-}
-
 /// Gigabytes with one decimal, for the model download.
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
@@ -903,16 +815,6 @@ fn Updates() -> impl IntoView {
             changed.update(|n| *n += 1);
         });
     };
-    let token_input = NodeRef::<InputElement>::new();
-    let save_token = move |e: leptos::ev::SubmitEvent| {
-        e.prevent_default();
-        let Some(el) = token_input.get() else { return };
-        let token = el.value();
-        el.set_value("");
-        ops.run("set_release_token", TokenArgs { token }, move |(): ()| {
-            changed.update(|n| *n += 1);
-        });
-    };
     let busy = ops.busy;
     let body = move |u: UpdateStatus| {
         let checked = (u.available.is_none() && u.error.is_none() && !u.installing && !u.checking)
@@ -983,39 +885,16 @@ fn Updates() -> impl IntoView {
                         >
                             "Check now"
                         </Button>
-                        <Button
-                            variant=Variant::Ghost
-                            size=Size::Sm
-                            disabled=Signal::derive(move || busy.get())
-                            on_click=Callback::new(move |_| act("forget_release_token"))
-                        >
-                            "Remove release token"
-                        </Button>
                     </div>
                 }
                     .into_any()
             } else {
                 view! {
-                    <div class=SUBSTACK>
-                        <p class=MUTED>
-                            "Updates come from this app's GitHub releases. Paste a fine-grained GitHub token with read-only "
-                            <em>"Contents"</em>
-                            " access to the this-is-giedrius repository. It is kept privately on this Mac."
-                        </p>
-                        <form class=SECRET_FORM on:submit=save_token>
-                            <input
-                                node_ref=token_input
-                                class=cn([CONTROL, "sm:max-w-sm"])
-                                type="password"
-                                autocomplete="off"
-                                placeholder="github_pat_…"
-                                aria-label="GitHub release token"
-                            />
-                            <Button submit=true disabled=Signal::derive(move || busy.get())>
-                                "Save and check"
-                            </Button>
-                        </form>
-                    </div>
+                    <p class=cn([MUTED, "mt-5"])>
+                        "To check for updates the app needs a GitHub token: add it in "
+                        <SettingsLink to=Section::Keys panel="settings.keys.updates">"Keys"</SettingsLink>
+                        "."
+                    </p>
                 }
                     .into_any()
             }}

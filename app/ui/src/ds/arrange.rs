@@ -384,7 +384,7 @@ pub fn TabChip(
     #[prop(into)] active: Signal<bool>,
     /// An own tab: rename and delete.
     own: bool,
-    /// Some(hidden): a built-in tab that may be hidden (every one but Manage).
+    /// Some(hidden): a built-in tab that may be hidden (every one but the app's `keep`).
     hide: Option<bool>,
     #[prop(into)] first: Signal<bool>,
     #[prop(into)] last: Signal<bool>,

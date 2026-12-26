@@ -32,7 +32,7 @@ fn exists(l: &UiLayout, app: &Shipped, at: &PageRef) -> bool {
 }
 
 pub(super) fn tab_exists(l: &UiLayout, app: &Shipped, tab: &str) -> bool {
-    app.has_tab(tab) || l.tabs.iter().any(|t| t.id == tab)
+    app.has_tab(tab) || app.is_aside(tab) || l.tabs.iter().any(|t| t.id == tab)
 }
 
 /// The panel id of saved plot `id`.
@@ -254,7 +254,7 @@ pub fn tab_name(name: &str) -> Result<String, String> {
 /// A new own tab with one empty page; returns its id.
 pub fn tab_added(l: &mut UiLayout, app: &Shipped, name: &str) -> Result<String, String> {
     let name = tab_name(name)?;
-    tab_room(&tabs(l, app))?;
+    tab_room(&tabs(l, app), app)?;
     let id = (1..)
         .map(|n| format!("own-{n}"))
         .find(|id| !l.tabs.iter().any(|t| &t.id == id))
@@ -275,10 +275,11 @@ pub fn tab_added(l: &mut UiLayout, app: &Shipped, name: &str) -> Result<String, 
 }
 
 /// Room for one more tab in the bar `tabs`. Counted with the built-ins
-/// `tab_moved` may write out, so `validate` holds.
-pub fn tab_room(tabs: &[TabView]) -> Result<(), String> {
-    if tabs.len() >= MAX_TABS {
-        return Err(format!("At most {MAX_TABS} tabs"));
+/// `tab_moved` may write out and the tabs saved aside, so `validate` holds.
+pub fn tab_room(tabs: &[TabView], app: &Shipped) -> Result<(), String> {
+    let most = MAX_TABS - app.aside.len();
+    if tabs.len() >= most {
+        return Err(format!("At most {most} tabs"));
     }
     Ok(())
 }
@@ -295,7 +296,8 @@ pub fn tab_deleted(l: &mut UiLayout, id: &str) {
 }
 
 /// Writes the full tab list into `l.tabs` in the bar's order, keeping each
-/// saved tab's pages, and marks the order as the owner's.
+/// saved tab's pages, and marks the order as the owner's. The tabs the bar
+/// does not show follow it.
 pub(super) fn materialised(l: &mut UiLayout, app: &Shipped) {
     let order = tabs(l, app);
     l.tabs_ordered = true;
@@ -313,6 +315,7 @@ pub(super) fn materialised(l: &mut UiLayout, app: &Shipped) {
             },
         })
         .collect();
+    l.tabs.extend(saved);
 }
 
 pub fn tab_hidden_set(l: &mut UiLayout, app: &Shipped, id: &str, hidden: bool) {
@@ -353,6 +356,7 @@ pub fn all_reset(l: &mut UiLayout) {
 /// The tab bar: saved tabs in saved order (when `tabs_ordered`; else saved
 /// built-ins in default order, then own tabs), then each built-in tab that is
 /// not saved, inserted after the nearest earlier built-in (default order) present.
+/// Without the tabs saved aside; `keep` shows even where it was once hidden.
 pub fn tabs(l: &UiLayout, app: &Shipped) -> Vec<TabView> {
     let is_built_in = |t: &&TabLayout| app.has_tab(&t.id);
     let saved: Vec<&TabLayout> = if l.tabs_ordered {
@@ -366,11 +370,12 @@ pub fn tabs(l: &UiLayout, app: &Shipped) -> Vec<TabView> {
     };
     let mut out: Vec<TabView> = saved
         .into_iter()
+        .filter(|t| !app.is_aside(&t.id))
         .map(|t| TabView {
             id: t.id.clone(),
             name: t.name.clone(),
             built_in: t.built_in,
-            hidden: t.hidden,
+            hidden: t.hidden && t.id != app.keep,
         })
         .collect();
     for (n, (id, name)) in app.tabs.iter().enumerate() {
@@ -422,6 +427,7 @@ mod tests {
         Shipped {
             defs: defs.iter().collect(),
             tabs: MONEY.tabs,
+            aside: MONEY.aside,
             keep: MONEY.keep,
         }
     }
@@ -697,11 +703,13 @@ mod tests {
     #[test]
     fn the_fifty_first_tab_is_refused() {
         let mut l = UiLayout::default();
-        // 7 built-in tabs plus 43 own ones make 50.
-        for _ in 0..MAX_TABS - MONEY.tabs.len() {
+        // Settings' pages are saved beside the bar's tabs, so they count.
+        l.page_mut("manage", "Settings", "settings.app");
+        let most = MAX_TABS - MONEY.aside.len();
+        for _ in 0..most - MONEY.tabs.len() {
             tab_added(&mut l, &money(&[]), "T").unwrap();
         }
-        assert_eq!(tabs(&l, &money(&[])).len(), MAX_TABS);
+        assert_eq!(tabs(&l, &money(&[])).len(), most);
         let before = l.clone();
         assert!(tab_added(&mut l, &money(&[]), "One more").is_err());
         assert_eq!(l, before);
@@ -717,14 +725,46 @@ mod tests {
         let before = l.clone();
         assert!(tab_renamed(&mut l, "plan", "Mine").is_err());
         tab_deleted(&mut l, "plan");
-        tab_deleted(&mut l, "manage");
+        tab_deleted(&mut l, "overview");
         assert_eq!(l, before);
     }
 
     #[test]
-    fn manage_cannot_be_hidden() {
+    fn settings_pages_are_saved_but_not_in_the_bar() {
+        // As a layout from when Manage was a tab: moved to the front, with a fold.
+        let mut l = UiLayout {
+            tabs: ["manage", "plan", "overview"].map(built_in).into(),
+            tabs_ordered: true,
+            ..Default::default()
+        };
+        l.page_mut("manage", "Manage", "manage.banks");
+        let manage = l.tabs[0].clone();
+        let mut all = tab_ids(&l);
+        assert_eq!(all[0], "plan");
+        all.sort();
+        let mut shipped = defaults();
+        shipped.sort();
+        assert_eq!(all, shipped);
+        tab_moved(&mut l, &money(&[]), "overview", 0);
+        assert_eq!(tab_ids(&l)[..2], ["overview", "plan"]);
+        assert_eq!(l.tabs.last(), Some(&manage));
+        assert_eq!(l.validate(), Ok(()));
+    }
+
+    #[test]
+    fn the_overview_cannot_be_hidden() {
+        // Nor stay hidden from when it could be.
+        let mut hidden = built_in("overview");
+        hidden.hidden = true;
+        let l = UiLayout {
+            tabs: vec![hidden],
+            tabs_ordered: true,
+            ..Default::default()
+        };
+        assert!(tabs(&l, &money(&[])).iter().all(|t| !t.hidden));
+
         let mut l = UiLayout::default();
-        tab_hidden_set(&mut l, &money(&[]), "manage", true);
+        tab_hidden_set(&mut l, &money(&[]), "overview", true);
         assert_eq!(l, UiLayout::default());
         tab_hidden_set(&mut l, &money(&[]), "plan", true);
         let hidden: Vec<_> = tabs(&l, &money(&[]))
@@ -767,16 +807,9 @@ mod tests {
             pages: vec![],
         };
         let l = UiLayout {
-            tabs: [
-                "plan",
-                "overview",
-                "transactions",
-                "wishes",
-                "events",
-                "manage",
-            ]
-            .map(tab)
-            .into(),
+            tabs: ["plan", "overview", "transactions", "wishes", "events"]
+                .map(tab)
+                .into(),
             tabs_ordered: true,
             ..Default::default()
         };
@@ -788,8 +821,7 @@ mod tests {
                 "transactions",
                 "spending",
                 "wishes",
-                "events",
-                "manage"
+                "events"
             ]
         );
         // With no earlier built-in saved, the missing one goes first.
@@ -859,7 +891,6 @@ mod tests {
             "spending",
             "wishes",
             "events",
-            "manage",
         ];
         let l = UiLayout {
             tabs: order.map(built_in).into(),
@@ -875,24 +906,23 @@ mod tests {
         let d = money(&r);
         let mut l = UiLayout::default();
         panel_removed(&mut l, &d, &at("plan", "p1"), "a");
-        tab_moved(&mut l, &money(&[]), "manage", 1);
+        tab_moved(&mut l, &money(&[]), "events", 1);
         let saved: Vec<_> = l.tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(
             saved,
             [
                 "overview",
-                "manage",
+                "events",
                 "transactions",
                 "spending",
                 "plan",
-                "wishes",
-                "events"
+                "wishes"
             ]
         );
         assert_eq!(removed(&l, "p1"), ["a"]);
         tab_moved(&mut l, &money(&[]), "overview", 99);
         assert_eq!(l.tabs.last().unwrap().id, "overview");
-        assert_eq!(l.tabs.len(), 7);
+        assert_eq!(l.tabs.len(), 6);
     }
 
     #[test]
@@ -1144,7 +1174,7 @@ mod tests {
                 let _ = tab_renamed(l, "own-1", "Holidays");
             }),
             Box::new(|l| tab_hidden_set(l, &money(&[]), "plan", true)),
-            Box::new(|l| tab_hidden_set(l, &money(&[]), "manage", true)),
+            Box::new(|l| tab_hidden_set(l, &money(&[]), "overview", true)),
             Box::new(|l| tab_moved(l, &money(&[]), "own-1", 0)),
             Box::new(|l| tab_deleted(l, "own-2")),
             Box::new(|l| {

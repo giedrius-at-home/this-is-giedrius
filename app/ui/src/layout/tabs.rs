@@ -98,6 +98,7 @@ pub fn Tabs(
                     .map(|t| PageLink {
                         id: t.id.clone(),
                         name: t.name.clone(),
+                        icon: (app.icon)(&t.id),
                         on: t.id == shown,
                     })
                     .collect()
@@ -370,7 +371,7 @@ fn TabEditor(
     };
     let add = move |_| {
         // Checked first: a refused add writes (and saves) nothing.
-        if let Err(why) = untrack(|| edit::tab_room(&layout.tabs())) {
+        if let Err(why) = untrack(|| edit::tab_room(&layout.tabs(), &app.shipped())) {
             refused.set(Some(why));
             return;
         }

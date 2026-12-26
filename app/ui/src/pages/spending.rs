@@ -9,8 +9,7 @@ use crate::ds::patterns::{
     Disclosure, EMPHASIS, HINT, LEGEND_ITEM, PAGE_SECTION, REPEAT_STACK, REVIEW_GRID, TITLE_BLOCK,
 };
 use crate::ds::{
-    Badge, Card, Eyebrow, Facts, Heading, Help, Icon, Lucide, Money, Size, Switch, Tone, Variant,
-    button_class, money,
+    Badge, Card, Eyebrow, Facts, GoButton, Heading, Help, Icon, Lucide, Money, Switch, Tone, money,
 };
 use crate::layout::{Initial, LayoutState, PageView, PanelDef};
 use crate::pages::category_trends::CategoryTrends;
@@ -103,18 +102,12 @@ pub fn PlanPatterns() -> impl IntoView {
     let app = state();
     let layout = use_context::<LayoutState>();
     view! {
-        <button
-            type="button"
-            class=format!("{} -ml-4", button_class(Variant::Ghost, Size::Md))
-            on:click=move |_| {
+        <GoButton text="Review shared spending & money back" class="-ml-3" on_click=Callback::new(move |()| {
                 if let Some(layout) = layout {
                     layout.open("transactions", "Transactions", "transactions", "transactions.personal");
                 }
                 app.go(Tab::Transactions)
-            }
-        >
-            "Review shared spending & money back →"
-        </button>
+            }) />
         <PageView tab="spending" tab_name="Spending" page=HABITS />
     }
 }

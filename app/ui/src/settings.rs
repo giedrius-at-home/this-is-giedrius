@@ -1,72 +1,259 @@
-//! Settings: the third app of "This is Giedrius". Everything the owner
-//! sets, in one place: what every app shares (the Mistral key, phone
-//! notifications, the data, updates), what Money needs and what Move needs.
-//! Money's panels are the ones that were under Money → Manage → Settings;
-//! Move's are the reminder, the week on Telegram and the models that were
-//! on its Plan screen.
+//! Settings: the one place where everything is set up, whichever app it is
+//! for, sorted by what it is (banks, keys, AI, …) and not by app. It is not
+//! an app itself: the button in every app's header opens it, and its own
+//! goes back to that app.
 
 use leptos::prelude::*;
-use leptos::task::spawn_local;
-use move_types::Settings as MoveSettings;
-use serde_json::json;
 
-use crate::api::{self, load};
-use crate::ds::patterns::{ACTIONS, FIELD_ROW, HINT, MUTED, SECTION_GRID, TAB_SCROLL};
-use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Input, SegmentedControl,
-    Select, Skeleton, Switch, Variant, cn,
-};
-use crate::moves::Refusal;
+use crate::browser;
+use crate::ds::patterns::TAB_SCROLL;
+use crate::ds::{HeaderButton, Icon, Pages, SegmentedControl, Skeleton, TextLink, cn};
+use crate::layout::{self, LayoutState, PageView, PanelDef};
+use crate::pages::{self, closure, manage};
 use crate::shell::AppFrame;
-use crate::{AppState, layout, pages, sidebar};
+use crate::{AppState, Apps, Which, sidebar};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    General,
+    Banks,
+    Keys,
+    Ai,
+    Notifications,
+    Connections,
     Money,
-    Move,
+    App,
     Design,
 }
 
 impl Section {
-    pub(crate) const ALL: [Self; 4] = [Self::General, Self::Money, Self::Move, Self::Design];
+    const ALL: [Self; 8] = [
+        Self::Banks,
+        Self::Keys,
+        Self::Ai,
+        Self::Notifications,
+        Self::Connections,
+        Self::Money,
+        Self::App,
+        Self::Design,
+    ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::General => "General",
+            Self::Banks => "Banks",
+            Self::Keys => "Keys",
+            Self::Ai => "AI",
+            Self::Notifications => "Notifications",
+            Self::Connections => "Connections",
             Self::Money => "Money",
-            Self::Move => "Move",
+            Self::App => "App",
             Self::Design => "Design system",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Banks => Icon::Landmark,
+            Self::Keys => Icon::KeyRound,
+            Self::Ai => Icon::Sparkles,
+            Self::Notifications => Icon::Bell,
+            Self::Connections => Icon::Link2,
+            Self::Money => Icon::Wallet,
+            Self::App => Icon::SlidersHorizontal,
+            Self::Design => Icon::Palette,
+        }
+    }
+
+    fn named(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.label() == label)
+    }
+
+    /// The page its panels are on; none for the sections drawn their own way.
+    fn page(self) -> Option<&'static str> {
+        match self {
+            Self::Banks | Self::Design => None,
+            Self::Keys => Some(manage::KEYS),
+            Self::Ai => Some(manage::AI),
+            Self::Notifications => Some(manage::NOTIFICATIONS),
+            Self::Connections => Some(manage::CONNECTIONS),
+            Self::Money => Some(manage::MONEY),
+            Self::App => Some(manage::APP),
         }
     }
 }
 
-/// The Settings app: header, the sections and the chosen one.
+/// The pages of Banks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BanksPage {
+    Banks,
+    CloseMonth,
+    Import,
+    Status,
+}
+
+impl BanksPage {
+    const ALL: [Self; 4] = [Self::Banks, Self::CloseMonth, Self::Import, Self::Status];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Banks => "Banks",
+            Self::CloseMonth => "Close month",
+            Self::Import => "Import",
+            Self::Status => "Status",
+        }
+    }
+
+    fn named(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.label() == label)
+    }
+}
+
+/// Where Settings is, and what outlives it.
+#[derive(Clone, Copy)]
+struct Place {
+    section: RwSignal<Section>,
+    banks: RwSignal<BanksPage>,
+    /// The app it was opened from, to go back to.
+    from: RwSignal<Which>,
+    /// Bumped when something of Money's was written here.
+    written: RwSignal<u32>,
+}
+
+/// Where the app to go back to is kept across a reload.
+const FROM: &str = "settings.from";
+
+/// Set up once, over every app.
+pub fn provide(which: RwSignal<Which>) {
+    let place = Place {
+        section: RwSignal::new(Section::Banks),
+        banks: RwSignal::new(BanksPage::Banks),
+        from: RwSignal::new(Which::from_address(&browser::session_get(FROM), "")),
+        written: RwSignal::new(0),
+    };
+    browser::keep_choice("settings.section", place.section, &Section::ALL);
+    browser::keep_choice("settings.banks", place.banks, &BanksPage::ALL);
+    Effect::new(move |_| {
+        let now = which.get();
+        if now != Which::Settings {
+            place.from.set(now);
+            browser::session_set(FROM, now.hash());
+        }
+    });
+    provide_context(place);
+}
+
+/// Every panel of Settings, in section order.
+pub fn panels() -> impl Iterator<Item = &'static PanelDef> {
+    manage::banks_panels().chain(manage::PANELS)
+}
+
+/// Read again (by bumping `revision`) what was written in Settings: an app
+/// left with a side panel open is still there on the way back.
+pub fn read_again_on_write(revision: RwSignal<u32>) {
+    let written = expect_context::<Place>().written;
+    Effect::new(move |first: Option<()>| {
+        written.track();
+        if first.is_some() {
+            revision.update(|n| *n += 1);
+        }
+    });
+}
+
+/// Leave the app on screen for Settings, at the top of `section`.
+pub fn open_settings(section: Section) {
+    open_settings_at(section, "");
+}
+
+/// Leave the app on screen for Settings, at the panel `panel` of `section`.
+pub fn open_settings_at(section: Section, panel: &str) {
+    if let Some(page) = section.page() {
+        layout::menu_at(page, panel);
+    }
+    expect_context::<Place>().section.set(section);
+    expect_context::<Apps>().0.set(Which::Settings);
+}
+
+/// Leave the app on screen for Settings → Banks, at one of its pages.
+pub fn open_banks(page: BanksPage) {
+    expect_context::<Place>().banks.set(page);
+    open_settings(Section::Banks);
+}
+
+/// A link in a sentence to a section of Settings.
+#[component]
+pub fn SettingsLink(
+    to: Section,
+    /// The panel of `to` it opens at; its first without one.
+    #[prop(default = "")]
+    panel: &'static str,
+    #[prop(optional, into)] class: String,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <TextLink class=class on_click=Callback::new(move |()| open_settings_at(to, panel))>
+            {children()}
+        </TextLink>
+    }
+}
+
+/// The button of every app's header that opens Settings; in Settings, the
+/// one that goes back to the app.
+#[component]
+pub fn SettingsButton() -> impl IntoView {
+    let which = expect_context::<Apps>().0;
+    let from = expect_context::<Place>().from;
+    // An app kept behind Settings keeps its own button.
+    let inside = use_context::<Inside>().is_some();
+    let label = move || match (inside, from.get()) {
+        (false, _) => "Settings".to_owned(),
+        (true, Which::Home) => "Back to all apps".to_owned(),
+        (true, app) => format!("Back to {}", sidebar::name_of(app)),
+    };
+    view! {
+        <HeaderButton
+            icon=if inside { Icon::ArrowLeft } else { Icon::Settings }
+            text=Signal::derive(label)
+            on_click=Callback::new(move |()| which.set(if inside { from.get_untracked() } else { Which::Settings }))
+        />
+    }
+}
+
+/// In context on Settings' own screens.
+#[derive(Clone, Copy)]
+struct Inside;
+
+/// Header, the sections and the chosen one.
 #[component]
 pub fn Settings() -> impl IntoView {
+    provide_context(Inside);
+    let Place {
+        section, written, ..
+    } = expect_context::<Place>();
     // Money's panels read its state and its saved layout (their folds).
     let app = AppState::new();
     provide_context(app);
-    crate::split::read_again_on_change(app.revision);
-    provide_context(layout::LayoutState::load(&pages::MONEY));
-    let section = expect_context::<RwSignal<Section>>();
+    app.follow();
+    Effect::new(move |first: Option<()>| {
+        app.revision.track();
+        if first.is_some() {
+            written.update(|n| *n += 1);
+        }
+    });
+    provide_context(LayoutState::load(&pages::MONEY));
     sidebar::list_named(
         &Section::ALL,
-        Section::label,
+        |s| (s.icon(), s.label()),
         move || section.get(),
         move |s| section.set(s),
     );
-    // The preferences list the report's categories, so they wait for it.
-    let report_read = Memo::new(move |_| app.report.data.with(Option::is_some));
     view! {
-        <AppFrame name="Settings" title="Your settings" note=|| "For every app, for Money and Move, and how it all looks.">
+        <AppFrame name="This is Giedrius" title="Settings" note=|| "Everything that is set up, for every app.">
             <div class=cn([TAB_SCROLL, "page-tabs"])>
                 <SegmentedControl
-                    label="Settings for"
+                    label="Settings"
                     class="w-max"
                     value=Signal::derive(move || section.get().label().to_owned())
                     on_change=Callback::new(move |v: String| {
-                        if let Some(s) = Section::ALL.into_iter().find(|s| s.label() == v) {
+                        if let Some(s) = Section::named(&v) {
                             section.set(s);
                         }
                     })
@@ -74,264 +261,84 @@ pub fn Settings() -> impl IntoView {
                 />
             </div>
             <div class="page-stack mt-0 min-w-0">
-                {move || match section.get() {
-                    Section::Move => view! { <MoveSection /> }.into_any(),
-                    Section::Design => view! { <pages::design::DesignSystem /> }.into_any(),
-                    _ if !report_read.get() => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                    Section::General => pages::manage::GeneralSettings().into_any(),
-                    Section::Money => pages::manage::MoneySettings().into_any(),
-                }}
+                <Pages
+                    shown=Signal::derive(move || section.get().label().to_owned())
+                    page=Callback::new(|label: String| Section::named(&label).map(section_view).into_any())
+                />
             </div>
         </AppFrame>
     }
 }
 
-#[component]
-fn MoveSection() -> impl IntoView {
-    // Read once: reloading after a save would put typed text back.
-    let settings = load::<MoveSettings, _>("move_settings", || json!({}));
-    view! {
-        <div class=SECTION_GRID>
-            {move || match settings.data.get() {
-                None => view! { <Skeleton class="h-56 rounded-xl" /> }.into_any(),
-                Some(Err(why)) => view! {
-                    <Card><p class=MUTED>{format!("Move's data lives on the server. {why}")}</p></Card>
-                }.into_any(),
-                Some(Ok(settings)) => view! { <MoveForm settings /> }.into_any(),
-            }}
-        </div>
+fn section_view(section: Section) -> AnyView {
+    let app = crate::state();
+    match (section, section.page()) {
+        (Section::Banks, _) => view! { <Banks /> }.into_any(),
+        (Section::Money, Some(page)) => {
+            // The preferences list the report's categories, so they wait for it.
+            let report_read = Memo::new(move |_| app.report.data.with(Option::is_some));
+            (move || {
+                if report_read.get() {
+                    view! { <manage::WorkspacePage page /> }.into_any()
+                } else {
+                    view! { <Skeleton class="h-56 rounded-xl" /> }.into_any()
+                }
+            })
+            .into_any()
+        }
+        (Section::App, Some(page)) => view! { <manage::WorkspacePage page /> }.into_any(),
+        (_, Some(page)) => {
+            view! { <PageView tab="manage" tab_name="Settings" page=page menu=true /> }.into_any()
+        }
+        (_, None) => view! { <pages::design::DesignSystem /> }.into_any(),
     }
 }
 
-const DAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
-/// The gym reminder, the week on Telegram and the models Move asks. What Move plans (sessions a
-/// week, the days, the drinks limit) stays on its own Plan screen and is
-/// saved back untouched.
+/// The banks themselves, and what is done with what they send.
 #[component]
-fn MoveForm(settings: MoveSettings) -> impl IntoView {
-    let reminder = RwSignal::new(settings.reminder);
-    let after = RwSignal::new(settings.reminder_after_days.to_string());
-    let hour = RwSignal::new(settings.reminder_hour.to_string());
-    let zone = RwSignal::new(settings.timezone.clone());
-    let newsletter = RwSignal::new(settings.newsletter);
-    let newsletter_day = RwSignal::new(settings.newsletter_day.to_string());
-    let newsletter_hour = RwSignal::new(settings.newsletter_hour.to_string());
-    let measure = RwSignal::new(settings.measure_reminder);
-    let measure_day = RwSignal::new(settings.measure_day.to_string());
-    let measure_hour = RwSignal::new(settings.measure_hour.to_string());
-    let scan_weeks = RwSignal::new(settings.scan_every_weeks.to_string());
-    let forecast = RwSignal::new(settings.forecast);
-    let sent = RwSignal::new(None::<String>);
-    let send_error = RwSignal::new(None::<String>);
-    let sending = RwSignal::new(false);
-    let send_now = move |_| {
-        sending.set(true);
-        sent.set(None);
-        spawn_local(async move {
-            match api::invoke::<String>("move_newsletter_now", &json!({})).await {
-                Ok(done) => {
-                    send_error.set(None);
-                    sent.set(Some(done));
-                }
-                Err(why) => send_error.set(Some(why)),
-            }
-            sending.set(false);
-        });
-    };
-    let week_days = Signal::derive(|| {
-        DAYS.iter()
-            .enumerate()
-            .map(|(i, name)| ((i + 1).to_string(), (*name).to_owned()))
-            .collect::<Vec<_>>()
-    });
-    let scan_model = RwSignal::new(settings.scan_model.clone());
-    let text_model = RwSignal::new(settings.text_model.clone());
-    // What the last save answered: the rest of it is sent back as it is.
-    let kept = StoredValue::new(settings);
-    let error = RwSignal::new(None::<String>);
-    let saved = RwSignal::new(false);
-    let busy = RwSignal::new(false);
-    let save = move |_| {
-        saved.set(false);
-        let whole = |s: RwSignal<String>, what: &str| {
-            s.get_untracked()
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| format!("{what} must be a whole number."))
-        };
-        let built = (|| {
-            Ok::<_, String>(MoveSettings {
-                timezone: zone.get_untracked(),
-                reminder: reminder.get_untracked(),
-                reminder_after_days: whole(after, "The days off")?,
-                reminder_hour: u8::try_from(whole(hour, "The hour")?).unwrap_or(u8::MAX),
-                scan_model: scan_model.get_untracked(),
-                text_model: text_model.get_untracked(),
-                newsletter: newsletter.get_untracked(),
-                newsletter_day: u8::try_from(whole(newsletter_day, "The day")?).unwrap_or(u8::MAX),
-                newsletter_hour: u8::try_from(whole(newsletter_hour, "The hour")?)
-                    .unwrap_or(u8::MAX),
-                measure_reminder: measure.get_untracked(),
-                forecast: forecast.get_untracked(),
-                measure_day: u8::try_from(whole(measure_day, "The measuring day")?)
-                    .unwrap_or(u8::MAX),
-                measure_hour: u8::try_from(whole(measure_hour, "The measuring hour")?)
-                    .unwrap_or(u8::MAX),
-                scan_every_weeks: whole(scan_weeks, "The weeks between scans")?,
-                ..kept.get_value()
-            })
-        })();
-        let settings = match built {
-            Ok(settings) => settings,
-            Err(why) => return error.set(Some(why)),
-        };
-        busy.set(true);
-        spawn_local(async move {
-            let args = json!({ "settings": settings });
-            match api::invoke::<MoveSettings>("move_save_settings", &args).await {
-                Ok(now) => {
-                    kept.set_value(now);
-                    error.set(None);
-                    saved.set(true);
-                }
-                Err(why) => error.set(Some(why)),
-            }
-            busy.set(false);
-        });
-    };
+fn Banks() -> impl IntoView {
+    let chosen = expect_context::<Place>().banks;
     view! {
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"Gym reminder"</CardTitle>
-                    <CardDescription>"A notification that asks whether you want to go."</CardDescription>
-                </div>
-            </CardHeader>
-            <div class="grid gap-3">
-                <label class="flex items-center gap-3 text-sm font-medium">
-                    <Switch checked=reminder.into() on_change=Callback::new(move |on| reminder.set(on)) label="Gym reminder" />
-                    "Ask me if I want to go to the gym"
-                </label>
-                <div class=FIELD_ROW>
-                    <Field label="After days off" id="move-after" class="basis-36">
-                        <Input value=after id="move-after" kind="number" min="1" max="60" />
-                    </Field>
-                    <Field label="At hour (0–23)" id="move-hour" class="basis-36">
-                        <Input value=hour id="move-hour" kind="number" min="0" max="23" />
-                    </Field>
-                    <Field label="Time zone" id="move-zone" class="min-w-0 flex-1 basis-48">
-                        <Input value=zone id="move-zone" />
-                    </Field>
-                </div>
-                <p class=HINT>
-                    "At most one a day, also on a planned day you have not been yet. It arrives on every phone with notifications on: General → Phone notifications."
-                </p>
-            </div>
-        </Card>
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"Measuring reminder"</CardTitle>
-                    <CardDescription>"Once a week, in the morning: what is due to be measured."</CardDescription>
-                </div>
-            </CardHeader>
-            <div class="grid gap-3">
-                <label class="flex items-center gap-3 text-sm font-medium">
-                    <Switch checked=measure.into() on_change=Callback::new(move |on| measure.set(on)) label="Measuring reminder" />
-                    "Remind me to measure"
-                </label>
-                <div class=FIELD_ROW>
-                    <Field label="On" id="move-measure-day" class="basis-40">
-                        <Select value=measure_day options=week_days id="move-measure-day" />
-                    </Field>
-                    <Field label="At hour (0–23)" id="move-measure-hour" class="basis-36">
-                        <Input value=measure_hour id="move-measure-hour" kind="number" min="0" max="23" />
-                    </Field>
-                    <Field label="Body scan every (weeks)" id="move-scan-weeks" class="basis-44">
-                        <Input value=scan_weeks id="move-scan-weeks" kind="number" min="1" max="52" />
-                    </Field>
-                </div>
-                <p class=HINT>
-                    "It names only what is due: weight and body composition on the watch (before you eat, the same way every week) and the waist when the last is a week old, a body scan when the last is that many weeks old. Nothing due, nothing sent."
-                </p>
-            </div>
-        </Card>
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"Weight forecast"</CardTitle>
-                    <CardDescription>"Where the weight is in four weeks, on Food under \"Weight a week\"."</CardDescription>
-                </div>
-            </CardHeader>
-            <div class="grid gap-3">
-                <label class="flex items-center gap-3 text-sm font-medium">
-                    <Switch checked=forecast.into() on_change=Callback::new(move |on| forecast.set(on)) label="Weight forecast" />
-                    "Forecast my weight"
-                </label>
-                <p class=HINT>
-                    "Worth turning on after about two months of weighings: it needs twenty of them over eight weeks. Made once a day. The time-series model Money forecasts with is asked too, and its answer is used only when it was closer than the fitted line on the last two weeks; otherwise the line answers."
-                </p>
-            </div>
-        </Card>
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"The week on Telegram"</CardTitle>
-                    <CardDescription>"A newsletter of the last seven days: gym against the plan and new bests, the kinds of food, alcohol, body and watch."</CardDescription>
-                </div>
-            </CardHeader>
-            <div class="grid gap-3">
-                <label class="flex items-center gap-3 text-sm font-medium">
-                    <Switch checked=newsletter.into() on_change=Callback::new(move |on| newsletter.set(on)) label="The week on Telegram" />
-                    "Send me the week on Telegram"
-                </label>
-                <div class=FIELD_ROW>
-                    <Field label="On" id="move-newsletter-day" class="basis-40">
-                        <Select value=newsletter_day options=week_days id="move-newsletter-day" />
-                    </Field>
-                    <Field label="At hour (0–23)" id="move-newsletter-hour" class="basis-36">
-                        <Input value=newsletter_hour id="move-newsletter-hour" kind="number" min="0" max="23" />
-                    </Field>
-                    <Button variant=Variant::Secondary disabled=sending on_click=Callback::new(send_now)>
-                        {move || if sending.get() { "Sending…" } else { "Send it now" }}
-                    </Button>
-                </div>
-                {move || sent.get().map(|done| view! { <span class=HINT role="status">{done}</span> })}
-                <Refusal error=send_error />
-                <p class=HINT>
-                    "Gisel or Rafael writes the opening and the closing, whoever speaks Money's daily brief, from their own Telegram bot: Money → Daily voice brief. \"Send it now\" sends the week so far with the settings as saved."
-                </p>
-            </div>
-        </Card>
-        <Card>
-            <CardHeader>
-                <div>
-                    <CardTitle level=Heading::H2>"Mistral models"</CardTitle>
-                    <CardDescription>"Which models read what you give Move. The key is the one saved in General → AI (Mistral)."</CardDescription>
-                </div>
-            </CardHeader>
-            <div class=FIELD_ROW>
-                <Field label="Model that reads scan sheets" id="move-scan-model" class="min-w-0 flex-1 basis-56" hint="One that can read pictures.">
-                    <Input value=scan_model id="move-scan-model" />
-                </Field>
-                <Field label="Model that reads what you type" id="move-text-model" class="min-w-0 flex-1 basis-56" hint="Sorts what you ate into kinds of food, turns a described gym session into exercises and writes the week on Telegram. A small one does.">
-                    <Input value=text_model id="move-text-model" />
-                </Field>
-            </div>
-        </Card>
-        <div class=ACTIONS>
-            <Button on_click=Callback::new(save) disabled=Signal::derive(move || busy.get())>"Save Move's settings"</Button>
-            {move || saved.get().then(|| view! { <span class=HINT role="status">"Saved."</span> })}
+        <div class=TAB_SCROLL>
+            <SegmentedControl
+                label="Banks"
+                class="w-max"
+                value=Signal::derive(move || chosen.get().label().to_owned())
+                on_change=Callback::new(move |v: String| {
+                    if let Some(p) = BanksPage::named(&v) {
+                        chosen.set(p);
+                    }
+                })
+                items=BanksPage::ALL.iter().map(|p| (p.label().to_owned(), p.label().to_owned())).collect()
+            />
         </div>
-        <Refusal error />
+        <Pages
+            shown=Signal::derive(move || chosen.get().label().to_owned())
+            page=Callback::new(|label: String| match BanksPage::named(&label) {
+                Some(BanksPage::Banks) => manage::Banks().into_any(),
+                Some(BanksPage::CloseMonth) => closure::MonthClosure().into_any(),
+                Some(BanksPage::Import) => manage::Import().into_any(),
+                Some(BanksPage::Status) => manage::Status().into_any(),
+                None => ().into_any(),
+            })
+        />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_section_is_found_by_its_name_and_has_something_on_it() {
+        for s in Section::ALL {
+            assert_eq!(Section::named(s.label()), Some(s));
+            if let Some(page) = s.page() {
+                assert!(panels().any(|p| p.page == page), "{page} is empty");
+            }
+        }
+        for p in BanksPage::ALL {
+            assert_eq!(BanksPage::named(p.label()), Some(p));
+        }
     }
 }

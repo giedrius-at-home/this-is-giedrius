@@ -25,8 +25,9 @@ use crate::browser;
 use crate::dates::day_label;
 use crate::ds::patterns::{ACTIONS, CHIPS, ERROR_LINE, HINT, INSET, MUTED, ROW_LIST, SUB_ROW};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, Field, Heading, Icon, Input,
-    Lucide, SegmentedControl, Select, Size, Skeleton, Switch, TEXT_AREA, Tone, Variant,
+    Badge, Button, Card, CardDescription, CardHeader, CardTitle, ExternalLink, Field, Heading,
+    Icon, Input, Lucide, SegmentedControl, Select, Size, Skeleton, Switch, TEXT_AREA, Tone,
+    Variant,
 };
 
 /// Said on every answer of the tutor.
@@ -287,9 +288,9 @@ fn gap_view(gap: Gap, error: RwSignal<Option<String>>) -> impl IntoView {
                 <div class="grid gap-1">
                     <span class=HINT>"Proposed: read outside the course."</span>
                     <ul class="grid gap-1 text-sm">
-                        {reading.iter().take(3).map(|r| view! {
+                        {reading.iter().take(3).cloned().map(|r| view! {
                             <li>
-                                <a class="underline underline-offset-2 hover:text-fg" href=r.url.clone() target="_blank" rel="noreferrer">{r.title.clone()}</a>
+                                <ExternalLink href=r.url>{r.title}</ExternalLink>
                                 <span class="text-fg-muted">{format!(", {}. {}", r.by, r.why)}</span>
                             </li>
                         }).collect_view()}
@@ -606,7 +607,7 @@ fn OptionsForm(
                     <Select value=top options=rungs id="tutor-top" on_change=save />
                 </Field>
             </div>
-            <p class="mt-3 text-fg-muted">"Which model answers, its key and its name are in Settings → General → AI."</p>
+            <p class="mt-3 text-fg-muted">"Which model answers, its key and its name are in Settings, under AI and Keys."</p>
             <label class="mt-3 flex items-center gap-2.5 text-fg-muted">
                 <Switch
                     checked=Signal::from(practice)

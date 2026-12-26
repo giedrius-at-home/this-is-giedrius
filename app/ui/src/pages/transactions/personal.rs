@@ -18,8 +18,7 @@ use crate::ds::patterns::{
     SECTION_GRID, SECTION_HEADING, SPLIT_ROW, SUBLINE, TRAILING, WRAP_TEXT,
 };
 use crate::ds::{
-    CardTone, Eyebrow, FactsRow, Field, Heading, Help, Money, Size, Variant, button_class,
-    card_class, cn,
+    Button, CardTone, Eyebrow, FactsRow, Field, Heading, Help, Money, Size, Variant, card_class, cn,
 };
 use crate::{format, state};
 
@@ -304,17 +303,20 @@ pub fn PersonalSpending() -> impl IntoView {
                 <Field label="Find a person" id="personal-query" class=FORM_FIELD_WIDE>
                     <TextInput id="personal-query" kind="search" value=query maxlength=128 placeholder="e.g. Yuri or Nicolas" />
                 </Field>
-                <button type="submit" class=button_class(Variant::Primary, Size::Md)>"Search"</button>
-                <button
-                    type="button"
-                    class=button_class(Variant::Secondary, Size::Md)
-                    on:click=move |_| {
+                <Button
+                    submit=true
+                >
+                    "Search"
+                </Button>
+                <Button
+                    variant=Variant::Secondary
+                    on_click=Callback::new(move |_| {
                         query.set(String::new());
                         search.set(String::new());
-                    }
+                    })
                 >
                     "Show personal transfers"
-                </button>
+                </Button>
             </form>
             {move || {
                 let e = error.get();
@@ -355,14 +357,14 @@ pub fn PersonalSpending() -> impl IntoView {
                     </div>
                     {(p == 0).then(|| view! { <p class=MUTED>{empty}</p> })}
                     {(r > 0).then(|| view! {
-                        <button
-                            type="button"
-                            class=cn([button_class(Variant::Ghost, Size::Md).as_str(), "justify-self-start"])
-                            aria-expanded=move || show_reviewed.get().to_string()
-                            on:click=move |_| show_reviewed.update(|o| *o = !*o)
+                        <Button
+                            variant=Variant::Ghost
+                            class="justify-self-start"
+                            attr:aria-expanded=move || show_reviewed.get().to_string()
+                            on_click=Callback::new(move |_| show_reviewed.update(|o| *o = !*o))
                         >
                             {move || if show_reviewed.get() { "Hide reviewed".to_owned() } else { format!("Show reviewed ({})", reviewed.with(Vec::len)) }}
-                        </button>
+                        </Button>
                         <Show when=move || show_reviewed.get()>
                             <div class=PAYMENT_LIST aria-label="Reviewed transactions">
                                 <For
@@ -414,17 +416,18 @@ fn UndoToast(toast: Toast, on_undo: Callback<Toast>, on_expire: Callback<u64>) -
                 {message}" "
                 <small class="block break-words text-xs text-fg-on-contrast/75">{description}</small>
             </span>
-            <button
-                type="button"
-                class=cn([button_class(Variant::Accent, Size::Sm).as_str(), "shrink-0"])
-                disabled=move || busy.get()
-                on:click=move |_| {
+            <Button
+                variant=Variant::Accent
+                size=Size::Sm
+                class="shrink-0"
+                disabled=Signal::derive(move || busy.get())
+                on_click=Callback::new(move |_| {
                     busy.set(true);
                     on_undo.run(toast.get_value());
-                }
+                })
             >
                 {move || if busy.get() { "Undoing…" } else { "Undo" }}
-            </button>
+            </Button>
         </div>
     }
 }
@@ -628,21 +631,22 @@ fn PersonalPayment(
                         />
                     </Field>
                 </Show>
-                <button
-                    type="button"
-                    class=button_class(Variant::Primary, Size::Md)
-                    disabled=move || {
+                <Button
+                    disabled=Signal::derive(move || {
                         let r = role.get();
                         r.is_empty() || (r != "ignore" && category.get().is_empty()) || busy.get() || unchanged()
-                    }
-                    on:click=move |_| save(false)
+                    })
+                    on_click=Callback::new(move |_| save(false))
                 >
                     {move || if busy.get() { "Saving…" } else if had_role { "Change my choice" } else { "Save my choice" }}
-                </button>
+                </Button>
                 {had_role.then(|| view! {
-                    <button type="button" class=button_class(Variant::Secondary, Size::Md) on:click=move |_| save(true)>
+                    <Button
+                        variant=Variant::Secondary
+                        on_click=Callback::new(move |_| save(true))
+                    >
                         "Clear my choice"
-                    </button>
+                    </Button>
                 })}
             </fieldset>
             {r.linked.clone().map(|l| view! { <FactsRow rows=own_share(&l) class="text-fg-muted" /> })}

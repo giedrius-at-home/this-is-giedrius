@@ -80,7 +80,7 @@ pub fn button_class(variant: Variant, size: Size) -> String {
 
 #[component]
 pub fn Button(
-    #[prop(optional)] variant: Variant,
+    #[prop(optional, into)] variant: Signal<Variant>,
     #[prop(optional)] size: Size,
     #[prop(optional, into)] class: String,
     #[prop(optional, into)] disabled: Signal<bool>,
@@ -90,13 +90,17 @@ pub fn Button(
     #[prop(optional, into)] title: Option<String>,
     #[prop(optional, into)] label: Option<String>,
     #[prop(optional)] submit: bool,
+    /// To give it the focus.
+    #[prop(optional)]
+    node_ref: NodeRef<html::Button>,
     #[prop(optional, into)] on_click: Option<Callback<leptos::ev::MouseEvent>>,
     children: Children,
 ) -> impl IntoView {
     view! {
         <button
             type=if submit { "submit" } else { "button" }
-            class=cn([button_class(variant, size).as_str(), class.as_str()])
+            node_ref=node_ref
+            class=move || cn([button_class(variant.get(), size).as_str(), class.as_str()])
             disabled=move || disabled.get() || loading.get()
             aria-busy=move || loading.get().then_some("true")
             title=title
@@ -110,6 +114,182 @@ pub fn Button(
             {move || loading.get().then(|| view! { <Spinner /> })}
             {children()}
         </button>
+    }
+}
+
+/// A link inside a sentence that does something in the app, so a button; it
+/// wraps with the words around it.
+#[component]
+pub fn TextLink(
+    #[prop(optional, into)] class: String,
+    /// Said instead of its words.
+    #[prop(optional, into)]
+    label: Option<String>,
+    on_click: Callback<()>,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            class=cn([
+                "rounded-sm text-left font-medium underline underline-offset-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                class.as_str(),
+            ])
+            aria-label=label
+            on:click=move |_| {
+                // The page it is on may be gone by then.
+                let _ = on_click.try_run(());
+            }
+        >
+            {children()}
+        </button>
+    }
+}
+
+/// A link to another site, in a tab of its own.
+#[component]
+pub fn ExternalLink(
+    #[prop(into)] href: String,
+    #[prop(optional, into)] class: String,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <a
+            href=href
+            target="_blank"
+            rel="noopener noreferrer"
+            class=cn([
+                "rounded-sm font-medium underline underline-offset-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                class.as_str(),
+            ])
+        >
+            {children()}
+        </a>
+    }
+}
+
+/// A quiet button that goes to where the thing beside it is changed.
+#[component]
+pub fn GoButton(
+    #[prop(into)] text: String,
+    #[prop(optional, into)] class: String,
+    on_click: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <Button
+            variant=Variant::Ghost
+            size=Size::Sm
+            class=cn(["shrink-0 text-accent", class.as_str()])
+            on_click=Callback::new(move |_| on_click.run(()))
+        >
+            {text}
+            <Lucide icon=Icon::ArrowRight size=14 />
+        </Button>
+    }
+}
+
+/// One of a few choices, on or off; the caller says if several can be on.
+#[component]
+pub fn ChoiceChip(
+    #[prop(into)] on: Signal<bool>,
+    on_click: Callback<()>,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            aria-pressed=move || on.get().to_string()
+            class=move || step_class(if on.get() { StepState::Current } else { StepState::Upcoming })
+            on:click=move |_| on_click.run(())
+        >
+            {children()}
+        </button>
+    }
+}
+
+/// A button of an app's header: its icon alone on a phone, with its words
+/// from `sm`.
+#[component]
+pub fn HeaderButton(
+    icon: Icon,
+    /// Its words.
+    #[prop(into)]
+    text: Signal<String>,
+    /// Said instead of its words, when they are too short to stand alone.
+    #[prop(optional, into)]
+    label: Option<Signal<String>>,
+    #[prop(optional, into)] disabled: Signal<bool>,
+    /// At work: the icon turns.
+    #[prop(optional, into)]
+    turning: Signal<bool>,
+    on_click: Callback<()>,
+) -> impl IntoView {
+    let said = label.unwrap_or(text);
+    view! {
+        <button
+            type="button"
+            class=cn([
+                button_class(Variant::Secondary, Size::Md).as_str(),
+                "size-9 px-0 sm:size-auto sm:h-10 sm:px-4",
+            ])
+            disabled=disabled
+            aria-label=said
+            title=said
+            on:click=move |_| on_click.run(())
+        >
+            <span class=move || if turning.get() { "inline-flex motion-safe:animate-spin" } else { "inline-flex" }>
+                <Lucide icon=icon size=15 />
+            </span>
+            <span class="sr-only sm:not-sr-only">{text}</span>
+        </button>
+    }
+}
+
+/// One key, password or token: a field to save or replace it, and "Remove"
+/// while there is one. What is stored is never shown.
+#[component]
+pub fn SecretField(
+    /// What it is, before the field and for a screen reader.
+    #[prop(into)]
+    label: String,
+    #[prop(into)] placeholder: String,
+    #[prop(into)] stored: Signal<bool>,
+    #[prop(optional, into)] disabled: Signal<bool>,
+    on_save: Callback<String>,
+    on_forget: Callback<()>,
+    /// Another button while it is stored.
+    #[prop(optional)]
+    on_test: Option<Callback<()>>,
+) -> impl IntoView {
+    let field = NodeRef::<html::Input>::new();
+    let save = move |e: leptos::ev::SubmitEvent| {
+        e.prevent_default();
+        let Some(el) = field.get() else { return };
+        let value = el.value();
+        el.set_value("");
+        on_save.run(value);
+    };
+    view! {
+        <form class="flex flex-col gap-3 sm:flex-row sm:items-end" on:submit=save>
+            <span class="min-w-36 text-sm font-semibold sm:self-center">{label.clone()}</span>
+            <input
+                node_ref=field
+                class=cn([CONTROL, "sm:max-w-sm"])
+                type="password"
+                autocomplete="off"
+                placeholder=move || if stored.get() { "Saved".to_owned() } else { placeholder.clone() }
+                aria-label=label
+            />
+            <Button submit=true variant=Variant::Secondary disabled=disabled>
+                {move || if stored.get() { "Replace" } else { "Save" }}
+            </Button>
+            {move || stored.get().then(|| view! {
+                {on_test.map(|test| view! {
+                    <Button variant=Variant::Ghost disabled=disabled on_click=Callback::new(move |_| test.run(()))>"Test"</Button>
+                })}
+                <Button variant=Variant::Ghost disabled=disabled on_click=Callback::new(move |_| on_forget.run(()))>"Remove"</Button>
+            })}
+        </form>
     }
 }
 

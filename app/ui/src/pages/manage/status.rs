@@ -1,4 +1,4 @@
-//! Manage → Status: the site's "Review & health" (`owner-operations.tsx`
+//! Settings → Banks → Status: the site's "Review & health" (`owner-operations.tsx`
 //! "Connections", and the "Category review" and "Account data health" cards
 //! of `integrated-finance.tsx`), with the local ledger standing in for the
 //! Firefly and bank-importer state.
@@ -13,12 +13,13 @@ use super::ui::{
 use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::{CARD_GRID, CARD_TITLE, TITLE};
 use crate::ds::{
-    Badge, Button, Card, CardHeader, CardTitle, FactsRow, Heading, Help, Icon, Lucide, Size, Tone,
-    Variant, cn,
+    Badge, Button, Card, CardHeader, CardTitle, FactsRow, GoButton, Heading, Help, Icon, Lucide,
+    Size, TextLink, Tone, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::with_report;
-use crate::{ManageSection, state};
+use crate::settings::{BanksPage, open_banks};
+use crate::{open_money, state};
 
 #[component]
 pub fn Status() -> impl IntoView {
@@ -35,7 +36,7 @@ pub fn Status() -> impl IntoView {
         ops,
         workspace,
         retry,
-        view! { <PageView tab="manage" tab_name="Manage" page=PAGE /> },
+        view! { <PageView tab="manage" tab_name="Settings" page=PAGE /> },
     )
 }
 
@@ -46,11 +47,11 @@ struct Page {
     review: Loaded<ReviewReport>,
 }
 
-const PAGE: &str = "manage.status";
+const PAGE: &str = "settings.status";
 
 pub const PANELS: &[PanelDef] = &[
     PanelDef {
-        id: "manage.status.connections",
+        id: "settings.status.connections",
         title: "Connections",
         page: PAGE,
         movable: false,
@@ -65,7 +66,7 @@ pub const PANELS: &[PanelDef] = &[
         shown: Some(workspace_loaded),
     },
     PanelDef {
-        id: "manage.status.review",
+        id: "settings.status.review",
         title: "Category review",
         page: PAGE,
         movable: false,
@@ -80,7 +81,7 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.status.health",
+        id: "settings.status.health",
         title: "Account data health",
         page: PAGE,
         movable: false,
@@ -230,13 +231,7 @@ fn Connections(ws: ManageWorkspace, ops: Ops) -> impl IntoView {
             </CardHeader>
             <p class=cn([FEEDBACK, "mb-5"])>
                 "Banks sync through Enable Banking once a day while Finance is open (see Banks). Statements can also come from bank CSV files you "
-                <button
-                    type="button"
-                    class="underline underline-offset-2 hover:no-underline"
-                    on:click=move |_| app.go_manage(ManageSection::Import)
-                >
-                    "import"
-                </button>
+                <TextLink on_click=Callback::new(|()| open_banks(BanksPage::Import))>"import"</TextLink>
                 "."
             </p>
             <div class=CARD_GRID>
@@ -276,7 +271,6 @@ fn Connections(ws: ManageWorkspace, ops: Ops) -> impl IntoView {
 /// The queue lives on the Transactions tab; this card only counts it.
 #[component]
 fn CategoryReview(review: Loaded<ReviewReport>) -> impl IntoView {
-    let app = state();
     view! {
         <Card>
             {move || {
@@ -291,14 +285,7 @@ fn CategoryReview(review: Loaded<ReviewReport>) -> impl IntoView {
                     <h3 class=TITLE>
                         {if count == 0 { "Nothing to review" } else { "Waiting for you" }}
                     </h3>
-                    <button
-                        type="button"
-                        class=cn([crate::ds::button_class(Variant::Ghost, Size::Sm).as_str(), "-ml-3 mt-2 text-accent"])
-                        on:click=move |_| app.go(crate::Tab::Transactions)
-                    >
-                        "Review in Transactions "
-                        <Lucide icon=Icon::ArrowRight size=14 />
-                    </button>
+                    <GoButton text="Review in Transactions" class="-ml-3 mt-2" on_click=Callback::new(move |()| open_money(crate::Tab::Transactions)) />
                 }
             }}
         </Card>

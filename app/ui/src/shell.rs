@@ -1,14 +1,13 @@
 //! What every app of "This is Giedrius" is drawn in: the page surface with
 //! the window's drag strip, the header (the app's name, its title and a
-//! note) and a plain tab bar. The way to the other apps is `sidebar`. Money, Move,
-//! Settings and Learn share it, so an app is only its own screens.
+//! note), the way to Settings, and a plain tab bar. The way to the other apps is
+//! `sidebar`. Every app shares it, so an app is only its own screens.
 
 use leptos::prelude::*;
 
 use crate::ds::patterns::PHONE_TAB_BAR;
-use crate::ds::{
-    EmptyState, Eyebrow, Heading, Icon, Size, TABS_LIST, TABS_TRIGGER, Variant, button_class, cn,
-};
+use crate::ds::{EmptyState, Eyebrow, Heading, Icon, TABS_LIST, TABS_TRIGGER, cn};
+use crate::settings::SettingsButton;
 use crate::sidebar::Nav;
 
 /// Room around the sheet: the "desk" it lies on. None on a phone.
@@ -17,14 +16,6 @@ pub const SHEET_WRAP: &str =
 
 /// The one main element of a screen: a centered sheet (`.sheet` in glass.css).
 pub const SHEET: &str = "sheet mx-auto w-full min-w-0 max-w-[80rem] px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(2rem+env(safe-area-inset-top))] sm:px-10 sm:py-10";
-
-/// A header button: an icon alone on a phone, with its words from `sm`.
-pub fn header_button() -> String {
-    cn([
-        button_class(Variant::Secondary, Size::Md).as_str(),
-        "size-9 px-0 sm:size-auto sm:h-10 sm:px-4",
-    ])
-}
 
 /// An app's page: its header over its screens.
 #[component]
@@ -36,7 +27,7 @@ pub fn AppFrame(
     /// The small line under the title.
     #[prop(optional, into)]
     note: ViewFn,
-    /// The header's buttons.
+    /// The header's buttons, before the one to Settings.
     #[prop(optional)]
     actions: Option<Children>,
     children: Children,
@@ -59,6 +50,7 @@ pub fn AppFrame(
                     </div>
                     <div class="flex shrink-0 items-center gap-2">
                         {actions.map(|a| a())}
+                        <SettingsButton />
                     </div>
                 </div>
                 {children()}

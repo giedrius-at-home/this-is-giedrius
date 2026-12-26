@@ -1,4 +1,4 @@
-//! Manage → Close month: the month-closure wizard and the Overview nudge
+//! Settings → Banks → Close month: the month-closure wizard and the Overview nudge
 //! (personal-site `components/month-closure.tsx`).
 
 mod balances;
@@ -41,7 +41,8 @@ use crate::ds::{
     Button, Card, CardTone, EmptyState, Eyebrow, Icon, Lucide, Size, StepState, Variant, step_class,
 };
 use crate::layout::{Initial, PageView, PanelDef};
-use crate::{AppState, ManageSection, state};
+use crate::settings::{BanksPage, open_banks};
+use crate::{AppState, state};
 
 const STEP_NAMES: [&str; 4] = ["Sync", "Review", "Split", "Transfers"];
 
@@ -778,7 +779,7 @@ pub fn MonthClosure() -> impl IntoView {
     });
 
     provide_context(Steps { status, step });
-    view! { <PageView tab="manage" tab_name="Manage" page=PAGE /> }
+    view! { <PageView tab="manage" tab_name="Settings" page=PAGE /> }
 }
 
 /// The wizard's status and open step, for its panel.
@@ -788,11 +789,11 @@ struct Steps {
     step: Memo<usize>,
 }
 
-const PAGE: &str = "manage.close";
+const PAGE: &str = "settings.close";
 
 pub const PANELS: &[PanelDef] = &[
     PanelDef {
-        id: "manage.close.wizard",
+        id: "settings.close.wizard",
         title: "Close the month",
         page: PAGE,
         movable: false,
@@ -804,7 +805,7 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.close.plan",
+        id: "settings.close.plan",
         title: "Where the money goes",
         page: PAGE,
         movable: false,
@@ -830,7 +831,7 @@ pub const PANELS: &[PanelDef] = &[
         }),
     },
     PanelDef {
-        id: "manage.close.accounts",
+        id: "settings.close.accounts",
         title: "Accounts",
         page: PAGE,
         movable: false,
@@ -1278,7 +1279,6 @@ fn split_editor(
 /// afterwards.
 #[component]
 pub fn MonthClosureBanner() -> impl IntoView {
-    let app = state();
     let banner = RwSignal::new(None::<(String, bool)>);
     spawn_local(async move {
         let target = month_to_close();
@@ -1314,7 +1314,7 @@ pub fn MonthClosureBanner() -> impl IntoView {
                     </p>
                     <Button size=Size::Sm on_click=Callback::new(move |_| {
                         WANTED_MONTH.with(|w| *w.borrow_mut() = Some(month.clone()));
-                        app.go_manage(ManageSection::CloseMonth);
+                        open_banks(BanksPage::CloseMonth);
                     })>{if changed { "Review changes" } else { "Close month" }}</Button>
                 </Card>
             }

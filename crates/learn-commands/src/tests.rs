@@ -180,7 +180,7 @@ fn the_tutor_answers_through_mistral_and_keeps_its_rules() {
         json!({"today": "2026-12-09"}),
         Provider::Mistral,
         &limit,
-        || Err("Save the Mistral key first (Settings → General → AI).".into()),
+        || Err("Save the Mistral key first (Settings → Keys).".into()),
     )
     .expect("a tutor command");
     assert!(no_key.is_err_and(|e| e.contains("Settings")));
