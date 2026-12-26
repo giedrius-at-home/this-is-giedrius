@@ -86,7 +86,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "Compare categories",
         page: HISTORY,
         movable: true,
-        initial: Initial::Folded,
+        initial: Initial::Open,
         half: false,
         side: false,
         render: compare,

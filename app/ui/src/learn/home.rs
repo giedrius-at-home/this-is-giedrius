@@ -8,12 +8,14 @@ use serde_json::json;
 use super::tutor::{GapsCard, RouteCard};
 use super::{Place, Unavailable, state};
 use crate::api::load;
+use crate::browser;
 use crate::dates::day_label;
 use crate::ds::charts::{BarChart, ProgressBar, Series, fmt};
 use crate::ds::patterns::{ACTIONS, MUTED, SECTION_GRID};
 use crate::ds::{
     Badge, Button, Card, CardDescription, CardHeader, CardTitle, CardTone, Eyebrow, Heading, Help,
-    Icon, Lucide, METRIC_STRIP, Metric, Skeleton, Tone, Variant,
+    Icon, Lucide, METRIC_STRIP, Metric, SWITCHER, SWITCHER_ROW, SegmentedControl, Skeleton, Tone,
+    Variant,
 };
 
 /// "1 day", "3 days".
@@ -104,12 +106,19 @@ fn stage_view(stage: Stage, number: usize, first_course: usize, open: bool) -> i
     }
 }
 
+/// Where this session keeps the part of the map that is shown.
+const SHOWN_KEY: &str = "learn.map";
+
 #[component]
 pub fn Map() -> impl IntoView {
     let app = state();
     let home = load::<Home, _>("learn_home", move || {
         app.revision.track();
         json!({ "today": app.today() })
+    });
+    let shown = RwSignal::new(match browser::session_get(SHOWN_KEY) {
+        s if s.is_empty() => "courses".to_owned(),
+        s => s,
     });
     move || match home.data.get() {
         None => view! { <Skeleton class="h-72 rounded-xl" /> }.into_any(),
@@ -206,6 +215,21 @@ pub fn Map() -> impl IntoView {
                         </div>
                     })}
                 </div>
+                <div class=SWITCHER_ROW>
+                    <SegmentedControl
+                        label="Sections"
+                        class=SWITCHER
+                        value=shown.into()
+                        on_change=Callback::new(move |v: String| {
+                            browser::session_set(SHOWN_KEY, &v);
+                            shown.set(v);
+                        })
+                        items=[("courses", "Courses"), ("route", "Route today"), ("weeks", "Last two weeks")]
+                            .map(|(v, l)| (v.to_owned(), l.to_owned()))
+                            .to_vec()
+                    />
+                </div>
+                <div hidden=move || shown.with(|s| s != "weeks")>
                 <Card>
                     <CardHeader>
                         <div>
@@ -231,12 +255,17 @@ pub fn Map() -> impl IntoView {
                         view! { <p class=MUTED>"Nothing yet. The first lesson takes about twelve minutes."</p> }.into_any()
                     }}
                 </Card>
-                <RouteCard />
-                <GapsCard />
-                {stages}
-                <p class=MUTED>
-                    {format!("The whole road is about {} hours: lessons, labs and builds.", home.hours)}
-                </p>
+                </div>
+                <div class=SECTION_GRID hidden=move || shown.with(|s| s != "route")>
+                    <RouteCard />
+                    <GapsCard />
+                </div>
+                <div class=SECTION_GRID hidden=move || shown.with(|s| s != "courses")>
+                    {stages}
+                    <p class=MUTED>
+                        {format!("The whole road is about {} hours: lessons, labs and builds.", home.hours)}
+                    </p>
+                </div>
             }
             .into_any()
         }

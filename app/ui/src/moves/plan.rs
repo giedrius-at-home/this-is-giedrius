@@ -260,7 +260,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "The phone's connection",
         page: "plan",
         movable: false,
-        initial: Initial::Folded,
+        initial: Initial::Open,
         half: false,
         side: false,
         render: || phone().into_any(),

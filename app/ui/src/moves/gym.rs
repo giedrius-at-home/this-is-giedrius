@@ -1463,7 +1463,7 @@ pub const PANELS: &[PanelDef] = &[
         title: "Other workouts",
         page: "gym",
         movable: false,
-        initial: Initial::Folded,
+        initial: Initial::Open,
         half: false,
         side: false,
         render: || other_workouts().into_any(),

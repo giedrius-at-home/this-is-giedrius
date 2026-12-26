@@ -18,10 +18,10 @@ use crate::ds::patterns::{
 use crate::ds::{
     Alert, BOARD, BOARD_CARD, Badge, BoardColumn, Button, Card, CardDescription, CardHeader,
     CardTitle, CardTone, Checkbox, Confirm, EmptyState, Eyebrow, Facts, FactsRow, Field, Heading,
-    Help, Icon, Input, Lucide, METRIC_STRIP, Metric, Money, MonthSwitcher, MultiSelect, Popup,
-    SUGGESTION_GRID, SegmentedControl, Select, Size, Skeleton, Slider, Spinner, Stat, StepState,
-    Suggestion, Switch, TABLE, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL, TCELL_NUM,
-    TEXT_AREA, TH, TH_NUM, TROW, Tone, Variant, cn, step_class,
+    Help, Icon, Input, Lucide, METRIC_STRIP, Metric, Money, MonthSwitcher, MultiSelect, PanelFrame,
+    Popup, SUGGESTION_GRID, SWITCHER, SegmentedControl, Select, SidePanel, Size, Skeleton, Slider,
+    Spinner, Stat, StepState, Suggestion, Switch, TABLE, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER,
+    TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Tone, Variant, cn, step_class,
 };
 
 const PARTS: [&str; 8] = [
@@ -449,7 +449,41 @@ fn Inputs() -> impl IntoView {
 #[component]
 fn Overlays() -> impl IntoView {
     let open = RwSignal::new(false);
+    let beside = RwSignal::new(false);
+    let folded = RwSignal::new(true);
+    let section = RwSignal::new("Payments".to_owned());
     view! {
+        <Group title="Page layout" about="A page shows one section at a time, so sections never stack. The row above it picks which.">
+            <Row name="Sections">
+                <SegmentedControl
+                    label="Example sections"
+                    class=SWITCHER
+                    value=section.into()
+                    on_change=Callback::new(move |v| section.set(v))
+                    items=["Payments", "Add a payment", "Bills"].map(|v| (v.to_owned(), v.to_owned())).to_vec()
+                />
+            </Row>
+            <Row name="Side panel">
+                <Button variant=Variant::Secondary on_click=Callback::new(move |_| beside.set(true))>"Edit beside the page"</Button>
+            </Row>
+            <Row name="Panel">
+                <div class="w-full">
+                    <PanelFrame
+                        title=Signal::stored("A foldable panel".to_owned())
+                        summary=Signal::stored(Some("Folded, in Edit layout".to_owned()))
+                        folded=folded
+                        on_toggle=Callback::new(move |()| folded.update(|f| *f = !*f))
+                    >
+                        <p class=MUTED>"Its content."</p>
+                    </PanelFrame>
+                </div>
+            </Row>
+        </Group>
+        {move || beside.get().then(|| view! {
+            <SidePanel title="Edit a payment" on_close=Callback::new(move |()| beside.set(false))>
+                <p class=MUTED>"The page stays in use beside it."</p>
+            </SidePanel>
+        })}
         <Group title="Popup, help and disclosure" about="A popup closes on Escape, its cross or a click outside.">
             <Row name="Popup">
                 <Button on_click=Callback::new(move |_| open.set(true))>"Open a popup"</Button>
