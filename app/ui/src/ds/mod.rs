@@ -466,8 +466,7 @@ pub fn BoardColumn(
 }
 
 /// Fields side by side across the page, a rule between neighbours.
-pub const METRIC_STRIP: &str =
-    "metric-strip grid grid-cols-2 gap-x-4 gap-y-6 sm:gap-x-6 md:grid-cols-3";
+pub const METRIC_STRIP: &str = "metric-strip grid grid-cols-2 gap-3 md:grid-cols-3";
 
 #[component]
 pub fn EmptyState(
