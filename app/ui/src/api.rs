@@ -186,7 +186,7 @@ where
         set_loading.set(true);
         spawn_local(async move {
             let result = invoke::<T>(cmd, &args).await;
-            // None: what asked is gone (its panel was removed, or the page left).
+            // None: what asked is gone (its panel was removed, or the screen was left).
             if generation.try_get_value() == Some(mine) {
                 set_data.set(Some(result));
                 set_loading.set(false);

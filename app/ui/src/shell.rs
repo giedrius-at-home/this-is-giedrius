@@ -4,7 +4,6 @@
 //! Settings and Learn share it, so an app is only its own screens.
 
 use leptos::prelude::*;
-use leptos::tachys::reactive_graph::OwnedView;
 
 use crate::ds::patterns::PHONE_TAB_BAR;
 use crate::ds::{
@@ -95,14 +94,6 @@ pub fn AppTabs(
             </div>
         </div>
     }
-}
-
-/// Renders `f` under its own owner: the contexts a page provides (Overview's
-/// `PanelState`, …) end with it instead of reaching the next page.
-pub fn owned<V>(f: impl FnOnce() -> V) -> OwnedView<V> {
-    let owner = Owner::new();
-    let view = owner.with(f);
-    OwnedView::new_with_owner(view, owner)
 }
 
 /// Shown when an app's commands do not answer: the Mac app on its own data

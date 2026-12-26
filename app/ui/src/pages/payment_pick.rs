@@ -12,7 +12,7 @@ use this_is_giedrius_types::report::review::{
 
 use crate::api::invoke;
 use crate::ds::patterns::{BADGE_TIGHT, DATE, ERROR_LINE, PAYMENT_ROW, TRUNCATE};
-use crate::ds::{Badge, Button, CONTROL, Popup, Size, Tone, Variant, money};
+use crate::ds::{Badge, Button, CONTROL, SidePanel, Size, Tone, Variant, money};
 use crate::format;
 
 /// What needs a payment.
@@ -76,6 +76,16 @@ pub fn PaymentPicker(
     let found = RwSignal::new(Vec::<SearchRow>::new());
     let error = RwSignal::new(String::new());
     let asked = StoredValue::new(0_u32);
+    // Another payment can be asked for while this one is still open: what was
+    // typed and found was for the one before.
+    Effect::new(move |before: Option<Option<String>>| {
+        let id = ask.with(|a| a.as_ref().map(|a| a.id.clone()));
+        if before.flatten().is_some_and(|b| Some(b) != id) {
+            query.set(String::new());
+            found.set(Vec::new());
+        }
+        id
+    });
     Effect::new(move |_| {
         let Some(a) = ask.get() else {
             return;
@@ -103,7 +113,8 @@ pub fn PaymentPicker(
                 invoke::<TransactionSearchResult>("search_transactions", &SearchArgs { query })
                     .await;
             // A later keystroke has asked again: its answer is the one to show.
-            if asked.get_value() != mine {
+            // Or the picker is gone.
+            if asked.try_get_value() != Some(mine) {
                 return;
             }
             match result {
@@ -129,24 +140,18 @@ pub fn PaymentPicker(
             }
         });
     });
-    let shut = Callback::new(move |()| {
-        ask.set(None);
-        query.set(String::new());
-        found.set(Vec::new());
+    let shut = Callback::new(move |()| ask.set(None));
+    let is_open = Memo::new(move |_| ask.with(Option::is_some));
+    let title = Signal::derive(move || {
+        ask.with(|a| {
+            a.as_ref()
+                .map(|a| format!("Which payment paid {}?", a.name))
+                .unwrap_or_default()
+        })
     });
-    let otherwise = StoredValue::new(otherwise);
     move || {
-        let a = ask.get()?;
-        let planned = a.amount;
-        let title = format!("Which payment paid {}?", a.name);
-        let a = StoredValue::new(a);
-        Some(view! {
-            <Popup
-                title=title
-                description=otherwise.get_value()
-                class="w-[min(94vw,44rem)]"
-                on_close=shut
-            >
+        is_open.get().then(|| view! {
+            <SidePanel title=title description=otherwise.clone() on_close=shut>
                 <input
                     type="text"
                     aria-label="Narrow the payments"
@@ -160,8 +165,9 @@ pub fn PaymentPicker(
                     let text = error.get();
                     (!text.is_empty()).then(|| view! { <p role="alert" class=ERROR_LINE>{text}</p> })
                 }}
-                <ul class="max-h-[55vh] overflow-y-auto">
+                <ul>
                     {move || {
+                        let planned = ask.with_untracked(|a| a.as_ref().map_or(Decimal::ZERO, |a| a.amount));
                         found
                             .get()
                             .into_iter()
@@ -175,7 +181,11 @@ pub fn PaymentPicker(
                                 let value = money(row.amount.amount, &row.amount.currency);
                                 let day = format::date(&row.occurred_on);
                                 let title = text.clone();
-                                let pick = move |_| on_pick.run((a.get_value(), row.clone()));
+                                let pick = move |_| {
+                                    if let Some(a) = ask.get_untracked() {
+                                        on_pick.run((a, row.clone()));
+                                    }
+                                };
                                 view! {
                                     <li class=PAYMENT_ROW>
                                         <span class=DATE>{day}</span>
@@ -196,7 +206,7 @@ pub fn PaymentPicker(
                         <li class="py-2 text-sm text-fg-muted">"No payment found."</li>
                     </Show>
                 </ul>
-            </Popup>
+            </SidePanel>
         })
     }
 }

@@ -21,9 +21,10 @@ use crate::api;
 use crate::api::Loaded;
 pub(crate) use crate::browser as js;
 pub use crate::dates::{day_label, shift_day};
-use crate::layout::tabs::{OwnPage, Tabs};
+use crate::ds::Pages;
+use crate::layout::tabs::{Tabs, own_or_built_in, page_key};
 use crate::layout::{App, LayoutState, PageView, PanelDef};
-use crate::shell::{AppFrame, owned};
+use crate::shell::AppFrame;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -192,16 +193,17 @@ pub fn Move() -> impl IntoView {
                 page_of=Callback::new(|id: String| id)
             />
             <div role="tabpanel" class="page-stack mt-0 min-w-0">
-                {move || owned(|| match app.own_tab.get() {
-                    Some(id) => view! { <OwnPage id /> }.into_any(),
-                    None => match app.tab.get() {
-                        Tab::Today => today::Today().into_any(),
-                        Tab::Gym => gym::Gym().into_any(),
-                        Tab::Food => food::FoodPage().into_any(),
-                        Tab::Body => body::BodyPage().into_any(),
-                        Tab::Plan => plan::Plan().into_any(),
-                    },
-                })}
+                <Pages
+                    shown=Signal::derive(move || page_key(app.own_tab.get(), app.tab.get().id()))
+                    page=Callback::new(|key: String| own_or_built_in(key, |id| match Tab::ALL.into_iter().find(|t| t.id() == id) {
+                        Some(Tab::Today) => today::Today().into_any(),
+                        Some(Tab::Gym) => gym::Gym().into_any(),
+                        Some(Tab::Food) => food::FoodPage().into_any(),
+                        Some(Tab::Body) => body::BodyPage().into_any(),
+                        Some(Tab::Plan) => plan::Plan().into_any(),
+                        None => ().into_any(),
+                    }))
+                />
             </div>
         </AppFrame>
     }

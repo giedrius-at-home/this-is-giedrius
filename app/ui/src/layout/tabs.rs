@@ -428,6 +428,25 @@ pub fn OwnPage(id: String) -> impl IntoView {
     view! { <PageView tab=id.clone() tab_name=name page=id /> }
 }
 
+const OWN_PAGE: &str = "own:";
+
+/// What names the page on screen for [`crate::ds::Pages`]: an own tab, else
+/// the built-in one `built_in`.
+pub fn page_key(own: Option<String>, built_in: &str) -> String {
+    match own {
+        Some(id) => format!("{OWN_PAGE}{id}"),
+        None => built_in.to_owned(),
+    }
+}
+
+/// The page `key` names: an own tab's, or what `built_in` draws for its id.
+pub fn own_or_built_in(key: String, built_in: impl FnOnce(&str) -> AnyView) -> AnyView {
+    match key.strip_prefix(OWN_PAGE) {
+        Some(id) => view! { <OwnPage id=id.to_owned() /> }.into_any(),
+        None => built_in(&key),
+    }
+}
+
 /// What the tab bar shows: every tab that is not hidden, plus a hidden one while it is on screen.
 fn visible_tabs(tabs: &[TabView], shown: &str) -> Vec<TabView> {
     tabs.iter()

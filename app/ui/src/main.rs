@@ -32,9 +32,9 @@ use this_is_giedrius_types::report::Dashboard;
 
 use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::TAB_SCROLL;
-use crate::ds::{Eyebrow, Heading, Icon, Lucide, SegmentedControl, cn};
-use crate::layout::tabs::{OwnPage, Tabs};
-use crate::shell::{AppFrame, header_button, owned};
+use crate::ds::{Eyebrow, Heading, Icon, Lucide, Pages, SegmentedControl, cn};
+use crate::layout::tabs::{Tabs, own_or_built_in, page_key};
+use crate::shell::{AppFrame, header_button};
 
 /// The seven primary sections (the site's top tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -457,10 +457,10 @@ fn Money() -> impl IntoView {
                 })
             />
             <div role="tabpanel" class="page-stack mt-0 min-w-0">
-                {move || {
-                    owned(|| match app.own_tab.get() {
-                        Some(id) => view! { <OwnPage id /> }.into_any(),
-                        None => match app.tab.get() {
+                <Pages
+                    shown=Signal::derive(move || page_key(app.own_tab.get(), app.tab.get().id()))
+                    page=Callback::new(|key: String| own_or_built_in(key, |id| match Tab::from_id(id) {
+                        Some(tab) => match tab {
                             Tab::Overview => pages::overview::Overview().into_any(),
                             Tab::Transactions => pages::transactions::Transactions().into_any(),
                             Tab::Spending => view! { <SpendingTabs /> }.into_any(),
@@ -469,8 +469,9 @@ fn Money() -> impl IntoView {
                             Tab::Events => pages::events::Events().into_any(),
                             Tab::Manage => view! { <ManageTabs /> }.into_any(),
                         },
-                    })
-                }}
+                        None => ().into_any(),
+                    }))
+                />
             </div>
             <pages::brief_popup::BriefPopup />
         </AppFrame>
@@ -494,11 +495,15 @@ fn SpendingTabs() -> impl IntoView {
                 items=SpendingSection::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
             />
         </div>
-        {move || owned(|| match app.spending.get() {
-            SpendingSection::PlanPatterns => pages::spending::PlanPatterns().into_any(),
-            SpendingSection::Organise => pages::spending::Organise().into_any(),
-            SpendingSection::History => pages::spending::History().into_any(),
-        })}
+        <Pages
+            shown=Signal::derive(move || app.spending.get().label().to_owned())
+            page=Callback::new(|label: String| match SpendingSection::ALL.into_iter().find(|s| s.label() == label) {
+                Some(SpendingSection::PlanPatterns) => pages::spending::PlanPatterns().into_any(),
+                Some(SpendingSection::Organise) => pages::spending::Organise().into_any(),
+                Some(SpendingSection::History) => pages::spending::History().into_any(),
+                None => ().into_any(),
+            })
+        />
     }
 }
 
@@ -519,12 +524,16 @@ fn ManageTabs() -> impl IntoView {
                 items=ManageSection::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
             />
         </div>
-        {move || owned(|| match app.manage.get() {
-            ManageSection::Banks => pages::manage::Banks().into_any(),
-            ManageSection::CloseMonth => pages::manage::CloseMonth().into_any(),
-            ManageSection::Import => pages::manage::Import().into_any(),
-            ManageSection::Status => pages::manage::Status().into_any(),
-        })}
+        <Pages
+            shown=Signal::derive(move || app.manage.get().label().to_owned())
+            page=Callback::new(|label: String| match ManageSection::ALL.into_iter().find(|s| s.label() == label) {
+                Some(ManageSection::Banks) => pages::manage::Banks().into_any(),
+                Some(ManageSection::CloseMonth) => pages::manage::CloseMonth().into_any(),
+                Some(ManageSection::Import) => pages::manage::Import().into_any(),
+                Some(ManageSection::Status) => pages::manage::Status().into_any(),
+                None => ().into_any(),
+            })
+        />
     }
 }
 

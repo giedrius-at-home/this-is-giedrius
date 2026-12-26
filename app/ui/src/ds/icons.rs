@@ -29,6 +29,8 @@ pub enum Icon {
     Inbox,
     Info,
     Link2,
+    Maximize2,
+    Minimize2,
     Pencil,
     Plus,
     Minus,
@@ -183,6 +185,12 @@ impl Icon {
             }
             Self::Upload => {
                 r#"<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>"#
+            }
+            Self::Maximize2 => {
+                r#"<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>"#
+            }
+            Self::Minimize2 => {
+                r#"<path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/>"#
             }
             Self::X => r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#,
             Self::LayoutDashboard => {
