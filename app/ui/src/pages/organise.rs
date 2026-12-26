@@ -13,13 +13,13 @@ use this_is_giedrius_types::report::catalog::BulkPaymentSummary;
 use this_is_giedrius_types::report::{Currency, Dashboard};
 
 use crate::api::invoke;
+use crate::ds::SelectBox;
 use crate::ds::patterns::{
-    ACTIONS, FORM_FIELD_WIDE, HINT, INLINE_FORM, METRIC_VALUE, MUTED, NUM_HINT, SELECT_CHEVRON,
-    SELECT_WRAP, STACK,
+    ACTIONS, FORM_FIELD_WIDE, HINT, INLINE_FORM, METRIC_VALUE, MUTED, NUM_HINT, STACK,
 };
 use crate::ds::{
     Badge, Button, CONTROL, Card, CardHeader, CardTitle, CardTone, Eyebrow, FactsRow, Field,
-    Heading, Icon, Input, Lucide, Money, Select, Size, Tone, Variant, cn, money,
+    Heading, Input, Money, Select, Size, Tone, Variant, money,
 };
 use crate::layout::{Initial, LayoutState, PageView, PanelDef};
 use crate::pages::{report_is, with_report};
@@ -497,14 +497,7 @@ fn GroupRow(mapping: GroupMapping, options: Memo<Vec<String>>) -> impl IntoView 
     view! {
         <div class="grid items-center gap-x-3 gap-y-2 border-t border-line py-3 [grid-template-columns:1fr_1fr] sm:[grid-template-columns:minmax(150px,1fr)_minmax(160px,1fr)_auto_auto]">
             <strong class="col-span-2 truncate sm:col-span-1">{category}</strong>
-            <div class=SELECT_WRAP>
-                <select
-                    aria-label=label
-                    class=cn([CONTROL, "appearance-none pr-9", "col-span-2 sm:col-span-1"])
-                    disabled=move || busy.get()
-                    prop:value=move || group.get()
-                    on:change=move |e| save(event_target_value(&e))
-                >
+            <SelectBox label=label class="col-span-2 sm:col-span-1" disabled=Signal::derive(move || busy.get()) value=Signal::derive(move || group.get()) on_change=Callback::new(move |v: String| save(v))>
                     <option value="" selected=group.get_untracked().is_empty()>"Needs a group"</option>
                     {move || {
                         let current = group.get_untracked();
@@ -517,11 +510,7 @@ fn GroupRow(mapping: GroupMapping, options: Memo<Vec<String>>) -> impl IntoView 
                             })
                             .collect_view()
                     }}
-                </select>
-                <span class=SELECT_CHEVRON>
-                    <Lucide icon=Icon::ChevronDown size=16 />
-                </span>
-            </div>
+                </SelectBox>
             <Button size=Size::Sm variant=Variant::Secondary disabled=Signal::derive(move || busy.get() || suggesting.get()) on_click=Callback::new(suggest)>
                 {move || if suggesting.get() { "Finding…" } else { "Suggest" }}
             </Button>

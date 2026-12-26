@@ -10,10 +10,12 @@ use this_is_giedrius_types::report::closure::MoneyPlan;
 use this_is_giedrius_types::report::trends::SpendingForecast;
 use this_is_giedrius_types::report::{Currency, Dashboard};
 
+use crate::ds::Button;
+use crate::ds::Table;
 use crate::ds::charts::{BudgetBar, fmt};
 use crate::ds::{
     Card, CardTitle, CardTone, EmptyState, Eyebrow, Facts, Heading, Icon, Lucide, Money, Size,
-    TABLE, TABLE_CONTAINER, TCELL, TH, TROW, Variant, button_class, cn, money,
+    TABLE_CONTAINER, TCELL, TH, TROW, Variant, cn, money,
 };
 use crate::pages::{f, with_report};
 use crate::{SpendingSection, Tab, state};
@@ -210,18 +212,10 @@ fn BankBalanceBreakdown(allocation: CurrencyAllocation) -> impl IntoView {
             }
         >
             <h2 class="mt-1 text-2xl font-semibold tracking-tight sm:text-display">
-                <button
-                    type="button"
-                    class=cn([button_class(Variant::Plain, Size::Inline).as_str(), "text-left focus-visible:outline-offset-4"])
-                    aria-label=format!("Spendable {headline}. Show bank balance breakdown")
-                    aria-expanded=move || open.get().to_string()
-                    aria-describedby=move || open.get().then(|| id.clone())
-                    on:focus=move |_| open.set(true)
-                    on:click=move |_| open.set(true)
-                >
+                <Button variant=Variant::Plain size=Size::Inline class="text-left focus-visible:outline-offset-4" label=format!("Spendable {headline}. Show bank balance breakdown") attr:aria-expanded=move || open.get().to_string() attr:aria-describedby=move || open.get().then(|| id.clone()) on:focus=move |_| open.set(true) on_click=Callback::new(move |_| open.set(true))>
                     <span class="tabular-nums">{headline.clone()}</span>
                     <Lucide icon=Icon::Info size=15 class="text-fg-muted" />
-                </button>
+                </Button>
             </h2>
             <Show when=move || open.get()>
                 {move || {
@@ -238,7 +232,7 @@ fn BankBalanceBreakdown(allocation: CurrencyAllocation) -> impl IntoView {
                                 view! { <p class="text-fg-muted">"Account breakdown unavailable. Refresh the report."</p> }.into_any()
                             } else {
                                 view! {
-                                    <table class=cn([TABLE, "text-xs"]) data-density="sm">
+                                    <Table class="text-xs" density="sm">
                                         <thead>
                                             <tr>
                                                 <th class=cn([TH, "text-left px-1.5"])>"Bank"</th>
@@ -266,7 +260,7 @@ fn BankBalanceBreakdown(allocation: CurrencyAllocation) -> impl IntoView {
                                                 })
                                                 .collect_view()}
                                         </tbody>
-                                    </table>
+                                    </Table>
                                 }
                                 .into_any()
                             }}
@@ -681,14 +675,10 @@ fn CurrencyOverview(
                             </h2>
                         </div>
                         <Facts rows=next_facts class=SIDE_FACTS />
-                        <button
-                            type="button"
-                            class=cn([button_class(Variant::Ghost, Size::Sm).as_str(), "shrink-0 text-accent"])
-                            on:click=move |_| app.go(Tab::Plan)
-                        >
+                        <Button variant=Variant::Ghost size=Size::Sm class="shrink-0 text-accent" on_click=Callback::new(move |_| app.go(Tab::Plan))>
                             "Edit plan "
                             <Lucide icon=Icon::ArrowRight size=14 />
-                        </button>
+                        </Button>
                     </header>
                     {next_bar}
                     {next_legend}
@@ -744,7 +734,7 @@ fn CurrencyHeading(
             .collect_view();
         view! {
                 <div aria-label="Variable spending forecast" tabindex="0" class=cn([TABLE_CONTAINER, "mt-3 max-h-96 overflow-y-auto"])>
-                    <table class=cn([TABLE, "table-fixed"])>
+                    <Table class="table-fixed">
                         <thead>
                             <tr>
                                 <th class=cn([TH, "text-left w-[45%] sm:w-[34%] md:w-[18%]"])>"Group"</th>
@@ -754,7 +744,7 @@ fn CurrencyHeading(
                             </tr>
                         </thead>
                         <tbody>{rows}</tbody>
-                    </table>
+                    </Table>
                 </div>
             }
             .into_any()
@@ -765,14 +755,10 @@ fn CurrencyHeading(
                 <div class="min-w-0">
                     <CardTitle level=Heading::H2 class="mt-1">"Where this month is heading"</CardTitle>
                 </div>
-                <button
-                    type="button"
-                    class=cn([button_class(Variant::Ghost, Size::Sm).as_str(), "shrink-0 text-accent"])
-                    on:click=move |_| app.go_spending(SpendingSection::PlanPatterns)
-                >
+                <Button variant=Variant::Ghost size=Size::Sm class="shrink-0 text-accent" on_click=Callback::new(move |_| app.go_spending(SpendingSection::PlanPatterns))>
                     "Adjust limits "
                     <Lucide icon=Icon::ArrowRight size=14 />
-                </button>
+                </Button>
             </header>
             {table}
             <footer class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">

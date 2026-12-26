@@ -16,12 +16,13 @@ use super::ui::{
     workspace_loaded,
 };
 use crate::api::{NoArgs, load};
+use crate::ds::Table;
 use crate::ds::patterns::{
     ACTIONS, CHECK_SLOT, DD, DD_NUM, Disclosure, HINT, MUTED, OPTION_SPACED, SECRET_FORM,
     SETTINGS_GRID, STATUS_LIST, STATUS_NOTE, SUBSECTION, SUBSTACK, TITLE, TITLE_BLOCK,
 };
 use crate::ds::{
-    Button, CONTROL, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE,
+    Button, CONTROL, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size,
     TABLE_CONTAINER, TCELL, TH, TROW, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
@@ -615,7 +616,7 @@ fn SettingsCard(
                             <div class=cn([PREVIEW, "mt-5"])>
                                 <h3 class=TITLE>"Review changes"</h3>
                                 <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label="Settings changes">
-                                    <table class=TABLE data-density="sm">
+                                    <Table density="sm">
                                         <thead class="text-left">
                                             <tr>
                                                 <th class=TH>"Setting"</th>
@@ -624,7 +625,7 @@ fn SettingsCard(
                                             </tr>
                                         </thead>
                                         <tbody>{rows}</tbody>
-                                    </table>
+                                    </Table>
                                 </div>
                                 <div class=ACTIONS>
                                     <Button

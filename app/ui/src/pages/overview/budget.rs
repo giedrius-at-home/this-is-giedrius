@@ -18,6 +18,8 @@ use this_is_giedrius_types::report::closure::SavingsStanding;
 use wasm_bindgen::prelude::*;
 
 use crate::api::invoke;
+use crate::ds::Button;
+use crate::ds::SelectBox;
 use crate::ds::charts::{BudgetBar, ProgressBar, fmt};
 use crate::ds::sync_value;
 use crate::ds::{
@@ -34,8 +36,8 @@ use super::month_label;
 use super::visuals::{BudgetVisuals, row_color};
 use crate::ds::patterns::{
     AMOUNT, AMOUNT_STRONG, CARD_TITLE, CHOICE_GRID, Disclosure, ERROR_LINE, FIELD, FIELD_LABEL,
-    FIELDSET, HEADER_ROW, HINT, LEDGER_ROW, PAGE_TITLE, PENDING_CARD, PLAIN_LIST, SELECT_CHEVRON,
-    SELECT_WRAP, SUBLINE, SUBSECTION, TITLE,
+    FIELDSET, HEADER_ROW, HINT, LEDGER_ROW, PAGE_TITLE, PENDING_CARD, PLAIN_LIST, SUBLINE,
+    SUBSECTION, TITLE,
 };
 
 #[wasm_bindgen(inline_js = "
@@ -726,18 +728,13 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
                         </small>
                     </span>
                     {group.map(|g| view! {
-                        <button
-                            type="button"
-                            class=button_class(Variant::Secondary, Size::Sm)
-                            disabled=editing
-                            on:click=move |_| {
+                        <Button variant=Variant::Secondary size=Size::Sm disabled=editing on_click=Callback::new(move |_| {
                                 let mut g = g.clone();
                                 g.amount = suggested;
                                 s.edit(&plan, Some(&g));
-                            }
-                        >
+                            })>
                             {format!("Plan {}", m(suggested))}
-                        </button>
+                        </Button>
                     })}
                 </div>
             }
@@ -764,11 +761,7 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
         view! {
             <div class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card-muted p-3 text-sm" role="note">
                 <span class="min-w-0 flex-1 break-words">{text}</span>
-                <button
-                    type="button"
-                    class=button_class(Variant::Secondary, Size::Sm)
-                    disabled=editing
-                    on:click=move |_| {
+                <Button variant=Variant::Secondary size=Size::Sm disabled=editing on_click=Callback::new(move |_| {
                         let group = BudgetGroup {
                             id: "one-offs".to_owned(),
                             name: "One-off payments pot".to_owned(),
@@ -781,10 +774,9 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
                             floor: None,
                         };
                         s.edit_new(&plan, &group);
-                    }
-                >
+                    })>
                     {format!("Add a {} pot", m(monthly))}
-                </button>
+                </Button>
             </div>
         }
     });
@@ -962,15 +954,10 @@ fn budget_row(budget: &MonthlyBudget, row: &BudgetRow, kind: Kind, s: PanelState
         view! {
             <div class="flex items-center justify-between gap-3 text-sm text-fg-muted">
                 <span>"Spending by category"</span>
-                <button
-                    type="button"
-                    class=button_class(Variant::Secondary, Size::Sm)
-                    disabled=editing
-                    on:click=move |_| s.edit(&plan, Some(&g))
-                >
+                <Button variant=Variant::Secondary size=Size::Sm disabled=editing on_click=Callback::new(move |_| s.edit(&plan, Some(&g)))>
                     <Lucide icon=Icon::Pencil size=14 />
                     " Edit group"
-                </button>
+                </Button>
             </div>
         }
     });
@@ -1299,14 +1286,10 @@ fn editor_form(
                     .collect_view();
                 let remove_button = (!editor.adding).then(|| {
                     view! {
-                        <button
-                            type="button"
-                            class=button_class(Variant::Danger, Size::Md)
-                            on:click=move |_| s.confirm_remove.set(true)
-                        >
+                        <Button variant=Variant::Danger on_click=Callback::new(move |_| s.confirm_remove.set(true))>
                             <Lucide icon=Icon::Trash2 size=14 />
                             " Remove"
-                        </button>
+                        </Button>
                     }
                 });
                 view! {
@@ -1322,15 +1305,9 @@ fn editor_form(
                         >
                             <div class=HEADER_ROW>
                                 <h3 class=TITLE>{title}</h3>
-                                <button
-                                    type="button"
-                                    aria-label="Close budget editor"
-                                    class=button_class(Variant::Ghost, Size::Icon)
-                                    disabled=move || s.busy.get()
-                                    on:click=move |_| s.close()
-                                >
+                                <Button variant=Variant::Ghost size=Size::Icon label="Close budget editor" disabled=Signal::derive(move || s.busy.get()) on_click=Callback::new(move |_| s.close())>
                                     <Lucide icon=Icon::X size=18 />
-                                </button>
+                                </Button>
                             </div>
                             <fieldset disabled=move || s.busy.get() class=FIELDSET>
                                 <div class="my-4 grid gap-4 sm:grid-cols-[2fr_1fr_1fr]">
@@ -1369,19 +1346,10 @@ fn editor_form(
                                     </div>
                                     <div class=FIELD>
                                         <label for="budget-group-account" class=FIELD_LABEL>"Account"</label>
-                                        <div class=SELECT_WRAP>
-                                            <select
-                                                id="budget-group-account"
-                                                class=cn([CONTROL, "appearance-none pr-9"])
-                                                on:change=set(|e, v| e.account_id = v)
-                                            >
+                                        <SelectBox id="budget-group-account" value=editor.account_id.clone() on_change=Callback::new(move |v: String| s.editor.update(|e| if let Some(e) = e { e.account_id = v; }))>
                                                 <option value="" selected=editor.account_id.is_empty()>"Choose account"</option>
                                                 {account_options}
-                                            </select>
-                                            <span class=SELECT_CHEVRON>
-                                                <Lucide icon=Icon::ChevronDown size=16 />
-                                            </span>
-                                        </div>
+                                            </SelectBox>
                                     </div>
                                 </div>
                                                 <div class="mb-4 grid gap-4 sm:grid-cols-2">
@@ -1449,27 +1417,23 @@ fn editor_form(
                                     <small class=HINT>{format!("For {month} only.")}</small>
                                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-3">
                                         {remove_button}
-                                        <button type="button" class=button_class(Variant::Secondary, Size::Md) on:click=move |_| s.close()>
+                                        <Button variant=Variant::Secondary on_click=Callback::new(move |_| s.close())>
                                             "Cancel"
-                                        </button>
-                                        <button type="submit" class=button_class(Variant::Primary, Size::Md) disabled=move || !can_save()>
+                                        </Button>
+                                        <Button submit=true disabled=Signal::derive(move || !can_save())>
                                             {move || if s.busy.get() { "Saving…" } else { "Save group" }}
-                                        </button>
+                                        </Button>
                                     </div>
                                 </div>
                                 <Show when=move || s.confirm_remove.get()>
                                     <div class="mt-3.5 flex flex-wrap items-center gap-2 text-sm">
                                         <span>"Remove this group? Its purchases will remain in your spending."</span>
-                                        <button type="button" class=button_class(Variant::Danger, Size::Sm) on:click=move |_| s.save(true)>
+                                        <Button variant=Variant::Danger size=Size::Sm on_click=Callback::new(move |_| s.save(true))>
                                             "Remove group"
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class=button_class(Variant::Secondary, Size::Sm)
-                                            on:click=move |_| s.confirm_remove.set(false)
-                                        >
+                                        </Button>
+                                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| s.confirm_remove.set(false))>
                                             "Keep group"
-                                        </button>
+                                        </Button>
                                     </div>
                                 </Show>
                             </fieldset>
