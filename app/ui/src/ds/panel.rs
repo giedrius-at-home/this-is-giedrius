@@ -30,13 +30,14 @@ const PANEL_FULL: &str = "relative min-w-0 md:col-span-2";
 const PANEL_HALF: &str = "relative min-w-0";
 /// In the side column a panel has the column's width.
 const PANEL_SIDE: &str = "relative min-w-0 col-span-full";
-/// A panel's own action and Edit layout's controls: in the gap above the
-/// section's top rule, left of the fold button.
-const PANEL_TOOLS: &str = "absolute bottom-full right-7 flex items-center gap-0.5";
+/// A panel's own action and Edit layout's controls: on the top edge of its
+/// box, left of the fold button.
+const PANEL_TOOLS: &str =
+    "absolute -top-3 right-12 flex items-center gap-0.5 rounded-pill bg-card-strong";
 /// A word button among the tools ("Edit plot"), as small as the fold button.
 const TOOL_WORD: &str = "h-6 px-2";
-/// Open: a small button at the right end of the section's top rule, in the gap above it.
-const FOLD_BUTTON: &str = "absolute bottom-full right-0 size-6";
+/// Open: a small round button on the top edge of the panel's box.
+const FOLD_BUTTON: &str = "absolute -top-3 right-4 size-6 border border-border bg-card-strong";
 /// Folded: the whole row on the rule is the button.
 const FOLDED_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 text-left text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 /// Edit layout, a panel with nothing to show now: one muted row on the rule.
