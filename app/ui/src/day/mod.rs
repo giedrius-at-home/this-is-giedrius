@@ -325,6 +325,7 @@ pub fn MyDay() -> impl IntoView {
         fresh: RwSignal::new(0),
     };
     provide_context(app);
+    crate::split::read_again_on_change(app.fresh);
 
     let ticks = StoredValue::new(0_u32);
     let tick = move || {

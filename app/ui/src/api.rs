@@ -9,8 +9,28 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = "
-export function in_tauri() { return !!(window.__TAURI__ && window.__TAURI__.core); }
-export async function tauri_invoke(cmd, args) { return await window.__TAURI__.core.invoke(cmd, args); }
+// The second side of a split is a frame: the app window's bridge is its parent's.
+function tauri() {
+  if (window.__TAURI__) return window.__TAURI__;
+  try { return window.parent.__TAURI__; } catch (_) { return undefined; }
+}
+export function in_tauri() { return !!tauri()?.core; }
+export async function tauri_invoke(cmd, args) { return await tauri().core.invoke(cmd, args); }
+// The sides of a split tell each other that something changed, only after the
+// owner did something here: reading again because of the other side stays
+// quiet, so the two cannot keep each other reading.
+let touched = false;
+for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, () => { touched = true; }, true);
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || e.data !== 'side-changed') return;
+  touched = false;
+  window.dispatchEvent(new Event('side-changed'));
+});
+export function changed() {
+  if (!touched) return;
+  if (window.parent !== window) window.parent.postMessage('side-changed', '/');
+  for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage('side-changed', '/');
+}
 export async function dev_invoke(cmd, args) {
   let r;
   try {
@@ -84,11 +104,13 @@ export function watch_connection() {
   });
 }
 export function listen(event, callback) {
-  if (window.__TAURI__ && window.__TAURI__.event) window.__TAURI__.event.listen(event, () => callback());
+  tauri()?.event?.listen(event, () => callback());
 }
 ")]
 extern "C" {
     fn in_tauri() -> bool;
+    /// Tell the other side of a split to read again.
+    fn changed();
     /// Keep open `<details>` open across re-renders (see the JS above).
     pub fn keep_details_open();
     /// Reload the page once the connection comes back after dropping.
@@ -109,7 +131,17 @@ pub fn in_app() -> bool {
 }
 
 /// Call a Tauri command. Errors are the short strings the backend returns.
+/// The other side of a split reads again after it; [`load`] is for reads
+/// that need not.
 pub async fn invoke<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Result<T, String> {
+    let answer = call(cmd, args).await;
+    if answer.is_ok() {
+        changed();
+    }
+    answer
+}
+
+async fn call<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Result<T, String> {
     let serializer = serde_wasm_bindgen::Serializer::json_compatible();
     let args = args.serialize(&serializer).map_err(|e| e.to_string())?;
     let result = if in_tauri() {
@@ -185,7 +217,7 @@ where
         let mine = generation.get_value();
         set_loading.set(true);
         spawn_local(async move {
-            let result = invoke::<T>(cmd, &args).await;
+            let result = call::<T>(cmd, &args).await;
             // None: what asked is gone (its panel was removed, or the screen was left).
             if generation.try_get_value() == Some(mine) {
                 set_data.set(Some(result));

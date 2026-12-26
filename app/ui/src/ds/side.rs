@@ -81,13 +81,29 @@ fn drawn_pages(drawn: &[String], shown: &str, with_panel: &[String]) -> Vec<Stri
     pages
 }
 
+/// Whether the page this is drawn on is the one shown: a page kept for its
+/// open panel is not.
+#[derive(Clone, Copy)]
+struct OnScreen(Memo<bool>);
+
+/// Ask where a page is set up; call what comes back later, from a listener on
+/// the window, which a page that is not shown must leave alone.
+pub fn on_screen() -> impl Fn() -> bool + Copy {
+    let here = use_context::<OnScreen>();
+    move || here.is_none_or(|h| h.0.try_get_untracked().unwrap_or(false))
+}
+
 /// The page `shown`, drawn by `page` from its id. A page left with a side
 /// panel open is hidden, not dropped, until the panel closes.
 #[component]
 pub fn Pages(
     #[prop(into)] shown: Signal<String>,
     page: Callback<String, AnyView>,
+    /// The classes of the box each page is drawn in.
+    #[prop(default = "page-stack min-w-0")]
+    class: &'static str,
 ) -> impl IntoView {
+    let above = use_context::<OnScreen>();
     let panels = OpenPanels {
         pages: RwSignal::new(Vec::new()),
     };
@@ -106,8 +122,10 @@ pub fn Pages(
                     let id = id.clone();
                     Memo::new(move |_| shown.with(|s| *s == id))
                 };
+                let visible = Memo::new(move |_| here.get() && above.is_none_or(|a| a.0.get()));
+                provide_context(OnScreen(visible));
                 view! {
-                    <div class="page-stack min-w-0" style:display=move || (!here.get()).then_some("none")>
+                    <div class=class style:display=move || (!here.get()).then_some("none")>
                         {page.run(id)}
                     </div>
                 }

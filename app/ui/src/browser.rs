@@ -81,11 +81,24 @@ export function remember(key, value) {
 }
 // A note kept only while this window is open: a reload keeps it, closing
 // the app (or the browser tab) forgets it.
+// The second side of a split shares this storage, so it keeps its own.
+const side = new URLSearchParams(location.search);
+const sideScope = side.get('pane') === 'side' ? 'side:' : '';
+export function side_page() { return sideScope ? (side.get('page') || '') : undefined; }
+export function set_split(state) {
+  const root = document.documentElement;
+  if ((root.dataset.split || '') === state) return;
+  if (state) root.dataset.split = state;
+  else delete root.dataset.split;
+  // The page's room changed, as when the window does.
+  window.dispatchEvent(new Event('resize'));
+}
+export function split_open() { return !!document.documentElement.dataset.split; }
 export function session_get(key) {
-  try { return sessionStorage.getItem(key) || ''; } catch (_) { return ''; }
+  try { return sessionStorage.getItem(sideScope + key) || ''; } catch (_) { return ''; }
 }
 export function session_set(key, value) {
-  try { sessionStorage.setItem(key, value); } catch (_) {}
+  try { sessionStorage.setItem(sideScope + key, value); } catch (_) {}
 }
 export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
@@ -99,7 +112,8 @@ export function go_to(address) { location.href = address; }
 export function hash() { return location.hash; }
 // The page scrolls inside the app's surface, not the window.
 export function scroll_to_top() {
-  const page = document.querySelector('.app-surface');
+  // An app kept for its open panel is drawn too, hidden.
+  const page = [...document.querySelectorAll('.app-surface')].find((p) => p.offsetParent !== null);
   if (page) page.scrollTo({ top: 0 });
 }
 // Bring the element `id` to the top of the page, once it is drawn.
@@ -158,6 +172,11 @@ extern "C" {
     /// empty when nothing.
     pub fn session_get(key: &str) -> String;
     pub fn session_set(key: &str, value: &str);
+    /// The page asked of this window when it is the second side of a split.
+    pub fn side_page() -> Option<String>;
+    /// `open` or empty: styles read it as `data-split`.
+    pub fn set_split(state: &str);
+    pub fn split_open() -> bool;
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);

@@ -148,6 +148,7 @@ pub fn Learn() -> impl IntoView {
         to_practice: StoredValue::new(false),
     };
     provide_context(app);
+    crate::split::read_again_on_change(app.revision);
     // Back and forward inside Learn.
     let on_hash = window_event_listener(ev::hashchange, move |_| {
         let hash = browser::hash();

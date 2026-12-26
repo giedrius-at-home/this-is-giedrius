@@ -25,6 +25,8 @@ const SIDE_COLUMN: &str = "grid min-w-0 grid-cols-1 gap-6";
 /// From this window width (1180px) a page with a section menu shows it: below
 /// it, the menu and the app sidebar leave the section too little room.
 const MENU_FROM: f64 = 1180.0;
+/// With the split open the page is this much narrower.
+const MENU_FROM_SPLIT: f64 = 1800.0;
 /// The menu beside the chosen section.
 const MENU_PAGE: &str = "grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-8";
 const MENU: &str = "flat-section sticky top-10 grid gap-1";
@@ -60,9 +62,17 @@ fn window_from(width: f64) -> bool {
 
 /// The window is wide enough for a section menu; follows its size.
 pub fn menu_beside() -> Memo<bool> {
-    let wide = RwSignal::new(window_from(MENU_FROM));
+    // A second side takes its share of the window.
+    let from = || {
+        window_from(if browser::split_open() {
+            MENU_FROM_SPLIT
+        } else {
+            MENU_FROM
+        })
+    };
+    let wide = RwSignal::new(from());
     let handle = window_event_listener(leptos::ev::resize, move |_| {
-        wide.set(window_from(MENU_FROM));
+        wide.set(from());
     });
     on_cleanup(move || handle.remove());
     Memo::new(move |_| wide.get())
