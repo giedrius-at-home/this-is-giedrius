@@ -4,6 +4,7 @@
 
 use leptos::prelude::*;
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::report::allocation::CurrencyAllocation;
 
@@ -214,10 +215,25 @@ fn strip(report: &Dashboard) -> Option<AnyView> {
         });
 
     let (look, icon) = match answer.0 {
-        Tone::Negative => ("bg-negative/10 text-negative-fg", Icon::CircleAlert),
-        Tone::Warning => ("bg-warning/10 text-warning-fg", Icon::TriangleAlert),
-        _ => ("bg-positive/10 text-positive-fg", Icon::CircleCheck),
+        Tone::Negative => (
+            "hero hero-bad bg-negative/10 text-negative-fg",
+            Icon::CircleAlert,
+        ),
+        Tone::Warning => (
+            "hero hero-warn bg-warning/10 text-warning-fg",
+            Icon::TriangleAlert,
+        ),
+        _ => ("hero bg-positive/10 text-positive-fg", Icon::CircleCheck),
     };
+    let curve = budget.and_then(|b| {
+        let rows = [&b.fixed, &b.unplanned, &b.extras];
+        let rows = rows.into_iter().chain(&b.groups).chain(&b.events);
+        spending_curve(
+            &rows
+                .map(|r| r.daily_spending.as_slice())
+                .collect::<Vec<_>>(),
+        )
+    });
 
     Some(
         view! {
@@ -228,6 +244,7 @@ fn strip(report: &Dashboard) -> Option<AnyView> {
                         {answer.1}
                     </p>
                     <div class="grid min-w-0 gap-5 text-fg sm:grid-cols-2">{spendable} {plan}</div>
+                    {curve.map(curve_view)}
                 </div>
                 <div class="metric-strip grid grid-cols-2 gap-3 2xl:grid-cols-4">
                     {month_end}
@@ -241,9 +258,67 @@ fn strip(report: &Dashboard) -> Option<AnyView> {
     )
 }
 
+/// The running total of the month's spending, day by day, as a smooth SVG
+/// path in a 600 by 100 box. None until two days have something to join.
+fn spending_curve(rows: &[&[Decimal]]) -> Option<String> {
+    let days = rows.iter().map(|r| r.len()).max()?;
+    let mut total = 0.0_f64;
+    let totals: Vec<f64> = (0..days)
+        .map(|day| {
+            total += rows
+                .iter()
+                .filter_map(|r| r.get(day))
+                .filter_map(|v| v.to_f64())
+                .sum::<f64>();
+            total
+        })
+        .collect();
+    let top = totals.iter().copied().fold(0.0, f64::max);
+    if days < 2 || top <= 0.0 {
+        return None;
+    }
+    let step = 600.0 / (days - 1) as f64;
+    let y = |v: f64| 96.0 - 88.0 * (v / top);
+    let mut path = format!("M0,{:.1}", y(totals[0]));
+    for (i, pair) in totals.windows(2).enumerate() {
+        let (from, to) = (i as f64 * step, (i + 1) as f64 * step);
+        let mid = (from + to) / 2.0;
+        path += &format!(
+            " C{mid:.1},{:.1} {mid:.1},{:.1} {to:.1},{:.1}",
+            y(pair[0]),
+            y(pair[1]),
+            y(pair[1])
+        );
+    }
+    Some(path)
+}
+
+fn curve_view(path: String) -> impl IntoView {
+    let area = format!("{path} L600,100 L0,100 Z");
+    view! {
+        <figure class="m-0 grid gap-1.5 text-fg">
+            <figcaption class="text-eyebrow font-semibold text-fg-muted">"Spent this month, day by day"</figcaption>
+            <svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true" class="block h-20 w-full">
+                <path d=area fill="currentColor" opacity="0.12" />
+                <path d=path fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke" />
+            </svg>
+        </figure>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_curve_climbs_across_the_box() {
+        let d = |t: &str| t.parse::<Decimal>().unwrap();
+        let (a, b) = ([d("10"), d("0")], [d("0"), d("10")]);
+        let path = spending_curve(&[&a, &b]).unwrap();
+        assert_eq!(path, "M0,52.0 C300.0,52.0 300.0,8.0 600.0,8.0");
+        assert_eq!(spending_curve(&[&[d("5")]]), None);
+        assert_eq!(spending_curve(&[]), None);
+    }
 
     #[test]
     fn savings_take_a_bank_gap_before_the_salary_does() {

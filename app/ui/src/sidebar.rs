@@ -224,7 +224,7 @@ pub fn Sidebar() -> impl IntoView {
                 class=move || cn([
                     ROW,
                     "min-h-12 gap-3 px-1.5",
-                    if on() { "bg-card-strong shadow-xs" } else { "hover:bg-border" },
+                    if on() { "bg-card-strong shadow-xs dark:bg-accent-soft" } else { "hover:bg-border dark:hover:bg-fg/10" },
                 ])
                 // ⌘-click opens it on the right, as dragging it there does.
                 on:click=move |e| {
@@ -258,7 +258,7 @@ pub fn Sidebar() -> impl IntoView {
         <nav
             aria-label="Apps and pages"
             class=move || cn([
-                "hidden h-full shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-card-muted px-2 pb-3 pt-3 sm:flex [.glass_&]:pt-12",
+                "hidden h-full shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-card-muted px-2 dark:border-fg/10 dark:bg-fg/[0.03] pb-3 pt-3 sm:flex [.glass_&]:pt-12",
                 if folded.get() { "w-16" } else { "w-16 lg:w-56" },
             ])
         >

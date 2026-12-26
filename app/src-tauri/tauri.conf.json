@@ -24,6 +24,7 @@
         "resizable": true,
         "maximizable": true,
         "transparent": true,
+        "theme": "Dark",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "trafficLightPosition": {
