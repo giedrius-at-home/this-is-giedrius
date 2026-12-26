@@ -18,6 +18,7 @@ use this_is_giedrius_types::report::closure::SavingsStanding;
 use wasm_bindgen::prelude::*;
 
 use crate::api::invoke;
+use crate::ds::SelectBox;
 use crate::ds::charts::{BudgetBar, ProgressBar, fmt};
 use crate::ds::sync_value;
 use crate::ds::{
@@ -34,8 +35,8 @@ use super::month_label;
 use super::visuals::{BudgetVisuals, row_color};
 use crate::ds::patterns::{
     AMOUNT, AMOUNT_STRONG, CARD_TITLE, CHOICE_GRID, Disclosure, ERROR_LINE, FIELD, FIELD_LABEL,
-    FIELDSET, HEADER_ROW, HINT, LEDGER_ROW, PAGE_TITLE, PENDING_CARD, PLAIN_LIST, SELECT_CHEVRON,
-    SELECT_WRAP, SUBLINE, SUBSECTION, TITLE,
+    FIELDSET, HEADER_ROW, HINT, LEDGER_ROW, PAGE_TITLE, PENDING_CARD, PLAIN_LIST, SUBLINE,
+    SUBSECTION, TITLE,
 };
 
 #[wasm_bindgen(inline_js = "
@@ -1380,19 +1381,10 @@ fn editor_form(
                                     </div>
                                     <div class=FIELD>
                                         <label for="budget-group-account" class=FIELD_LABEL>"Account"</label>
-                                        <div class=SELECT_WRAP>
-                                            <select
-                                                id="budget-group-account"
-                                                class=cn([CONTROL, "appearance-none pr-9"])
-                                                on:change=set(|e, v| e.account_id = v)
-                                            >
+                                        <SelectBox id="budget-group-account" value=editor.account_id.clone() on_change=Callback::new(move |v: String| s.editor.update(|e| if let Some(e) = e { e.account_id = v; }))>
                                                 <option value="" selected=editor.account_id.is_empty()>"Choose account"</option>
                                                 {account_options}
-                                            </select>
-                                            <span class=SELECT_CHEVRON>
-                                                <Lucide icon=Icon::ChevronDown size=16 />
-                                            </span>
-                                        </div>
+                                            </SelectBox>
                                     </div>
                                 </div>
                                                 <div class="mb-4 grid gap-4 sm:grid-cols-2">

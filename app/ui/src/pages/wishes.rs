@@ -21,12 +21,13 @@ use this_is_giedrius_types::report::wishes::{
 };
 
 use crate::api::{NoArgs, invoke, load};
+use crate::ds::SelectBox;
 use crate::ds::patterns::{
     BADGE_TIGHT, BOARD_SECTION, BUTTON_GROUP, CARD_NAME, CHECK_LABEL_START, CHIPS, COMPACT_FIELD,
     DIVIDED, Disclosure, FACT_ROW, FEEDBACK_LINE, FIGURE, FILTER_ROW, HINT, IMPACT_TITLE,
     INLINE_FORM_ROW, INLINE_TOOLS, LIST_STACK, METER, METER_BLOCK, METER_SCALE, MUTED, NAME_ROW,
-    NESTED, PANEL_TITLE, PANEL_TITLE_HELP, SELECT_CHEVRON, SELECT_WRAP, SKELETON_CARD,
-    SKELETON_HEADER, STACK, SUB_ROW, TREE_HEAD, TREE_NAME,
+    NESTED, PANEL_TITLE, PANEL_TITLE_HELP, SKELETON_CARD, SKELETON_HEADER, STACK, SUB_ROW,
+    TREE_HEAD, TREE_NAME,
 };
 use crate::ds::{
     BOARD, BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Checkbox, Facts,
@@ -959,19 +960,9 @@ fn select(
         })
         .collect_view();
     view! {
-        <div class=SELECT_WRAP>
-            <select
-                id=id
-                class=cn([CONTROL, "appearance-none pr-9"])
-                prop:value=move || value.get()
-                on:change=move |e| value.set(event_target_value(&e))
-            >
+        <SelectBox id=id value=Signal::derive(move || value.get()) on_change=Callback::new(move |v: String| value.set(v))>
                 {options}
-            </select>
-            <span aria-hidden="true" class=SELECT_CHEVRON>
-                <Lucide icon=Icon::ChevronDown size=16 />
-            </span>
-        </div>
+            </SelectBox>
     }
 }
 

@@ -13,7 +13,7 @@ use this_is_giedrius_types::report::{Currency, Dashboard};
 use crate::ds::charts::{BudgetBar, fmt};
 use crate::ds::{
     Button, Card, CardTitle, CardTone, EmptyState, Eyebrow, Facts, GoButton, Heading, Icon, Lucide,
-    Money, Size, TABLE, TABLE_CONTAINER, TCELL, TH, TROW, Variant, cn, money,
+    Money, Size, TABLE_CONTAINER, TCELL, TH, TROW, Table, Variant, cn, money,
 };
 use crate::pages::{f, with_report};
 use crate::{SpendingSection, Tab, state};
@@ -239,7 +239,7 @@ fn BankBalanceBreakdown(allocation: CurrencyAllocation) -> impl IntoView {
                                 view! { <p class="text-fg-muted">"Account breakdown unavailable. Refresh the report."</p> }.into_any()
                             } else {
                                 view! {
-                                    <table class=cn([TABLE, "text-xs"]) data-density="sm">
+                                    <Table class="text-xs" density="sm">
                                         <thead>
                                             <tr>
                                                 <th class=cn([TH, "text-left px-1.5"])>"Bank"</th>
@@ -267,7 +267,7 @@ fn BankBalanceBreakdown(allocation: CurrencyAllocation) -> impl IntoView {
                                                 })
                                                 .collect_view()}
                                         </tbody>
-                                    </table>
+                                    </Table>
                                 }
                                 .into_any()
                             }}
@@ -738,7 +738,7 @@ fn CurrencyHeading(
             .collect_view();
         view! {
                 <div aria-label="Variable spending forecast" tabindex="0" class=cn([TABLE_CONTAINER, "mt-3 max-h-96 overflow-y-auto"])>
-                    <table class=cn([TABLE, "table-fixed"])>
+                    <Table class="table-fixed">
                         <thead>
                             <tr>
                                 <th class=cn([TH, "text-left w-[45%] sm:w-[34%] md:w-[18%]"])>"Group"</th>
@@ -748,7 +748,7 @@ fn CurrencyHeading(
                             </tr>
                         </thead>
                         <tbody>{rows}</tbody>
-                    </table>
+                    </Table>
                 </div>
             }
             .into_any()

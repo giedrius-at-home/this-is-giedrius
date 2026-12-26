@@ -19,6 +19,7 @@ use this_is_giedrius_types::report::wishes::WishMonth;
 
 use crate::api::{NoArgs, load};
 use crate::dates::day_label;
+use crate::ds::SelectBox;
 use crate::ds::patterns::{
     BADGE_TIGHT, BOARD_SECTION, BOARD_TITLE, CARD_NAME, CHECK_LABEL_START, DATE, EVENT_FORM_ROW,
     FIGURE, INLINE_TOOLS, LEGEND_ITEM, LINE_LIST, METER, METER_BLOCK, METER_SCALE, MUTED, NAME_ROW,
@@ -66,12 +67,7 @@ const MODES: [(&str, &str); 2] = [
 
 fn mode_select(id: String, value: RwSignal<String>) -> impl IntoView {
     view! {
-        <select
-            id=id
-            class=CONTROL
-            prop:value=move || value.get()
-            on:change=move |e| value.set(event_target_value(&e))
-        >
+        <SelectBox id=id value=Signal::derive(move || value.get()) on_change=Callback::new(move |v: String| value.set(v))>
             {MODES
                 .into_iter()
                 .map(|(v, label)| {
@@ -79,7 +75,7 @@ fn mode_select(id: String, value: RwSignal<String>) -> impl IntoView {
                     view! { <option value=v selected=selected>{label}</option> }
                 })
                 .collect_view()}
-        </select>
+        </SelectBox>
     }
 }
 

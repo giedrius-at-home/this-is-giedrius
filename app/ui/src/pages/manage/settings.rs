@@ -22,8 +22,8 @@ use crate::ds::patterns::{
     STATUS_LIST, STATUS_NOTE, SUBSECTION, SUBSTACK, TITLE, TITLE_BLOCK,
 };
 use crate::ds::{
-    Button, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE,
-    TABLE_CONTAINER, TCELL, TH, TROW, Variant, cn,
+    Button, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE_CONTAINER,
+    TCELL, TH, TROW, Table, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::settings::{Section, SettingsLink};
@@ -532,7 +532,7 @@ fn SettingsCard(
                             <div class=cn([PREVIEW, "mt-5"])>
                                 <h3 class=TITLE>"Review changes"</h3>
                                 <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label="Settings changes">
-                                    <table class=TABLE data-density="sm">
+                                    <Table density="sm">
                                         <thead class="text-left">
                                             <tr>
                                                 <th class=TH>"Setting"</th>
@@ -541,7 +541,7 @@ fn SettingsCard(
                                             </tr>
                                         </thead>
                                         <tbody>{rows}</tbody>
-                                    </table>
+                                    </Table>
                                 </div>
                                 <div class=ACTIONS>
                                     <Button

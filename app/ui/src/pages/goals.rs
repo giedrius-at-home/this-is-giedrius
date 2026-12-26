@@ -12,7 +12,7 @@ use crate::api::{NoArgs, load};
 use crate::ds::patterns::{HINT, PAGE_SECTION, TITLE_BLOCK};
 use crate::ds::{
     Badge, Card, CardHeader, CardTitle, Eyebrow, FactsRow, Field, GoButton, Input, METRIC_STRIP,
-    Metric, TABLE, TABLE_CONTAINER, TCELL, TH, TH_NUM, TROW, Tone, cn,
+    Metric, TABLE_CONTAINER, TCELL, TH, TH_NUM, TROW, Table, Tone, cn,
 };
 use crate::{Tab, format, state};
 
@@ -345,7 +345,7 @@ fn overview(view: &WishesView, hours: u32) -> Option<AnyView> {
                     {fund_metric}
                 </div>
                 <div class=cn([TABLE_CONTAINER, "mt-6"])>
-                    <table class=TABLE>
+                    <Table>
                         <thead>
                             <tr>
                                 <th class=cn([TH, "text-left"])>"Goal"</th>
@@ -358,7 +358,7 @@ fn overview(view: &WishesView, hours: u32) -> Option<AnyView> {
                             </tr>
                         </thead>
                         <tbody>{goals}{fund_row}</tbody>
-                    </table>
+                    </Table>
                 </div>
             </section>
         }
@@ -469,7 +469,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
             <section class="min-w-0" aria-label="Where to spend less">
                 <Eyebrow><span title=CUTS_NOTE>"TO CLOSE THE GAP, A MONTH"</span></Eyebrow>
                 <div class=cn([TABLE_CONTAINER, "mt-3"])>
-                    <table class=TABLE>
+                    <Table>
                         <thead>
                             <tr>
                                 <th class=cn([TH, "text-left"])>"Group"</th>
@@ -479,7 +479,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
                             </tr>
                         </thead>
                         <tbody>{rows}</tbody>
-                    </table>
+                    </Table>
                 </div>
             </section>
         }
@@ -500,7 +500,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
                         <section class="min-w-0" aria-label="Goals at current habits">
                             <Eyebrow>"AT CURRENT HABITS"</Eyebrow>
                             <div class=cn([TABLE_CONTAINER, "mt-3"])>
-                                <table class=TABLE>
+                                <Table>
                                     <thead>
                                         <tr>
                                             <th class=cn([TH, "text-left"])>"Goal"</th>
@@ -511,7 +511,7 @@ fn body(view: &WishesView) -> Option<AnyView> {
                                         </tr>
                                     </thead>
                                     <tbody>{goals}{fund}</tbody>
-                                </table>
+                                </Table>
                             </div>
                         </section>
                         {cuts}

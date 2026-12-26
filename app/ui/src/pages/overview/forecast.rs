@@ -6,10 +6,11 @@ use this_is_giedrius_types::gateway::Direction;
 use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::report::outlook::DailySpendingForecast;
 
+use crate::ds::Table;
 use crate::ds::charts::{BarChart, Series, fmt};
 use crate::ds::{
-    Badge, Card, CardTitle, Facts, Metric, Money, TABLE, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM,
-    TROW, Tone, cn, money,
+    Badge, Card, CardTitle, Facts, Metric, Money, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM, TROW,
+    Tone, cn, money,
 };
 use crate::format;
 use crate::pages::f;
@@ -216,7 +217,7 @@ pub fn DailyForecastPanel(report: Dashboard, currency_code: String) -> impl Into
             <ol class="sr-only" aria-label="Forecast per day, as a list">{list}</ol>
             <Disclosure class=EXPLAINER summary_class="font-medium" summary="Your usual week">
                 <div tabindex="0" role="region" aria-label="Last twelve weeks" class=TABLE_CONTAINER>
-                    <table class=TABLE data-density="md">
+                    <Table density="md">
                         <caption class=CAPTION>"Last twelve weeks"</caption>
                         <thead class="text-left">
                             <tr class=cn([TROW, "border-t-0"])>
@@ -226,7 +227,7 @@ pub fn DailyForecastPanel(report: Dashboard, currency_code: String) -> impl Into
                             </tr>
                         </thead>
                         <tbody>{habits}</tbody>
-                    </table>
+                    </Table>
                 </div>
                 <Facts rows=evidence class="max-w-md" />
             </Disclosure>

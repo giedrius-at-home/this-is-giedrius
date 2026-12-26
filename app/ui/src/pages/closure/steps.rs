@@ -15,7 +15,7 @@ use super::transfer::{Hop, LegStatus, legs_of};
 use super::ui::{ACTIONS, CALLOUT, Choice, ERROR_LINE, FOOTNOTE, LIST, SMALL, money, options};
 use crate::ds::patterns::{CARD_GRID, SECTION_BODY, STEP_TEXT, STEP_TITLE};
 use crate::ds::{
-    Button, Checkbox, Size, TABLE, TABLE_CONTAINER, TCELL, TH, TROW, TextLink, Variant, card_class,
+    Button, Checkbox, Size, TABLE_CONTAINER, TCELL, TH, TROW, Table, TextLink, Variant, card_class,
     cn,
 };
 use crate::pages::plural;
@@ -246,6 +246,7 @@ pub fn ReviewStep(
                     }
                 })
                 .collect_view();
+            let region = format!("{}: planned and actual", account.name);
             view! {
                 <article class=cn([card_class(Default::default()), "grid min-w-0 gap-3 p-3 sm:p-5"])>
                     <h3 class=cn([STEP_TITLE, "text-base"])>
@@ -261,8 +262,8 @@ pub fn ReviewStep(
                             )}
                         </p>
                     })}
-                    <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label=format!("{}: planned and actual", account.name)>
-                        <table data-density="sm" class=cn([TABLE, "text-xs sm:text-sm"])>
+                    <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label=region>
+                        <Table class="text-xs sm:text-sm" density="sm">
                             <thead class="text-left">
                                 <tr>
                                     <td></td>
@@ -285,7 +286,7 @@ pub fn ReviewStep(
                                     </td>
                                 </tr>
                             </tbody>
-                        </table>
+                        </Table>
                     </div>
                 </article>
             }

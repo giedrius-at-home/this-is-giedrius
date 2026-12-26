@@ -415,6 +415,7 @@ fn action_view(line: &Line, budget: &MonthlyBudget, state: CardState) -> AnyView
                 fallback={
                     let label = label.clone();
                     let ask_id = ask_id.clone();
+                    let label = label.clone();
                     move || {
                         let (ask_id, label) = (ask_id.clone(), label.clone());
                         view! {

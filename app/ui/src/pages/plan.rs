@@ -22,18 +22,18 @@ use this_is_giedrius_types::report::subscriptions::{
 };
 
 use crate::api::invoke;
+use crate::ds::SelectBox;
 use crate::ds::money_plan::MoneyPlanFields;
 use crate::ds::patterns::{
     ADD_FORM, BADGE_TIGHT, BOARD_SECTION, BOARD_TITLE, BUTTON_GROUP, CARD_NAME, DATE, Disclosure,
     DisclosureKind, FEEDBACK_LINE, FIGURE, HINT, INLINE_TOOLS, LIST_STACK, META_LINE, MORE_DETAILS,
-    MUTED, NAME_ROW, PANEL_TITLE, PANEL_TITLE_HELP, PAYMENT_ROW, ROW_LIST, SECTION_GRID,
-    SELECT_CHEVRON, SELECT_WRAP, TRUNCATE, WARNING_LINE,
+    MUTED, NAME_ROW, PANEL_TITLE, PANEL_TITLE_HELP, PAYMENT_ROW, ROW_LIST, SECTION_GRID, TRUNCATE,
+    WARNING_LINE,
 };
 use crate::ds::sync_value;
 use crate::ds::{
     BOARD, BOARD_CARD, Badge, BoardColumn, Button, CONTROL, Card, CardTone, Eyebrow, Facts,
-    FactsRow, Field, Help, Icon, Lucide, Money, MonthSwitcher, SidePanel, Size, Tone, Variant,
-    card_class, cn,
+    FactsRow, Field, Help, Money, MonthSwitcher, SidePanel, Size, Tone, Variant, card_class, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::payment_pick::{Ask, PaymentPicker};
@@ -230,21 +230,6 @@ fn unique_categories(categories: impl IntoIterator<Item = String>) -> Vec<String
             .then_with(|| a.cmp(b))
     });
     out
-}
-
-fn select_wrap(select: impl IntoView) -> impl IntoView {
-    view! {
-        <div class=SELECT_WRAP>
-            {select}
-            <span aria-hidden="true" class=SELECT_CHEVRON>
-                <Lucide icon=Icon::ChevronDown size=16 />
-            </span>
-        </div>
-    }
-}
-
-fn select_class() -> String {
-    cn([CONTROL, "appearance-none pr-9"])
 }
 
 /// Plan's panels, in their first-run order.
@@ -966,38 +951,21 @@ fn create_form(
     view! {
         <form class=ADD_FORM novalidate on:submit=submit>
             <Field label="Repeat" id="plan-repeat">
-                {select_wrap(view! {
-                    <select
-                        id="plan-repeat"
-                        aria-label="Plan frequency"
-                        class=select_class()
-                        prop:value=move || ui.repeat.get()
-                        on:change=move |e| {
-                            let value = event_target_value(&e);
+                <SelectBox id="plan-repeat" label="Plan frequency" value=Signal::derive(move || ui.repeat.get()) on_change=Callback::new(move |v: String| {
+                            let value = v;
                             if value != "once" {
                                 ui.direction.set("outflow".into());
                             }
                             ui.repeat.set(value);
-                        }
-                    >
+                        })>
                         {frequency_options}
-                    </select>
-                })}
+                    </SelectBox>
             </Field>
             <Field label="Type" id="plan-direction">
-                {select_wrap(view! {
-                    <select
-                        id="plan-direction"
-                        name="direction"
-                        class=select_class()
-                        disabled=move || ui.repeat.get() != "once"
-                        prop:value=move || ui.direction.get()
-                        on:change=move |e| ui.direction.set(event_target_value(&e))
-                    >
+                <SelectBox id="plan-direction" name="direction" disabled=Signal::derive(move || ui.repeat.get() != "once") value=Signal::derive(move || ui.direction.get()) on_change=Callback::new(move |v: String| ui.direction.set(v))>
                         <option value="outflow">"Payment to make"</option>
                         <option value="inflow">"Money to receive"</option>
-                    </select>
-                })}
+                    </SelectBox>
             </Field>
             <Field label="Plan name" id="plan-name">
                 <input
@@ -1016,38 +984,20 @@ fn create_form(
                 id="plan-category"
                 hint="Marks this plan paid when a matching transaction arrives."
             >
-                {select_wrap(view! {
-                    <select
-                        id="plan-category"
-                        name="match_category"
-                        required
-                        class=select_class()
-                        prop:value=move || ui.match_category.get()
-                        on:change=move |e| ui.match_category.set(event_target_value(&e))
-                    >
+                <SelectBox id="plan-category" name="match_category" required=true value=Signal::derive(move || ui.match_category.get()) on_change=Callback::new(move |v: String| ui.match_category.set(v))>
                         <option value="" disabled selected=ui.match_category.get_untracked().is_empty()>
                             "Choose category"
                         </option>
                         {category_options}
-                    </select>
-                })}
+                    </SelectBox>
             </Field>
             <Field label="Account" id="plan-account">
-                {select_wrap(view! {
-                    <select
-                        id="plan-account"
-                        name="account_id"
-                        required
-                        class=select_class()
-                        prop:value=move || ui.account_id.get()
-                        on:change=move |e| ui.account_id.set(event_target_value(&e))
-                    >
+                <SelectBox id="plan-account" name="account_id" required=true value=Signal::derive(move || ui.account_id.get()) on_change=Callback::new(move |v: String| ui.account_id.set(v))>
                         <option value="" disabled selected=ui.account_id.get_untracked().is_empty()>
                             "Choose account"
                         </option>
                         {account_options}
-                    </select>
-                })}
+                    </SelectBox>
             </Field>
             <Field label="Amount" id="plan-amount">
                 <input
@@ -1068,18 +1018,9 @@ fn create_form(
                 />
             </Field>
             <Field label="Currency" id="plan-currency">
-                {select_wrap(view! {
-                    <select
-                        id="plan-currency"
-                        name="currency"
-                        required
-                        class=select_class()
-                        prop:value=currency
-                        on:change=move |e| ui.currency.set(event_target_value(&e))
-                    >
+                <SelectBox id="plan-currency" name="currency" required=true value=currency on_change=Callback::new(move |v: String| ui.currency.set(v))>
                         {currency_options}
-                    </select>
-                })}
+                    </SelectBox>
             </Field>
             <Field label="Due date" id="plan-due">
                 <input
@@ -1101,13 +1042,7 @@ fn create_form(
                         id="plan-reimbursement"
                         hint="Optional. Once received, it lowers that purchase's spending."
                     >
-                        {select_wrap(view! {
-                            <select
-                                id="plan-reimbursement"
-                                class=select_class()
-                                prop:value=move || ui.reimbursement_for.get()
-                                on:change=move |e| ui.reimbursement_for.set(event_target_value(&e))
-                            >
+                        <SelectBox id="plan-reimbursement" value=Signal::derive(move || ui.reimbursement_for.get()) on_change=Callback::new(move |v: String| ui.reimbursement_for.set(v))>
                                 <option value="">"Nothing, general income"</option>
                                 {reimbursable
                                     .get_value()
@@ -1117,8 +1052,7 @@ fn create_form(
                                         view! { <option value=id selected=selected>{label}</option> }
                                     })
                                     .collect_view()}
-                            </select>
-                        })}
+                            </SelectBox>
                     </Field>
                 })
             }}
@@ -1825,17 +1759,9 @@ fn bill_editor(ui: Ui, bill: StoredValue<SubscriptionRow>) -> impl IntoView {
                 />
             </Field>
             <Field label="Frequency" id=f_frequency.clone()>
-                {select_wrap(view! {
-                    <select
-                        id=f_frequency
-                        name="repeat_freq"
-                        class=select_class()
-                        prop:value=move || frequency.get()
-                        on:change=move |e| frequency.set(event_target_value(&e))
-                    >
+                <SelectBox id=f_frequency name="repeat_freq" value=Signal::derive(move || frequency.get()) on_change=Callback::new(move |v: String| frequency.set(v))>
                         {frequencies}
-                    </select>
-                })}
+                    </SelectBox>
             </Field>
             <Field label="New schedule start (optional)" id=f_date.clone()>
                 <input

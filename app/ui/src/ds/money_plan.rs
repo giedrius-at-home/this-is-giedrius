@@ -9,7 +9,7 @@ use rust_decimal::Decimal;
 use this_is_giedrius_types::report::allocation::spare_split;
 use this_is_giedrius_types::report::closure::{AccountRoleKind, MoneyPlan, PlanAccount, PlanMove};
 
-use super::{Metric, Stat, TABLE, TABLE_CONTAINER, TCELL, TH, TROW, Tone, cn, money};
+use super::{Metric, Stat, TABLE_CONTAINER, TCELL, TH, TROW, Table, Tone, cn, money};
 
 /// `(label, value, warns)` of an account's standing column.
 pub fn standing(account: &PlanAccount, salary: bool) -> (&'static str, Decimal, bool) {
@@ -136,7 +136,7 @@ pub fn MoneyPlanFields(
     let table = (!compact).then(|| {
         view! {
             <div class=TABLE_CONTAINER tabindex="0">
-                <table class=TABLE data-density="sm">
+                <Table density="sm">
                     <thead>
                         <tr>
                             <th class=cn([TH, "text-left"])>"Account"</th>
@@ -146,7 +146,7 @@ pub fn MoneyPlanFields(
                         </tr>
                     </thead>
                     <tbody>{rows}</tbody>
-                </table>
+                </Table>
             </div>
         }
     });

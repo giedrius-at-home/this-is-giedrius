@@ -3,8 +3,9 @@ use std::cmp::Ordering;
 use leptos::prelude::*;
 
 use super::Fmt;
+use crate::ds::Table;
 use crate::ds::patterns::{SORT_BUTTON, TABLE_ROW_HEAD, TABLE_TOTAL_ROW};
-use crate::ds::{Icon, Lucide, TABLE, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM, TROW, cn};
+use crate::ds::{Icon, Lucide, TABLE_CONTAINER, TCELL_NUM, TH, TH_NUM, TROW, cn};
 
 /// A table row: its name, then one value per value column.
 pub type TableRow = (String, Vec<Option<f64>>);
@@ -123,7 +124,7 @@ pub fn DataTable(
     });
     view! {
         <div tabindex="0" role="region" aria-label=move || label.get() class=TABLE_CONTAINER>
-            <table class=TABLE data-density="sm">
+            <Table density="sm">
                 <thead>
                     <tr>
                         <th scope="col" class=cn([TH, "text-left"])>{first}</th>
@@ -132,7 +133,7 @@ pub fn DataTable(
                 </thead>
                 <tbody>{body}</tbody>
                 {foot}
-            </table>
+            </Table>
         </div>
     }
 }

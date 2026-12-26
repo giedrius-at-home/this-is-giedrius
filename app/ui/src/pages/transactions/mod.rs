@@ -15,8 +15,7 @@ use std::time::Duration;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 
-use crate::ds::patterns::{SELECT_CHEVRON, SELECT_WRAP};
-use crate::ds::{CONTROL, Icon, Lucide, cn};
+use crate::ds::{CONTROL, cn};
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::state;
 
@@ -158,46 +157,7 @@ fn TextInput(
     }
 }
 
-/// The site's `Select` with a change handler; `options` are (value, label,
-/// disabled) triples.
-#[component]
-fn Choice(
-    #[prop(into)] value: Signal<String>,
-    #[prop(into)] options: Signal<Vec<(String, String, bool)>>,
-    on_change: Callback<String>,
-    #[prop(optional, into)] id: Option<String>,
-    #[prop(optional, into)] label: Option<String>,
-    #[prop(optional, into)] disabled: Signal<bool>,
-    #[prop(optional, into)] class: String,
-) -> impl IntoView {
-    view! {
-        <div class=SELECT_WRAP>
-            <select
-                id=id
-                aria-label=label
-                class=cn([CONTROL, "appearance-none pr-9", class.as_str()])
-                disabled=move || disabled.get()
-                on:change=move |e| on_change.run(event_target_value(&e))
-                prop:value=move || value.get()
-            >
-                {move || {
-                    let current = value.get();
-                    options
-                        .get()
-                        .into_iter()
-                        .map(|(v, l, off)| {
-                            let selected = v == current;
-                            view! { <option value=v selected=selected disabled=off>{l}</option> }
-                        })
-                        .collect_view()
-                }}
-            </select>
-            <span class=SELECT_CHEVRON>
-                <Lucide icon=Icon::ChevronDown size=16 />
-            </span>
-        </div>
-    }
-}
+use crate::ds::Choice;
 
 /// `(value, label)` pairs as enabled options.
 fn options<I, A, B>(items: I) -> Vec<(String, String, bool)>

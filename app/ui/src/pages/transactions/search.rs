@@ -25,7 +25,7 @@ use crate::ds::patterns::{
 };
 use crate::ds::{
     Button, CardTone, EmptyState, Field, Icon, Lucide, METRIC_STRIP, Metric, Money, Size, Skeleton,
-    TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, card_class, cn,
+    TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Table, Variant, card_class, cn,
 };
 use crate::state;
 
@@ -519,6 +519,7 @@ pub fn TransactionSearch() -> impl IntoView {
                     Some(r) => {
                         let (shown, total) = (r.items.len(), r.total_count);
                         let rows = r.items;
+                        let wide = rows.clone();
                         view! {
                             <div
                                 tabindex="0"
@@ -526,7 +527,7 @@ pub fn TransactionSearch() -> impl IntoView {
                                 aria-label="Transactions"
                                 class=cn([TABLE_CONTAINER, "hidden sm:block", if busy { "opacity-60" } else { "" }])
                             >
-                                <table data-density="md" class=TABLE>
+                                <Table density="md">
                                     <thead class="text-left">
                                         <tr class=TROW>
                                             <th class=TH>"Date"</th>
@@ -538,8 +539,7 @@ pub fn TransactionSearch() -> impl IntoView {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {rows
-                                            .clone()
+                                        {wide
                                             .into_iter()
                                             .map(|row| {
                                                 let detail = row.counterparty.is_some().then(|| row.description.clone()).flatten();
@@ -563,7 +563,7 @@ pub fn TransactionSearch() -> impl IntoView {
                                             })
                                             .collect_view()}
                                     </tbody>
-                                </table>
+                                </Table>
                             </div>
                             <ul class=cn(["grid gap-0 sm:hidden", if busy { "opacity-60" } else { "" }]) aria-label="Transactions">
                                 {rows

@@ -8,9 +8,10 @@ use this_is_giedrius_types::report::closure::{BalanceState, BalanceStatus, Closu
 
 use super::Wizard;
 use super::ui::{ACTIONS, money};
+use crate::ds::Table;
 use crate::ds::patterns::SECTION_BODY;
 use crate::ds::{
-    Button, Input, Size, TABLE, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, cn,
+    Button, Input, Size, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, cn,
 };
 
 /// `value` written with exactly the currency's minor digits (EUR 12.5 → "12.50").
@@ -187,7 +188,7 @@ pub fn BalancesPanel(balances: Vec<BalanceStatus>, disabled: Signal<bool>) -> im
                 </Button>
             </div>
             <div class=TABLE_CONTAINER tabindex="0" role="region" aria-label="Account balances">
-                <table class=TABLE data-density="sm">
+                <Table density="sm">
                     <thead class="text-left">
                         <tr>
                             <th class=TH>"Account"</th>
@@ -199,7 +200,7 @@ pub fn BalancesPanel(balances: Vec<BalanceStatus>, disabled: Signal<bool>) -> im
                         </tr>
                     </thead>
                     <tbody>{rows}</tbody>
-                </table>
+                </Table>
             </div>
         </div>
     })
