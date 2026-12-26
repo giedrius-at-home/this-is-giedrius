@@ -74,17 +74,10 @@ pub fn embedded() -> bool {
     browser::side_page().is_some()
 }
 
-/// In the second side: go to the page it was opened for, once the app on
-/// screen has listed its pages.
-pub fn go_to_asked_page(nav: Nav) {
-    let asked = StoredValue::new(browser::side_page().filter(|p| !p.is_empty()));
-    Effect::new(move |_| {
-        if nav.listed()
-            && let Some(page) = asked.try_update_value(Option::take).flatten()
-        {
-            sidebar::go(nav, page);
-        }
-    });
+/// In the second side: go to the page it was opened for.
+pub fn go_to_asked_page(nav: Nav, app: Which) {
+    let page = browser::side_page().unwrap_or_default();
+    sidebar::ask(nav, app, &page);
 }
 
 /// Read again (by bumping `revision`) when the other side changed something.
