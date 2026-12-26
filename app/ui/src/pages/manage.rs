@@ -18,6 +18,8 @@ use leptos::prelude::*;
 
 use crate::layout::PanelDef;
 
+pub use settings::{GENERAL as GENERAL_PAGE, PAGE as MONEY_PAGE};
+
 /// Every Manage section's panels, in section order.
 pub fn panels() -> impl Iterator<Item = &'static PanelDef> {
     banks::PANELS
