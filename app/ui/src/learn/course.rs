@@ -10,8 +10,8 @@ use crate::api::load;
 use crate::ds::charts::ProgressBar;
 use crate::ds::patterns::{ACTIONS, HINT, MUTED, PAGE_TITLE, ROW_LIST};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, Heading, Icon, Lucide, Skeleton,
-    StepState, Tone, Variant, cn, step_class,
+    Badge, Button, Card, CardDescription, CardHeader, CardTitle, ExternalLink, Heading, Icon,
+    Lucide, Skeleton, StepState, Tone, Variant, cn, step_class,
 };
 
 /// How a lesson stands in its course's list.
@@ -184,18 +184,13 @@ pub fn CoursePage(id: String) -> impl IntoView {
                             </div>
                         </CardHeader>
                         <ul class=ROW_LIST>
-                            {course.reading.iter().map(|r| view! {
+                            {course.reading.iter().cloned().map(|r| view! {
                                 <li class="grid gap-0.5 py-3">
-                                    <a
-                                        href=r.url.clone()
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        class="font-semibold underline decoration-border underline-offset-4 hover:decoration-accent"
-                                    >
-                                        {r.title.clone()}
-                                    </a>
-                                    <span class=HINT>{r.by.clone()}</span>
-                                    <span class=MUTED>{r.why.clone()}</span>
+                                    <ExternalLink href=r.url>
+                                        {r.title}
+                                    </ExternalLink>
+                                    <span class=HINT>{r.by}</span>
+                                    <span class=MUTED>{r.why}</span>
                                 </li>
                             }).collect_view()}
                         </ul>

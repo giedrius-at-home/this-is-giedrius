@@ -57,7 +57,7 @@ fn message(error: &BackendError) -> String {
     }
 }
 
-const ADD_MISTRAL_KEY: &str = "Add the Mistral API key in Settings → General → AI.";
+const ADD_MISTRAL_KEY: &str = "Add the Mistral API key in Settings → Keys.";
 
 impl Assistant {
     pub fn new(keychain: bool) -> Self {
@@ -246,7 +246,7 @@ impl Assistant {
                 Classifier::TypeSafe => {
                     let key = self
                         .key()
-                        .ok_or_else(|| "Add the TypeSafe API key in Settings.".to_owned())?;
+                        .ok_or_else(|| "Add the TypeSafe API key in Settings → Keys.".to_owned())?;
                     let typesafe =
                         TypeSafe::new(key, &settings.typesafe_model, 3).map_err(|e| message(&e))?;
                     run.suggested = runner.run(
@@ -320,7 +320,7 @@ impl Assistant {
             Classifier::TypeSafe => {
                 let key = self
                     .key()
-                    .ok_or_else(|| "Add the TypeSafe API key in Settings.".to_owned())?;
+                    .ok_or_else(|| "Add the TypeSafe API key in Settings → Keys.".to_owned())?;
                 if settings.research
                     && let Ok(name) = research::public_name(&input.category)
                 {

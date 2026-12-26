@@ -21,14 +21,13 @@ use super::details::TransactionDetails;
 use super::research::{MerchantResearch, RequestSuggestions};
 use super::{Choice, clean_error, focus_id, options, region_name};
 use crate::api::{NoArgs, invoke, load};
-use crate::ds::Button;
 use crate::ds::patterns::{
     BATCH_TITLE, BUTTON_GROUP, CHIPS, Disclosure, HINT, INSET, ITEM_HEADING, ITEM_SUMMARY, MUTED,
     QUEUE_TITLE, SECTION_GRID, STACK, SUGGESTION_BADGE, WARNING_LINE,
 };
 use crate::ds::{
-    Badge, CONTROL, CardTone, EmptyState, Eyebrow, FactsRow, Field, Heading, Money,
-    SUGGESTION_GRID, Size, Skeleton, Suggestion, Tone, Variant, button_class, card_class, cn,
+    Badge, Button, CONTROL, CardTone, EmptyState, Eyebrow, FactsRow, Field, Heading, Money,
+    SUGGESTION_GRID, Size, Skeleton, Suggestion, Tone, Variant, card_class, cn,
 };
 use crate::pages::Problem;
 use crate::{AppState, state};
@@ -860,10 +859,20 @@ pub fn OwnerReview() -> impl IntoView {
                     <span>{label}</span>
                 </span>
                 <div class=BUTTON_GROUP>
-                    <Button variant=Variant::Secondary size=Size::Sm disabled=index == 0 on_click=Callback::new(move |_| step(history, index, -1))>
+                    <Button
+                        variant=Variant::Secondary
+                        size=Size::Sm
+                        disabled=index == 0
+                        on_click=Callback::new(move |_| step(history, index, -1))
+                    >
                         "Previous"
                     </Button>
-                    <Button variant=Variant::Secondary size=Size::Sm disabled={index + 1 >= len} on_click=Callback::new(move |_| step(history, index, 1))>
+                    <Button
+                        variant=Variant::Secondary
+                        size=Size::Sm
+                        disabled={index + 1 >= len}
+                        on_click=Callback::new(move |_| step(history, index, 1))
+                    >
                         "Next"
                     </Button>
                 </div>
@@ -945,7 +954,10 @@ pub fn OwnerReview() -> impl IntoView {
                                 />
                             </Field>
                             <div class=CHIPS>
-                                <Button disabled=busy2.clone() on_click=Callback::new(move |_| accept_inventory(id2.clone()))>
+                                <Button
+                                    disabled=busy2.clone()
+                                    on_click=Callback::new(move |_| accept_inventory(id2.clone()))
+                                >
                                     {move || if busy3() { "Saving…" } else { "Looks right" }}
                                 </Button>
                             </div>
@@ -1044,7 +1056,10 @@ pub fn OwnerReview() -> impl IntoView {
                     fallback=move || {
                         view! {
                             <div class=CHIPS>
-                                <Button variant=Variant::Secondary on_click=Callback::new(move |_| pick_filter(if filter.get_untracked() == "unknown" { "open" } else { "unknown" }))>
+                                <Button
+                                    variant=Variant::Secondary
+                                    on_click=Callback::new(move |_| pick_filter(if filter.get_untracked() == "unknown" { "open" } else { "unknown" }))
+                                >
                                     {move || if filter.get() == "unknown" { "Needs review".to_owned() } else { format!("No idea ({})", view_model.with(|m| m.deferred.len())) }}
                                 </Button>
                             </div>
@@ -1080,7 +1095,11 @@ pub fn OwnerReview() -> impl IntoView {
                             .map(|(value, label)| {
                                 let on = filter.get() == value;
                                 view! {
-                                    <Button variant={if on { Variant::Primary } else { Variant::Secondary }} attr:aria-pressed=on.to_string() on_click=Callback::new(move |_| pick_filter(value))>
+                                    <Button
+                                        variant=if on { Variant::Primary } else { Variant::Secondary }
+                                        attr:aria-pressed=on.to_string()
+                                        on_click=Callback::new(move |_| pick_filter(value))
+                                    >
                                         {label}
                                     </Button>
                                 }
@@ -1208,7 +1227,10 @@ fn BatchReview(items: Vec<ReviewItem>, categories: Memo<Vec<String>>) -> impl In
                     <Eyebrow level=Heading::P>"CURRENT BATCH"</Eyebrow>
                     <h3 class=BATCH_TITLE>{format!("{count} ready")}</h3>
                 </div>
-                <Button disabled=Signal::derive(move || busy.get() || incomplete()) on_click=Callback::new(move |_| save())>
+                <Button
+                    disabled=Signal::derive(move || busy.get() || incomplete())
+                    on_click=Callback::new(move |_| save())
+                >
                     {move || if busy.get() { "Saving…".to_owned() } else { format!("Save all {count}") }}
                 </Button>
             </div>
@@ -1434,17 +1456,14 @@ fn ReviewRow(
     let locked = move || details_editing.get() || busy.get() || done.get();
     let decide_button = move |action: ReviewAction, label: &'static str, needs_proposal: bool| {
         view! {
-            <button
-                type="button"
-                class=move || cn([
-                    button_class(if decision.get() == Some(action) { Variant::Primary } else { Variant::Ghost }, Size::Md).as_str(),
-                    SWIPE_BUTTON,
-                ])
-                disabled=move || (needs_proposal && !has_proposal) || locked()
-                on:click=move |_| click(action)
+            <Button
+                variant=Signal::derive(move || if decision.get() == Some(action) { Variant::Primary } else { Variant::Ghost })
+                class=SWIPE_BUTTON
+                disabled=Signal::derive(move || (needs_proposal && !has_proposal) || locked())
+                on_click=Callback::new(move |_| click(action))
             >
                 {label}
-            </button>
+            </Button>
         }
     };
     let i = item.get_value();
@@ -1551,7 +1570,12 @@ fn ReviewRow(
                 </div>
             </div>
             {(!i.deferred).then(|| view! {
-                <Button variant=Variant::Ghost class="justify-self-start" disabled=locked on_click=Callback::new(move |_| save(ReviewAction::Defer, category.get_untracked()))>
+                <Button
+                    variant=Variant::Ghost
+                    class="justify-self-start"
+                    disabled=locked
+                    on_click=Callback::new(move |_| save(ReviewAction::Defer, category.get_untracked()))
+                >
                     "No idea"
                 </Button>
             })}
@@ -1616,10 +1640,14 @@ fn ReviewRow(
                                     on:input=move |e| category.set(event_target_value(&e))
                                 />
                             </Field>
-                            <Button class="justify-self-start" disabled=Signal::derive(move || {
+                            <Button
+                                class="justify-self-start"
+                                disabled=Signal::derive(move || {
                                     let c = category.get();
                                     busy.get() || done.get() || c.trim().is_empty() || categories.with(|list| list.contains(&c))
-                                }) on_click=Callback::new(move |_| save(ReviewAction::Correct, category.get_untracked()))>
+                                })
+                                on_click=Callback::new(move |_| save(ReviewAction::Correct, category.get_untracked()))
+                            >
                                 {move || if busy.get() { "Saving…" } else { "Create and use category" }}
                             </Button>
                         </div>

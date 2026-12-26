@@ -10,7 +10,7 @@ use super::question::QuestionView;
 use super::{Place, Unavailable, send, state};
 use crate::api::load;
 use crate::ds::patterns::{ACTIONS, ERROR_LINE};
-use crate::ds::{Button, Card, EmptyState, Icon, Lucide, Skeleton, Variant};
+use crate::ds::{Button, Card, EmptyState, Icon, Lucide, Skeleton, TextLink, Variant};
 
 #[component]
 pub fn ReviewPage() -> impl IntoView {
@@ -73,13 +73,12 @@ fn Sitting(due: Vec<Review>) -> impl IntoView {
                     <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">
                         {format!("Question {} of {total}", now + 1)}
                     </span>
-                    <button
-                        type="button"
-                        class="text-xs text-fg-muted underline decoration-border underline-offset-4 hover:text-fg"
-                        on:click=move |_| app.go(Place::Lesson(lesson.clone()))
+                    <TextLink
+                        class="text-xs text-fg-muted"
+                        on_click=Callback::new(move |()| app.go(Place::Lesson(lesson.clone())))
                     >
                         {format!("{} · {}", review.course_title, review.lesson_title)}
-                    </button>
+                    </TextLink>
                 </div>
                 <QuestionView
                     question=review.question

@@ -1,4 +1,4 @@
-//! What the Manage screens share (personal-site `components/manage-ui.ts` and
+//! What the screens of Settings share (personal-site `components/manage-ui.ts` and
 //! the workspace loading of `owner-operations.tsx`).
 
 use leptos::prelude::*;

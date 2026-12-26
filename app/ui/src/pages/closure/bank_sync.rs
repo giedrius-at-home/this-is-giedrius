@@ -9,12 +9,13 @@ use serde::Serialize;
 use this_is_giedrius_types::bank::BankSyncResult;
 pub use this_is_giedrius_types::bank::{BANKS, bank_name};
 
-use super::ui::{ACTIONS, LIST, SMALL, TextLink};
+use super::ui::{ACTIONS, LIST, SMALL};
 use crate::api::invoke;
 use crate::ds::charts::ProgressBar;
 use crate::ds::patterns::SECTION_BODY;
-use crate::ds::{Button, Size, Variant, cn};
-use crate::{ManageSection, state};
+use crate::ds::{Button, Size, TextLink, Variant, cn};
+use crate::settings::{BanksPage, open_banks};
+use crate::state;
 
 #[derive(Serialize)]
 pub struct SyncArgs<'a> {
@@ -38,16 +39,46 @@ enum Outcome {
     Finished { ok: bool, reason: Option<String> },
 }
 
+/// One run over the banks. The wizard holds it: a finished run refreshes the
+/// app, which draws the panel anew, and its outcome must outlive that.
+#[derive(Clone, Copy, Debug)]
+pub struct SyncRun {
+    results: RwSignal<Vec<(&'static str, Outcome)>>,
+    running: RwSignal<bool>,
+    csv_imported: RwSignal<Vec<&'static str>>,
+}
+
+impl SyncRun {
+    pub fn new() -> Self {
+        Self {
+            results: RwSignal::new(Vec::new()),
+            running: RwSignal::new(false),
+            csv_imported: RwSignal::new(Vec::new()),
+        }
+    }
+
+    /// Forget a finished run; one still going keeps its rows.
+    pub fn clear(self) {
+        if !self.running.get_untracked() {
+            self.results.set(Vec::new());
+            self.csv_imported.set(Vec::new());
+        }
+    }
+}
+
 #[component]
 pub fn BankSyncPanel(
+    run: SyncRun,
     #[prop(into)] action: String,
     disabled: Signal<bool>,
     on_continue: Callback<Vec<String>>,
 ) -> impl IntoView {
     let app = state();
-    let results = RwSignal::new(Vec::<(&'static str, Outcome)>::new());
-    let running = RwSignal::new(false);
-    let csv_imported = RwSignal::new(Vec::<&'static str>::new());
+    let SyncRun {
+        results,
+        running,
+        csv_imported,
+    } = run;
 
     let failed = move || -> Vec<&'static str> {
         results.with(|r| {
@@ -74,7 +105,7 @@ pub fn BankSyncPanel(
         })
     };
 
-    let run = move |_| {
+    let start = move |_| {
         running.set(true);
         csv_imported.set(Vec::new());
         results.set(BANKS.iter().map(|(b, _)| (*b, Outcome::Waiting)).collect());
@@ -104,7 +135,8 @@ pub fn BankSyncPanel(
             running.set(false);
             app.revision.update(|n| *n += 1);
             if !failures {
-                on_continue.run(Vec::new());
+                // The step may have been left meanwhile.
+                let _ = on_continue.try_run(Vec::new());
             }
         });
     };
@@ -142,14 +174,19 @@ pub fn BankSyncPanel(
                         <span class=tone>{label}</span>
                         {(bad && !is_running).then(|| view! {
                             <div class=cn([ACTIONS, "basis-full"])>
-                                <TextLink on_click=Callback::new(move |_| app.go_manage(ManageSection::Import))>"Upload statement CSV"</TextLink>
-                                <Button variant=Variant::Secondary size=Size::Sm attr:aria-pressed=move || marked().to_string() on_click=Callback::new(move |_| csv_imported.update(|c| {
+                                <TextLink on_click=Callback::new(move |_| open_banks(BanksPage::Import))>"Upload statement CSV"</TextLink>
+                                <Button
+                                    variant=Variant::Secondary
+                                    size=Size::Sm
+                                    attr:aria-pressed=move || marked().to_string()
+                                    on_click=Callback::new(move |_| csv_imported.update(|c| {
                                         if c.contains(&bank) {
                                             c.retain(|b| *b != bank);
                                         } else {
                                             c.push(bank);
                                         }
-                                    }))>
+                                    }))
+                                >
                                     {move || if marked() { "✓ CSV imported — undo" } else { "Mark CSV imported" }}
                                 </Button>
                                 <small class=cn([SMALL, "basis-full"])>
@@ -191,7 +228,7 @@ pub fn BankSyncPanel(
     view! {
         <div class=SECTION_BODY>
             <div>
-                <Button disabled=Signal::derive(move || disabled.get() || running.get()) on_click=Callback::new(run)>
+                <Button disabled=Signal::derive(move || disabled.get() || running.get()) on_click=Callback::new(start)>
                     {move || if running.get() {
                         "Syncing banks…".to_owned()
                     } else {

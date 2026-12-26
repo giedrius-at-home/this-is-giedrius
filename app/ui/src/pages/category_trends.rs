@@ -10,8 +10,8 @@ use this_is_giedrius_types::report::trends::{CategoryTrend, CurrencyTrends, Mont
 use crate::ds::charts::{LineChart, Series, fmt};
 use crate::ds::patterns::{CHIPS, EMPHASIS, META_ROW, META_VALUE, MUTED, STACK, SWATCH, TOOLBAR};
 use crate::ds::{
-    Badge, Card, CardHeader, CardTitle, CardTone, EmptyState, Eyebrow, Heading, Money,
-    SegmentedControl, Size, Tone, Variant, button_class, cn, money,
+    Badge, Button, Card, CardHeader, CardTitle, CardTone, EmptyState, Eyebrow, Heading, Money,
+    SegmentedControl, Size, Tone, Variant, cn, money,
 };
 use crate::format;
 use crate::pages::f;
@@ -260,19 +260,19 @@ pub fn CategoryTrends(
                     let k = key(row);
                     let slot = slots.get().iter().position(|s| s.as_deref() == Some(k.as_str()));
                     let active = slot.is_some();
-                    let class = button_class(if active { Variant::Primary } else { Variant::Secondary }, Size::Sm);
                     let k2 = k.clone();
+                    let label = name(row);
                     view! {
-                        <button
-                            type="button"
-                            class=class
-                            aria-pressed=active.to_string()
+                        <Button
+                            variant=if active { Variant::Primary } else { Variant::Secondary }
+                            size=Size::Sm
+                            attr:aria-pressed=active.to_string()
                             disabled={!active && selected >= COLORS.len()}
-                            on:click=move |_| toggle(k2.clone())
+                            on_click=Callback::new(move |_| toggle(k2.clone()))
                         >
                             {slot.map(|s| view! { <i aria-hidden="true" class=SWATCH style:background=COLORS[s]></i> })}
-                            {name(row)}
-                        </button>
+                            {label}
+                        </Button>
                     }
                 })
                 .collect_view()

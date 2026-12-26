@@ -1,7 +1,8 @@
-//! Settings → General → Google Calendar: the Google client, the sign-in,
-//! the last sync, what is read of each calendar, and every entry read with
-//! what it became in Money.
-//! The client secret goes to the server and never comes back.
+//! Settings → Connections → Google Calendar: the sign-in, the last sync, what
+//! is read of each calendar, and every entry read with what it became in
+//! Money.
+//! And Settings → Keys → Google: the client, whose secret goes to the server
+//! and never comes back.
 
 use calendar_types::{CalendarInfo, ClientDraft, Role, Status};
 use leptos::prelude::*;
@@ -9,7 +10,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 use this_is_giedrius_types::report::events::{Became, CalendarImport};
 
-use super::ui::{DETAILS, ERROR, FEEDBACK, Ops, SUMMARY};
+use super::ui::{DETAILS, ERROR, FEEDBACK, Messages, Ops, SUMMARY};
 use crate::api::{NoArgs, in_app, invoke, load};
 use crate::browser;
 use crate::dates::day_label;
@@ -17,9 +18,11 @@ use crate::ds::patterns::{
     ACTION_BAR, Disclosure, ITEM_TITLE, MUTED, ROW_LIST, SETTINGS_GRID, SUB_ROW, SUBPANEL, TITLE,
 };
 use crate::ds::{
-    Badge, Button, Card, CardTitle, FactsRow, Field, Heading, Input, Select, Tone, Variant, cn,
+    Badge, Button, Card, CardTitle, FactsRow, Field, Heading, Help, Input, Select, Tone, Variant,
+    cn,
 };
 use crate::format;
+use crate::settings::{Section, SettingsLink};
 
 #[derive(Serialize)]
 struct SaveArgs {
@@ -193,14 +196,85 @@ fn not_read_heading(count: usize) -> String {
     format!("Calendars not read ({count})")
 }
 
+/// Settings → Keys → Google: the client the calendar is read with.
+#[component]
+pub fn ClientCard() -> impl IntoView {
+    let ops = Ops::new();
+    let client_id = RwSignal::new(String::new());
+    let client_secret = RwSignal::new(String::new());
+    let address = RwSignal::new(String::new());
+    // `None` until a status has arrived: no form is drawn before then.
+    let saved = RwSignal::new(None::<bool>);
+    let loaded = load::<Status, _>("calendar_status", || NoArgs {});
+    Effect::new(move |_| match loaded.data.get() {
+        Some(Ok(s)) => {
+            address.set(s.address);
+            saved.set(Some(s.client_saved));
+        }
+        Some(Err(e)) => ops.error.set(e),
+        None => {}
+    });
+    let waiting = Signal::derive(move || ops.busy.get());
+    let save = move |_| {
+        let draft = ClientDraft {
+            client_id: client_id.get_untracked(),
+            client_secret: client_secret.get_untracked(),
+            address: address.get_untracked(),
+        };
+        ops.run(
+            "calendar_save_client",
+            SaveArgs { draft },
+            move |s: Status| {
+                client_secret.set(String::new());
+                saved.set(Some(s.client_saved));
+                ops.notice
+                    .set("Google client saved privately on the server.".into());
+            },
+        );
+    };
+    let client_form = move || {
+        view! {
+            <div class=SETTINGS_GRID>
+                <Field label="Client ID" id="calendar-client-id">
+                    <Input id="calendar-client-id" value=client_id disabled=waiting />
+                </Field>
+                <Field label="Client secret" id="calendar-client-secret">
+                    <Input id="calendar-client-secret" kind="password" value=client_secret disabled=waiting />
+                </Field>
+                <Field label="This app's address" id="calendar-address">
+                    <Input id="calendar-address" kind="url" value=address disabled=waiting />
+                </Field>
+            </div>
+            <div class=ACTION_BAR>
+                <Button disabled=waiting on_click=Callback::new(save)>"Save"</Button>
+            </div>
+        }
+    };
+
+    view! {
+        <Card>
+            <CardTitle level=Heading::H2>"Google"</CardTitle>
+            <Help text="The OAuth client Google Calendar is read with. The secret goes to the server and never comes back." />
+            {move || saved.get().map(|saved| view! {
+                {saved.then(|| view! {
+                    <p class=cn([MUTED, "mb-4"])>
+                        "A client is saved. Sign in with it in "
+                        <SettingsLink to=Section::Connections>"Connections"</SettingsLink>
+                        "; saving here replaces it."
+                    </p>
+                })}
+                {client_form()}
+            })}
+            <div class="mt-4"><Messages ops=ops /></div>
+        </Card>
+    }
+}
+
 #[component]
 pub fn CalendarCard() -> impl IntoView {
     let ops = Ops::new();
     let busy = ops.busy;
     let status = RwSignal::new(None::<Status>);
-    let client_id = RwSignal::new(String::new());
-    let client_secret = RwSignal::new(String::new());
-    let address = RwSignal::new(String::new());
     // The sign-in address the app opened in the browser, shown to copy.
     let sign_in = RwSignal::new(String::new());
     // Bumped by "Try again" to load the status once more.
@@ -213,9 +287,6 @@ pub fn CalendarCard() -> impl IntoView {
     });
     Effect::new(move |_| match loaded.data.get() {
         Some(Ok(s)) => {
-            if address.get_untracked().is_empty() {
-                address.set(s.address.clone());
-            }
             load_failed.set(false);
             status.set(Some(s));
         }
@@ -248,21 +319,6 @@ pub fn CalendarCard() -> impl IntoView {
         reload.update(|n| *n += 1);
     };
 
-    let save = move |_| {
-        let draft = ClientDraft {
-            client_id: client_id.get_untracked(),
-            client_secret: client_secret.get_untracked(),
-            address: address.get_untracked(),
-        };
-        ops.run(
-            "calendar_save_client",
-            SaveArgs { draft },
-            move |s: Status| {
-                client_secret.set(String::new());
-                show(s);
-            },
-        );
-    };
     let connect = move |_| {
         ops.run("calendar_connect", NoArgs {}, move |to: String| {
             if in_app() {
@@ -301,29 +357,9 @@ pub fn CalendarCard() -> impl IntoView {
         });
     };
 
-    // A memo: the client fields are drawn again only when this flips.
-    // `None` until a status has arrived: no form is drawn before then.
+    // `None` until a status has arrived: nothing is asked for before then.
     let client_saved = Memo::new(move |_| status.with(|s| s.as_ref().map(|s| s.client_saved)));
     let waiting = Signal::derive(move || busy.get());
-
-    let client_form = move || {
-        view! {
-            <div class=SETTINGS_GRID>
-                <Field label="Client ID" id="calendar-client-id">
-                    <Input id="calendar-client-id" value=client_id disabled=waiting />
-                </Field>
-                <Field label="Client secret" id="calendar-client-secret">
-                    <Input id="calendar-client-secret" kind="password" value=client_secret disabled=waiting />
-                </Field>
-                <Field label="This app's address" id="calendar-address">
-                    <Input id="calendar-address" kind="url" value=address disabled=waiting />
-                </Field>
-            </div>
-            <div class=ACTION_BAR>
-                <Button disabled=waiting on_click=Callback::new(save)>"Save"</Button>
-            </div>
-        }
-    };
 
     let connect_button = move || {
         view! {
@@ -399,16 +435,13 @@ pub fn CalendarCard() -> impl IntoView {
     view! {
         <Card>
             <CardTitle level=Heading::H2>"Google Calendar"</CardTitle>
-            {move || match client_saved.get() {
-                Some(true) => view! {
-                    <Disclosure class=cn([DETAILS, "mt-4"]) summary_class=SUMMARY summary="Change the Google client">
-                        {client_form()}
-                    </Disclosure>
-                }
-                    .into_any(),
-                Some(false) => client_form().into_any(),
-                None => ().into_any(),
-            }}
+            {move || (client_saved.get() == Some(false)).then(|| view! {
+                <p class=cn([MUTED, "mt-4"])>
+                    "First save the Google client in "
+                    <SettingsLink to=Section::Keys panel="settings.keys.google">"Keys"</SettingsLink>
+                    "."
+                </p>
+            })}
             <div class="mt-4">{connection}</div>
             {move || {
                 let to = sign_in.get();

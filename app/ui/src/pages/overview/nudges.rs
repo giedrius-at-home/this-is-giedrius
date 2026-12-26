@@ -15,10 +15,8 @@ use this_is_giedrius_types::report::closure::MoneyPlan;
 use this_is_giedrius_types::report::events::{EventPhase, EventRow, Pace};
 use this_is_giedrius_types::report::{Currency, Dashboard};
 
-use crate::ds::Button;
 use crate::ds::{
-    Badge, Card, CardTitle, EmptyState, Facts, Heading, Icon, Lucide, Size, Tone, Variant, cn,
-    money,
+    Badge, Card, CardTitle, EmptyState, Facts, GoButton, Heading, Icon, Tone, cn, money,
 };
 use crate::pages::with_report;
 use crate::{SpendingSection, state};
@@ -540,10 +538,7 @@ pub fn OverviewNudges() -> impl IntoView {
                     <div>
                         <CardTitle level=Heading::H2 class="mt-1 text-xl">"Do this now"</CardTitle>
                     </div>
-                    <Button variant=Variant::Ghost size=Size::Sm class="shrink-0 text-accent" on_click=Callback::new(move |_| app.go_spending(SpendingSection::PlanPatterns))>
-                        "Habits "
-                        <Lucide icon=Icon::ArrowRight size=14 />
-                    </Button>
+                    <GoButton text="Habits" on_click=Callback::new(move |()| app.go_spending(SpendingSection::PlanPatterns)) />
                 </header>
                 {body}
             </Card>

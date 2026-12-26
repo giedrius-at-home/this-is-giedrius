@@ -1,4 +1,4 @@
-//! Settings → General → Claude: the way in for an AI assistant. The server
+//! Settings → Connections → Claude: the way in for an AI assistant. The server
 //! answers it at `/mcp`, to read and to save, with a token made here and shown once.
 
 use leptos::prelude::*;

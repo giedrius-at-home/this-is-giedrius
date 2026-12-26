@@ -1,6 +1,6 @@
 //! Rafael, the voice of every message the app sends: the kind Gen Z budget
 //! coach who signs the daily email (`spending_email::WRITER_SYSTEM`). The
-//! owner may pick Gisel instead (Manage → Settings → Daily voice brief);
+//! owner may pick Gisel instead (Settings → Notifications → Daily voice brief);
 //! [`set_persona`] makes every title and sign-off here carry that name. The
 //! facts stay the app's own (every figure comes from the alert or the
 //! summary); Rafael adds the title, one coaching line and the sign-off.

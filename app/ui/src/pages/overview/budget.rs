@@ -18,13 +18,12 @@ use this_is_giedrius_types::report::closure::SavingsStanding;
 use wasm_bindgen::prelude::*;
 
 use crate::api::invoke;
-use crate::ds::Button;
 use crate::ds::SelectBox;
 use crate::ds::charts::{BudgetBar, ProgressBar, fmt};
 use crate::ds::sync_value;
 use crate::ds::{
-    Badge, CONTROL, Card, CardTone, Checkbox, Help, Icon, Lucide, METRIC_STRIP, Metric, Select,
-    Size, Tone, Variant, button_class, cn, money,
+    Badge, Button, CONTROL, Card, CardTone, Checkbox, Help, Icon, Lucide, METRIC_STRIP, Metric,
+    Select, Size, TextLink, Tone, Variant, cn, money,
 };
 use crate::format;
 use crate::pages::{f, with_report};
@@ -178,13 +177,15 @@ pub struct PanelState {
     notice: RwSignal<String>,
     confirm_remove: RwSignal<bool>,
     add_button: NodeRef<html::Button>,
+    /// A save's refresh draws the button anew: the new one takes the focus.
+    refocus: RwSignal<bool>,
     /// The spending trajectory's group (`all` for every group).
     trajectory: RwSignal<String>,
 }
 
 impl PanelState {
     pub fn new() -> Self {
-        Self {
+        let state = Self {
             selection: RwSignal::new(String::new()),
             editor: RwSignal::new(None),
             busy: RwSignal::new(false),
@@ -192,8 +193,19 @@ impl PanelState {
             notice: RwSignal::new(String::new()),
             confirm_remove: RwSignal::new(false),
             add_button: NodeRef::new(),
+            refocus: RwSignal::new(false),
             trajectory: RwSignal::new("all".to_owned()),
-        }
+        };
+        Effect::new(move |_| {
+            if state.add_button.get().is_some() && state.refocus.get_untracked() {
+                state.refocus.set(false);
+                // Not when the owner has gone on to something else.
+                if document().active_element() == document().body().map(Into::into) {
+                    state.focus_add();
+                }
+            }
+        });
+        state
     }
 
     fn edit(&self, plan: &BudgetPlan, group: Option<&BudgetGroup>) {
@@ -231,13 +243,22 @@ impl PanelState {
         });
     }
 
+    /// Back to the button that opened the editor, once it is enabled again:
+    /// a disabled button takes no focus.
+    fn focus_add(&self) {
+        let add = self.add_button;
+        request_animation_frame(move || {
+            if let Some(button) = add.try_get_untracked().flatten() {
+                let _ = button.focus();
+            }
+        });
+    }
+
     fn close(&self) {
         self.editor.set(None);
         self.confirm_remove.set(false);
         self.error.set(String::new());
-        if let Some(button) = self.add_button.get_untracked() {
-            let _ = button.focus();
-        }
+        self.focus_add();
     }
 
     fn save(self, remove: bool) {
@@ -298,10 +319,9 @@ impl PanelState {
                     } else {
                         format!("Saved for {month}.")
                     });
+                    self.refocus.set(true);
                     app.refresh();
-                    if let Some(button) = self.add_button.get_untracked() {
-                        let _ = button.focus();
-                    }
+                    self.focus_add();
                 }
                 Err(e) => self.error.set(if e.is_empty() {
                     "Could not save this budget.".into()
@@ -643,16 +663,14 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
     let editing = move || s.busy.get() || s.editor.with(Option::is_some);
     let plan_for_add = plan.clone();
     let add_button = view! {
-        <button
-            type="button"
+        <Button
             node_ref=s.add_button
-            class=button_class(Variant::Primary, Size::Md)
             disabled=editing
-            on:click=move |_| s.edit(&plan_for_add, None)
+            on_click=Callback::new(move |_| s.edit(&plan_for_add, None))
         >
             <Lucide icon=Icon::Plus size=16 />
             " Add budget group"
-        </button>
+        </Button>
     };
 
     let rows = {
@@ -728,11 +746,16 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
                         </small>
                     </span>
                     {group.map(|g| view! {
-                        <Button variant=Variant::Secondary size=Size::Sm disabled=editing on_click=Callback::new(move |_| {
+                        <Button
+                            variant=Variant::Secondary
+                            size=Size::Sm
+                            disabled=editing
+                            on_click=Callback::new(move |_| {
                                 let mut g = g.clone();
                                 g.amount = suggested;
                                 s.edit(&plan, Some(&g));
-                            })>
+                            })
+                        >
                             {format!("Plan {}", m(suggested))}
                         </Button>
                     })}
@@ -761,7 +784,11 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
         view! {
             <div class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card-muted p-3 text-sm" role="note">
                 <span class="min-w-0 flex-1 break-words">{text}</span>
-                <Button variant=Variant::Secondary size=Size::Sm disabled=editing on_click=Callback::new(move |_| {
+                <Button
+                    variant=Variant::Secondary
+                    size=Size::Sm
+                    disabled=editing
+                    on_click=Callback::new(move |_| {
                         let group = BudgetGroup {
                             id: "one-offs".to_owned(),
                             name: "One-off payments pot".to_owned(),
@@ -774,7 +801,8 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
                             floor: None,
                         };
                         s.edit_new(&plan, &group);
-                    })>
+                    })
+                >
                     {format!("Add a {} pot", m(monthly))}
                 </Button>
             </div>
@@ -954,7 +982,12 @@ fn budget_row(budget: &MonthlyBudget, row: &BudgetRow, kind: Kind, s: PanelState
         view! {
             <div class="flex items-center justify-between gap-3 text-sm text-fg-muted">
                 <span>"Spending by category"</span>
-                <Button variant=Variant::Secondary size=Size::Sm disabled=editing on_click=Callback::new(move |_| s.edit(&plan, Some(&g)))>
+                <Button
+                    variant=Variant::Secondary
+                    size=Size::Sm
+                    disabled=editing
+                    on_click=Callback::new(move |_| s.edit(&plan, Some(&g)))
+                >
                     <Lucide icon=Icon::Pencil size=14 />
                     " Edit group"
                 </Button>
@@ -1038,16 +1071,9 @@ fn budget_row(budget: &MonthlyBudget, row: &BudgetRow, kind: Kind, s: PanelState
     });
     let bills_link = (kind == Kind::Fixed).then(|| {
         view! {
-            <a
-                class="mt-3 block text-sm underline underline-offset-2"
-                href="?view=fixed-spending"
-                on:click=move |e| {
-                    e.prevent_default();
-                    app.go(Tab::Plan);
-                }
-            >
+            <TextLink class="mt-3 block text-sm" on_click=Callback::new(move |()| app.go(Tab::Plan))>
                 "Manage bills & recurring payments"
-            </a>
+            </TextLink>
         }
     });
     let purchase_list = (!purchases.is_empty()).then(|| {
@@ -1286,7 +1312,10 @@ fn editor_form(
                     .collect_view();
                 let remove_button = (!editor.adding).then(|| {
                     view! {
-                        <Button variant=Variant::Danger on_click=Callback::new(move |_| s.confirm_remove.set(true))>
+                        <Button
+                            variant=Variant::Danger
+                            on_click=Callback::new(move |_| s.confirm_remove.set(true))
+                        >
                             <Lucide icon=Icon::Trash2 size=14 />
                             " Remove"
                         </Button>
@@ -1305,7 +1334,13 @@ fn editor_form(
                         >
                             <div class=HEADER_ROW>
                                 <h3 class=TITLE>{title}</h3>
-                                <Button variant=Variant::Ghost size=Size::Icon label="Close budget editor" disabled=Signal::derive(move || s.busy.get()) on_click=Callback::new(move |_| s.close())>
+                                <Button
+                                    variant=Variant::Ghost
+                                    size=Size::Icon
+                                    label="Close budget editor"
+                                    disabled=Signal::derive(move || s.busy.get())
+                                    on_click=Callback::new(move |_| s.close())
+                                >
                                     <Lucide icon=Icon::X size=18 />
                                 </Button>
                             </div>
@@ -1417,10 +1452,16 @@ fn editor_form(
                                     <small class=HINT>{format!("For {month} only.")}</small>
                                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-3">
                                         {remove_button}
-                                        <Button variant=Variant::Secondary on_click=Callback::new(move |_| s.close())>
+                                        <Button
+                                            variant=Variant::Secondary
+                                            on_click=Callback::new(move |_| s.close())
+                                        >
                                             "Cancel"
                                         </Button>
-                                        <Button submit=true disabled=Signal::derive(move || !can_save())>
+                                        <Button
+                                            submit=true
+                                            disabled=Signal::derive(move || !can_save())
+                                        >
                                             {move || if s.busy.get() { "Saving…" } else { "Save group" }}
                                         </Button>
                                     </div>
@@ -1428,10 +1469,18 @@ fn editor_form(
                                 <Show when=move || s.confirm_remove.get()>
                                     <div class="mt-3.5 flex flex-wrap items-center gap-2 text-sm">
                                         <span>"Remove this group? Its purchases will remain in your spending."</span>
-                                        <Button variant=Variant::Danger size=Size::Sm on_click=Callback::new(move |_| s.save(true))>
+                                        <Button
+                                            variant=Variant::Danger
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| s.save(true))
+                                        >
                                             "Remove group"
                                         </Button>
-                                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| s.confirm_remove.set(false))>
+                                        <Button
+                                            variant=Variant::Secondary
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| s.confirm_remove.set(false))
+                                        >
                                             "Keep group"
                                         </Button>
                                     </div>

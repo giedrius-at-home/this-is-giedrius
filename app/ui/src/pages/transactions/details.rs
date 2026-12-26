@@ -11,9 +11,8 @@ use wasm_bindgen::JsValue;
 
 use super::{Choice, clean_error, options};
 use crate::api::invoke;
-use crate::ds::Button;
 use crate::ds::patterns::{ACTIONS, Disclosure, DisclosureKind, FIELD, SECTION_BODY, WARNING_LINE};
-use crate::ds::{Badge, CONTROL, Field, Help, Size, Tone, Variant, cn};
+use crate::ds::{Badge, Button, CONTROL, Field, Help, Size, Tone, Variant, cn};
 use crate::state;
 
 const OWNER_TAGS_LIMIT: usize = 20;
@@ -321,7 +320,11 @@ pub fn TransactionDetails(
                                             {move || {
                                                 let s = s3.clone();
                                                 (get(&current().values, key) != s).then(|| view! {
-                                                    <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| edit(key, s.clone()))>
+                                                    <Button
+                                                        variant=Variant::Ghost
+                                                        size=Size::Sm
+                                                        on_click=Callback::new(move |_| edit(key, s.clone()))
+                                                    >
                                                         "Use"
                                                     </Button>
                                                 })
@@ -360,7 +363,10 @@ pub fn TransactionDetails(
                         view! {
                             <div class=ACTIONS>
                                 <Badge tone=Tone::Neutral>{text.get_value()}</Badge>
-                                <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| {
+                                <Button
+                                    variant=Variant::Ghost
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
                                         let mut existing = if draft.with_untracked(Option::is_some) {
                                             parse_tags(&tags.get_untracked())
                                         } else {
@@ -374,7 +380,8 @@ pub fn TransactionDetails(
                                             }
                                             editing(true);
                                         }
-                                    })>
+                                    })
+                                >
                                     "Add tag"
                                 </Button>
                             </div>
@@ -434,14 +441,21 @@ pub fn TransactionDetails(
                     ></textarea>
                 </Field>
                 <div class=ACTIONS>
-                    <Button disabled=Signal::derive(move || draft.get().is_none() || busy.get() || !bulk_complete()) on_click=Callback::new(move |_| save())>
+                    <Button
+                        disabled=Signal::derive(move || draft.get().is_none() || busy.get() || !bulk_complete())
+                        on_click=Callback::new(move |_| save())
+                    >
                         {move || if busy.get() { "Saving…" } else { "Save details" }}
                     </Button>
-                    <Button variant=Variant::Ghost disabled=Signal::derive(move || draft.get().is_none() || busy.get()) on_click=Callback::new(move |_| {
+                    <Button
+                        variant=Variant::Ghost
+                        disabled=Signal::derive(move || draft.get().is_none() || busy.get())
+                        on_click=Callback::new(move |_| {
                             draft.set(None);
                             message.set(String::new());
                             editing(false);
-                        })>
+                        })
+                    >
                         "Discard edits"
                     </Button>
                 </div>

@@ -68,7 +68,7 @@ impl Default for EmailSettings {
     }
 }
 
-/// Manage → Settings → Daily email.
+/// Settings → Notifications → Daily email.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmailStatus {
@@ -95,7 +95,7 @@ pub struct PushSubscription {
     pub origin: String,
 }
 
-/// Manage → Settings → Phone notifications.
+/// Settings → Notifications → Phone notifications.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PushStatus {
@@ -246,7 +246,7 @@ pub const DEFAULT_EXPRESSIVENESS: u8 = 20;
 /// expressive).
 pub const EXPRESSIVENESS_RANGE: std::ops::RangeInclusive<u8> = 10..=40;
 
-/// Manage → Settings → Daily voice brief. Every field has a default, so
+/// Settings → Notifications → Daily voice brief. Every field has a default, so
 /// settings saved by older builds still load.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

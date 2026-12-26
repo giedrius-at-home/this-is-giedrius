@@ -1,4 +1,4 @@
-//! Manage → Close month: the month-closure wizard and the Overview nudge
+//! Settings → Banks → Close month: the month-closure wizard and the Overview nudge
 //! (personal-site `components/month-closure.tsx`).
 
 mod balances;
@@ -20,12 +20,12 @@ use leptos::task::spawn_local;
 use rust_decimal::Decimal;
 use this_is_giedrius_types::report::Dashboard;
 use this_is_giedrius_types::report::closure::{
-    AccountReview, AccountRoleKind, AllocationLine, ClosureAction, ClosureStatus, ClosureView,
-    LineKind, TransferStatus, UnclassifiedAccounts,
+    AccountReview, AccountRoleKind, AfterClose, AllocationLine, ClosureAction, ClosureStatus,
+    ClosureView, LineKind, TransferStatus, UnclassifiedAccounts,
 };
 
 use self::balances::{BalancesPanel, balances_locked, parse_balance, shows_balances};
-use self::bank_sync::{BankSyncPanel, bank_name};
+use self::bank_sync::{BankSyncPanel, SyncRun, bank_name};
 use self::panels::AccountsPanel;
 use self::plan::MoneyPlanPanel;
 use self::split::{DraftStore, LegacyNames, SplitEditor, SplitTarget, move_targets};
@@ -38,10 +38,12 @@ use self::ui::{
 };
 use crate::ds::patterns::{CHIPS, MUTED, PAGE_TITLE, STACK};
 use crate::ds::{
-    Button, Card, CardTone, EmptyState, Eyebrow, Icon, Lucide, Size, StepState, Variant, step_class,
+    Button, Card, CardTone, EmptyState, Eyebrow, Icon, Lucide, SegmentedControl, Size, StepState,
+    Variant, step_class,
 };
 use crate::layout::{Initial, PageView, PanelDef};
-use crate::{AppState, ManageSection, state};
+use crate::settings::{BanksPage, open_banks};
+use crate::{AppState, state};
 
 const STEP_NAMES: [&str; 4] = ["Sync", "Review", "Split", "Transfers"];
 
@@ -121,6 +123,10 @@ pub struct Wizard {
     busy: RwSignal<bool>,
     /// The step the owner opened; `None` follows the status.
     selected: RwSignal<Option<usize>>,
+    /// Where the owner sends what comes in after an early close.
+    after_close: RwSignal<Option<AfterClose>>,
+    /// The bank sync of the step on screen.
+    sync_run: SyncRun,
     /// The split being typed, kept across reloads of the month.
     drafts: RwSignal<DraftStore>,
 }
@@ -207,6 +213,7 @@ impl Wizard {
     }
 
     fn sync(self, missing: Vec<String>) {
+        self.sync_run.clear();
         let done = if missing.is_empty() {
             "All banks synced.".to_owned()
         } else {
@@ -230,6 +237,8 @@ impl Wizard {
     }
 
     fn finalize(self, missing: Vec<String>) {
+        self.sync_run.clear();
+        let after_close = self.after_close.get_untracked();
         let done = format!(
             "{} closed.",
             month_label(&self.month.get_untracked(), false)
@@ -241,6 +250,7 @@ impl Wizard {
                     month,
                     revision,
                     missing_banks: missing,
+                    after_close,
                 })
                 .await
                 .map(Some)
@@ -503,7 +513,7 @@ fn ReopenMonth(month: String) -> impl IntoView {
                 <div class=CALLOUT role="alertdialog" aria-label=format!("Reopen {name}?")>
                     <p><strong>{format!("Reopen {name}?")}</strong></p>
                     <ul class="list-disc pl-5 text-fg-muted">
-                        <li>{format!("The cutoff is removed: new transactions count towards {name} again until you close it.")}</li>
+                        <li>{format!("New transactions count towards {name} again until you close it.")}</li>
                         <li>"The split becomes editable again."</li>
                         <li>"Transfers already matched stay matched unless you change those split lines."</li>
                     </ul>
@@ -529,6 +539,45 @@ fn ReopenMonth(month: String) -> impl IntoView {
     }
 }
 
+/// Asked when the month closes before its last day: where what comes in
+/// after `at` counts.
+#[component]
+fn AfterCloseChoice(month: String, at: String) -> impl IntoView {
+    let choice = expect_context::<Wizard>().after_close;
+    let name = month_label(&month, false);
+    let next = month_label(&next_month(&month), false);
+    let label = format!("Transactions after {} go to", date_time(Some(&at)));
+    let items = vec![
+        ("next".to_owned(), next.clone()),
+        ("same".to_owned(), name.clone()),
+    ];
+    let value = Signal::derive(move || match choice.get() {
+        Some(AfterClose::NextMonth) => "next".to_owned(),
+        Some(AfterClose::SameMonth) => "same".to_owned(),
+        None => String::new(),
+    });
+    view! {
+        <div class="grid justify-items-start gap-2">
+            <h4 class=SUBHEADING>{label.clone()}</h4>
+            <SegmentedControl
+                value=value
+                on_change=Callback::new(move |v: String| choice.set(match v.as_str() {
+                    "next" => Some(AfterClose::NextMonth),
+                    _ => Some(AfterClose::SameMonth),
+                }))
+                items=items
+                label=label
+            />
+            {move || choice.get().map(|c| view! {
+                <p class=FOOTNOTE>{match c {
+                    AfterClose::NextMonth => format!("Also a payment made earlier that the bank shows late. {name} stays closed."),
+                    AfterClose::SameMonth => format!("{name} runs to its last day. After that you assign what changed."),
+                }}</p>
+            })}
+        </div>
+    }
+}
+
 #[component]
 fn ClosedSummary(view: ClosureView) -> impl IntoView {
     let period = &view.period;
@@ -549,9 +598,16 @@ fn ClosedSummary(view: ClosureView) -> impl IntoView {
         .iter()
         .filter(|l| l.transfer_status == TransferStatus::Pending)
         .count();
+    let month = month_label(&period.month, false);
+    let next = month_label(&next_month(&period.month), false);
     let description = format!(
-        "Closed {}. The next month started at that moment.{}",
+        "Closed {}. {}{}",
         date_time(period.cutoff_at.as_deref()),
+        match period.after_close {
+            Some(AfterClose::SameMonth) => format!("Later transactions count in {month}."),
+            Some(AfterClose::NextMonth) => format!("Later transactions count in {next}."),
+            None => "The next month started at that moment.".to_owned(),
+        },
         if period.missing_banks.is_empty() {
             String::new()
         } else {
@@ -718,6 +774,8 @@ pub fn MonthClosure() -> impl IntoView {
         notice: RwSignal::new(String::new()),
         busy: RwSignal::new(false),
         selected: RwSignal::new(None),
+        after_close: RwSignal::new(None),
+        sync_run: SyncRun::new(),
         drafts: RwSignal::new(DraftStore::default()),
     };
     provide_context(wizard);
@@ -735,6 +793,8 @@ pub fn MonthClosure() -> impl IntoView {
         let wanted = month.get();
         view.set(None);
         selected.set(None);
+        wizard.after_close.set(None);
+        wizard.sync_run.clear();
         error.set(String::new());
         notice.set(String::new());
         spawn_local(async move {
@@ -778,7 +838,7 @@ pub fn MonthClosure() -> impl IntoView {
     });
 
     provide_context(Steps { status, step });
-    view! { <PageView tab="manage" tab_name="Manage" page=PAGE /> }
+    view! { <PageView tab="manage" tab_name="Settings" page=PAGE /> }
 }
 
 /// The wizard's status and open step, for its panel.
@@ -788,11 +848,11 @@ struct Steps {
     step: Memo<usize>,
 }
 
-const PAGE: &str = "manage.close";
+const PAGE: &str = "settings.close";
 
 pub const PANELS: &[PanelDef] = &[
     PanelDef {
-        id: "manage.close.wizard",
+        id: "settings.close.wizard",
         title: "Close the month",
         page: PAGE,
         movable: false,
@@ -804,7 +864,7 @@ pub const PANELS: &[PanelDef] = &[
         shown: None,
     },
     PanelDef {
-        id: "manage.close.plan",
+        id: "settings.close.plan",
         title: "Where the money goes",
         page: PAGE,
         movable: false,
@@ -830,7 +890,7 @@ pub const PANELS: &[PanelDef] = &[
         }),
     },
     PanelDef {
-        id: "manage.close.accounts",
+        id: "settings.close.accounts",
         title: "Accounts",
         page: PAGE,
         movable: false,
@@ -994,6 +1054,7 @@ fn step_view(
             let body = match status {
                 S::Open | S::Settling => view! {
                     <BankSyncPanel
+                        run=wizard.sync_run
                         action="Continue"
                         disabled=Signal::derive(move || wizard.busy.get())
                         on_continue=Callback::new(move |missing| wizard.sync(missing))
@@ -1121,6 +1182,8 @@ fn step_view(
                 "The app never moves money. Make these transfers in your bank apps, then run the final sync to tick them off and close the month. A transfer made with another amount or split differently can be marked done by hand.".to_owned()
             });
             let allocations = view.period.allocations.clone();
+            let early = view.early_close.clone();
+            let asks = early.is_some();
             let body = match status {
                 S::Open | S::Settling => {
                     let open = status == S::Open;
@@ -1141,9 +1204,13 @@ fn step_view(
                     <div>
                         <Button variant=Variant::Secondary size=Size::Sm disabled=Signal::derive(move || wizard.busy.get()) on_click=Callback::new(move |_| wizard.go(2))>"Edit split"</Button>
                     </div>
+                    {early.clone().map(|at| view! { <AfterCloseChoice month=month.clone() at=at /> })}
                     <BankSyncPanel
+                        run=wizard.sync_run
                         action=format!("Close {name}")
-                        disabled=Signal::derive(move || wizard.busy.get())
+                        disabled=Signal::derive(move || {
+                            wizard.busy.get() || (asks && wizard.after_close.get().is_none())
+                        })
                         on_continue=Callback::new(move |missing| wizard.finalize(missing))
                     />
                 }
@@ -1278,7 +1345,6 @@ fn split_editor(
 /// afterwards.
 #[component]
 pub fn MonthClosureBanner() -> impl IntoView {
-    let app = state();
     let banner = RwSignal::new(None::<(String, bool)>);
     spawn_local(async move {
         let target = month_to_close();
@@ -1314,7 +1380,7 @@ pub fn MonthClosureBanner() -> impl IntoView {
                     </p>
                     <Button size=Size::Sm on_click=Callback::new(move |_| {
                         WANTED_MONTH.with(|w| *w.borrow_mut() = Some(month.clone()));
-                        app.go_manage(ManageSection::CloseMonth);
+                        open_banks(BanksPage::CloseMonth);
                     })>{if changed { "Review changes" } else { "Close month" }}</Button>
                 </Card>
             }

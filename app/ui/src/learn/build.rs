@@ -17,8 +17,8 @@ use crate::ds::patterns::{
     ACTIONS, ERROR_LINE, HINT, INLINE_FORM_ROW, MUTED, PAGE_TITLE, ROW_LIST,
 };
 use crate::ds::{
-    Button, Card, CardDescription, CardHeader, CardTitle, Checkbox, Field, Heading, Icon, Input,
-    Lucide, Select, Size, Skeleton, Variant,
+    Button, Card, CardDescription, CardHeader, CardTitle, Checkbox, ExternalLink, Field, Heading,
+    Icon, Input, Lucide, Select, Size, Skeleton, Variant,
 };
 
 /// The best entry of a measure, as it is shown.
@@ -214,7 +214,7 @@ fn Published(project: String, url: String) -> impl IntoView {
             {link.map(|href| view! {
                 <p class="mt-2 text-xs text-fg-muted">
                     "Saved. "
-                    <a class="underline underline-offset-2 hover:text-fg" href=href target="_blank" rel="noreferrer">"Open it"</a>
+                    <ExternalLink href=href>"Open it"</ExternalLink>
                 </p>
             })}
             {move || error.get().map(|why| view! { <p role="alert" class=ERROR_LINE>{why}</p> })}

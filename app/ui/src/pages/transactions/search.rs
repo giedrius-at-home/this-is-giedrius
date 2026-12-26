@@ -1,8 +1,6 @@
 //! "All transactions": search with filters, totals, the newest hundred rows
 //! with more loaded on scroll, and an inline category editor (personal-site `transaction-search.tsx`).
 
-use crate::ds::Button;
-use crate::ds::Table;
 use crate::format;
 use std::str::FromStr;
 use std::time::Duration;
@@ -26,8 +24,8 @@ use crate::ds::patterns::{
     TRAILING, WRAP_TEXT,
 };
 use crate::ds::{
-    CardTone, EmptyState, Field, Icon, Lucide, METRIC_STRIP, Metric, Money, Size, Skeleton,
-    TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Variant, card_class, cn,
+    Button, CardTone, EmptyState, Field, Icon, Lucide, METRIC_STRIP, Metric, Money, Size, Skeleton,
+    TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Table, Variant, card_class, cn,
 };
 use crate::state;
 
@@ -389,7 +387,11 @@ pub fn TransactionSearch() -> impl IntoView {
                         placeholder="Name, description, category or account"
                     />
                 </Field>
-                <Button variant=Variant::Secondary attr:aria-expanded=move || show_filters.get().to_string() on_click=Callback::new(move |_| show_filters.update(|o| *o = !*o))>
+                <Button
+                    variant=Variant::Secondary
+                    attr:aria-expanded=move || show_filters.get().to_string()
+                    on_click=Callback::new(move |_| show_filters.update(|o| *o = !*o))
+                >
                     <Lucide icon=Icon::SlidersHorizontal size=15 />
                     {move || {
                         let n = filters.with(Filters::filter_count);
@@ -439,7 +441,10 @@ pub fn TransactionSearch() -> impl IntoView {
                 <Field label="Max amount" id="tx-search-max" class="basis-28">
                     <TextInput id="tx-search-max" inputmode="decimal" value=max />
                 </Field>
-                <Button variant=Variant::Ghost on_click=Callback::new(move |_| clear())>
+                <Button
+                    variant=Variant::Ghost
+                    on_click=Callback::new(move |_| clear())
+                >
                     "Clear"
                 </Button>
             </div>
@@ -477,7 +482,11 @@ pub fn TransactionSearch() -> impl IntoView {
                 (!e.is_empty()).then(|| view! {
                     <div role="alert" class="flex flex-wrap items-center gap-3 text-sm text-negative-fg">
                         {e}
-                        <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| retry.update(|n| *n += 1))>
+                        <Button
+                            variant=Variant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| retry.update(|n| *n += 1))
+                        >
                             "Retry"
                         </Button>
                     </div>
@@ -497,7 +506,10 @@ pub fn TransactionSearch() -> impl IntoView {
                         <EmptyState
                             title="No transactions match"
                             action=Box::new(move || view! {
-                                <Button variant=Variant::Secondary on_click=Callback::new(move |_| clear())>
+                                <Button
+                                    variant=Variant::Secondary
+                                    on_click=Callback::new(move |_| clear())
+                                >
                                     "Clear filters"
                                 </Button>
                             }.into_any())
@@ -596,7 +608,12 @@ pub fn TransactionSearch() -> impl IntoView {
                                     <span class=MUTED role="status">
                                         {if busy { "Loading more…".to_owned() } else { format!("Showing {shown} of {total}") }}
                                     </span>
-                                    <Button variant=Variant::Secondary size=Size::Sm disabled=busy on_click=Callback::new(move |_| load_more())>
+                                    <Button
+                                        variant=Variant::Secondary
+                                        size=Size::Sm
+                                        disabled=busy
+                                        on_click=Callback::new(move |_| load_more())
+                                    >
                                         "Load more"
                                     </Button>
                                 </div>

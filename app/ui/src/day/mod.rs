@@ -21,11 +21,13 @@ use crate::browser;
 use crate::dates::{day_label, shift_day};
 use crate::ds::patterns::{ACTIONS, ERROR_LINE, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, Heading, Icon, Lucide,
-    SWITCHER, SWITCHER_ROW, SegmentedControl, Size, Skeleton, Variant, cn, money,
+    Badge, Button, Card, CardDescription, CardHeader, CardTitle, EmptyState, ExternalLink,
+    HeaderButton, Heading, Icon, Lucide, SWITCHER, SWITCHER_ROW, SegmentedControl, Size, Skeleton,
+    TextLink, Variant, cn, money,
 };
-use crate::shell::{AppFrame, ServerOnly, header_button};
-use crate::{Tab, open_money, open_settings, settings};
+use crate::settings::{self, open_settings};
+use crate::shell::{AppFrame, ServerOnly};
+use crate::{Tab, open_money};
 
 /// How many days after the one on screen "Coming up" looks at.
 const AHEAD: i64 = 7;
@@ -100,14 +102,13 @@ fn entry_body(entry: Entry, event: Option<&EventRow>, span: Option<String>) -> i
             {span.map(|s| view! { <p class=HINT>{s}</p> })}
             {(!entry.location.is_empty()).then(|| view! { <p class=cn([HINT, "break-words"])>{entry.location}</p> })}
             {(!said.is_empty()).then(|| view! {
-                <button
-                    type="button"
-                    class="justify-self-start text-left text-xs text-fg-muted underline underline-offset-2 hover:text-fg"
-                    aria-label=format!("{said}. Open events in Money")
-                    on:click=move |_| open_money(Tab::Events)
+                <TextLink
+                    class="justify-self-start text-xs text-fg-muted"
+                    label=format!("{said}. Open events in Money")
+                    on_click=Callback::new(|()| open_money(Tab::Events))
                 >
                     {said.clone()}
-                </button>
+                </TextLink>
             })}
         </div>
     }
@@ -286,7 +287,7 @@ fn coming(day: &str, entries: &[Entry], dues: &[apps::Due]) -> Vec<(String, Vec<
 
 /// Not connected, or Google no longer lets the server in.
 fn connection(status: &Status) -> Option<AnyView> {
-    let to_settings = || Callback::new(|_| open_settings(settings::Section::General));
+    let to_settings = || Callback::new(|_| open_settings(settings::Section::Connections));
     if !status.connected {
         return Some(
             view! {
@@ -386,7 +387,7 @@ pub fn MyDay() -> impl IntoView {
             busy.set(false);
         }
     });
-    let sync = move |_| {
+    let sync = move |()| {
         error.set(None);
         busy.set(true);
         send::<Status>(
@@ -439,7 +440,7 @@ pub fn MyDay() -> impl IntoView {
                     <div>
                         <CardTitle level=Heading::H2>{day_label(&day)}</CardTitle>
                         <CardDescription>
-                            <a class="underline underline-offset-2 hover:text-fg" href=link target="_blank" rel="noreferrer">"Add or change in Google Calendar"</a>
+                            <ExternalLink href=link>"Add or change in Google Calendar"</ExternalLink>
                         </CardDescription>
                     </div>
                     {move || (app.day.get() != app.today.get()).then(|| view! {
@@ -462,13 +463,12 @@ pub fn MyDay() -> impl IntoView {
                     let to = on.clone();
                     view! {
                         <li class="grid gap-1 border-t border-line py-3 first:border-t-0 first:pt-0 sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-3">
-                            <button
-                                type="button"
-                                class="justify-self-start text-left text-sm font-semibold underline-offset-2 hover:underline"
-                                on:click=move |_| { app.day.set(to.clone()); browser::scroll_to_top(); }
+                            <TextLink
+                                class="justify-self-start text-sm font-semibold"
+                                on_click=Callback::new(move |()| { app.day.set(to.clone()); browser::scroll_to_top(); })
                             >
                                 {day_label(&on)}
-                            </button>
+                            </TextLink>
                             <ul class="grid gap-0.5 text-sm">
                                 {lines.into_iter().map(|l| view! { <li class="break-words">{l}</li> }).collect_view()}
                             </ul>
@@ -487,18 +487,14 @@ pub fn MyDay() -> impl IntoView {
             title="Your day"
             note=move || view! { <span>{note}</span> }
             actions=Box::new(move || view! {
-                <button
-                    type="button"
-                    class=header_button()
-                    disabled=move || busy.get() || !connected()
-                    aria-label="Sync with Google Calendar"
-                    on:click=sync
-                >
-                    <span class=move || if busy.get() { "inline-flex motion-safe:animate-spin" } else { "inline-flex" }>
-                        <Lucide icon=Icon::RefreshCw size=15 />
-                    </span>
-                    <span class="sr-only sm:not-sr-only">{move || if busy.get() { "Syncing…" } else { "Sync" }}</span>
-                </button>
+                <HeaderButton
+                    icon=Icon::RefreshCw
+                    text=Signal::derive(move || if busy.get() { "Syncing…" } else { "Sync" }.to_owned())
+                    label=Signal::stored("Sync with Google Calendar".to_owned())
+                    disabled=Signal::derive(move || busy.get() || !connected())
+                    turning=busy
+                    on_click=Callback::new(sync)
+                />
             }.into_any())
         >
             <div class=SECTION_GRID>

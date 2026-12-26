@@ -1,4 +1,4 @@
-//! AI suggestions: the owner's settings (Manage → Settings), the runner's
+//! AI suggestions: the owner's settings (Settings → AI), the runner's
 //! status, spending-group suggestions and public merchant research
 //! (Python `categorisation_runtime`, `spending_group_suggestions`,
 //! `domain/research`).

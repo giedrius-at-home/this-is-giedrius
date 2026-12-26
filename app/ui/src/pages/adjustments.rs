@@ -12,14 +12,13 @@ use this_is_giedrius_types::report::budget::{BudgetRow, MonthlyBudget};
 use this_is_giedrius_types::report::{Currency, Dashboard};
 
 use crate::api::invoke;
-use crate::ds::Button;
 use crate::ds::patterns::{
     DELTA, DRIVER_DETAILS, Disclosure, NUM_MUTED, PAGE_SECTION, REPEAT_STACK, SUB_ROW,
     TABLE_SCROLL, TITLE_BLOCK, WIDE_TABLE,
 };
 use crate::ds::{
-    Badge, Card, CardHeader, CardTitle, Eyebrow, METRIC_STRIP, Metric, Size, Tone, Variant, cn,
-    money,
+    Badge, Button, Card, CardHeader, CardTitle, Eyebrow, METRIC_STRIP, Metric, Size, Tone, Variant,
+    cn, money,
 };
 use crate::pages::overview::visuals::{Pace, month_end, row_color};
 use crate::pages::with_report;
@@ -418,24 +417,35 @@ fn action_view(line: &Line, budget: &MonthlyBudget, state: CardState) -> AnyView
                     let ask_id = ask_id.clone();
                     let label = label.clone();
                     move || {
-                        let ask_id = ask_id.clone();
-                        let label = label.clone();
+                        let (ask_id, label) = (ask_id.clone(), label.clone());
                         view! {
-                            <Button variant=Variant::Secondary size=Size::Sm on_click=Callback::new(move |_| state.confirming.set(Some(ask_id.clone())))>
-                                {label.clone()}
+                            <Button
+                                variant=Variant::Secondary
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| state.confirming.set(Some(ask_id.clone())))
+                            >
+                                {label}
                             </Button>
                         }
                     }
                 }
             >
                 <span class=DELTA>{change.clone()}</span>
-                <Button size=Size::Sm disabled=Signal::derive(move || state.busy.get()) on_click=Callback::new({
+                <Button
+                    size=Size::Sm
+                    disabled=Signal::derive(move || state.busy.get())
+                    on_click=Callback::new({
                         let (save_id, plan) = (save_id.clone(), plan.clone());
                         move |_| state.save(save_id.clone(), plan.clone())
-                    })>
+                    })
+                >
                     "Confirm"
                 </Button>
-                <Button variant=Variant::Ghost size=Size::Sm on_click=Callback::new(move |_| state.confirming.set(None))>
+                <Button
+                    variant=Variant::Ghost
+                    size=Size::Sm
+                    on_click=Callback::new(move |_| state.confirming.set(None))
+                >
                     "Cancel"
                 </Button>
             </Show>
@@ -680,7 +690,12 @@ fn card(report: &Adjustments, dashboard: &Dashboard, state: CardState) -> Option
         view! {
             <Metric label="Unsorted">
                 {value}
-                <Button variant=Variant::Link size=Size::Inline class="ml-3 text-sm" on_click=Callback::new(move |_| app.go(Tab::Transactions))>
+                <Button
+                    variant=Variant::Link
+                    size=Size::Inline
+                    class="ml-3 text-sm"
+                    on_click=Callback::new(move |_| app.go(Tab::Transactions))
+                >
                     "Review"
                 </Button>
             </Metric>

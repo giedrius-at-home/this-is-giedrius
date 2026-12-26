@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-use this_is_giedrius_types::report::closure::MonthPeriod;
+use this_is_giedrius_types::report::closure::{AfterClose, MonthPeriod};
 
 use crate::load::parse_instant;
 use crate::model::Tx;
@@ -44,6 +44,9 @@ pub struct Cutoff {
     pub cutoff_at: Option<Timestamp>,
     /// `cutoff_at` as stored, so a derived period start keeps its spelling.
     pub stored: Option<String>,
+    /// Whatever is first seen after the cutoff counts in the next month,
+    /// also when booked before the cutoff day.
+    pub late_moves_on: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -54,7 +57,8 @@ pub struct PeriodResolver {
 }
 
 impl PeriodResolver {
-    /// `periods` are the stored month closures.
+    /// `periods` are the stored month closures. One closed early that keeps
+    /// its later transactions cuts nothing off.
     pub fn new(
         periods: &[MonthPeriod],
         observed: HashMap<String, Timestamp>,
@@ -64,11 +68,16 @@ impl PeriodResolver {
             .iter()
             .filter_map(|p| {
                 let month: Date = p.month.parse().ok()?;
-                let cutoff_at = p.cutoff_at.as_deref().and_then(parse_instant);
+                let cutoff_at = p
+                    .cutoff_at
+                    .as_deref()
+                    .filter(|_| p.after_close != Some(AfterClose::SameMonth))
+                    .and_then(parse_instant);
                 Some(Cutoff {
                     month,
                     cutoff_at,
                     stored: p.cutoff_at.clone().filter(|_| cutoff_at.is_some()),
+                    late_moves_on: p.after_close == Some(AfterClose::NextMonth),
                 })
             })
             .collect();
@@ -96,15 +105,20 @@ impl PeriodResolver {
 
     /// The booking date's calendar month, unless that month is closed and the
     /// booking falls after its cutoff (or on the cutoff day, first observed
-    /// at or after the cutoff) — then the next month.
+    /// at or after the cutoff) — then the next month. A month closed early
+    /// for good passes on everything first observed after its cutoff.
     pub fn period_for(&self, booking: Date, observed_at: Option<Timestamp>) -> Date {
         let calendar = month_start(booking);
-        let Some(cutoff_at) = self.cutoff(calendar) else {
+        let Some(closed) = self.closed(calendar) else {
+            return calendar;
+        };
+        let Some(cutoff_at) = closed.cutoff_at else {
             return calendar;
         };
         let cutoff_day = cutoff_at.to_zoned(self.zone.clone()).date();
         if booking > cutoff_day
-            || (booking == cutoff_day && observed_at.is_some_and(|o| o >= cutoff_at))
+            || ((booking == cutoff_day || closed.late_moves_on)
+                && observed_at.is_some_and(|o| o >= cutoff_at))
         {
             shift_month(calendar, 1)
         } else {
@@ -161,6 +175,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn resolver() -> PeriodResolver {
+        closed(None)
+    }
+
+    fn closed(after_close: Option<AfterClose>) -> PeriodResolver {
         let periods = vec![MonthPeriod {
             balance_checks: BTreeMap::new(),
             month: "2026-09-01".into(),
@@ -174,6 +192,8 @@ mod tests {
             revision: 0,
             reviewed_through: None,
             reopened_at: None,
+            after_close,
+            first_cutoff_at: None,
         }];
         PeriodResolver::new(
             &periods,
@@ -208,5 +228,28 @@ mod tests {
             r.period_start_stamp(date(2026, 11, 1)),
             "2026-11-01T00:00:00+01:00"
         );
+    }
+
+    #[test]
+    fn the_owner_says_where_later_bookings_go() {
+        let before: Timestamp = "2026-09-28T09:00:00Z".parse().unwrap();
+        let after: Timestamp = "2026-09-29T11:00:00Z".parse().unwrap();
+        let (sept, oct) = (date(2026, 9, 1), date(2026, 10, 1));
+        // Paid on the 26th, in the bank's list only after the close.
+        let late = |r: &PeriodResolver| r.period_for(date(2026, 9, 26), Some(after));
+
+        let next = closed(Some(AfterClose::NextMonth));
+        assert_eq!(late(&next), oct);
+        assert_eq!(next.period_for(date(2026, 9, 26), Some(before)), sept);
+        assert_eq!(next.period_for(date(2026, 9, 29), Some(after)), oct);
+        assert_eq!(next.period_start_date(oct), date(2026, 9, 28));
+
+        let same = closed(Some(AfterClose::SameMonth));
+        assert_eq!(late(&same), sept);
+        assert_eq!(same.period_for(date(2026, 9, 29), Some(after)), sept);
+        assert_eq!(same.period_start_date(oct), oct);
+
+        // Closed before this was asked: as it was.
+        assert_eq!(late(&resolver()), sept);
     }
 }

@@ -134,7 +134,8 @@ pub trait Model {
 pub struct Gemini;
 
 /// What choosing Gemini answers until it has a key.
-pub const NO_GEMINI: &str = "Gemini has no key yet, so it cannot answer. Choose Mistral for the tutor in Settings → General → AI.";
+pub const NO_GEMINI: &str =
+    "Gemini has no key yet, so it cannot answer. Choose Mistral for the tutor in Settings → AI.";
 
 impl Model for Gemini {
     fn name(&self) -> String {

@@ -1,5 +1,5 @@
 //! The way around "This is Giedrius": a sidebar beside every app with the
-//! apps, the pages of the one on screen and Settings. Between a phone and a
+//! apps and the pages of the one on screen. Between a phone and a
 //! wide window, or folded by the owner, it is a rail of icons and the app's
 //! own tab bar shows its pages; on a phone it is a bar at the bottom.
 
@@ -16,6 +16,7 @@ use crate::{Apps, Which};
 pub struct PageLink {
     pub id: String,
     pub name: String,
+    pub icon: Icon,
     /// It is the one on screen.
     pub on: bool,
 }
@@ -124,29 +125,38 @@ pub fn list_pages(
     });
 }
 
-/// `list_pages` for an app whose pages are a fixed list of names.
+/// `list_pages` for an app whose pages are a fixed list: the icon and
+/// the name of each.
 pub fn list_named<T: Copy + PartialEq + Send + Sync + 'static>(
     all: &'static [T],
-    label: fn(T) -> &'static str,
+    shows: fn(T) -> (Icon, &'static str),
     chosen: impl Fn() -> T + 'static,
     choose: impl Fn(T) + Send + Sync + 'static,
 ) {
     list_pages(
-        move || links(all, label, chosen()),
+        move || links(all, shows, chosen()),
         move |id| {
-            if let Some(t) = all.iter().find(|t| label(**t) == id) {
+            if let Some(t) = all.iter().find(|t| shows(**t).1 == id) {
                 choose(*t);
             }
         },
     );
 }
 
-fn links<T: Copy + PartialEq>(all: &[T], label: fn(T) -> &'static str, now: T) -> Vec<PageLink> {
+fn links<T: Copy + PartialEq>(
+    all: &[T],
+    shows: fn(T) -> (Icon, &'static str),
+    now: T,
+) -> Vec<PageLink> {
     all.iter()
-        .map(|t| PageLink {
-            id: label(*t).to_owned(),
-            name: label(*t).to_owned(),
-            on: *t == now,
+        .map(|t| {
+            let (icon, name) = shows(*t);
+            PageLink {
+                id: name.to_owned(),
+                name: name.to_owned(),
+                icon,
+                on: *t == now,
+            }
         })
         .collect()
 }
@@ -158,7 +168,6 @@ const APPS: [(Which, Icon, &str); 4] = [
     (Which::Move, Icon::Activity, "Move"),
     (Which::Learn, Icon::GraduationCap, "Learn"),
 ];
-const SETTINGS: (Which, Icon, &str) = (Which::Settings, Icon::Settings, "Settings");
 
 /// Where the fold is kept on this device.
 const FOLDED: &str = "sidebar.folded";
@@ -176,10 +185,10 @@ pub fn accent(app: Which) -> &'static str {
 }
 
 pub fn name_of(app: Which) -> &'static str {
-    APPS.iter()
-        .chain([&SETTINGS])
-        .find(|a| a.0 == app)
-        .map_or("", |a| a.2)
+    if app == Which::Settings {
+        return "Settings";
+    }
+    APPS.iter().find(|a| a.0 == app).map_or("", |a| a.2)
 }
 
 /// The sidebar, from `sm` up.
@@ -229,18 +238,14 @@ pub fn Sidebar() -> impl IntoView {
                 ])
                 // ⌘-click opens it on the right, as dragging it there does.
                 on:click=move |e| {
-                    if (e.meta_key() || e.ctrl_key()) && to != Which::Settings {
+                    if e.meta_key() || e.ctrl_key() {
                         split.open(to, String::new());
                     } else {
                         nav.wanted.set(None);
                         which.set(to);
                     }
                 }
-                on:pointerdown=move |e| {
-                    if to != Which::Settings {
-                        split.hold(&e, to, String::new(), name.to_owned(), false);
-                    }
-                }
+                on:pointerdown=move |e| split.hold(&e, to, String::new(), name.to_owned(), false)
             >
                 <span
                     data-accent=accent(to)
@@ -306,17 +311,21 @@ pub fn Sidebar() -> impl IntoView {
             </div>
             <div class="grid gap-1">{APPS.map(app).collect_view()}</div>
             {move || (!folded.get() && nav.pages.with(|p| !p.is_empty())).then(|| view! {
-                <div role="group" aria-label="Pages" class="hidden gap-0.5 lg:grid">
-                    <span class="px-3 pb-1 text-xs font-semibold text-fg-muted">
-                        {move || format!("{} pages", name_of(which.get()))}
-                    </span>
+                <div role="group" aria-label=move || name_of(which.get()) class="hidden gap-0.5 lg:grid">
+                    // The apps have a row of their own above; Settings does not.
+                    {move || (which.get() == Which::Settings).then(|| view! {
+                        <span class="flex items-center gap-3 px-3 pb-2 text-lg font-semibold">
+                            <Lucide icon=Icon::Settings size=18 />
+                            {name_of(Which::Settings)}
+                        </span>
+                    })}
                     <For each=move || nav.pages.get() key=|p| (p.id.clone(), p.name.clone(), p.on) let:page>
                         <button
                             type="button"
                             aria-current=page.on.then_some("page")
                             class=cn([
                                 ROW,
-                                "min-h-9 px-3 text-sm",
+                                "min-h-9 gap-3 px-3 text-sm",
                                 if page.on { "bg-border font-semibold" } else { "font-medium hover:bg-border" },
                             ])
                             on:pointerdown={
@@ -343,6 +352,7 @@ pub fn Sidebar() -> impl IntoView {
                                 }
                             }
                         >
+                            <Lucide icon=page.icon size=16 />
                             <span class="truncate">{page.name.clone()}</span>
                         </button>
                     </For>
@@ -361,7 +371,6 @@ pub fn Sidebar() -> impl IntoView {
                         <Lucide icon=Icon::PanelLeft size=17 />
                     </button>
                 })}
-                {app(SETTINGS)}
             </div>
         </nav>
     }
@@ -394,7 +403,6 @@ pub fn PhoneBar() -> impl IntoView {
             class="grid shrink-0 auto-cols-fr grid-flow-col gap-1 border-t border-border bg-card-muted px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] sm:hidden"
         >
             {APPS.map(app).collect_view()}
-            {app(SETTINGS)}
         </nav>
     }
 }
@@ -405,8 +413,8 @@ mod tests {
 
     #[test]
     fn one_link_per_page_and_the_chosen_one_is_on() {
-        let label = |n: u8| if n == 1 { "One" } else { "Two" };
-        let got = links(&[1_u8, 2], label, 2);
+        let shows = |n: u8| (Icon::Check, if n == 1 { "One" } else { "Two" });
+        let got = links(&[1_u8, 2], shows, 2);
         let names: Vec<_> = got.iter().map(|l| (l.name.as_str(), l.on)).collect();
         assert_eq!(names, [("One", false), ("Two", true)]);
     }

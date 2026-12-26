@@ -1,4 +1,4 @@
-//! Manage → Import: bank CSV preview and confirmed import (personal-site
+//! Settings → Banks → Import: bank CSV preview and confirmed import (personal-site
 //! `owner-operations.tsx`, "CSV import").
 
 use leptos::html::Input;
@@ -91,7 +91,7 @@ pub fn Import() -> impl IntoView {
         ops,
         workspace,
         retry,
-        view! { <PageView tab="manage" tab_name="Manage" page=PAGE /> },
+        view! { <PageView tab="manage" tab_name="Settings" page=PAGE /> },
     )
 }
 
@@ -106,10 +106,10 @@ struct Page {
     file_input: NodeRef<Input>,
 }
 
-const PAGE: &str = "manage.import";
+const PAGE: &str = "settings.import";
 
 pub const PANELS: &[PanelDef] = &[PanelDef {
-    id: "manage.import.csv",
+    id: "settings.import.csv",
     title: "Import transactions",
     page: PAGE,
     movable: false,

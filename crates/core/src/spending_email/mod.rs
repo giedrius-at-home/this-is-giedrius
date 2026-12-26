@@ -983,7 +983,7 @@ fn with_day(
 }
 
 impl Service {
-    /// The persona's name (Manage → Settings → Daily voice brief), which
+    /// The persona's name (Settings → Notifications → Daily voice brief), which
     /// also signs the emails.
     pub fn persona_name(&self) -> &'static str {
         self.brief_settings()

@@ -31,8 +31,8 @@ use crate::api::{Loaded, invoke, load};
 use crate::ds::charts::{BarChart, Heatmap, Series, fmt};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED, SECTION_GRID};
 use crate::ds::{
-    Badge, Button, CONTROL, Field, Icon, Input, Lucide, Popup, Select, SidePanel, Size, Skeleton,
-    StepState, Tone, Variant, button_class, cn, step_class,
+    Badge, Button, CONTROL, ChoiceChip, Field, Icon, Input, Lucide, Popup, Select, SidePanel, Size,
+    Skeleton, Tone, Variant,
 };
 use crate::layout::{Initial, PanelDef};
 
@@ -436,14 +436,15 @@ fn again_chip(
     name: String,
     detail: Option<String>,
     title: String,
-    on_pick: impl Fn() + 'static,
+    on_pick: impl Fn() + Send + Sync + 'static,
 ) -> AnyView {
     view! {
-        <button
-            type="button"
-            class=cn([button_class(Variant::Secondary, Size::Sm).as_str(), "h-auto min-h-9 max-w-full gap-2 rounded-pill px-3 py-1.5"])
+        <Button
+            variant=Variant::Secondary
+            size=Size::Sm
+            class="h-auto min-h-9 max-w-full gap-2 rounded-pill px-3 py-1.5"
             title=title
-            on:click=move |_| on_pick()
+            on_click=Callback::new(move |_| on_pick())
         >
             {match color {
                 Some(color) => view! { <Dot color=color /> }.into_any(),
@@ -451,7 +452,7 @@ fn again_chip(
             }}
             <span class="min-w-0 truncate">{name}</span>
             {detail.map(|d| view! { <span class="shrink-0 text-xs font-normal tabular-nums opacity-70">{d}</span> })}
-        </button>
+        </Button>
     }
     .into_any()
 }
@@ -942,11 +943,9 @@ fn AddFood(form: Form, day: Loaded<FoodDay>, open: Opened) -> impl IntoView {
                         {FOOD_KINDS.iter().map(|(key, label, _)| {
                             let on = move || form.kinds.with(|k| k.iter().flatten().any(|k| k == key));
                             view! {
-                                <button
-                                    type="button"
-                                    aria-pressed=move || on().to_string()
-                                    class=move || step_class(if on() { StepState::Current } else { StepState::Upcoming })
-                                    on:click=move |_| {
+                                <ChoiceChip
+                                    on=Signal::derive(on)
+                                    on_click=Callback::new(move |()| {
                                         form.kinds_touched.set(true);
                                         form.kinds.update(|kinds| {
                                             let kinds = kinds.get_or_insert_default();
@@ -956,10 +955,10 @@ fn AddFood(form: Form, day: Loaded<FoodDay>, open: Opened) -> impl IntoView {
                                                 kinds.push((*key).to_owned());
                                             }
                                         });
-                                    }
+                                    })
                                 >
                                     {*label}
-                                </button>
+                                </ChoiceChip>
                             }
                         }).collect_view()}
                     </div>

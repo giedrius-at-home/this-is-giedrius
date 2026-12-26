@@ -2,9 +2,9 @@
 //! Money (the finance app: this file's shell, shared state and navigation,
 //! after the owner's web finance UI, personal-site `integrated-finance.tsx`)
 //! My day (`day`: the calendar's day with what every app has for it), Move
-//! (`moves`: gym, food and body), Learn (`learn`: the courses) or
-//! Settings (`settings`: what every app shares, and what Money and Move
-//! each need). `shell` is the frame they are all drawn in, `sidebar` the
+//! (`moves`: gym, food and body) or Learn (`learn`: the courses). Settings
+//! (`settings`) is not one of them: a button in every app's header opens the
+//! one place where everything is set up. `shell` is the frame they are all drawn in, `sidebar` the
 //! way between them and `split` two of them side by side.
 
 mod api;
@@ -35,11 +35,11 @@ use this_is_giedrius_types::report::Dashboard;
 
 use crate::api::{Loaded, NoArgs, load};
 use crate::ds::patterns::TAB_SCROLL;
-use crate::ds::{Eyebrow, Heading, Icon, Lucide, Pages, SegmentedControl, cn};
+use crate::ds::{Eyebrow, HeaderButton, Heading, Icon, Lucide, Pages, SegmentedControl, cn};
 use crate::layout::tabs::{Tabs, own_or_built_in, page_key};
-use crate::shell::{AppFrame, header_button};
+use crate::shell::AppFrame;
 
-/// The seven primary sections (the site's top tabs).
+/// The six primary sections (the site's top tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Overview,
@@ -48,18 +48,16 @@ pub enum Tab {
     Plan,
     Wishes,
     Events,
-    Manage,
 }
 
 impl Tab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 6] = [
         Self::Overview,
         Self::Transactions,
         Self::Spending,
         Self::Plan,
         Self::Wishes,
         Self::Events,
-        Self::Manage,
     ];
 
     pub fn id(self) -> &'static str {
@@ -70,7 +68,6 @@ impl Tab {
             Self::Plan => "plan",
             Self::Wishes => "wishes",
             Self::Events => "events",
-            Self::Manage => "manage",
         }
     }
 
@@ -98,33 +95,11 @@ impl SpendingSection {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ManageSection {
-    Banks,
-    CloseMonth,
-    Import,
-    Status,
-}
-
-impl ManageSection {
-    const ALL: [Self; 4] = [Self::Banks, Self::CloseMonth, Self::Import, Self::Status];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Banks => "Banks",
-            Self::CloseMonth => "Close month",
-            Self::Import => "Import",
-            Self::Status => "Status",
-        }
-    }
-}
-
 /// Navigation and refresh state every screen can reach.
 #[derive(Clone, Copy, Debug)]
 pub struct AppState {
     pub tab: RwSignal<Tab>,
     pub spending: RwSignal<SpendingSection>,
-    pub manage: RwSignal<ManageSection>,
     /// Bumped after every write so screens reload their data.
     pub revision: RwSignal<u32>,
     /// When the shown data was built (local `YYYY-MM-DD HH:MM`).
@@ -144,7 +119,6 @@ impl AppState {
         Self {
             tab: RwSignal::new(Tab::Overview),
             spending: RwSignal::new(SpendingSection::PlanPatterns),
-            manage: RwSignal::new(ManageSection::Banks),
             revision,
             updated: RwSignal::new(None),
             refresh_failed: RwSignal::new(false),
@@ -157,6 +131,34 @@ impl AppState {
         }
     }
 
+    /// Follows the report into `updated`, `refresh_failed` and `busy`, and
+    /// reads again after what the backend writes by itself.
+    fn follow(self) {
+        Effect::new(move |_| {
+            if let Some(result) = self.report.data.get() {
+                self.busy.set(self.report.loading.get());
+                match result {
+                    Ok(report) => {
+                        self.updated.set(Some(report.generated_at.clone()));
+                        self.refresh_failed.set(false);
+                    }
+                    Err(_) => self.refresh_failed.set(true),
+                }
+            }
+        });
+        let revision = self.revision;
+        // A scheduled bank sync wrote new transactions, a suggestion pass
+        // stored proposals, or the forecast model finished a background run.
+        for event in ["bank-sync", "ai-suggestions", "daily-forecast"] {
+            let on_event = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                revision.try_update(|n| *n += 1);
+            });
+            api::listen(event, &on_event);
+            on_event.forget();
+        }
+        split::read_again_on_change(revision);
+    }
+
     pub fn go(&self, tab: Tab) {
         self.own_tab.set(None);
         self.tab.set(tab);
@@ -165,11 +167,6 @@ impl AppState {
     pub fn go_spending(&self, section: SpendingSection) {
         self.spending.set(section);
         self.go(Tab::Spending);
-    }
-
-    pub fn go_manage(&self, section: ManageSection) {
-        self.manage.set(section);
-        self.go(Tab::Manage);
     }
 
     /// Re-read the data from disk and reload every screen.
@@ -187,7 +184,7 @@ pub fn state() -> AppState {
     expect_context::<AppState>()
 }
 
-/// The apps of "This is Giedrius".
+/// The apps of "This is Giedrius", the home screen and Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Which {
     Home,
@@ -233,17 +230,6 @@ impl Which {
 #[derive(Clone, Copy, Debug)]
 struct Apps(RwSignal<Which>, sidebar::Nav);
 
-/// Leave the app on screen for the Settings app, at the top of `section`.
-pub fn open_settings(section: settings::Section) {
-    match section {
-        settings::Section::General => layout::menu_from_the_top(pages::manage::GENERAL_PAGE),
-        settings::Section::Money => layout::menu_from_the_top(pages::manage::MONEY_PAGE),
-        settings::Section::Move | settings::Section::Design => {}
-    }
-    expect_context::<RwSignal<settings::Section>>().set(section);
-    expect_context::<Apps>().0.set(Which::Settings);
-}
-
 /// Leave the app on screen for Money, at one of its tabs.
 pub fn open_money(tab: Tab) {
     // Money reads the tab it was left at when it opens (`keep_choice`).
@@ -279,13 +265,7 @@ fn App() -> impl IntoView {
     let nav = sidebar::Nav::new();
     provide_context(nav);
     provide_context(Apps(which, nav));
-    let settings_section = RwSignal::new(settings::Section::General);
-    browser::keep_choice(
-        "settings.section",
-        settings_section,
-        &settings::Section::ALL,
-    );
-    provide_context(settings_section);
+    settings::provide(which);
     // What is typed in a field outlives a reload, until the app is closed.
     drafts::keep();
     // Back and forward, and a notification's link while the app is open.
@@ -398,15 +378,17 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
         <div class="app-surface h-full overflow-y-auto font-sans text-fg">
             <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
             <div class="flex min-h-full items-center justify-center sm:p-6">
-            <main class="sheet w-full max-w-3xl px-4 py-[calc(3rem+env(safe-area-inset-top))] text-center sm:p-12">
+            <main class="sheet relative w-full max-w-3xl px-4 py-[calc(3rem+env(safe-area-inset-top))] text-center sm:p-12">
+                <div class="absolute right-4 top-[calc(1rem+env(safe-area-inset-top))] sm:right-6 sm:top-6">
+                    <settings::SettingsButton />
+                </div>
                 <Eyebrow level=Heading::P>"This is Giedrius"</Eyebrow>
                 <h1 class="mt-1.5 text-display font-semibold leading-none tracking-tight">"Your apps"</h1>
                 <div class="mt-10 grid gap-4 text-left sm:grid-cols-2">
                     {card(Which::Day, Icon::CalendarDays, "My day", "Your calendar, what every app has for the day, and what you can and can't do.")}
-                    {card(Which::Money, Icon::Wallet, "Money", "Spending, plans, wishes and the banks.")}
+                    {card(Which::Money, Icon::Wallet, "Money", "Spending, plans, wishes and events.")}
                     {card(Which::Move, Icon::Activity, "Move", "Gym, food and drink, body and the watch.")}
                     {card(Which::Learn, Icon::GraduationCap, "Learn", "Courses, labs and builds towards ML and data infrastructure.")}
-                    {card(Which::Settings, Icon::Settings, "Settings", "The Mistral key, notifications and updates, and what Money and Move each need.")}
                 </div>
             </main>
             </div>
@@ -420,41 +402,14 @@ fn Money() -> impl IntoView {
     let app = AppState::new();
     let revision = app.revision;
     provide_context(app);
-    split::read_again_on_change(revision);
+    app.follow();
+    settings::read_again_on_write(revision);
     // Separate from `AppState`: a layout change never bumps `revision`.
     let layout = layout::LayoutState::load(&pages::MONEY);
     provide_context(layout);
     // A reload keeps the section on screen (until the app is closed).
     browser::keep_choice("money.tab", app.tab, &Tab::ALL);
     browser::keep_choice("money.spending", app.spending, &SpendingSection::ALL);
-    browser::keep_choice("money.manage", app.manage, &ManageSection::ALL);
-    Effect::new(move |_| {
-        if let Some(result) = app.report.data.get() {
-            app.busy.set(app.report.loading.get());
-            match result {
-                Ok(report) => {
-                    app.updated.set(Some(report.generated_at.clone()));
-                    app.refresh_failed.set(false);
-                }
-                Err(_) => app.refresh_failed.set(true),
-            }
-        }
-    });
-    // A scheduled bank sync wrote new transactions: reload every screen.
-    let on_sync = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-        revision.try_update(|n| *n += 1);
-    });
-    api::listen("bank-sync", &on_sync);
-    // A suggestion pass stored proposals or saved categories.
-    api::listen("ai-suggestions", &on_sync);
-    on_sync.forget();
-    // The forecast model finished a background run: reload for its forecasts.
-    let on_forecast = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-        revision.try_update(|n| *n += 1);
-    });
-    api::listen("daily-forecast", &on_forecast);
-    on_forecast.forget();
-
     // ⌘R refreshes; the tab bar has the tabs' keys.
     let shown = ds::on_screen();
     let handle = window_event_listener(ev::keydown, move |e| {
@@ -486,18 +441,14 @@ fn Money() -> impl IntoView {
                 </span>
             }
             actions=Box::new(move || view! {
-                <button
-                    type="button"
-                    class=header_button()
-                    disabled=move || app.busy.get()
-                    aria-label=move || if app.busy.get() { "Refreshing finance report" } else { "Refresh finance report" }
-                    on:click=move |_| app.refresh()
-                >
-                    <span class=move || if app.busy.get() { "inline-flex motion-safe:animate-spin" } else { "inline-flex" }>
-                        <Lucide icon=Icon::RefreshCw size=15 />
-                    </span>
-                    <span class="sr-only sm:not-sr-only">{move || if app.busy.get() { "Refreshing…" } else { "Refresh" }}</span>
-                </button>
+                <HeaderButton
+                    icon=Icon::RefreshCw
+                    text=Signal::derive(move || if app.busy.get() { "Refreshing…" } else { "Refresh" }.to_owned())
+                    label=Signal::derive(move || if app.busy.get() { "Refreshing finance report" } else { "Refresh finance report" }.to_owned())
+                    disabled=app.busy
+                    turning=app.busy
+                    on_click=Callback::new(move |()| app.refresh())
+                />
             }.into_any())
         >
             <Tabs
@@ -507,7 +458,7 @@ fn Money() -> impl IntoView {
                 chosen=Signal::derive(move || app.tab.get().id().to_owned())
                 on_choose=Callback::new(move |id: String| if let Some(tab) = Tab::from_id(&id) { app.go(tab) })
                 page_of=Callback::new(move |id: String| {
-                    tab_page(&id, app.spending.get_untracked(), app.manage.get_untracked())
+                    tab_page(&id, app.spending.get_untracked())
                 })
             />
             <div role="tabpanel" class="page-stack mt-0 min-w-0">
@@ -521,7 +472,6 @@ fn Money() -> impl IntoView {
                             Tab::Plan => pages::plan::Plan().into_any(),
                             Tab::Wishes => pages::wishes::Wishes().into_any(),
                             Tab::Events => pages::events::Events().into_any(),
-                            Tab::Manage => view! { <ManageTabs /> }.into_any(),
                         },
                         None => ().into_any(),
                     }))
@@ -561,49 +511,13 @@ fn SpendingTabs() -> impl IntoView {
     }
 }
 
-#[component]
-fn ManageTabs() -> impl IntoView {
-    let app = state();
-    view! {
-        <div class=TAB_SCROLL>
-            <SegmentedControl
-                label="Manage finance"
-                class="w-max"
-                value=Signal::derive(move || app.manage.get().label().to_owned())
-                on_change=Callback::new(move |v: String| {
-                    if let Some(s) = ManageSection::ALL.into_iter().find(|s| s.label() == v) {
-                        app.manage.set(s);
-                    }
-                })
-                items=ManageSection::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
-            />
-        </div>
-        <Pages
-            shown=Signal::derive(move || app.manage.get().label().to_owned())
-            page=Callback::new(|label: String| match ManageSection::ALL.into_iter().find(|s| s.label() == label) {
-                Some(ManageSection::Banks) => pages::manage::Banks().into_any(),
-                Some(ManageSection::CloseMonth) => pages::manage::CloseMonth().into_any(),
-                Some(ManageSection::Import) => pages::manage::Import().into_any(),
-                Some(ManageSection::Status) => pages::manage::Status().into_any(),
-                None => ().into_any(),
-            })
-        />
-    }
-}
-
-/// The page tab `id` shows: for Spending and Manage the selected sub-section.
-pub fn tab_page(id: &str, spending: SpendingSection, manage: ManageSection) -> String {
+/// The page tab `id` shows: for Spending the selected sub-section.
+pub fn tab_page(id: &str, spending: SpendingSection) -> String {
     let page = match id {
         "spending" => match spending {
             SpendingSection::PlanPatterns => "spending.habits",
             SpendingSection::Organise => "spending.organise",
             SpendingSection::History => "spending.history",
-        },
-        "manage" => match manage {
-            ManageSection::Banks => "manage.banks",
-            ManageSection::CloseMonth => "manage.close",
-            ManageSection::Import => "manage.import",
-            ManageSection::Status => "manage.status",
         },
         _ => id,
     };
@@ -623,11 +537,10 @@ mod tests {
 
     #[test]
     fn a_panel_dropped_on_a_tab_goes_to_the_page_it_shows() {
-        let (s, m) = (SpendingSection::History, ManageSection::CloseMonth);
-        assert_eq!(tab_page("spending", s, m), "spending.history");
-        assert_eq!(tab_page("manage", s, m), "manage.close");
-        assert_eq!(tab_page("plan", s, m), "plan");
-        assert_eq!(tab_page("own-2", s, m), "own-2");
+        let s = SpendingSection::History;
+        assert_eq!(tab_page("spending", s), "spending.history");
+        assert_eq!(tab_page("plan", s), "plan");
+        assert_eq!(tab_page("own-2", s), "own-2");
     }
 
     #[test]
@@ -642,6 +555,6 @@ mod tests {
     fn the_tabs_are_the_ones_the_layout_knows() {
         let ids = Tab::ALL.map(Tab::id);
         assert!(pages::MONEY.tabs.iter().map(|(id, _)| *id).eq(ids));
-        assert_eq!(pages::MONEY.keep, Tab::Manage.id());
+        assert_eq!(pages::MONEY.keep, Tab::Overview.id());
     }
 }

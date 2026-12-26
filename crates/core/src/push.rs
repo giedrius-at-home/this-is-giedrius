@@ -1,4 +1,4 @@
-//! The devices that receive Web Push (Manage → Settings → Phone
+//! The devices that receive Web Push (Settings → Notifications → Phone
 //! notifications). Delivery itself is in `this_is_giedrius_notify::push`; this keeps
 //! the subscriptions the installed web app sends.
 

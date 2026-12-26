@@ -1,7 +1,8 @@
 //! Move → Plan & watch: how often the owner means to go, the drinks limit,
 //! the goal and the body the food targets are worked out from, and the
 //! watch's data, which the phone sends by itself. The reminders, the week
-//! on Telegram and the models are in the Settings app (`crate::settings`).
+//! on Telegram, the models and the phone's connection are in Settings
+//! (`crate::settings`).
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -13,10 +14,11 @@ use super::{Refusal, Tab, js, send, state};
 use crate::api::{Loaded, in_app, load};
 use crate::ds::patterns::{ACTIONS, CHIPS, FIELD_ROW, HINT, MUTED};
 use crate::ds::{
-    Button, Card, CardHeader, CardTitle, Field, Heading, Help, Input, Select, Size, Skeleton,
-    StepState, Variant, step_class,
+    Button, Card, CardHeader, CardTitle, ChoiceChip, Field, Heading, Help, Input, Select, Size,
+    Skeleton, Variant,
 };
 use crate::layout::{Initial, PanelDef};
+use crate::settings::{Section, SettingsLink};
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -72,7 +74,7 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                 },
                 height_cm: super::number(&height.get_untracked())?,
                 goal: BodyGoal::from_id(&goal.get_untracked()).unwrap_or_default(),
-                // The rest is kept as it is: it is set in the Settings app.
+                // The rest is kept as it is: it is set in Settings.
                 ..settings.clone()
             })
         })();
@@ -99,16 +101,14 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                             let day = i as u8 + 1;
                             let on = move || days.with(|d| d.contains(&day));
                             view! {
-                                <button
-                                    type="button"
-                                    aria-pressed=move || on().to_string()
-                                    class=move || step_class(if on() { StepState::Current } else { StepState::Upcoming })
-                                    on:click=move |_| days.update(|d| {
+                                <ChoiceChip
+                                    on=Signal::derive(on)
+                                    on_click=Callback::new(move |()| days.update(|d| {
                                         if d.contains(&day) { d.retain(|x| *x != day) } else { d.push(day) }
-                                    })
+                                    }))
                                 >
                                     {*name}
-                                </button>
+                                </ChoiceChip>
                             }
                         }).collect_view()}
                     </div>
@@ -139,7 +139,13 @@ fn PlanForm(settings: Settings) -> impl IntoView {
                     "With your weight (Body), your gym sessions and the watch, these set what you need to eat: Food & drink → For your goal. A body scan's fat-free mass is used instead of sex, age and height when there is one."
                 </p>
             </div>
-            <p class=HINT>"The gym and measuring reminders, the week on Telegram and the Mistral models are in Settings → Move."</p>
+            <p class=HINT>
+                "The gym and measuring reminders and the week on Telegram are in "
+                <SettingsLink to=Section::Notifications>"Settings → Notifications"</SettingsLink>
+                "; the phone's connection is in "
+                <SettingsLink to=Section::Connections panel="settings.connections.phone">"Settings → Connections"</SettingsLink>
+                "."
+            </p>
             <div class=ACTIONS>
                 <Button on_click=Callback::new(save)>"Save the plan"</Button>
                 {move || saved.get().then(|| view! { <span class=HINT role="status">"Saved."</span> })}
@@ -255,18 +261,6 @@ pub const PANELS: &[PanelDef] = &[
         summary: None,
         shown: None,
     },
-    PanelDef {
-        id: "plan.phone",
-        title: "The phone's connection",
-        page: "plan",
-        movable: false,
-        initial: Initial::Open,
-        half: false,
-        side: false,
-        render: || phone().into_any(),
-        summary: None,
-        shown: None,
-    },
 ];
 
 /// The watch's data, read once for the page's panels.
@@ -323,8 +317,9 @@ fn watch_says() -> impl IntoView {
     }
 }
 
-fn phone() -> impl IntoView {
-    let watch = watch_data();
+/// Settings → Connections → The phone's connection, outside Move.
+pub fn phone() -> impl IntoView {
+    let watch = load::<Watch, _>("move_watch", || json!({ "date": js::local_today() }));
     view! {
         <Card>
             <CardHeader>

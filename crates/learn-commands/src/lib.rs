@@ -165,7 +165,7 @@ impl Limiter {
     }
 }
 
-/// The tutor's model as chosen in Settings → General → AI.
+/// The tutor's model as chosen in Settings → AI.
 pub fn provider(model: TutorModel) -> Provider {
     match model {
         TutorModel::Mistral => Provider::Mistral,

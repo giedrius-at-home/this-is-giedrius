@@ -202,7 +202,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "money_closure_action",
         title: "Close a month: one step",
-        description: "One step of closing a month, as the Closure screen takes it: moving what is left, settling a group, and the rest the schema lists. Read money_month_closure first for the ids and amounts.",
+        description: "One step of closing a month, as the Closure screen takes it: moving what is left, settling a group, and the rest the schema lists. Read money_month_closure first for the ids and amounts; when its `early_close` is set, ask the owner where transactions after the close go before finalize.",
         kind: Kind::Write,
         takes: |g| one::<cl::ClosureAction>(g, "action", ""),
         required: &["action"],
