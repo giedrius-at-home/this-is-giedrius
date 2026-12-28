@@ -28,8 +28,9 @@ use crate::ds::patterns::{
     SECTION_STACK, SUBLINE, TOOLBAR,
 };
 use crate::ds::{
-    Badge, Button, CONTROL, Card, CardHeader, CardTitle, FactsRow, Field, Heading, Help, Input,
-    Select, Size, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone, Variant, cn, money,
+    Alert, Badge, Button, CONTROL, Card, CardHeader, CardTitle, FactsRow, Field, Heading, Help,
+    Input, Select, Size, TABLE_CONTAINER, TCELL, TCELL_NUM, TH, TH_NUM, TROW, Tone, Variant, cn,
+    money,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::pages::closure::bank_sync::SyncArgs;
@@ -726,6 +727,54 @@ fn ConsentCard(
             })
         })
     };
+    // Why "Open bank approval" is off, shown beside it: a disabled button alone says nothing.
+    let blocked = move || {
+        report.with(|r| match r {
+            None => Some((
+                Tone::Neutral,
+                "Loading the bank status",
+                "The button turns on once it has loaded.".to_owned(),
+            )),
+            Some(Err(_)) => Some((
+                Tone::Negative,
+                "Bank status unavailable",
+                "See the error above.".to_owned(),
+            )),
+            Some(Ok(r)) if !r.credentials => Some((
+                Tone::Warning,
+                "Enable Banking is not set up",
+                "Save its app ID and private key under Keys first.".to_owned(),
+            )),
+            Some(Ok(r)) => {
+                let limited = r
+                    .banks
+                    .iter()
+                    .find(|b| b.id == bank.get())
+                    .and_then(|b| b.retry_after.clone());
+                if let Some(until) = limited {
+                    Some((
+                        Tone::Warning,
+                        "Rate limited",
+                        format!("Try again after {until}."),
+                    ))
+                } else if r.running.is_some() {
+                    Some((
+                        Tone::Neutral,
+                        "A sync is running",
+                        "Wait for it to finish.".to_owned(),
+                    ))
+                } else if ops.busy.get() {
+                    Some((
+                        Tone::Neutral,
+                        "Working",
+                        "Wait for the current action to finish.".to_owned(),
+                    ))
+                } else {
+                    None
+                }
+            }
+        })
+    };
     let reset = move || {
         started.set(false);
         address.set(String::new());
@@ -915,6 +964,9 @@ fn ConsentCard(
                     "Open bank approval"
                 </Button>
             </div>
+            {move || blocked().map(|(tone, title, body)| view! {
+                <Alert tone=tone title=title class="mt-4">{body}</Alert>
+            })}
             {move || started.get().then(|| view! {
                 <form class=FILE_FORM on:submit=finish>
                     <Field label="Address after approval" id="consent-address">
