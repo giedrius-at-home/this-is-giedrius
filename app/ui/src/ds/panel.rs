@@ -1,27 +1,13 @@
-//! Foldable page panels: the list a page's panels sit in, and the frame that
-//! folds one of them to a single row.
+//! Foldable page panels: the frame that folds one of them to a single row, and
+//! the menu that picks one. `board` is where they stand.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use leptos::html;
 use leptos::prelude::*;
 
-use super::arrange::{DROP_TARGET, DropTarget, drag_after, drag_left};
 use super::{CardTitle, Heading, Icon, Lucide, Size, Variant, button_class, cn};
 use crate::browser;
 
-/// Two columns from `md`, one below; the gap is `.page-stack`'s 1.5rem.
-const PANEL_LIST: &str = "grid min-w-0 gap-6 md:grid-cols-2";
-/// From this width of the page itself (not the window, which may hold more
-/// beside it) there is room for a side column.
-const SIDE_FROM: f64 = 1100.0;
-/// A page with a side column: the main column and a 20rem one beside it.
-const SIDE_LIST: &str = "grid min-w-0 grid-cols-[minmax(0,1fr)_20rem] items-start gap-6 gap-x-8";
-/// The two columns. Without room for both they are no boxes at all: their
-/// panels are the list's own, in the saved order (`order`).
-const COLUMN: &str = "contents";
-const SIDE_MAIN: &str = "grid min-w-0 grid-cols-2 gap-6";
-const SIDE_COLUMN: &str = "grid min-w-0 grid-cols-1 gap-6";
 /// The row that picks which of a page's sections is shown.
 pub const SWITCHER_ROW: &str = "mb-6 flex justify-center";
 /// Its pills wrap rather than scroll, so every section is in sight.
@@ -38,19 +24,16 @@ const MENU_ITEM: &str = "min-h-9 w-full rounded-sm px-3 py-1.5 text-left text-sm
 /// Safety net: an open panel whose body rendered nothing takes no room. A
 /// panel's `shown` is the primary way to draw nothing.
 const EMPTY_OPEN_HIDDEN: &str = "has-[>[aria-expanded=true]+div:empty]:hidden";
-/// A full-width panel spans both columns; a half one takes one.
-const PANEL_FULL: &str = "relative min-w-0 md:col-span-2";
-const PANEL_HALF: &str = "relative min-w-0";
-/// In the side column a panel has the column's width.
-const PANEL_SIDE: &str = "relative min-w-0 col-span-full";
 /// A panel's own action and Edit layout's controls: on the top edge of its
 /// box, left of the fold button.
 const PANEL_TOOLS: &str =
-    "absolute -top-3 right-12 flex items-center gap-0.5 rounded-pill bg-card-strong";
+    "absolute -top-3 right-12 z-20 flex items-center gap-0.5 rounded-pill bg-card-strong";
 /// A word button among the tools ("Edit plot"), as small as the fold button.
 const TOOL_WORD: &str = "h-6 px-2";
 /// Open: a small round button on the top edge of the panel's box.
-const FOLD_BUTTON: &str = "absolute -top-3 right-4 size-6 border border-border bg-card-strong";
+const FOLD_BUTTON: &str = "absolute -top-3 right-4 z-20 size-6 border border-border bg-card-strong";
+/// Outside Edit layout the fold button waits until the panel is pointed at.
+const FOLD_QUIET: &str = "opacity-0 transition-opacity group-hover/panel:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:hidden";
 /// Folded: the whole row on the rule is the button.
 const FOLDED_ROW: &str = "card flex w-full min-w-0 items-center gap-3 text-left text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 /// Edit layout, a panel with nothing to show now: one muted row on the rule.
@@ -120,37 +103,6 @@ pub fn SectionMenu(
     }
 }
 
-/// A page's panels: `main`, and `side` beside it while `columns` (both have a
-/// panel) and the list is wide enough, which `beside` is told. Each panel
-/// says its place in the saved order (`PanelFrame`'s `order`).
-#[component]
-pub fn PanelList(
-    #[prop(into)] columns: Signal<bool>,
-    beside: RwSignal<bool>,
-    main: Children,
-    side: Children,
-) -> impl IntoView {
-    let list = NodeRef::<html::Div>::new();
-    let watch = StoredValue::new_local(None::<browser::WidthWatch>);
-    Effect::new(move |_| {
-        if let Some(el) = list.get() {
-            watch.set_value(Some(browser::WidthWatch::new(&el, move |width| {
-                let room = width >= SIDE_FROM;
-                if beside.try_get_untracked() != Some(room) {
-                    beside.try_set(room);
-                }
-            })));
-        }
-    });
-    let two = Memo::new(move |_| columns.get() && beside.get());
-    view! {
-        <div node_ref=list class=move || if two.get() { SIDE_LIST } else { PANEL_LIST }>
-            <div class=move || if two.get() { SIDE_MAIN } else { COLUMN }>{main()}</div>
-            <div class=move || if two.get() { SIDE_COLUMN } else { COLUMN }>{side()}</div>
-        </div>
-    }
-}
-
 /// One panel. `children` mount the first time it is open and stay mounted,
 /// hidden, when it folds again; a panel folded from the start loads nothing.
 #[component]
@@ -164,17 +116,10 @@ pub fn PanelFrame(
     #[prop(into)] summary: Signal<Option<String>>,
     #[prop(into)] folded: Signal<bool>,
     on_toggle: Callback<()>,
-    #[prop(optional, into)] half: Signal<bool>,
-    /// In the page's side column.
-    #[prop(optional)]
-    side: bool,
     /// On a page with a section menu: whether this is the chosen section. The
     /// others are not drawn, and the chosen one has no fold button.
     #[prop(optional, into)]
     in_menu: Signal<Option<bool>>,
-    /// Its place in the page's saved order.
-    #[prop(optional, into)]
-    order: Signal<usize>,
     /// Edit layout is on: an open panel with an empty body stays drawn, so it can be edited.
     #[prop(optional, into)]
     editing: Signal<bool>,
@@ -188,55 +133,21 @@ pub fn PanelFrame(
     /// no tools are drawn at all.
     #[prop(optional, into)]
     has_action: Signal<bool>,
-    /// A dragged panel may be let go here.
-    #[prop(optional)]
-    drop: Option<DropTarget>,
     /// Edit layout, nothing to show now: a muted row with `title`, no body.
     #[prop(optional)]
     quiet: bool,
     children: ChildrenFn,
 ) -> impl IntoView {
-    let over = move || drop.is_some_and(|d| d.over.get());
     let class = move || {
         cn([
-            if side {
-                PANEL_SIDE
-            } else if half.get() && in_menu.get().is_none() {
-                PANEL_HALF
-            } else {
-                PANEL_FULL
-            },
+            "group/panel relative min-w-0",
             if editing.get() { "" } else { EMPTY_OPEN_HIDDEN },
             if in_menu.get() == Some(false) {
                 "hidden"
             } else {
                 ""
             },
-            if over() { DROP_TARGET } else { "" },
         ])
-    };
-    let accepts = move || drop.is_some_and(|d| d.accepts.get_untracked());
-    let on_dragover = move |e: leptos::ev::DragEvent| {
-        let Some(d) = drop.filter(|_| accepts()) else {
-            return;
-        };
-        e.prevent_default();
-        if let Some(after) = drag_after(&e, false) {
-            d.on_over.run(after);
-        }
-    };
-    let on_dragleave = move |e: leptos::ev::DragEvent| {
-        if let Some(d) = drop.filter(|_| accepts())
-            && drag_left(&e)
-        {
-            d.on_leave.run(());
-        }
-    };
-    let on_drop = move |e: leptos::ev::DragEvent| {
-        if let Some(d) = drop.filter(|_| accepts()) {
-            e.prevent_default();
-            d.on_drop.run(());
-        }
     };
     let edit = move || {
         (editing.get() || has_action.get())
@@ -244,7 +155,7 @@ pub fn PanelFrame(
     };
     if quiet {
         return view! {
-            <section class=class style:order=move || order.get().to_string() data-panel=panel.clone() on:dragover=on_dragover on:dragleave=on_dragleave on:drop=on_drop>
+            <section class=class data-panel=panel.clone()>
                 {edit.clone()}
                 <div class=QUIET_ROW>
                     <CardTitle level=Heading::Span class="min-w-0 truncate">{move || title.get()}</CardTitle>
@@ -263,13 +174,17 @@ pub fn PanelFrame(
         FOLD_BUTTON,
     ]);
     view! {
-        <section class=class style:order=move || order.get().to_string() data-panel=panel.clone() on:dragover=on_dragover on:dragleave=on_dragleave on:drop=on_drop>
+        <section class=class data-panel=panel.clone()>
             {edit.clone()}
             // One button for both states, so focus stays on it across a toggle.
             <button
                 type="button"
                 hidden=move || in_menu.get().is_some()
-                class=move || if folded.get() { FOLDED_ROW.to_owned() } else { open_class.clone() }
+                class=move || match (folded.get(), editing.get()) {
+                    (true, _) => FOLDED_ROW.to_owned(),
+                    (false, true) => open_class.clone(),
+                    (false, false) => cn([open_class.as_str(), FOLD_QUIET]),
+                }
                 aria-expanded=move || (!folded.get()).to_string()
                 aria-controls=body_id.clone()
                 aria-label=move || (!folded.get()).then(|| format!("Fold {}", title.get()))

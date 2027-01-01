@@ -50,6 +50,11 @@ under Keys. What an app plans with stays in the app.
 | `src/drafts.rs` | What is typed outlives a reload |
 | `src/format.rs`, `dates.rs` | Money, numbers and days as text: use these, do not format by hand |
 
+- **Pages the owner arranges** show their panels as blocks on a board: Money's
+  Overview and Move's Today always, any other page once it was arranged. Where
+  each block stands is saved twice, for a computer and for a phone (`Place`
+  in `crates/types/src/ui.rs`). A panel must look right from a quarter of the
+  page's width to all of it.
 - **A new panel** on a page that is arranged is one `panel(…)` line in that
   page's list (`PANELS` in `pages/manage/settings.rs` is an example). Its id
   is saved in the owner's layout: never rename one.

@@ -26,6 +26,7 @@ changed is added or changed there too, in the same change.
 | Class strings that screens repeat | `patterns.rs` |
 | The rail's buttons | `rail.rs` |
 | A page's panel, folded or open; Edit layout's controls | `panel.rs`, `arrange.rs` |
+| How blocks stand, move and are sized | `board.rs` |
 | An icon | `icons.rs`: the variant, its paths, `ALL` and its length |
 | Charts | `charts/` |
 

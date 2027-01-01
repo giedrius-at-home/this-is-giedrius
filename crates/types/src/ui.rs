@@ -64,9 +64,44 @@ pub struct PanelItem {
     pub folded: bool,
     #[serde(default)]
     pub half: bool,
-    /// In the page's side column, where the window has room for one.
+    /// Starts at the side of its page, where the window has room for one.
     #[serde(default)]
     pub side: bool,
+    /// Where the owner put it on a wide page; None until they arranged it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wide: Option<Place>,
+    /// Where the owner put it on a narrow page, a phone's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narrow: Option<Place>,
+}
+
+/// The columns of a page's board.
+pub const COLUMNS: u8 = 12;
+/// The tallest a panel may be set to, in px.
+const MAX_HEIGHT: u16 = 4000;
+
+/// A panel's place on its page's board. Panels close up, so there is no row:
+/// each sits right under those before it (`at`) in its columns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Place {
+    /// Its turn on the board, from 0.
+    pub at: u16,
+    /// Its first column, from 0.
+    pub x: u8,
+    /// Its width in columns.
+    pub w: u8,
+    /// Its height in px; None: as tall as what it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<u16>,
+}
+
+impl Place {
+    fn fits(&self) -> bool {
+        self.w > 0
+            && self.x.checked_add(self.w).is_some_and(|end| end <= COLUMNS)
+            && self.h.is_none_or(|h| h > 0 && h <= MAX_HEIGHT)
+    }
 }
 
 impl UiLayout {
@@ -180,6 +215,9 @@ impl UiLayout {
                     {
                         return Err(format!("panel {} listed twice on page {}", it.panel, p.id));
                     }
+                    if !it.wide.iter().chain(&it.narrow).all(Place::fits) {
+                        return Err(format!("panel {} is off its page {}", it.panel, p.id));
+                    }
                 }
             }
         }
@@ -231,6 +269,8 @@ mod tests {
                 folded: true,
                 half: false,
                 side: false,
+                wide: None,
+                narrow: None,
             });
         l.page_mut("spending", "Spending", "spending.history");
         assert_eq!(l.tabs.len(), 1);
@@ -270,12 +310,37 @@ mod tests {
     }
 
     #[test]
+    fn a_place_is_kept_and_must_fit_the_board() {
+        let with = |x, w, h| {
+            let mut l = UiLayout::default();
+            l.page_mut("plan", "Plan", "plan").items.push(PanelItem {
+                panel: "a".into(),
+                folded: false,
+                half: false,
+                side: false,
+                wide: Some(Place { at: 3, x, w, h }),
+                narrow: None,
+            });
+            l
+        };
+        let good = with(4, 8, Some(320));
+        let json = good.to_stored().unwrap();
+        assert!(!json.contains("narrow"));
+        assert_eq!(UiLayout::from_stored(Some(&json)), good);
+        for (x, w, h) in [(5, 8, None), (0, 0, None), (255, 2, None), (0, 6, Some(0))] {
+            assert!(with(x, w, h).validate().is_err());
+        }
+    }
+
+    #[test]
     fn validate_rejects_a_panel_listed_twice_on_a_page() {
         let item = |p: &str| PanelItem {
             panel: p.into(),
             folded: false,
             half: false,
             side: false,
+            wide: None,
+            narrow: None,
         };
         let layout = |items: Vec<PanelItem>, removed: Vec<String>| {
             let mut l = UiLayout::default();
@@ -359,6 +424,8 @@ mod tests {
             folded: false,
             half: false,
             side: false,
+            wide: None,
+            narrow: None,
         };
         let mut l = UiLayout {
             plots: vec![

@@ -185,6 +185,11 @@ export function watch_width(element, report) {
   seen.observe(element);
   return seen;
 }
+export function watch_height(element, report) {
+  const seen = new ResizeObserver(() => report(element.offsetHeight));
+  seen.observe(element);
+  return seen;
+}
 export function set_hash(value) {
   if (location.hash === value || (!value && !location.hash)) return;
   history.pushState(null, '', value || location.pathname + location.search);
@@ -239,6 +244,7 @@ extern "C" {
     pub fn hash() -> String;
     pub fn set_hash(value: &str);
     fn watch_width(element: &web_sys::Element, report: &Closure<dyn FnMut(f64)>) -> JsValue;
+    fn watch_height(element: &web_sys::Element, report: &Closure<dyn FnMut(f64)>) -> JsValue;
     pub fn scroll_to_top();
     pub fn scroll_into_view(id: &str);
     /// The `data-hit` under a click or key press on a drawing; empty for none.
@@ -246,24 +252,32 @@ extern "C" {
     pub fn focus_hit(id: &str, hit: &str);
 }
 
-/// Tells `report` the width of an element now and after every change, until
+/// Tells `report` the width (or height) of an element now and after every change, until
 /// dropped.
-pub struct WidthWatch {
+pub struct SizeWatch {
     observer: JsValue,
     _report: Closure<dyn FnMut(f64)>,
 }
 
-impl WidthWatch {
-    pub fn new(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
+impl SizeWatch {
+    pub fn width(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
         let report = Closure::new(report);
         Self {
             observer: watch_width(element, &report),
             _report: report,
         }
     }
+
+    pub fn height(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
+        let report = Closure::new(report);
+        Self {
+            observer: watch_height(element, &report),
+            _report: report,
+        }
+    }
 }
 
-impl Drop for WidthWatch {
+impl Drop for SizeWatch {
     fn drop(&mut self) {
         if let Ok(stop) = js_sys::Reflect::get(&self.observer, &"disconnect".into())
             && let Ok(stop) = wasm_bindgen::JsCast::dyn_into::<js_sys::Function>(stop)

@@ -203,8 +203,11 @@ and the pictures in `move-photos/`, beside `finance.sqlite3` on the server.
 Move runs on the server only; the Mac app shows it when it is a window onto
 the server (`app/server/README.md`).
 
-- **Edit layout**: Move's tabs and panels are arranged as Money's are (move,
-  fold, half width, remove, hide a tab, add your own tab), by the same code
+- **Edit layout**: Move's tabs and panels are arranged as Money's are: a
+  panel is a block that is dragged where it should stand and sized by its
+  corner (arrow keys on its grip do both), folded, removed or dropped on
+  another tab; a tab is moved, hidden or added. A computer and a phone each
+  keep their own arrangement. It is the same code
   (`app/ui/src/layout`). An app lists its tabs and panels in one `App`
   (`MONEY` in `src/pages/mod.rs`, `MOVE` in `src/moves/mod.rs`); Move's layout
   is kept in `move.sqlite3`.

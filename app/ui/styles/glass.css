@@ -55,10 +55,13 @@ html.glass {
   margin-bottom: 0;
 }
 
-/* Space says what belongs together (law of proximity): panels stand further
-   apart than anything inside one. */
-:has(> section[data-panel]) {
-  row-gap: 2.75rem;
+/* A block whose height was set: its panel fills it and scrolls inside. */
+.block-fixed > section,
+.block-fixed > section > [id^="panel-"] {
+  height: 100%;
+}
+.block-fixed > section > [id^="panel-"] {
+  overflow: auto;
 }
 
 /* The black frame: the rail on it, and the page a rounded panel inside. On a

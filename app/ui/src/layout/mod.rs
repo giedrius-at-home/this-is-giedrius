@@ -6,17 +6,15 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use this_is_giedrius_types::plot::{PlotSpec, ready_made};
-use this_is_giedrius_types::ui::{PageLayout, PanelItem, SavedPlot, UiLayout};
+use this_is_giedrius_types::ui::{COLUMNS, PageLayout, PanelItem, Place, SavedPlot, UiLayout};
 
 use crate::api::{self, NoArgs};
 use crate::browser;
-use crate::ds::arrange::{
-    Edited, Placed, drop_move, focus_after, focus_on, in_panel, moves_beside,
-};
+use crate::ds::arrange::{Edited, Placed, focus_after, focus_on, in_panel};
 use crate::ds::patterns::{ACTIONS, PLOT_UNREADABLE};
 use crate::ds::{
-    Button, Card, CardHeader, CardTitle, Confirm, DropTarget, EditBar, EmptyState, Gallery, Icon,
-    PanelAction, PanelFrame, PanelList, SWITCHER, SWITCHER_ROW, SectionMenu, SegmentedControl,
+    Block, Board, BoardArea, Button, Card, CardHeader, CardTitle, Confirm, EditBar, EmptyState,
+    Gallery, Icon, PanelAction, PanelFrame, SWITCHER, SWITCHER_ROW, SectionMenu, SegmentedControl,
     Size, Variant, menu_beside,
 };
 use crate::plots::PlotView;
@@ -139,6 +137,8 @@ fn item_from_def(d: &PanelDef, folded: bool) -> PanelItem {
         folded,
         half: d.half,
         side: d.side,
+        wide: None,
+        narrow: None,
     }
 }
 
@@ -185,6 +185,59 @@ pub fn resolve(
         items.insert(at, item_from_def(d, true));
     }
     items
+}
+
+/// The columns of a panel that starts at the side of its page.
+const SIDE: u8 = 4;
+
+/// Where each of a page's panels stands, in the order of `items`: where the
+/// owner put it, or else where it ships. One that is new to an arranged page
+/// goes under the rest.
+fn places(items: &[PanelItem], narrow: bool) -> Vec<Place> {
+    let saved = |i: &PanelItem| if narrow { i.narrow } else { i.wide };
+    let next = items
+        .iter()
+        .filter_map(saved)
+        .map(|p| p.at.saturating_add(1))
+        .max()
+        .unwrap_or_default();
+    let main = if items.iter().any(|i| i.side) {
+        COLUMNS - SIDE
+    } else {
+        COLUMNS
+    };
+    // The second of two halves stands beside the first.
+    let mut second = false;
+    items
+        .iter()
+        .enumerate()
+        .map(|(n, i)| {
+            let (x, w) = if narrow {
+                (0, COLUMNS)
+            } else if i.side {
+                (main, SIDE)
+            } else if i.half {
+                second = !second;
+                (if second { 0 } else { main / 2 }, main / 2)
+            } else {
+                second = false;
+                (0, main)
+            };
+            saved(i).unwrap_or(Place {
+                at: next.saturating_add(n as u16),
+                x,
+                w,
+                h: None,
+            })
+        })
+        .collect()
+}
+
+/// The owner arranged the page at this width, so there it is shown as a board.
+fn arranged(items: &[PanelItem], narrow: bool) -> bool {
+    items
+        .iter()
+        .any(|i| if narrow { i.narrow } else { i.wide }.is_some())
 }
 
 /// Coalesces saves: at most one in flight, the latest state sent after it.
@@ -564,9 +617,6 @@ fn plot_body(
     .into_any()
 }
 
-/// A page's panels, as its saved layout says: one at a time, picked above it,
-/// so sections never stack. In Edit layout they are all listed, with each
-/// panel's controls, "Fold all", "Add a panel" and "Reset this tab".
 /// Where this session keeps the section chosen in `page`'s menu.
 fn menu_key(page: &str) -> String {
     format!("menu.{page}")
@@ -587,6 +637,10 @@ fn menu_choice(items: &[PanelItem], picked: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A page's panels, as its saved layout says. A page that is a `board`, or one
+/// the owner arranged, shows them all, each where it stands; any other shows
+/// one at a time, picked above it. In Edit layout every page is a board, with
+/// each panel's controls, "Fold all", "Add a panel" and "Reset this tab".
 #[component]
 pub fn PageView(
     #[prop(into)] tab: String,
@@ -596,6 +650,9 @@ pub fn PageView(
     /// above it.
     #[prop(optional)]
     menu: bool,
+    /// Its panels are all shown, as a board, before the owner arranges it.
+    #[prop(optional)]
+    board: bool,
 ) -> impl IntoView {
     let state = expect_context::<LayoutState>();
     let app = state.app;
@@ -614,8 +671,12 @@ pub fn PageView(
         })
     });
     let editing = state.editing;
-    // One section at a time, except while the page is being arranged.
-    let single = Signal::derive(move || !editing.get());
+    let narrow = RwSignal::new(false);
+    let stands = Memo::new(move |_| {
+        editing.get() || (!menu && (board || items.with(|v| arranged(v, narrow.get()))))
+    });
+    // One section at a time, unless the page is a board.
+    let single = Signal::derive(move || !stands.get());
     let wide_menu = menu.then(menu_beside);
     let in_menu = Signal::derive(move || single.get() && wide_menu.is_some_and(|w| w.get()));
     // The section the menu shows. A reload keeps it, as it keeps the page.
@@ -651,48 +712,59 @@ pub fn PageView(
     let refocus = move |edited: Edited, id: &str| {
         let shown = items.get_untracked();
         let (title, after) = state.layout.with_untracked(|l| {
-            let after: Vec<(String, String, bool, bool)> = shown
+            let after: Vec<(String, String)> = shown
                 .iter()
-                .filter_map(|i| {
-                    Some((
-                        i.panel.clone(),
-                        app.panel_title(l, &i.panel)?,
-                        i.half,
-                        i.side,
-                    ))
-                })
+                .filter_map(|i| Some((i.panel.clone(), app.panel_title(l, &i.panel)?)))
                 .collect();
             (app.panel_title(l, id).unwrap_or_default(), after)
         });
         let after: Vec<Placed<'_>> = after
             .iter()
-            .map(|(i, t, h, s)| (i.as_str(), t.as_str(), *h, *s))
+            .map(|(i, t)| (i.as_str(), t.as_str()))
             .collect();
         focus_on(focus_after(edited, id, &title, &after));
     };
-    // The panel of this page being dragged, and the one under the pointer (with "after").
-    let dragging = move || {
-        state.carried.with(|c| {
-            c.as_ref()
-                .filter(|(a, _)| at.with_value(|at| a.page == at.page))
-                .map(|(_, id)| id.clone())
-        })
-    };
-    let target = RwSignal::new(None::<(String, bool)>);
-    // The page is wide enough to draw its side column.
-    let beside = RwSignal::new(false);
+    // The panels drawn, in the order they stand.
+    let blocks = Memo::new(move |_| {
+        let at = places(&items.get(), narrow.get());
+        let drawn = listed();
+        let mut blocks: Vec<(String, Place)> = items.with(|v| {
+            v.iter()
+                .zip(at)
+                .filter(|(i, _)| drawn.iter().any(|d| d.panel == i.panel))
+                .map(|(i, p)| {
+                    // Folded it is a row, whatever height it was set to.
+                    let h = p.h.filter(|_| !i.folded);
+                    (i.panel.clone(), Place { h, ..p })
+                })
+                .collect()
+        });
+        blocks.sort_by_key(|(_, p)| p.at);
+        blocks
+    });
+    let grid = Board::new(
+        narrow,
+        blocks.into(),
+        Callback::new(move |blocks: Vec<(String, Place)>| {
+            let narrow = narrow.get_untracked();
+            edit(&|l, d, a| edit::panels_placed(l, d, a, narrow, &blocks));
+        }),
+        // In hand it may also go to another tab, whose chip takes it.
+        Callback::new(move |held: Option<String>| {
+            state.carried.set(held.map(|id| (at.get_value(), id)));
+        }),
+    );
     // The plot builder, while open.
     let building = RwSignal::new(None::<Building>);
     // Why "Add a panel" refused the last pick.
     let gallery_error = RwSignal::new(None::<String>);
-    let panel = move |item: PanelItem| {
-        let def = app.panel(&item.panel);
-        let plot = edit::plot_id_of(&item.panel).map(str::to_owned);
+    let panel = move |panel: String| {
+        let def = app.panel(&panel);
+        let plot = edit::plot_id_of(&panel).map(str::to_owned);
         if def.is_none() && plot.is_none() {
             return None;
         }
-        let item_side = item.side;
-        let id = StoredValue::new(item.panel);
+        let id = StoredValue::new(panel);
         let is = move |panel: &str| id.with_value(|id| id == panel);
         let title = Memo::new(move |_| {
             id.with_value(|id| state.layout.with(|l| app.panel_title(l, id)))
@@ -709,49 +781,26 @@ pub fn PageView(
             Some(def) => def.summary.and_then(|f| f()),
             None => insight.get(),
         });
-        let half = Signal::derive(move || items.with(|v| v.iter().any(|i| is(&i.panel) && i.half)));
-        // The column it is drawn in: a change of side draws it anew in the other.
-        let side = item_side;
-        let order = Signal::derive(move || id.with_value(|id| position(id)).unwrap_or_default());
-        let ends = Memo::new(move |_| {
-            let sides: Vec<bool> = items.with(|v| v.iter().map(|i| i.side).collect());
-            id.with_value(|id| position(id))
-                .map_or((None, None), |p| moves_beside(&sides, p))
-        });
-        let moved = move |to: Option<usize>, edited: Edited| {
-            if let Some(to) = to {
-                id.with_value(|id| {
-                    edit(&|l, d, a| edit::panel_moved(l, d, a, id, to));
-                    refocus(edited, id);
-                });
-            }
-        };
+        let fixed =
+            Signal::derive(move || blocks.with(|b| b.iter().any(|(b, p)| is(b) && p.h.is_some())));
         let bar = move || {
             editing.get().then(|| {
                 view! {
                     <EditBar
                         title=title.get()
-                        first=Signal::derive(move || ends.get().0.is_none())
-                        last=Signal::derive(move || ends.get().1.is_none())
-                        half=half
-                        side=side
-                        on_grab=Callback::new(move |on: bool| {
-                            state.carried.set(on.then(|| (at.get_value(), id.get_value())));
-                            target.set(None);
-                        })
-                        on_up=Callback::new(move |()| moved(ends.get_untracked().0, Edited::Up))
-                        on_down=Callback::new(move |()| moved(ends.get_untracked().1, Edited::Down))
-                        on_half=Callback::new(move |()| {
-                            let to = !half.get_untracked();
+                        fixed=fixed
+                        on_grab=Callback::new(move |e| id.with_value(|id| grid.grab(id, &e, false)))
+                        on_key=Callback::new(move |e| {
                             id.with_value(|id| {
-                                edit(&|l, d, a| edit::panel_half_set(l, d, a, id, to));
-                                refocus(Edited::Half, id);
+                                if grid.key(id, &e) {
+                                    refocus(Edited::Placed, id);
+                                }
                             });
                         })
-                        on_side=Callback::new(move |()| {
+                        on_fit=Callback::new(move |()| {
                             id.with_value(|id| {
-                                edit(&|l, d, a| edit::panel_side_set(l, d, a, id, !side));
-                                refocus(Edited::Side, id);
+                                grid.fit(id);
+                                refocus(Edited::Placed, id);
                             });
                         })
                         on_remove=Callback::new(move |()| {
@@ -764,50 +813,6 @@ pub fn PageView(
                     />
                 }
             })
-        };
-        let drop = DropTarget {
-            accepts: Signal::derive(move || dragging().is_some()),
-            over: Signal::derive(move || {
-                target.with(|t| t.as_ref().is_some_and(|(t, _)| is(t)))
-                    && !dragging().is_some_and(|d| is(&d))
-            }),
-            on_over: Callback::new(move |after: bool| {
-                if !target.with_untracked(|t| t.as_ref().is_some_and(|(t, a)| is(t) && *a == after))
-                {
-                    target.set(Some((id.get_value(), after)));
-                }
-            }),
-            on_leave: Callback::new(move |()| {
-                if target.with_untracked(|t| t.as_ref().is_some_and(|(t, _)| is(t))) {
-                    target.set(None);
-                }
-            }),
-            on_drop: Callback::new(move |()| {
-                let (Some(from), Some((_, after))) = (untrack(dragging), target.get_untracked())
-                else {
-                    return;
-                };
-                // Beside the main column, a drop also takes the panel to the target's column.
-                let crosses = beside.get_untracked()
-                    && items
-                        .with_untracked(|v| v.iter().any(|i| i.panel == from && i.side != side));
-                let to = position(&from)
-                    .zip(id.with_value(|id| position(id)))
-                    .and_then(|(f, o)| drop_move(f, o, after));
-                // A drop where it already is writes nothing.
-                if crosses || to.is_some() {
-                    edit(&|l, d, a| {
-                        if let Some(to) = to {
-                            edit::panel_moved(l, d, a, &from, to);
-                        }
-                        if crosses {
-                            edit::panel_side_set(l, d, a, &from, side);
-                        }
-                    });
-                }
-                state.carried.set(None);
-                target.set(None);
-            }),
         };
         // Only Edit layout makes a panel quiet, so outside it a frame is never redrawn.
         let quiet = Memo::new(move |_| editing.get() && !id.with_value(|id| app.is_shown(id)));
@@ -841,7 +846,7 @@ pub fn PageView(
                 />
             })
         };
-        Some(move || {
+        let frame = move || {
             view! {
                 <PanelFrame
                     panel=id.get_value()
@@ -851,15 +856,11 @@ pub fn PageView(
                     on_toggle=Callback::new(move |()| {
                         id.with_value(|id| at.with_value(|a| state.toggle(&a.tab, &a.tab_name, &a.page, id)))
                     })
-                    half=half
-                    side=side
                     in_menu=menu_place
-                    order=order
                     editing=editing
                     edit=bar
                     action=action
                     has_action=editable_plot
-                    drop=drop
                     quiet=quiet.get()
                 >
                     {match def {
@@ -868,6 +869,11 @@ pub fn PageView(
                     }}
                 </PanelFrame>
             }
+        };
+        Some(view! {
+            <Block board=grid id=id.get_value() on=stands editing=editing>
+                {frame}
+            </Block>
         })
     };
     let addable = Signal::derive(move || {
@@ -978,19 +984,6 @@ pub fn PageView(
                 .collect::<Vec<_>>()
         })
     });
-    let in_column = move |side: bool| {
-        let mut v = listed();
-        v.retain(|i| i.side == side);
-        v
-    };
-    // One column with nothing in it: the other has the whole page.
-    let columns = Memo::new(move |_| {
-        let v = listed();
-        !single.get() && v.iter().any(|i| i.side) && v.iter().any(|i| !i.side)
-    });
-    let column = move |side: bool| {
-        view! { <For each=move || in_column(side) key=|i| i.panel.clone() children=panel /> }
-    };
     let choose = Callback::new(move |id: String| {
         at.with_value(|a| browser::session_set(&menu_key(&a.page), &id));
         picked.set(id);
@@ -1031,12 +1024,13 @@ pub fn PageView(
                     chosen=chosen
                     on_choose=choose
                 >
-                    <PanelList
-                        columns=columns
-                        beside=beside
-                        main=Box::new(move || column(false).into_any())
-                        side=Box::new(move || column(true).into_any())
-                    />
+                    <BoardArea board=grid on=stands>
+                        <For
+                            each=move || blocks.get().into_iter().map(|(id, _)| id)
+                            key=String::clone
+                            children=panel
+                        />
+                    </BoardArea>
                 </SectionMenu>
                 {builder}
                 {move || (own && !editing.get() && items.with(Vec::is_empty)).then(|| view! {
@@ -1051,7 +1045,7 @@ pub fn PageView(
                         on_add=Callback::new(move |id: String| {
                             gallery_error.set(None);
                             edit(&|l, d, a| edit::panel_added(l, d, a, &id));
-                            refocus(Edited::Added, &id);
+                            refocus(Edited::Placed, &id);
                         })
                         plots=own_plots
                         on_delete=Callback::new(move |panel: String| {
@@ -1071,7 +1065,7 @@ pub fn PageView(
                                     gallery_error.set(None);
                                     let panel = edit::plot_panel_id(&id);
                                     edit(&|l, d, a| edit::panel_added(l, d, a, &panel));
-                                    refocus(Edited::Added, &panel);
+                                    refocus(Edited::Placed, &panel);
                                 }
                                 Err(why) => gallery_error.set(Some(why)),
                             }
@@ -1155,6 +1149,8 @@ mod tests {
             folded,
             half: false,
             side: false,
+            wide: None,
+            narrow: None,
         }
     }
 
@@ -1192,6 +1188,8 @@ mod tests {
                     folded: true,
                     half: true,
                     side: false,
+                    wide: None,
+                    narrow: None,
                 }
             ]
         );
@@ -1392,6 +1390,71 @@ mod tests {
             ids(&drawn(&l.page("p").unwrap().items, shown)),
             [("a", true)]
         );
+    }
+
+    fn xw(items: &[PanelItem], narrow: bool) -> Vec<(u16, u8, u8)> {
+        places(items, narrow)
+            .iter()
+            .map(|p| (p.at, p.x, p.w))
+            .collect()
+    }
+
+    #[test]
+    fn a_page_ships_with_its_side_and_halves_beside_each_other() {
+        let mut items = ["a", "b", "c", "d"].map(|p| it(p, false));
+        items[1].half = true;
+        items[2].half = true;
+        assert_eq!(
+            xw(&items, false),
+            [(0, 0, 12), (1, 0, 6), (2, 6, 6), (3, 0, 12)]
+        );
+        items[3].side = true;
+        assert_eq!(
+            xw(&items, false),
+            [(0, 0, 8), (1, 0, 4), (2, 4, 4), (3, 8, 4)]
+        );
+        assert_eq!(
+            xw(&items, true),
+            [(0, 0, 12), (1, 0, 12), (2, 0, 12), (3, 0, 12)]
+        );
+        assert!(!arranged(&items, false));
+    }
+
+    #[test]
+    fn a_computer_and_a_phone_keep_their_own_places() {
+        let r = abc();
+        let d = shipped(&r);
+        let mut l = UiLayout::default();
+        let at = PageRef {
+            tab: "overview".into(),
+            tab_name: "Overview".into(),
+            page: "p".into(),
+        };
+        let place = |at, x, w, h| Place { at, x, w, h };
+        let put = [
+            ("b".to_owned(), place(0, 0, 5, None)),
+            ("a".to_owned(), place(1, 5, 7, Some(300))),
+        ];
+        edit::panels_placed(&mut l, &d, &at, false, &put);
+        let items = l.page("p").unwrap().items.clone();
+        assert!(arranged(&items, false) && !arranged(&items, true));
+        assert_eq!(xw(&items, false), [(1, 5, 7), (0, 0, 5)]);
+        assert_eq!(xw(&items, true), [(0, 0, 12), (1, 0, 12)]);
+        // Folded, it keeps the height it was set to.
+        toggled(&mut l, &d, AT, "a");
+        edit::panels_placed(
+            &mut l,
+            &d,
+            &at,
+            false,
+            &[("a".to_owned(), place(0, 0, 12, None))],
+        );
+        let a = &l.page("p").unwrap().items[0];
+        assert_eq!(a.wide, Some(place(0, 0, 12, Some(300))));
+        // New to an arranged page: under the rest.
+        edit::panel_added(&mut l, &d, &at, "c");
+        assert_eq!(xw(&l.page("p").unwrap().items, false)[2], (3, 0, 12));
+        assert!(l.validate().is_ok());
     }
 
     #[test]

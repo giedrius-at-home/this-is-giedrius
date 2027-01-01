@@ -30,6 +30,7 @@ pub enum Icon {
     Info,
     Link2,
     Maximize2,
+    MoveDiagonal2,
     Minimize2,
     Pencil,
     Plus,
@@ -109,7 +110,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the design system's page.
-    pub const ALL: [Self; 98] = [
+    pub const ALL: [Self; 99] = [
         Self::KeyRound,
         Self::Bell,
         Self::Palette,
@@ -198,6 +199,7 @@ impl Icon {
         Self::TriangleAlert,
         Self::History,
         Self::GripVertical,
+        Self::MoveDiagonal2,
         Self::ArrowUp,
         Self::ArrowDown,
         Self::GraduationCap,
@@ -299,6 +301,9 @@ impl Icon {
             }
             Self::Upload => {
                 r#"<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>"#
+            }
+            Self::MoveDiagonal2 => {
+                r#"<path d="M19 13v6h-6"/><path d="M5 11V5h6"/><path d="m5 5 14 14"/>"#
             }
             Self::Maximize2 => {
                 r#"<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>"#

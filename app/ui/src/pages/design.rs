@@ -5,6 +5,7 @@
 use leptos::prelude::*;
 use rust_decimal::Decimal;
 use this_is_giedrius_types::report::Currency;
+use this_is_giedrius_types::ui::Place;
 
 use crate::ds::charts::{
     BarChart, BarTone, BudgetBar, DataTable, Donut, Fmt, Heatmap, LineChart, ProgressBar, Ranked,
@@ -16,13 +17,14 @@ use crate::ds::patterns::{
     WARNING_LINE,
 };
 use crate::ds::{
-    Alert, BOARD, BOARD_CARD, Badge, BoardColumn, Button, Card, CardDescription, CardHeader,
-    CardTitle, CardTone, Checkbox, ChoiceChip, Confirm, EmptyState, ExternalLink, Eyebrow, Facts,
-    FactsRow, Field, GoButton, HeaderButton, Heading, Help, Icon, Input, Lucide, METRIC_STRIP,
-    Metric, Money, MonthSwitcher, MultiSelect, PanelFrame, Popup, RailButton, RailMenu,
-    SUGGESTION_GRID, SWITCHER, SecretField, SegmentedControl, Select, SidePanel, Size, Skeleton,
-    Slider, Spinner, Stat, StepState, Suggestion, Switch, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER,
-    TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Table, TextLink, Tone, Variant, cn, step_class,
+    Alert, BOARD, BOARD_CARD, Badge, Block, Board, BoardArea, BoardColumn, Button, Card,
+    CardDescription, CardHeader, CardTitle, CardTone, Checkbox, ChoiceChip, Confirm, EditBar,
+    EmptyState, ExternalLink, Eyebrow, Facts, FactsRow, Field, GoButton, HeaderButton, Heading,
+    Help, Icon, Input, Lucide, METRIC_STRIP, Metric, Money, MonthSwitcher, MultiSelect, PanelFrame,
+    Popup, RailButton, RailMenu, SUGGESTION_GRID, SWITCHER, SecretField, SegmentedControl, Select,
+    SidePanel, Size, Skeleton, Slider, Spinner, Stat, StepState, Suggestion, Switch,
+    TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Table,
+    TextLink, Tone, Variant, cn, step_class,
 };
 
 const PARTS: [&str; 8] = [
@@ -490,7 +492,7 @@ fn Overlays() -> impl IntoView {
     let folded = RwSignal::new(true);
     let section = RwSignal::new("Payments".to_owned());
     view! {
-        <Group title="Page layout" about="A page shows one section at a time, so sections never stack. The row above it picks which.">
+        <Group title="Page layout" about="A long page shows one section at a time, and the row above it picks which. A page that is a board shows them all.">
             <Row name="Sections">
                 <SegmentedControl
                     label="Example sections"
@@ -515,6 +517,9 @@ fn Overlays() -> impl IntoView {
                     </PanelFrame>
                 </div>
             </Row>
+        </Group>
+        <Group title="Board" about="Blocks stand where they are put and close up. Drag a block to move it, its corner to size it; with the keyboard, the arrow keys on its grip, and Shift for the size.">
+            {example_board()}
         </Group>
         {move || beside.get().then(|| view! {
             <SidePanel title="Edit a payment" on_close=Callback::new(move |()| beside.set(false))>
@@ -728,5 +733,54 @@ fn Charts() -> impl IntoView {
                 label="Spent by group"
             />
         </Group>
+    }
+}
+/// Four blocks to move and size; nothing is saved.
+fn example_board() -> impl IntoView {
+    let place = |at, x, w| Place { at, x, w, h: None };
+    let blocks = RwSignal::new(vec![
+        ("Balance".to_owned(), place(0, 0, 7)),
+        ("Today".to_owned(), place(1, 7, 5)),
+        ("Bills".to_owned(), place(2, 0, 4)),
+        ("Wishes".to_owned(), place(3, 4, 8)),
+    ]);
+    let sorted = Signal::derive(move || blocks.get());
+    let board = Board::new(
+        RwSignal::new(false),
+        sorted,
+        Callback::new(move |to| blocks.set(to)),
+        Callback::new(|_| ()),
+    );
+    let fixed =
+        move |name: &str| blocks.with(|b| b.iter().any(|(id, p)| id == name && p.h.is_some()));
+    let block = move |(name, _): (String, Place)| {
+        let id = StoredValue::new(name.clone());
+        view! {
+            <Block board=board id=name.clone() on=true editing=true>
+                <section class="relative">
+                    <EditBar
+                        title=name.clone()
+                        fixed=Signal::derive(move || id.with_value(|id| fixed(id)))
+                        on_grab=Callback::new(move |e| id.with_value(|id| board.grab(id, &e, false)))
+                        on_key=Callback::new(move |e| id.with_value(|id| {
+                            board.key(id, &e);
+                        }))
+                        on_fit=Callback::new(move |()| id.with_value(|id| board.fit(id)))
+                        on_remove=Callback::new(move |()| blocks.update(|b| {
+                            b.retain(|(i, _)| id.with_value(|id| i != id));
+                        }))
+                    />
+                    <Card>
+                        <CardTitle>{name}</CardTitle>
+                        <p class=MUTED>"Its content."</p>
+                    </Card>
+                </section>
+            </Block>
+        }
+    };
+    view! {
+        <BoardArea board=board on=true>
+            <For each=move || blocks.get() key=|(id, _)| id.clone() children=block />
+        </BoardArea>
     }
 }

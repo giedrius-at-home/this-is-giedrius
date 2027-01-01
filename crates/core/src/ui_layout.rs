@@ -57,6 +57,8 @@ mod tests {
                     folded: true,
                     half: false,
                     side: false,
+                    wide: None,
+                    narrow: None,
                 }],
                 removed: vec![],
             }],
@@ -182,6 +184,8 @@ mod tests {
                 folded: false,
                 half: false,
                 side: false,
+                wide: None,
+                narrow: None,
             })
             .collect();
         db.write(|w, _| save(w, &big)).unwrap();

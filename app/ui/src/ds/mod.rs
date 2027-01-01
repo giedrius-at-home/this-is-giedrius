@@ -2,6 +2,7 @@
 //! the same Tailwind classes so screens look the same as the web finance UI.
 
 pub mod arrange;
+pub mod board;
 pub mod builder;
 pub mod charts;
 mod cn;
@@ -14,12 +15,11 @@ mod select;
 pub mod side;
 pub mod suggest;
 
-pub use arrange::{Confirm, DropTarget, EditBar, Gallery, TabChip};
+pub use arrange::{Confirm, EditBar, Gallery, TabChip};
+pub use board::{Block, Board, BoardArea};
 pub use cn::cn;
 pub use icons::{Icon, Lucide};
-pub use panel::{
-    PanelAction, PanelFrame, PanelList, SWITCHER, SWITCHER_ROW, SectionMenu, menu_beside,
-};
+pub use panel::{PanelAction, PanelFrame, SWITCHER, SWITCHER_ROW, SectionMenu, menu_beside};
 pub use rail::{RailButton, RailMenu};
 pub use select::{Choice, SelectBox};
 pub use side::{Pages, SidePanel, on_screen};
