@@ -5,7 +5,7 @@
 //! the two cannot drift apart.
 //!
 //! Left out on purpose: secrets and sign-ins (keys, tokens, passwords, bank
-//! links, Google's client), where messages go (email, push, Telegram, the
+//! links and consents; syncing a linked bank is open), Google's client), where messages go (email, push, Telegram, the
 //! brief's settings), the settings screen, imports from a file, pictures,
 //! the screens' own layout, and anything that asks a model.
 
@@ -18,7 +18,7 @@ use move_types as mv;
 use this_is_giedrius_types::{gateway as gw, report::closure as cl, report::review as rv};
 
 /// Every command a tool may change something with.
-pub const WRITES: [&str; 57] = [
+pub const WRITES: [&str; 58] = [
     "set_avoidable_group",
     "save_budget_plan",
     "save_spending_group",
@@ -43,6 +43,7 @@ pub const WRITES: [&str; 57] = [
     "save_wish_settings",
     "save_account_role",
     "save_keep_override",
+    "sync_bank",
     "save_personal_choice",
     "set_transaction_category",
     "review_decisions",
@@ -226,6 +227,15 @@ pub const TOOLS: &[Tool] = &[
         takes: |g| one::<cl::KeepOverride>(g, "keep", ""),
         required: &["keep"],
         run: |a, on| pass(a, on, "save_keep_override"),
+    },
+    Tool {
+        name: "money_sync_bank",
+        title: "Fetch a bank's new transactions",
+        description: "Sync one linked bank now, as the Banks screen's button does. The answer's `status` says how it went (reauthorization_required: the owner must renew the consent in the app), `created` how many transactions are new. A bank still rate limited is refused; see platform_status /banks for when each last synced.",
+        kind: Kind::Write,
+        takes: |_| json!({"bank": {"type": "string", "enum": ["abnamro", "revolut", "swedbank"], "description": "Which bank."}}),
+        required: &["bank"],
+        run: |a, on| pass(a, on, "sync_bank"),
     },
     // Money: transactions and review.
     Tool {

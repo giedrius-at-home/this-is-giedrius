@@ -2,8 +2,9 @@
 //! Context Protocol over its Streamable HTTP transport. Each tool asks
 //! commands the screens ask too, from two fixed lists: those that read
 //! (`mcp/tools.rs`) and those that save the owner's data (`mcp/writes.rs`).
-//! None of them spends a model call, sends a message, or shows or changes
-//! a secret or a picture.
+//! None of them sends a message, or shows or changes a secret or a picture.
+//! None asks a model itself; a bank sync that brings new transactions wakes
+//! the assistant, as the app's own does.
 //!
 //! Every request stands alone, answered with one JSON object, as the rest
 //! of the server works. Both ways of speaking the protocol are answered:
