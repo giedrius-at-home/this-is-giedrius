@@ -31,12 +31,6 @@
 /* Outside any layer on purpose: the site tokens (design-tokens.css) are
    unlayered, and an unlayered rule always beats a layered one. */
 html.glass {
-  /* More of the desktop's glass shows through: thinner page tint and more
-     translucent surfaces, with the blur doing the separating. */
-  --glass-page: color-mix(in oklab, var(--ds-page) 62%, transparent);
-  /* The window shows the desktop around the sheet; what is read stays
-     nearly solid, so text keeps its contrast. */
-  --ds-card-strong: light-dark(oklch(1 0 0 / 0.93), oklch(0.215 0.008 260 / 0.93));
   /* The light catching the top edge of every glass surface. */
   --glass-sheen: linear-gradient(
     180deg,
@@ -61,67 +55,54 @@ html.glass {
   margin-bottom: 0;
 }
 
-/* The open sidebar lists the app's pages, so its tab bar would say them
-   twice. Folded, or below `lg`, the sidebar is a rail and the bar stays. */
-@media (min-width: 64rem) {
-  :root[data-sidebar="open"] {
-    .page-tabs {
-      display: none;
-    }
-    .tab-row {
-      justify-content: flex-end;
-      margin-bottom: 0.5rem;
-    }
-    .tab-row:not(:has(> :not(.page-tabs))) {
-      display: none;
-    }
-    /* The header is compact too: the app's name over the page's. */
-    .page-title-page {
-      display: block;
-    }
-    .page-eyebrow:has(~ .page-title-page),
-    .page-title-app:has(+ .page-title-page) {
-      display: none;
-    }
-    .page-head {
-      margin-bottom: 1.25rem;
-    }
-  }
+/* A block whose height was set: its panel fills it and scrolls inside. */
+.block-fixed > section,
+.block-fixed > section > [id^="panel-"] {
+  height: 100%;
+}
+.block-fixed > section > [id^="panel-"] {
+  overflow: auto;
 }
 
-/* A section sits on the page itself: a rule above it and no box, so the
-   design fills the window instead of floating in cards. */
-.flat-section {
-  border-top: 1px solid var(--ds-line);
-  padding-top: 2rem;
+/* The black frame: the rail on it, and the page a rounded panel inside. On a
+   phone the bar under the page is the frame's. */
+.app-frame {
+  background: var(--ds-rail);
 }
-/* Space says what belongs together (law of proximity): panels stand further
-   apart than anything inside one. */
-:has(> section[data-panel]) {
-  row-gap: 2.75rem;
+.app-panel,
+.split-page {
+  overflow: hidden;
+  background: var(--glow), var(--ds-page);
 }
-
-/* The one main element of a screen: white paper on a gray desk. On a phone
-   the paper is the screen. */
-.sheet {
-  background: var(--ds-card-strong);
+.app-panel {
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
 }
 @media (width >= 40rem) {
-  .sheet {
-    border: 1px solid var(--ds-border);
+  .app-panel {
+    margin: 0.5rem 0.5rem 0.5rem 0;
     border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-sheet);
   }
 }
+.split-page {
+  border-radius: var(--radius-xl);
+  background: var(--ds-page);
+}
+/* Two soft lights behind the page, in the app's own colour and pink. */
+:root {
+  --glow:
+    radial-gradient(56rem 30rem at 70% -8%, color-mix(in oklab, var(--ds-accent) var(--glow-strength), transparent), transparent 70%),
+    radial-gradient(44rem 32rem at 4% 108%, color-mix(in oklab, oklch(0.65 0.18 0) var(--glow-strength), transparent), transparent 70%);
+  --glow-strength: 10%;
+}
+:root[data-theme="dark"] {
+  --glow-strength: 9%;
+}
 /* Smooth corners (a superellipse) where the engine draws them; elsewhere the
-   plain round corner above stays. */
+   plain round corner stays. */
 @supports (corner-shape: squircle) {
-  @media (width >= 40rem) {
-    .sheet,
-    .popup {
-      corner-shape: squircle;
-      border-radius: calc(var(--radius-xl) * 1.8);
-    }
+  .popup {
+    corner-shape: squircle;
+    border-radius: calc(var(--radius-xl) * 1.8);
   }
 }
 
@@ -149,10 +130,11 @@ p {
   text-wrap: pretty;
 }
 
-/* Figures side by side: a quiet box each, no rules between them. */
+/* Figures side by side: a card each, a quiet box inside another card. */
 .metric-strip > * {
-  border-radius: var(--radius-md);
-  background: var(--ds-card-muted);
+  border: 1px solid var(--ds-border);
+  border-radius: 20px;
+  background: var(--ds-card-strong);
   padding: 0.75rem;
 }
 @media (width >= 40rem) {
@@ -160,21 +142,31 @@ p {
     padding: 1rem;
   }
 }
-/* A page's panel is a box of its own (law of common region), so no line has
-   to run across the page to say where one ends and the next begins. */
+/* A card and a page's panel: a box of its own (law of common region), so no
+   line has to run across the page. A card inside another is not boxed again. */
+.card,
 section[data-panel] {
   border: 1px solid var(--ds-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
+  background: var(--ds-card-strong);
   padding: 1.25rem 0.875rem 0.875rem;
 }
 @media (width >= 40rem) {
+  .card,
   section[data-panel] {
     padding: 1.25rem;
   }
 }
-section[data-panel] .flat-section {
-  border-top: 0;
-  padding-top: 0;
+:is(.card, section[data-panel], .popup, .side-panel) .card {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+}
+:is(.card, section[data-panel], .side-panel) .metric-strip > * {
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  background: var(--ds-card-muted);
 }
 section[data-panel]:has(> button[aria-expanded="false"]) {
   padding-block: 0.875rem;
@@ -203,10 +195,6 @@ html.glass :is([role="tooltip"], [role="dialog"]) {
     z-index: 40;
   }
 
-  /* The desk the sheet lies on: plain, so the sheet is the one thing seen. */
-  .app-surface {
-    background-color: var(--glass-page, var(--ds-page));
-  }
   html.glass .glass-card {
     background-image: var(--glass-sheen);
     backdrop-filter: blur(34px) saturate(1.8);
@@ -277,20 +265,14 @@ html.glass :is([role="tooltip"], [role="dialog"]) {
   }
 }
 
-/* The page tabs lie on the same desk as the sheet (`src/strip.rs`): no line
-   between them. */
-.tab-strip {
-  background-color: var(--glass-page, var(--ds-page));
-}
-
 /* The divider between the sides of a split: a thin strip to grab, lit while
    it is pointed at. */
 .split-divider {
   position: absolute;
   inset-block: 0;
-  left: -3px;
+  left: -0.5rem;
   z-index: 42;
-  width: 7px;
+  width: 0.5rem;
   cursor: col-resize;
   touch-action: none;
 }
@@ -316,57 +298,33 @@ html[data-carrying="page"] * {
   cursor: grabbing !important;
 }
 
-/* Dark glow: the app's look. Two soft lights behind everything, no paper
-   sheet, and every panel a pane of glass with rounded corners. Scoped to the
-   dark theme, so taking data-theme off <html> brings the plain look back. */
-:root[data-theme="dark"] {
-  --glow:
-    radial-gradient(60rem 34rem at 78% -8%, oklch(0.42 0.14 285 / 0.5), transparent 70%),
-    radial-gradient(48rem 34rem at 8% 108%, oklch(0.45 0.08 195 / 0.38), transparent 70%);
-  --pane: oklch(1 0 0 / 0.05);
-  --pane-edge: oklch(1 0 0 / 0.09);
-  --pane-shine: inset 0 1px 0 0 oklch(1 0 0 / 0.07);
-}
-:root[data-theme="dark"] body {
-  background: var(--glow), var(--ds-page);
-}
-html.glass[data-theme="dark"] body {
-  background: var(--glow), var(--glass-page);
-}
-:root[data-theme="dark"] :is(.app-surface, .tab-strip) {
-  background: transparent;
-}
-:root[data-theme="dark"] .sheet {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-:root[data-theme="dark"] :is(section[data-panel], .metric-strip > *) {
-  background: var(--pane);
-  border: 1px solid var(--pane-edge);
-  border-radius: 20px;
-  box-shadow: var(--pane-shine);
-}
-/* The one answer at the top of a page, lit in its tone. */
-:root[data-theme="dark"] .hero {
-  --ds-fg-muted: oklch(0.9 0.02 280);
-  --hero-from: oklch(0.6 0.17 288 / 0.55);
-  --hero-to: oklch(0.72 0.11 185 / 0.34);
-  background: linear-gradient(135deg, var(--hero-from), var(--hero-to));
-  border: 1px solid var(--pane-edge);
-  border-radius: 24px;
-  box-shadow:
-    var(--pane-shine),
-    0 24px 60px -30px var(--hero-from);
-}
-:root[data-theme="dark"] .hero-warn {
-  --hero-from: oklch(0.62 0.13 70 / 0.5);
-  --hero-to: oklch(0.55 0.14 300 / 0.3);
-}
-:root[data-theme="dark"] .hero-bad {
-  --hero-from: oklch(0.6 0.18 30 / 0.55);
-  --hero-to: oklch(0.55 0.15 340 / 0.32);
-}
-:root[data-theme="dark"] .hero > p {
+/* The one answer at the top of a page: the one card in colour, the same in
+   light and dark, and in its tone when something is wrong. What is drawn with
+   the tokens inside it turns light. */
+.hero {
+  --hero-from: oklch(0.47 0.155 256);
+  --hero-to: oklch(0.52 0.125 244);
+  --hero-light: oklch(0.57 0.1 222);
+  --ds-fg: oklch(1 0 0);
+  --ds-fg-muted: oklch(1 0 0 / 0.86);
+  --ds-accent: oklch(1 0 0);
+  --ds-positive-fg: oklch(1 0 0);
+  --ds-warning-fg: oklch(1 0 0);
+  --ds-negative-fg: oklch(1 0 0);
+  --ds-over-fg: oklch(0.93 0.05 35);
+  background:
+    radial-gradient(70% 130% at 100% 100%, var(--hero-light), transparent 80%),
+    linear-gradient(120deg, var(--hero-from), var(--hero-to));
+  border-radius: var(--radius-xl);
   color: var(--ds-fg);
+}
+.hero-warn {
+  --hero-from: oklch(0.52 0.19 356);
+  --hero-to: oklch(0.55 0.19 358);
+  --hero-light: oklch(0.6 0.165 12);
+}
+.hero-bad {
+  --hero-from: oklch(0.47 0.17 27);
+  --hero-to: oklch(0.5 0.18 27);
+  --hero-light: oklch(0.57 0.18 32);
 }

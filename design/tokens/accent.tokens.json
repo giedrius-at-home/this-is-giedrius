@@ -3,50 +3,66 @@
     "$type": "color",
     "finance": {
       "light": {
-        "accent": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.16, 258] } },
-        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.16, 258] } },
-        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.95, 0.025, 258] } },
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.49, 0.16, 256] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.49, 0.16, 256] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.955, 0.02, 252] } },
         "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [1, 0, 0] } },
-        "ring": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.16, 258] } }
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.49, 0.16, 256] } }
       },
       "dark": {
-        "accent": { "$value": { "colorSpace": "oklch", "components": [0.73, 0.15, 288] } },
-        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.73, 0.15, 288] } },
-        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.32, 0.09, 288] } },
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.75, 0.115, 250] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.75, 0.115, 250] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.3, 0.06, 254] } },
         "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.012, 260] } },
-        "ring": { "$value": { "colorSpace": "oklch", "components": [0.73, 0.15, 288] } }
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.75, 0.115, 250] } }
       }
     },
     "personal": {
       "light": {
-        "accent": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.15, 352] } },
-        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.15, 352] } },
-        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.95, 0.025, 352] } },
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.52, 0.19, 358] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.52, 0.19, 358] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.955, 0.02, 358] } },
         "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [1, 0, 0] } },
-        "ring": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.15, 352] } }
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.52, 0.19, 358] } }
       },
       "dark": {
-        "accent": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.13, 352] } },
-        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.13, 352] } },
-        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.32, 0.08, 352] } },
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.13, 358] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.13, 358] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.3, 0.07, 358] } },
         "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.012, 260] } },
-        "ring": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.13, 352] } }
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.13, 358] } }
       }
     },
     "learn": {
       "light": {
-        "accent": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.16, 302] } },
-        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.16, 302] } },
-        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.95, 0.025, 302] } },
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.095, 222] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.095, 222] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.955, 0.02, 222] } },
         "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [1, 0, 0] } },
-        "ring": { "$value": { "colorSpace": "oklch", "components": [0.47, 0.16, 302] } }
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.095, 222] } }
       },
       "dark": {
-        "accent": { "$value": { "colorSpace": "oklch", "components": [0.79, 0.11, 232] } },
-        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.79, 0.11, 232] } },
-        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.31, 0.06, 232] } },
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.8, 0.105, 218] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.8, 0.105, 218] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.3, 0.05, 222] } },
         "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.012, 260] } },
-        "ring": { "$value": { "colorSpace": "oklch", "components": [0.79, 0.11, 232] } }
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.8, 0.105, 218] } }
+      }
+    },
+    "day": {
+      "light": {
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.48, 0.08, 188] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.48, 0.08, 188] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.955, 0.02, 188] } },
+        "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [1, 0, 0] } },
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.48, 0.08, 188] } }
+      },
+      "dark": {
+        "accent": { "$value": { "colorSpace": "oklch", "components": [0.81, 0.11, 182] } },
+        "accent-strong": { "$value": { "colorSpace": "oklch", "components": [0.81, 0.11, 182] } },
+        "accent-soft": { "$value": { "colorSpace": "oklch", "components": [0.3, 0.045, 186] } },
+        "fg-on-accent": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.012, 260] } },
+        "ring": { "$value": { "colorSpace": "oklch", "components": [0.81, 0.11, 182] } }
       }
     }
   }

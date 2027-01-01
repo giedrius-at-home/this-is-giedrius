@@ -30,6 +30,7 @@ pub enum Icon {
     Info,
     Link2,
     Maximize2,
+    MoveDiagonal2,
     Minimize2,
     Pencil,
     Plus,
@@ -58,6 +59,7 @@ pub enum Icon {
     Receipt,
     Lock,
     Clock,
+    Columns2,
     Loader,
     EyeOff,
     Eye,
@@ -108,7 +110,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the design system's page.
-    pub const ALL: [Self; 97] = [
+    pub const ALL: [Self; 99] = [
         Self::KeyRound,
         Self::Bell,
         Self::Palette,
@@ -169,6 +171,7 @@ impl Icon {
         Self::Receipt,
         Self::Lock,
         Self::Clock,
+        Self::Columns2,
         Self::Loader,
         Self::EyeOff,
         Self::Eye,
@@ -196,6 +199,7 @@ impl Icon {
         Self::TriangleAlert,
         Self::History,
         Self::GripVertical,
+        Self::MoveDiagonal2,
         Self::ArrowUp,
         Self::ArrowDown,
         Self::GraduationCap,
@@ -210,6 +214,9 @@ impl Icon {
 
     fn body(self) -> &'static str {
         match self {
+            Self::Columns2 => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>"#
+            }
             Self::Activity => {
                 r#"<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>"#
             }
@@ -294,6 +301,9 @@ impl Icon {
             }
             Self::Upload => {
                 r#"<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>"#
+            }
+            Self::MoveDiagonal2 => {
+                r#"<path d="M19 13v6h-6"/><path d="M5 11V5h6"/><path d="m5 5 14 14"/>"#
             }
             Self::Maximize2 => {
                 r#"<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>"#

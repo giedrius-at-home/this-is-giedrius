@@ -379,11 +379,12 @@ pub fn SplitPane() -> impl IntoView {
             view! {
                 <aside
                     aria-label="Second side"
-                    class="split-pane relative hidden min-h-0 shrink-0 flex-col border-l border-border lg:flex"
+                    class="split-pane relative my-2 mr-2 hidden min-h-0 shrink-0 flex-col lg:flex"
                     style:width=move || (width.get() > 0).then(|| format!("{}px", width.get()))
                 >
                     <Divider width />
-                    <div class="flex items-center justify-between gap-2 border-b border-border bg-card-muted px-3 py-1.5 [.glass_&]:pt-10">
+                    <div class="split-page flex min-h-0 flex-1 flex-col">
+                    <div class="flex items-center justify-between gap-2 px-4 py-1.5 [.glass_&]:pt-10">
                         <span class="truncate text-sm font-semibold">{name}</span>
                         <span class="ml-auto shrink-0"><SavePair /></span>
                         <Button
@@ -397,6 +398,7 @@ pub fn SplitPane() -> impl IntoView {
                         </Button>
                     </div>
                     <iframe title=format!("{name}, second side") src=view.address_on(turn) class="min-h-0 w-full flex-1 border-0"></iframe>
+                    </div>
                 </aside>
             }
         })

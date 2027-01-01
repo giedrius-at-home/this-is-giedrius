@@ -22,8 +22,8 @@ use crate::ds::patterns::{
     STATUS_LIST, STATUS_NOTE, SUBSECTION, SUBSTACK, TITLE, TITLE_BLOCK,
 };
 use crate::ds::{
-    Button, Card, CardTitle, Checkbox, Field, Heading, Help, Input, Select, Size, TABLE_CONTAINER,
-    TCELL, TH, TROW, Table, Variant, cn,
+    Button, Card, CardTitle, Checkbox, Field, Heading, Help, Input, SegmentedControl, Select, Size,
+    TABLE_CONTAINER, TCELL, TH, TROW, Table, Variant, cn,
 };
 use crate::layout::{Initial, PageView, PanelDef};
 use crate::settings::{Section, SettingsLink};
@@ -339,6 +339,7 @@ pub const PANELS: &[PanelDef] = &[
     },
     panel(MONEY, "settings.money.avoidable", "Avoidable spending", Folded, || super::nudges::AvoidableCard().into_any()),
     panel(MONEY, "settings.money.timing", "When you buy", Folded, || super::nudges::TimingCard().into_any()),
+    panel(APP, "settings.app.look", "Look", Open, || Look().into_any()),
     panel(APP, "settings.app.updates", "Updates", Open, || Updates().into_any()),
     PanelDef {
         shown: Some(workspace_loaded),
@@ -644,6 +645,28 @@ fn SettingsCard(
                         .into_any()
                 }}
             </Disclosure>
+        </Card>
+    }
+}
+
+/// Light, dark or as the system is, on this device.
+#[component]
+fn Look() -> impl IntoView {
+    let chosen = RwSignal::new(crate::browser::look());
+    view! {
+        <Card>
+            <CardTitle level=Heading::H2 class="mb-4 mt-1">"Look"</CardTitle>
+            <SegmentedControl
+                label="Look"
+                value=chosen.into()
+                on_change=Callback::new(move |wanted: String| {
+                    crate::browser::set_look(&wanted);
+                    chosen.set(wanted);
+                })
+                items=[("light", "Light"), ("dark", "Dark"), ("system", "As the system")]
+                    .map(|(v, l)| (v.to_owned(), l.to_owned()))
+                    .to_vec()
+            />
         </Card>
     }
 }

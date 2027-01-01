@@ -339,9 +339,9 @@ fn App() -> impl IntoView {
     provide_context(split::Split::new());
     provide_context(pairs::Pairs::new());
     view! {
-        <div class="flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
+        <div class="app-frame flex h-full min-w-0 flex-col font-sans text-fg sm:flex-row">
             <sidebar::Sidebar />
-            <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-split-main="">
+            <div class="app-panel flex min-h-0 min-w-0 flex-1 flex-col" data-split-main="">
                 <strip::TabStrip />
                 <div class="min-h-0 flex-1">{page}</div>
             </div>
@@ -378,8 +378,8 @@ fn Home(which: RwSignal<Which>) -> impl IntoView {
         <div class="app-surface h-full overflow-y-auto font-sans text-fg">
             <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
             <div class="flex min-h-full items-center justify-center sm:p-6">
-            <main class="sheet relative w-full max-w-3xl px-4 py-[calc(3rem+env(safe-area-inset-top))] text-center sm:p-12">
-                <div class="absolute right-4 top-[calc(1rem+env(safe-area-inset-top))] sm:right-6 sm:top-6">
+            <main class="relative w-full max-w-3xl px-4 py-[calc(3rem+env(safe-area-inset-top))] text-center sm:p-12">
+                <div class="absolute right-4 top-[calc(1rem+env(safe-area-inset-top))] sm:hidden">
                     <settings::SettingsButton />
                 </div>
                 <Eyebrow level=Heading::P>"This is Giedrius"</Eyebrow>
@@ -528,6 +528,7 @@ fn main() {
     console_error_panic_hook::set_once();
     api::keep_details_open();
     api::watch_connection();
+    browser::follow_look();
     leptos::mount::mount_to_body(App);
 }
 

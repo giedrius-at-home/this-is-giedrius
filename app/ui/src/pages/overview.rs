@@ -145,7 +145,7 @@ pub fn Overview() -> impl IntoView {
     provide_context(budget::PanelState::new());
     view! {
         {month_closure_banner()}
-        <PageView tab="overview" tab_name="Overview" page=PAGE />
+        <PageView tab="overview" tab_name="Overview" page=PAGE board=true />
     }
 }
 

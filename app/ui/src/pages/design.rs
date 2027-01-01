@@ -5,6 +5,7 @@
 use leptos::prelude::*;
 use rust_decimal::Decimal;
 use this_is_giedrius_types::report::Currency;
+use this_is_giedrius_types::ui::Place;
 
 use crate::ds::charts::{
     BarChart, BarTone, BudgetBar, DataTable, Donut, Fmt, Heatmap, LineChart, ProgressBar, Ranked,
@@ -16,13 +17,14 @@ use crate::ds::patterns::{
     WARNING_LINE,
 };
 use crate::ds::{
-    Alert, BOARD, BOARD_CARD, Badge, BoardColumn, Button, Card, CardDescription, CardHeader,
-    CardTitle, CardTone, Checkbox, ChoiceChip, Confirm, EmptyState, ExternalLink, Eyebrow, Facts,
-    FactsRow, Field, GoButton, HeaderButton, Heading, Help, Icon, Input, Lucide, METRIC_STRIP,
-    Metric, Money, MonthSwitcher, MultiSelect, PanelFrame, Popup, SUGGESTION_GRID, SWITCHER,
-    SecretField, SegmentedControl, Select, SidePanel, Size, Skeleton, Slider, Spinner, Stat,
-    StepState, Suggestion, Switch, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL, TCELL_NUM,
-    TEXT_AREA, TH, TH_NUM, TROW, Table, TextLink, Tone, Variant, cn, step_class,
+    Alert, BOARD, BOARD_CARD, Badge, Block, Board, BoardArea, BoardColumn, Button, Card,
+    CardDescription, CardHeader, CardTitle, CardTone, Checkbox, ChoiceChip, Confirm, EditBar,
+    EmptyState, ExternalLink, Eyebrow, Facts, FactsRow, Field, GoButton, HeaderButton, Heading,
+    Help, Icon, Input, Lucide, METRIC_STRIP, Metric, Money, MonthSwitcher, MultiSelect, PanelFrame,
+    Popup, RailButton, RailMenu, SUGGESTION_GRID, SWITCHER, SecretField, SegmentedControl, Select,
+    SidePanel, Size, Skeleton, Slider, Spinner, Stat, StepState, Suggestion, Switch,
+    TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Table,
+    TextLink, Tone, Variant, cn, step_class,
 };
 
 const PARTS: [&str; 8] = [
@@ -100,7 +102,7 @@ fn Row(#[prop(into)] name: String, children: Children) -> impl IntoView {
 const RULES: [(&str, &str, &str, &str); 10] = [
     (
         "One thing in the middle",
-        "A single centered sheet holds each screen; nothing competes with it.",
+        "One panel in a black frame holds each screen, with one card in colour on it.",
         "Palmer and colleagues: a single object is preferred at the frame's center.",
         "https://palmerlab.berkeley.edu/spatial.html",
     ),
@@ -112,7 +114,7 @@ const RULES: [(&str, &str, &str, &str); 10] = [
     ),
     (
         "High contrast",
-        "Near-black ink on white; muted text stays above 4.5:1.",
+        "Near-black ink on white, or white on charcoal; muted text stays above 4.5:1.",
         "Reber, Schwarz and Winkielman 2004: what is easy to see is liked more.",
         "https://pages.ucsd.edu/~pwinkielman/reber-schwarz-winkielman-beauty-PSPR-2004.pdf",
     ),
@@ -130,7 +132,7 @@ const RULES: [(&str, &str, &str, &str); 10] = [
     ),
     (
         "Corners that nest",
-        "Outer radius is larger than inner: sheet 24, box 16, field 12, small 8.",
+        "Outer radius is larger than inner: panel and card 24, box 16, field 12, small 8.",
         "A drawing rule: outer radius = inner radius + the padding between them.",
         "https://jakub.kr/work/concentric-border-radius",
     ),
@@ -306,6 +308,7 @@ fn Actions() -> impl IntoView {
     ];
     let sizes = [("Sm", Size::Sm), ("Md", Size::Md), ("Lg", Size::Lg)];
     let tab = RwSignal::new(0_usize);
+    let rail_list = RwSignal::new(false);
     view! {
         <Group title="Button" about="One primary action in a view. Rest, loading and disabled; hover, press and focus by using it.">
             {variants
@@ -348,6 +351,15 @@ fn Actions() -> impl IntoView {
             <Row name="Confirm">
                 <Confirm label="Delete" question="Delete it?" on_yes=Callback::new(|()| {}) />
             </Row>
+        </Group>
+        <Group title="Rail" about="The apps, on the black frame beside every page. Point at an icon for its name.">
+            <div class="app-frame flex w-17 flex-col items-center gap-2 rounded-xl py-4 text-rail-fg/65">
+                <RailButton icon=Icon::Wallet name="Money" on=Signal::stored(true) on_click=Callback::new(|_| {}) />
+                <RailButton icon=Icon::Activity name="Move" on_click=Callback::new(|_| {}) />
+                <RailMenu icon=Icon::Columns2 name="Saved pairs" open=rail_list>
+                    <p class=cn([HINT, "p-2"])>"A short list"</p>
+                </RailMenu>
+            </div>
         </Group>
         <Group title="Tabs and steps">
             <Row name="Tabs">
@@ -480,7 +492,7 @@ fn Overlays() -> impl IntoView {
     let folded = RwSignal::new(true);
     let section = RwSignal::new("Payments".to_owned());
     view! {
-        <Group title="Page layout" about="A page shows one section at a time, so sections never stack. The row above it picks which.">
+        <Group title="Page layout" about="A long page shows one section at a time, and the row above it picks which. A page that is a board shows them all.">
             <Row name="Sections">
                 <SegmentedControl
                     label="Example sections"
@@ -505,6 +517,9 @@ fn Overlays() -> impl IntoView {
                     </PanelFrame>
                 </div>
             </Row>
+        </Group>
+        <Group title="Board" about="Blocks stand where they are put and close up. Drag a block to move it, its corner to size it; with the keyboard, the arrow keys on its grip, and Shift for the size.">
+            {example_board()}
         </Group>
         {move || beside.get().then(|| view! {
             <SidePanel title="Edit a payment" on_close=Callback::new(move |()| beside.set(false))>
@@ -718,5 +733,54 @@ fn Charts() -> impl IntoView {
                 label="Spent by group"
             />
         </Group>
+    }
+}
+/// Four blocks to move and size; nothing is saved.
+fn example_board() -> impl IntoView {
+    let place = |at, x, w| Place { at, x, w, h: None };
+    let blocks = RwSignal::new(vec![
+        ("Balance".to_owned(), place(0, 0, 7)),
+        ("Today".to_owned(), place(1, 7, 5)),
+        ("Bills".to_owned(), place(2, 0, 4)),
+        ("Wishes".to_owned(), place(3, 4, 8)),
+    ]);
+    let sorted = Signal::derive(move || blocks.get());
+    let board = Board::new(
+        RwSignal::new(false),
+        sorted,
+        Callback::new(move |to| blocks.set(to)),
+        Callback::new(|_| ()),
+    );
+    let fixed =
+        move |name: &str| blocks.with(|b| b.iter().any(|(id, p)| id == name && p.h.is_some()));
+    let block = move |(name, _): (String, Place)| {
+        let id = StoredValue::new(name.clone());
+        view! {
+            <Block board=board id=name.clone() on=true editing=true>
+                <section class="relative">
+                    <EditBar
+                        title=name.clone()
+                        fixed=Signal::derive(move || id.with_value(|id| fixed(id)))
+                        on_grab=Callback::new(move |e| id.with_value(|id| board.grab(id, &e, false)))
+                        on_key=Callback::new(move |e| id.with_value(|id| {
+                            board.key(id, &e);
+                        }))
+                        on_fit=Callback::new(move |()| id.with_value(|id| board.fit(id)))
+                        on_remove=Callback::new(move |()| blocks.update(|b| {
+                            b.retain(|(i, _)| id.with_value(|id| i != id));
+                        }))
+                    />
+                    <Card>
+                        <CardTitle>{name}</CardTitle>
+                        <p class=MUTED>"Its content."</p>
+                    </Card>
+                </section>
+            </Block>
+        }
+    };
+    view! {
+        <BoardArea board=board on=true>
+            <For each=move || blocks.get() key=|(id, _)| id.clone() children=block />
+        </BoardArea>
     }
 }
