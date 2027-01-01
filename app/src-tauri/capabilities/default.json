@@ -58,6 +58,7 @@
     "allow-closure",
     "allow-closure-action",
     "allow-save-account-role",
+    "allow-save-keep-override",
     "allow-unclassified-accounts",
     "allow-manage-workspace",
     "allow-banks",

@@ -397,6 +397,13 @@ fn Inputs() -> impl IntoView {
     view! {
         <Group title="Fields">
             <div class=CARD_GRID>
+                <crate::ds::money_plan::KeepAmount
+                    shown="€120.00".to_owned()
+                    start="120.00".to_owned()
+                    suggested=Some("€135.00".to_owned())
+                    account="Groceries".to_owned()
+                    on_save=Callback::new(|_| {})
+                />
                 <Field label="Text" id="ds-text" hint="A hint hides behind the mark.">
                     <Input value=text id="ds-text" placeholder="Type here" />
                 </Field>

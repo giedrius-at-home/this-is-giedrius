@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-keep-override"
+description = "Enables the save_keep_override command without any pre-configured scope."
+commands.allow = ["save_keep_override"]
+
+[[permission]]
+identifier = "deny-save-keep-override"
+description = "Denies the save_keep_override command without any pre-configured scope."
+commands.deny = ["save_keep_override"]

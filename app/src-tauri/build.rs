@@ -49,6 +49,7 @@ const COMMANDS: &[&str] = &[
     "save_ui_layout",
     "plot_query",
     "save_account_role",
+    "save_keep_override",
     "unclassified_accounts",
     "manage_workspace",
     "banks",

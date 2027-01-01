@@ -17,7 +17,7 @@ use this_is_giedrius_types::gateway::{AccountRole, Direction, PlannedPayment, Wi
 use this_is_giedrius_types::report::UnitMoney;
 use this_is_giedrius_types::report::closure::{
     AccountRoleDraft, AfterClose, AllocationLine, BalanceCheck, ClosureAction, ClosureReview,
-    ClosureStatus, LineKind, MonthPeriod, TransferStatus,
+    ClosureStatus, KeepOverride, LineKind, MonthPeriod, TransferStatus,
 };
 
 use super::{Writer, invalid};
@@ -1192,6 +1192,46 @@ pub fn save_account_role(w: &Writer<'_>, snap: &Snapshot, draft: AccountRoleDraf
     )?;
     // A new route applies at once to transfers not made yet.
     reroute_open_transfers(w)
+}
+
+/// Set, or with no amount clear, the owner's own "keep" amount of an
+/// account for one month.
+pub fn save_keep_override(w: &Writer<'_>, snap: &Snapshot, draft: KeepOverride) -> Result<()> {
+    if !snap
+        .accounts
+        .iter()
+        .any(|a| a.account_id == draft.account_id)
+    {
+        return Err(invalid("unknown account"));
+    }
+    let first_day = draft
+        .month
+        .parse::<jiff::civil::Date>()
+        .is_ok_and(|d| d.day() == 1 && d.to_string() == draft.month);
+    if !first_day {
+        return Err(invalid("invalid month"));
+    }
+    match draft.amount {
+        None => {
+            w.tx.execute(
+                "DELETE FROM keep_overrides WHERE account_id = ?1 AND month = ?2",
+                [&draft.account_id, &draft.month],
+            )?;
+        }
+        Some(amount) => {
+            if amount.is_sign_negative() || amount > Decimal::from(1_000_000) || amount.scale() > 2
+            {
+                return Err(invalid("invalid amount"));
+            }
+            w.put_json(
+                "INSERT INTO keep_overrides(account_id, month, payload_json) VALUES (?2, ?3, ?1) \
+                 ON CONFLICT(account_id, month) DO UPDATE SET payload_json = excluded.payload_json",
+                &draft,
+                &[&draft.account_id, &draft.month],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

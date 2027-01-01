@@ -118,6 +118,11 @@ struct RoleArgs {
 }
 
 #[derive(Deserialize)]
+struct KeepArgs {
+    keep: this_is_giedrius_types::report::closure::KeepOverride,
+}
+
+#[derive(Deserialize)]
 struct SearchArgs {
     query: TransactionSearchQuery,
 }
@@ -247,6 +252,9 @@ pub fn run(
         "plot_query" => arg(args, "spec").and_then(|spec| ok(service.plot_query(spec))),
         "save_account_role" => {
             parse::<RoleArgs>(args).and_then(|a| ok(service.save_account_role(a.role)))
+        }
+        "save_keep_override" => {
+            parse::<KeepArgs>(args).and_then(|a| ok(service.save_keep_override(a.keep)))
         }
         "unclassified_accounts" => ok(service.unclassified_accounts()),
         "personal_transactions" => {

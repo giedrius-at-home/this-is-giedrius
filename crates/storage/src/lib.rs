@@ -52,6 +52,7 @@ const MIGRATIONS: &[Migration] = &[
     // Migration 6 again, for rule 4 (savings moved straight into a pocket).
     Migration::Run(repair_pocket_transfers),
     Migration::Run(remove_finished_goals),
+    Migration::Sql(include_str!("keep_overrides.sql")),
 ];
 
 fn has_table(conn: &Connection, name: &str) -> Result<bool> {
@@ -359,7 +360,7 @@ mod tests {
         );
         assert_eq!(stale, 0);
         let version: i64 = one(&store, "SELECT max(version) FROM app_migrations");
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
     }
 
     #[test]
