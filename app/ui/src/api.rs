@@ -131,17 +131,18 @@ pub fn in_app() -> bool {
 }
 
 /// Call a Tauri command. Errors are the short strings the backend returns.
-/// The other side of a split reads again after it; [`load`] is for reads
-/// that need not.
+/// The other side of a split reads again after it; [`load`] and
+/// [`read`] are for reads that need not.
 pub async fn invoke<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Result<T, String> {
-    let answer = call(cmd, args).await;
+    let answer = read(cmd, args).await;
     if answer.is_ok() {
         changed();
     }
     answer
 }
 
-async fn call<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Result<T, String> {
+/// Call a command that only reads, once.
+pub async fn read<T: DeserializeOwned>(cmd: &str, args: &impl Serialize) -> Result<T, String> {
     let serializer = serde_wasm_bindgen::Serializer::json_compatible();
     let args = args.serialize(&serializer).map_err(|e| e.to_string())?;
     let result = if in_tauri() {
@@ -217,7 +218,7 @@ where
         let mine = generation.get_value();
         set_loading.set(true);
         spawn_local(async move {
-            let result = call::<T>(cmd, &args).await;
+            let result = read::<T>(cmd, &args).await;
             // None: what asked is gone (its panel was removed, or the screen was left).
             if generation.try_get_value() == Some(mine) {
                 set_data.set(Some(result));

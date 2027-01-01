@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-calendar-weather"
+description = "Enables the calendar_weather command without any pre-configured scope."
+commands.allow = ["calendar_weather"]
+
+[[permission]]
+identifier = "deny-calendar-weather"
+description = "Denies the calendar_weather command without any pre-configured scope."
+commands.deny = ["calendar_weather"]

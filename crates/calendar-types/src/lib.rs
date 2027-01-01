@@ -142,6 +142,44 @@ impl GeneralNote {
     }
 }
 
+/// What the sky does, as far as it changes how a day looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sky {
+    #[default]
+    Clear,
+    Cloudy,
+    Fog,
+    Rain,
+    Snow,
+}
+
+impl Sky {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Cloudy => "cloudy",
+            Self::Fog => "fog",
+            Self::Rain => "rain",
+            Self::Snow => "snow",
+        }
+    }
+}
+
+/// The weather now, at one place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Weather {
+    /// The town it is for.
+    pub place: String,
+    pub sky: Sky,
+    /// Degrees Celsius.
+    pub celsius: f64,
+    pub wind_kmh: f64,
+    /// Snow lies on the ground, whatever falls now.
+    #[serde(default)]
+    pub snow_lies: bool,
+}
+
 /// The Google OAuth client the owner saves, and the app's address. Its
 /// `Debug` leaves the secret out.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

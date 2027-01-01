@@ -1,0 +1,78 @@
+/* The opening's film (`src/opening`), over the whole window. Its colours are
+   the picture's own, the same in light and dark. */
+.opening {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  background: #0a1730;
+  color: #fff;
+  font-family: "Alegreya Sans", sans-serif;
+  touch-action: none;
+}
+.opening-gone {
+  opacity: 0;
+  transition: opacity 450ms ease-out;
+}
+.opening canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.opening-words {
+  position: absolute;
+  left: max(1.25rem, 5%, env(safe-area-inset-left));
+  top: max(3.25rem, 8%, calc(env(safe-area-inset-top) + 1.25rem));
+  max-width: min(27.5rem, 80%);
+  color: #0b0d13;
+  pointer-events: none;
+}
+.opening-light {
+  color: #fff;
+}
+.opening h2 {
+  margin: 0;
+  font-size: clamp(2.6rem, 7.4vmin, 5.5rem);
+  font-weight: 300;
+  line-height: 1.02;
+  letter-spacing: -0.015em;
+}
+.opening p {
+  margin: 0.6em 0 0;
+  font-size: clamp(1.2rem, 2.6vmin, 1.55rem);
+  line-height: 1.3;
+}
+.opening-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: #0a1730;
+}
+.opening-wait svg {
+  width: 6rem;
+  height: 6.6rem;
+  animation: opening-wait 2.4s ease-in-out infinite;
+}
+@keyframes opening-wait {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .opening-wait svg {
+    animation: none;
+  }
+}
+/* The Mac's window is still moved by its top. */
+.opening-drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2.5rem;
+}
+.opening-skip {
+  position: absolute;
+  right: max(1rem, 2.5%, env(safe-area-inset-right));
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+}

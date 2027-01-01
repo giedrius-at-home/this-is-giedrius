@@ -340,6 +340,7 @@ pub const PANELS: &[PanelDef] = &[
     panel(MONEY, "settings.money.avoidable", "Avoidable spending", Folded, || super::nudges::AvoidableCard().into_any()),
     panel(MONEY, "settings.money.timing", "When you buy", Folded, || super::nudges::TimingCard().into_any()),
     panel(APP, "settings.app.look", "Look", Open, || Look().into_any()),
+    panel(APP, "settings.app.opening", "Opening", Open, || crate::opening::OpeningCard().into_any()),
     panel(APP, "settings.app.updates", "Updates", Open, || Updates().into_any()),
     PanelDef {
         shown: Some(workspace_loaded),

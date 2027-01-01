@@ -2,9 +2,9 @@
 //! arguments as the UI sends them. The names are in `names.rs`, the one
 //! list of them.
 //!
-//! [`run`] answers [`PLAIN`] from Calendar's file alone. [`Parts::run`]
-//! answers the [`SERVER_ONLY`] ones too: they hold the Google secrets, the
-//! sign-in and the sync. A command answered never carries a token, the
+//! [`run`] answers [`PLAIN`] from Calendar's file alone, and
+//! [`ASKS_THE_WEB`] without it. [`Parts::run`] answers the [`SERVER_ONLY`]
+//! ones too: they hold the Google secrets, the sign-in and the sync. A command answered never carries a token, the
 //! client secret or a sign-in code.
 
 use std::path::PathBuf;
@@ -21,8 +21,9 @@ use this_is_giedrius_secrets::{self as secrets, Item, Secret};
 pub mod google;
 mod names;
 pub mod oauth;
+pub mod weather;
 
-pub use names::{PLAIN, SERVER_ONLY};
+pub use names::{ASKS_THE_WEB, PLAIN, SERVER_ONLY};
 
 use google::ListedCalendar;
 
@@ -47,9 +48,9 @@ fn syncing() -> MutexGuard<'static, ()> {
     SYNCING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether `cmd` is one of Calendar's commands, in either list.
+/// Whether `cmd` is one of Calendar's commands, in any list.
 pub fn is_calendar(cmd: &str) -> bool {
-    PLAIN.contains(&cmd) || SERVER_ONLY.contains(&cmd)
+    PLAIN.contains(&cmd) || ASKS_THE_WEB.contains(&cmd) || SERVER_ONLY.contains(&cmd)
 }
 
 fn ok<T: serde::Serialize>(result: Result<T, String>) -> Result<Value, String> {
@@ -114,7 +115,8 @@ fn status(service: &Service, today: &str) -> Res<Status> {
     status_of(service, today, client_saved, connected)
 }
 
-/// Run `cmd`, one of [`PLAIN`]; `None` when it is not one of these.
+/// Run `cmd`, one of [`PLAIN`] or [`ASKS_THE_WEB`]; `None` when it is in
+/// neither.
 pub fn run(
     service: &Service,
     cmd: &str,
@@ -130,6 +132,9 @@ pub fn run(
         "calendar_note" => ok(service.general_note()),
         "calendar_save_note" => {
             text("can").and_then(|can| ok(service.save_general_note(&can, &text("cannot")?, today)))
+        }
+        "calendar_weather" => {
+            text("place").and_then(|place| ok(weather::now(&place, &text("zone")?)))
         }
         _ => return None,
     })

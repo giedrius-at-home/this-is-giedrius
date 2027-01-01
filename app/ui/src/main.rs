@@ -20,6 +20,7 @@ mod format;
 mod layout;
 mod learn;
 mod moves;
+mod opening;
 mod pages;
 mod pairs;
 mod plots;
@@ -266,6 +267,7 @@ fn App() -> impl IntoView {
     provide_context(nav);
     provide_context(Apps(which, nav));
     settings::provide(which);
+    opening::provide(which.get_untracked() == Which::Home && !split::embedded());
     // What is typed in a field outlives a reload, until the app is closed.
     drafts::keep();
     // Back and forward, and a notification's link while the app is open.
@@ -348,6 +350,7 @@ fn App() -> impl IntoView {
             <split::SplitPane />
             <split::DropZones />
             <sidebar::PhoneBar />
+            <opening::Opening />
         </div>
     }
     .into_any()
