@@ -170,7 +170,7 @@ mod tests {
         let defs = panels();
         let ids: std::collections::HashSet<_> = defs.iter().map(|d| d.id).collect();
         assert_eq!(ids.len(), defs.len()); // ids are unique
-        assert_eq!(defs.len(), 66); // Money's own 33 and Settings' 33
+        assert_eq!(defs.len(), 67); // Money's own 33 and Settings' 34
         for d in &defs {
             assert!(
                 d.id.starts_with(d.page) && PAGES.contains(&d.page),

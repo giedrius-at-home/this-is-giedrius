@@ -33,7 +33,7 @@ const MENU_FROM: f64 = 1180.0;
 const MENU_FROM_SPLIT: f64 = 1800.0;
 /// The menu beside the chosen section.
 const MENU_PAGE: &str = "grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-8";
-const MENU: &str = "flat-section sticky top-10 grid gap-1";
+const MENU: &str = "card sticky top-10 grid gap-1";
 const MENU_ITEM: &str = "min-h-9 w-full rounded-sm px-3 py-1.5 text-left text-sm text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=on]:bg-contrast data-[state=on]:font-medium data-[state=on]:text-fg-on-contrast";
 /// Safety net: an open panel whose body rendered nothing takes no room. A
 /// panel's `shown` is the primary way to draw nothing.
@@ -52,9 +52,9 @@ const TOOL_WORD: &str = "h-6 px-2";
 /// Open: a small round button on the top edge of the panel's box.
 const FOLD_BUTTON: &str = "absolute -top-3 right-4 size-6 border border-border bg-card-strong";
 /// Folded: the whole row on the rule is the button.
-const FOLDED_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 text-left text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const FOLDED_ROW: &str = "card flex w-full min-w-0 items-center gap-3 text-left text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 /// Edit layout, a panel with nothing to show now: one muted row on the rule.
-const QUIET_ROW: &str = "flat-section flex w-full min-w-0 items-center gap-3 text-fg-muted";
+const QUIET_ROW: &str = "card flex w-full min-w-0 items-center gap-3 text-fg-muted";
 
 fn window_from(width: f64) -> bool {
     window()

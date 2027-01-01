@@ -58,6 +58,7 @@ pub enum Icon {
     Receipt,
     Lock,
     Clock,
+    Columns2,
     Loader,
     EyeOff,
     Eye,
@@ -108,7 +109,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the design system's page.
-    pub const ALL: [Self; 97] = [
+    pub const ALL: [Self; 98] = [
         Self::KeyRound,
         Self::Bell,
         Self::Palette,
@@ -169,6 +170,7 @@ impl Icon {
         Self::Receipt,
         Self::Lock,
         Self::Clock,
+        Self::Columns2,
         Self::Loader,
         Self::EyeOff,
         Self::Eye,
@@ -210,6 +212,9 @@ impl Icon {
 
     fn body(self) -> &'static str {
         match self {
+            Self::Columns2 => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>"#
+            }
             Self::Activity => {
                 r#"<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>"#
             }

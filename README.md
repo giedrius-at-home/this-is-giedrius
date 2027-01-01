@@ -11,8 +11,8 @@ One repository and one app for the owner's own tools, written in Rust
 - **Learn**: the owner's courses towards ML and data infrastructure. See
   [Learn](#learn).
 
-**Settings** is not one of them: the button in every app's header opens it,
-and there is one for all of them, sorted by what is set up and not by app
+**Settings** is not one of them: the button at the foot of the rail opens it
+(on a phone, the one in the app's header), and there is one for all of them, sorted by what is set up and not by app
 (`app/ui/src/settings.rs`): Banks (with closing a month, the import and the
 status), Keys (every key, password and token), AI, Notifications,
 Connections (Google Calendar, the phone and watch, Claude), Money, App and
@@ -20,7 +20,7 @@ Design system. What an app plans with (budgets, Move's plan) stays in the app.
 
 All are the same build: one server, one web app, one Mac app, behind one
 login at giedriusathome.com (`/#day`, `/#money`, `/#move` and `/#learn` open an app
-directly; the sidebar (a bottom bar on a phone) switches between them, and on a wide
+directly; the black rail (a bottom bar on a phone) switches between them, and on a wide
 window opens a second page beside the first, and tabs over the page keep
 several places at hand). That is the only address; the
 app would also open Money or Move straight away on a hostname that starts
@@ -35,15 +35,19 @@ checks for itself. The screens follow the web finance UI
 (finance.giedriusathome.com, `personal-site`): same sections, Tailwind classes,
 and the Python service's logic ported to Rust.
 
-The look is its own since 2026-12: a centered white sheet, near-black ink,
+The look is its own: a black rail of icons, the page as one rounded panel,
+white cards with one in colour, blue and pink, light by default or dark
+(Settings → App → Look, kept on the device),
 Atkinson Hyperlegible Next and Okabe–Ito chart colours. Every shared piece,
 and the research behind the rules, is shown in Settings → Design system
 (`app/ui/src/pages/design.rs`). A screen reuses a piece from `app/ui/src/ds`;
-one that is missing is added there first (`CLAUDE.md` has the rule).
+one that is missing is added there first (`app/ui/AGENTS.md` has the rule).
 
 Design: [docs/specs/2026-10-26-finance-assistant-rust-design.md](docs/specs/2026-10-26-finance-assistant-rust-design.md)
 
 ## Layout
+
+Where to change what, and how: `AGENTS.md` here and in each big folder.
 
 | Path | What |
 |---|---|

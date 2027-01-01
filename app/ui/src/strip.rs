@@ -147,8 +147,8 @@ pub fn TabStrip() -> impl IntoView {
                 let (page, name) = (spot.page.clone(), spot.name.clone());
                 view! {
                     <div class=cn([
-                        "flex min-w-24 max-w-52 shrink items-center rounded-md",
-                        if here { "bg-card-strong shadow-xs dark:border dark:border-fg/10 dark:bg-fg/10" } else { "text-fg-muted hover:bg-border" },
+                        "flex min-w-24 max-w-52 shrink items-center rounded-pill",
+                        if here { "bg-card-strong shadow-xs" } else { "text-fg-muted hover:bg-border" },
                     ])>
                         <button
                             type="button"
@@ -185,7 +185,7 @@ pub fn TabStrip() -> impl IntoView {
         // Over the window's drag strip, which would take the clicks.
         <nav
             aria-label="Open tabs"
-            class="tab-strip relative z-[41] hidden shrink-0 items-center gap-1 overflow-x-auto px-6 pt-2 sm:flex"
+            class="relative z-[41] hidden shrink-0 items-center gap-1 overflow-x-auto px-6 pt-3 sm:flex"
             data-tauri-drag-region=""
         >
             {tabs}

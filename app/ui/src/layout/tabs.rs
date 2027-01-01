@@ -151,6 +151,7 @@ pub fn Tabs(
             .into_iter()
             .enumerate()
             .map(|(i, tab)| {
+                let icon = (app.icon)(&tab.id);
                 let id = StoredValue::new(tab.id);
                 let on = move || id.with_value(|id| place.shown() == *id);
                 let title = if i < 9 {
@@ -176,6 +177,7 @@ pub fn Tabs(
                                 .scroll_into_view_with_scroll_into_view_options(&options);
                         }
                     >
+                        <Lucide icon=icon size=16 />
                         {tab.name}
                     </button>
                 }

@@ -1,12 +1,12 @@
 //! Saved pairs: two pages that are looked at together, kept under a name in
-//! the sidebar so both open at once. A pair is saved from the header of the
+//! the rail so both open at once. A pair is saved from the header of the
 //! second side and lives on this device.
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::browser;
-use crate::ds::{Button, Icon, Lucide, Size, Variant, cn};
+use crate::ds::{Button, Icon, Lucide, RailMenu, Size, Variant};
 use crate::sidebar::{self, Nav};
 use crate::split::Split;
 use crate::{Apps, Which};
@@ -129,7 +129,7 @@ pub fn SavePair() -> impl IntoView {
         <Button
             variant=Variant::Ghost
             size=Size::Sm
-            title="Keep these two pages in the sidebar, to open both at once"
+            title="Keep these two pages on the rail, to open both at once"
             attr:aria-pressed=move || saved().to_string()
             disabled=Signal::derive(move || on_screen.with(Option::is_none))
             on_click=Callback::new(move |_| {
@@ -143,56 +143,56 @@ pub fn SavePair() -> impl IntoView {
     }
 }
 
-/// The sidebar's list of pairs; nothing until one is saved.
+/// The rail's list of pairs; nothing until one is saved.
 #[component]
 pub fn SavedPairs() -> impl IntoView {
     let Apps(which, nav) = expect_context::<Apps>();
     let split = expect_context::<Split>();
     let pairs = expect_context::<Pairs>().0;
+    let shown = RwSignal::new(false);
+    let any = Memo::new(move |_| pairs.with(|p| !p.is_empty()));
     let open = move |pair: &Pair| {
+        shown.set(false);
         sidebar::ask(nav, pair.first.app(), &pair.first.page);
         which.set(pair.first.app());
         split.open(pair.second.app(), pair.second.page.clone());
     };
+    let rows = move || {
+        pairs
+            .get()
+            .into_iter()
+            .map(|pair| {
+                let (name, title) = (pair.name(), pair.whole_name());
+                let remove = format!("Remove the pair {name}");
+                let forget = pair.clone();
+                view! {
+                    <div class="flex min-w-0 items-center gap-1">
+                        <Button
+                            variant=Variant::Ghost
+                            size=Size::Sm
+                            class="min-w-0 flex-1 justify-start text-fg"
+                            title=title
+                            on_click=Callback::new(move |_| open(&pair))
+                        >
+                            <span class="truncate">{name.clone()}</span>
+                        </Button>
+                        <Button
+                            variant=Variant::Ghost
+                            size=Size::IconSm
+                            label=remove
+                            title="Remove pair"
+                            on_click=Callback::new(move |_| pairs.update(|p| toggle(p, forget.clone())))
+                        >
+                            <Lucide icon=Icon::X size=13 />
+                        </Button>
+                    </div>
+                }
+            })
+            .collect_view()
+    };
     move || {
-        let all = pairs.get();
-        (!all.is_empty()).then(|| {
-            view! {
-                <div role="group" aria-label="Saved pairs" class="hidden gap-0.5 lg:grid">
-                    <span class="px-3 pb-1 text-xs font-semibold text-fg-muted">"Saved pairs"</span>
-                    {all
-                        .into_iter()
-                        .map(|pair| {
-                            let (name, title) = (pair.name(), pair.whole_name());
-                            let forget = pair.clone();
-                            view! {
-                                <div class="group flex min-w-0 items-center rounded-md hover:bg-border dark:hover:bg-fg/10">
-                                    <button
-                                        type="button"
-                                        title=title
-                                        class="min-h-9 min-w-0 flex-1 truncate rounded-md px-3 text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
-                                        on:click=move |_| open(&pair)
-                                    >
-                                        {name.clone()}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        aria-label=format!("Remove the pair {name}")
-                                        title="Remove pair"
-                                        class=cn([
-                                            "mr-1 flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 hover:bg-border",
-                                            "group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring",
-                                        ])
-                                        on:click=move |_| pairs.update(|p| toggle(p, forget.clone()))
-                                    >
-                                        <Lucide icon=Icon::X size=13 />
-                                    </button>
-                                </div>
-                            }
-                        })
-                        .collect_view()}
-                </div>
-            }
+        any.get().then(|| {
+            view! { <RailMenu icon=Icon::Columns2 name="Saved pairs" open=shown>{rows}</RailMenu> }
         })
     }
 }

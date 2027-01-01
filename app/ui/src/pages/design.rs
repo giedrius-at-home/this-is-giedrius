@@ -19,10 +19,10 @@ use crate::ds::{
     Alert, BOARD, BOARD_CARD, Badge, BoardColumn, Button, Card, CardDescription, CardHeader,
     CardTitle, CardTone, Checkbox, ChoiceChip, Confirm, EmptyState, ExternalLink, Eyebrow, Facts,
     FactsRow, Field, GoButton, HeaderButton, Heading, Help, Icon, Input, Lucide, METRIC_STRIP,
-    Metric, Money, MonthSwitcher, MultiSelect, PanelFrame, Popup, SUGGESTION_GRID, SWITCHER,
-    SecretField, SegmentedControl, Select, SidePanel, Size, Skeleton, Slider, Spinner, Stat,
-    StepState, Suggestion, Switch, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER, TCELL, TCELL_NUM,
-    TEXT_AREA, TH, TH_NUM, TROW, Table, TextLink, Tone, Variant, cn, step_class,
+    Metric, Money, MonthSwitcher, MultiSelect, PanelFrame, Popup, RailButton, RailMenu,
+    SUGGESTION_GRID, SWITCHER, SecretField, SegmentedControl, Select, SidePanel, Size, Skeleton,
+    Slider, Spinner, Stat, StepState, Suggestion, Switch, TABLE_CONTAINER, TABS_LIST, TABS_TRIGGER,
+    TCELL, TCELL_NUM, TEXT_AREA, TH, TH_NUM, TROW, Table, TextLink, Tone, Variant, cn, step_class,
 };
 
 const PARTS: [&str; 8] = [
@@ -100,7 +100,7 @@ fn Row(#[prop(into)] name: String, children: Children) -> impl IntoView {
 const RULES: [(&str, &str, &str, &str); 10] = [
     (
         "One thing in the middle",
-        "A single centered sheet holds each screen; nothing competes with it.",
+        "One panel in a black frame holds each screen, with one card in colour on it.",
         "Palmer and colleagues: a single object is preferred at the frame's center.",
         "https://palmerlab.berkeley.edu/spatial.html",
     ),
@@ -112,7 +112,7 @@ const RULES: [(&str, &str, &str, &str); 10] = [
     ),
     (
         "High contrast",
-        "Near-black ink on white; muted text stays above 4.5:1.",
+        "Near-black ink on white, or white on charcoal; muted text stays above 4.5:1.",
         "Reber, Schwarz and Winkielman 2004: what is easy to see is liked more.",
         "https://pages.ucsd.edu/~pwinkielman/reber-schwarz-winkielman-beauty-PSPR-2004.pdf",
     ),
@@ -130,7 +130,7 @@ const RULES: [(&str, &str, &str, &str); 10] = [
     ),
     (
         "Corners that nest",
-        "Outer radius is larger than inner: sheet 24, box 16, field 12, small 8.",
+        "Outer radius is larger than inner: panel and card 24, box 16, field 12, small 8.",
         "A drawing rule: outer radius = inner radius + the padding between them.",
         "https://jakub.kr/work/concentric-border-radius",
     ),
@@ -306,6 +306,7 @@ fn Actions() -> impl IntoView {
     ];
     let sizes = [("Sm", Size::Sm), ("Md", Size::Md), ("Lg", Size::Lg)];
     let tab = RwSignal::new(0_usize);
+    let rail_list = RwSignal::new(false);
     view! {
         <Group title="Button" about="One primary action in a view. Rest, loading and disabled; hover, press and focus by using it.">
             {variants
@@ -348,6 +349,15 @@ fn Actions() -> impl IntoView {
             <Row name="Confirm">
                 <Confirm label="Delete" question="Delete it?" on_yes=Callback::new(|()| {}) />
             </Row>
+        </Group>
+        <Group title="Rail" about="The apps, on the black frame beside every page. Point at an icon for its name.">
+            <div class="app-frame flex w-17 flex-col items-center gap-2 rounded-xl py-4 text-rail-fg/65">
+                <RailButton icon=Icon::Wallet name="Money" on=Signal::stored(true) on_click=Callback::new(|_| {}) />
+                <RailButton icon=Icon::Activity name="Move" on_click=Callback::new(|_| {}) />
+                <RailMenu icon=Icon::Columns2 name="Saved pairs" open=rail_list>
+                    <p class=cn([HINT, "p-2"])>"A short list"</p>
+                </RailMenu>
+            </div>
         </Group>
         <Group title="Tabs and steps">
             <Row name="Tabs">

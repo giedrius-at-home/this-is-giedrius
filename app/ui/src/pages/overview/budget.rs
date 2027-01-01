@@ -810,7 +810,7 @@ fn panel(report: &Dashboard, selection: &str, s: PanelState) -> AnyView {
     });
 
     view! {
-        <section class="flat-section min-w-0 text-fg" aria-label="Monthly budget">
+        <section class="card min-w-0 text-fg" aria-label="Monthly budget">
             <header class="flex flex-col items-start justify-between gap-5 pb-6 sm:flex-row sm:items-center">
                 <div>
                     <h2 class=PAGE_TITLE>"Monthly budget"</h2>

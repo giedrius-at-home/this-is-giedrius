@@ -130,7 +130,22 @@ export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
 export function origin() { return location.origin; }
 export function set_accent(name) { document.documentElement.dataset.accent = name; }
-export function set_sidebar(state) { document.documentElement.dataset.sidebar = state; }
+// Light, dark, or as the system is; kept on this device. Every window of the
+// app follows, the second side of a split too.
+const night = matchMedia('(prefers-color-scheme: dark)');
+export function look() { return remembered('look') || 'light'; }
+export function show_look() {
+  const wanted = look();
+  const dark = wanted === 'dark' || (wanted === 'system' && night.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0b0c0e' : '#eff0f3');
+}
+export function set_look(wanted) { remember('look', wanted); show_look(); }
+export function follow_look() {
+  show_look();
+  night.addEventListener('change', show_look);
+  window.addEventListener('storage', (e) => { if (e.key === 'look') show_look(); });
+}
 export function set_title(title) { document.title = title; }
 export function host_name() { return location.hostname; }
 // Leave for `address` in this tab (a sign-in that comes back here).
@@ -212,8 +227,11 @@ extern "C" {
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
-    /// `open` or `folded`: styles read it as `data-sidebar`.
-    pub fn set_sidebar(state: &str);
+    /// `light`, `dark` or `system`: what the owner chose on this device.
+    pub fn look() -> String;
+    pub fn set_look(wanted: &str);
+    /// Show the chosen look, now and whenever it or the system changes.
+    pub fn follow_look();
     pub fn set_title(title: &str);
     pub fn host_name() -> String;
     /// Open `address` in this tab.

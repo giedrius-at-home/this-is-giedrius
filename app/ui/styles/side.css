@@ -69,8 +69,11 @@ html.glass .side-panel-head {
 
 @media (width >= 40rem) {
   .side-panel {
+    inset-block: 0.5rem;
+    right: 0.5rem;
     width: var(--side-panel-width);
-    border-left: 1px solid var(--ds-border);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--radius-xl);
     box-shadow: var(--shadow-pop);
     transition: width 240ms var(--ease-standard);
     animation-name: side-panel-in;
@@ -88,7 +91,7 @@ html.glass .side-panel-head {
     display: inline-flex;
   }
   .side-panel[data-enlarged] {
-    width: 100%;
+    width: calc(100% - 1rem);
   }
   /* Lines stay readable: the content keeps to the middle. */
   .side-panel[data-enlarged] > * {

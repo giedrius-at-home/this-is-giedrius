@@ -2,17 +2,19 @@
   "theme": {
     "dark": {
       "$type": "color",
-      "page": { "$value": { "colorSpace": "oklch", "components": [0.165, 0.02, 277] } },
-      "card": { "$value": { "colorSpace": "oklch", "components": [0.21, 0.022, 277] } },
-      "card-strong": { "$value": { "colorSpace": "oklch", "components": [0.225, 0.023, 277] } },
-      "card-muted": { "$value": { "colorSpace": "oklch", "components": [0.245, 0.025, 277] } },
-      "contrast": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.002, 260] } },
-      "fg": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.002, 260] } },
-      "fg-muted": { "$value": { "colorSpace": "oklch", "components": [0.76, 0.03, 280] } },
-      "fg-on-contrast": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.02, 277] } },
-      "border": { "$value": { "colorSpace": "oklch", "components": [0.36, 0.032, 280] } },
-      "line": { "$value": { "colorSpace": "oklch", "components": [0.31, 0.03, 280] } },
-      "soft": { "$value": { "colorSpace": "oklch", "components": [0.29, 0.036, 282] } },
+      "page": { "$value": { "colorSpace": "oklch", "components": [0.155, 0.006, 252] } },
+      "card": { "$value": { "colorSpace": "oklch", "components": [0.195, 0.008, 252] } },
+      "card-strong": { "$value": { "colorSpace": "oklch", "components": [0.215, 0.009, 252] } },
+      "card-muted": { "$value": { "colorSpace": "oklch", "components": [0.245, 0.01, 252] } },
+      "rail": { "$value": { "colorSpace": "oklch", "components": [0, 0, 0] } },
+      "rail-fg": { "$value": { "colorSpace": "oklch", "components": [1, 0, 0] } },
+      "contrast": { "$value": { "colorSpace": "oklch", "components": [0.965, 0.003, 252] } },
+      "fg": { "$value": { "colorSpace": "oklch", "components": [0.965, 0.003, 252] } },
+      "fg-muted": { "$value": { "colorSpace": "oklch", "components": [0.745, 0.012, 252] } },
+      "fg-on-contrast": { "$value": { "colorSpace": "oklch", "components": [0.17, 0.008, 252] } },
+      "border": { "$value": { "colorSpace": "oklch", "components": [0.34, 0.012, 252] } },
+      "line": { "$value": { "colorSpace": "oklch", "components": [0.285, 0.01, 252] } },
+      "soft": { "$value": { "colorSpace": "oklch", "components": [0.285, 0.012, 252] } },
       "positive": { "$value": "{primitive.green.400 }" },
       "negative": { "$value": "{primitive.coral.400 }" },
       "warning": { "$value": "{primitive.amber.500 }" },
@@ -30,8 +32,8 @@
       "chart-fixed": { "$value": { "colorSpace": "oklch", "components": [0.64, 0.0155, 93.1] } },
       "chart-free": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.0099, 114.51] } },
       "chart-limit": { "$value": { "colorSpace": "oklch", "components": [0.6197, 0.0197, 92.79] } },
-      "chart-grid": { "$value": { "colorSpace": "oklch", "components": [0.31, 0.03, 280] } },
-      "chart-axis": { "$value": { "colorSpace": "oklch", "components": [0.74, 0.01, 260] } }
+      "chart-grid": { "$value": { "colorSpace": "oklch", "components": [0.285, 0.01, 252] } },
+      "chart-axis": { "$value": { "colorSpace": "oklch", "components": [0.74, 0.01, 252] } }
     }
   }
 }
