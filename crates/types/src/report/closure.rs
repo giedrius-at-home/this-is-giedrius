@@ -435,6 +435,23 @@ pub struct PlanAccount {
     pub spare: Decimal,
     /// `keep − balance`, floored at zero.
     pub short: Decimal,
+    /// What the plan would keep; set only while the owner's own amount
+    /// replaces it in `keep`.
+    #[serde(default)]
+    pub suggested_keep: Option<Decimal>,
+}
+
+/// The owner's own amount to keep on an account for one month, in place of
+/// the suggested one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct KeepOverride {
+    pub account_id: String,
+    /// `YYYY-MM-01`.
+    pub month: String,
+    /// Left out or null goes back to the suggestion.
+    #[serde(default)]
+    pub amount: Option<Decimal>,
 }
 
 /// One transfer the plan asks for.

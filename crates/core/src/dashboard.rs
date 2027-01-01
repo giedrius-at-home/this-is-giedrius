@@ -250,6 +250,7 @@ pub fn dashboard(
                     salary_account_id: snap.settings.salary_account_id.as_deref(),
                     expected_unplanned,
                     predicted_bills: &predicted_bills,
+                    keep_overrides: &snap.keep_overrides,
                 },
             ))
         })

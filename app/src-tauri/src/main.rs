@@ -24,7 +24,7 @@ use this_is_giedrius_types::gateway::{
 };
 use this_is_giedrius_types::plot::{PlotData, PlotSpec};
 use this_is_giedrius_types::report::closure::{
-    AccountRoleDraft, ClosureAction, ClosureView, UnclassifiedAccounts,
+    AccountRoleDraft, ClosureAction, ClosureView, KeepOverride, UnclassifiedAccounts,
 };
 use this_is_giedrius_types::report::events::{CalendarImport, EventsView};
 use this_is_giedrius_types::report::review::{TransactionSearchQuery, TransactionSearchResult};
@@ -338,6 +338,11 @@ fn plot_query(service: State<'_, Service>, spec: PlotSpec) -> Result<PlotData, S
 #[tauri::command(async)]
 fn save_account_role(service: State<'_, Service>, role: AccountRoleDraft) -> Result<(), String> {
     traced("save_account_role", service.save_account_role(role))
+}
+
+#[tauri::command(async)]
+fn save_keep_override(service: State<'_, Service>, keep: KeepOverride) -> Result<(), String> {
+    traced("save_keep_override", service.save_keep_override(keep))
 }
 
 #[tauri::command(async)]
@@ -674,6 +679,7 @@ fn main() {
             save_ui_layout,
             plot_query,
             save_account_role,
+            save_keep_override,
             unclassified_accounts,
             manage_workspace,
             banks,

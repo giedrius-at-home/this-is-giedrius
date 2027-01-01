@@ -18,7 +18,7 @@ use move_types as mv;
 use this_is_giedrius_types::{gateway as gw, report::closure as cl, report::review as rv};
 
 /// Every command a tool may change something with.
-pub const WRITES: [&str; 56] = [
+pub const WRITES: [&str; 57] = [
     "set_avoidable_group",
     "save_budget_plan",
     "save_spending_group",
@@ -42,6 +42,7 @@ pub const WRITES: [&str; 56] = [
     "start_wish",
     "save_wish_settings",
     "save_account_role",
+    "save_keep_override",
     "save_personal_choice",
     "set_transaction_category",
     "review_decisions",
@@ -216,6 +217,15 @@ pub const TOOLS: &[Tool] = &[
         takes: |g| one::<cl::AccountRoleDraft>(g, "role", ""),
         required: &["role"],
         run: |a, on| pass(a, on, "save_account_role"),
+    },
+    Tool {
+        name: "money_save_keep_override",
+        title: "Set your own amount to keep",
+        description: "Replace the money plan's suggested \"keep\" amount of a spending account for one month (YYYY-MM-01) with the owner's own; leave out the amount to go back to the suggestion.",
+        kind: Kind::Write,
+        takes: |g| one::<cl::KeepOverride>(g, "keep", ""),
+        required: &["keep"],
+        run: |a, on| pass(a, on, "save_keep_override"),
     },
     // Money: transactions and review.
     Tool {

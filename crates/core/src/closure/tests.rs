@@ -150,6 +150,7 @@ pub(crate) fn snapshot(
         subscription_rules: Vec::new(),
         declined_bill_matches: HashSet::new(),
         deferred_sources: HashSet::new(),
+        keep_overrides: Vec::new(),
         account_roles: roles
             .iter()
             .map(|r| (r.account_id.clone(), r.clone()))

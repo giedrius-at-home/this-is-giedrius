@@ -21,6 +21,7 @@ const TABLES: &str = "
 CREATE TABLE month_periods (month TEXT PRIMARY KEY, revision INTEGER NOT NULL,
     updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
 CREATE TABLE account_roles (account_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL);
+CREATE TABLE keep_overrides (account_id TEXT NOT NULL, month TEXT NOT NULL, payload_json TEXT NOT NULL, PRIMARY KEY (account_id, month));
 CREATE TABLE pots (pot_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL);
 CREATE TABLE pot_entries (entry_id TEXT PRIMARY KEY, pot_id TEXT NOT NULL,
     month TEXT NOT NULL, payload_json TEXT NOT NULL);
@@ -538,6 +539,44 @@ fn a_via_route_is_one_hop_and_replans_open_transfers() {
             .as_deref(),
         Some("revolut")
     );
+}
+
+#[test]
+fn an_own_keep_amount_is_saved_checked_and_cleared() {
+    let mut conn = db();
+    conn.execute_batch(include_str!("../../../../storage/src/keep_overrides.sql"))
+        .unwrap();
+    let snap = snapshot(vec![account("abn")], Vec::new(), &[]);
+    let now = "2026-10-01T10:00:00Z";
+    let draft = |id: &str, month: &str, amount: Option<&str>| KeepOverride {
+        account_id: id.into(),
+        month: month.into(),
+        amount: amount.map(|a| a.parse().unwrap()),
+    };
+    for (bad, message) in [
+        (draft("nope", "2026-10-01", Some("1")), "unknown account"),
+        (draft("abn", "2026-10-02", Some("1")), "invalid month"),
+        (draft("abn", "2026-10-01", Some("-1")), "invalid amount"),
+    ] {
+        let refused = write(&mut conn, now, |w| save_keep_override(w, &snap, bad));
+        assert_eq!(error(refused), message);
+    }
+    let rows = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT count(*) FROM keep_overrides", [], |r| r.get(0))
+            .unwrap()
+    };
+    for amount in ["10", "12.50"] {
+        write(&mut conn, now, |w| {
+            save_keep_override(w, &snap, draft("abn", "2026-10-01", Some(amount)))
+        })
+        .unwrap();
+    }
+    assert_eq!(rows(&conn), 1);
+    write(&mut conn, now, |w| {
+        save_keep_override(w, &snap, draft("abn", "2026-10-01", None))
+    })
+    .unwrap();
+    assert_eq!(rows(&conn), 0);
 }
 
 #[test]

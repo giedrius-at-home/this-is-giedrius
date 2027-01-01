@@ -1037,6 +1037,14 @@ impl Service {
         self.write(|w, snap| crate::writes::closure::save_account_role(w, snap, role))
     }
 
+    /// The owner's own "keep" amount of an account for a month.
+    pub fn save_keep_override(
+        &self,
+        keep: this_is_giedrius_types::report::closure::KeepOverride,
+    ) -> Result<(), String> {
+        self.write(|w, snap| crate::writes::closure::save_keep_override(w, snap, keep))
+    }
+
     /// Accounts without a role, and outflows that look like savings transfers.
     pub fn unclassified_accounts(&self) -> Result<UnclassifiedAccounts, String> {
         self.read(|_, snap| Ok(crate::closure::unclassified_accounts(snap)))

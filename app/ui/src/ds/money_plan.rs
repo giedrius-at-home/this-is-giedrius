@@ -5,11 +5,18 @@
 use std::collections::HashMap;
 
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use rust_decimal::Decimal;
+use serde::Serialize;
 use this_is_giedrius_types::report::allocation::spare_split;
-use this_is_giedrius_types::report::closure::{AccountRoleKind, MoneyPlan, PlanAccount, PlanMove};
+use this_is_giedrius_types::report::closure::{
+    AccountRoleKind, KeepOverride, MoneyPlan, PlanAccount, PlanMove,
+};
 
-use super::{Metric, Stat, TABLE_CONTAINER, TCELL, TH, TROW, Table, Tone, cn, money};
+use super::{
+    Button, Input, Metric, Size, Stat, TABLE_CONTAINER, TCELL, TH, TROW, Table, Tone, Variant, cn,
+    money,
+};
 
 /// `(label, value, warns)` of an account's standing column.
 pub fn standing(account: &PlanAccount, salary: bool) -> (&'static str, Decimal, bool) {
@@ -24,6 +31,89 @@ pub fn standing(account: &PlanAccount, salary: bool) -> (&'static str, Decimal, 
         ("To send on", account.spare, false)
     } else {
         ("Spare", account.spare, false)
+    }
+}
+
+/// What was typed as an amount to keep: `12,50` or `12.50`, not negative.
+pub fn typed_amount(text: &str) -> Option<Decimal> {
+    let amount: Decimal = text.trim().replace(',', ".").parse().ok()?;
+    (!amount.is_sign_negative() && amount.scale() <= 2).then_some(amount)
+}
+
+#[derive(Serialize)]
+struct KeepArgs {
+    keep: KeepOverride,
+}
+
+/// An account's "keep": the amount, opening into a field for the owner's
+/// own; their own shows the suggestion under it, with the way back.
+#[component]
+pub fn KeepAmount(
+    /// The amount in force, as shown.
+    shown: String,
+    /// What the field starts with.
+    start: String,
+    /// The suggestion, while the owner's own amount replaces it.
+    suggested: Option<String>,
+    /// For the field's and buttons' names.
+    account: String,
+    /// `None` goes back to the suggestion.
+    on_save: Callback<Option<Decimal>>,
+) -> impl IntoView {
+    let editing = RwSignal::new(false);
+    let text = RwSignal::new(start.clone());
+    let label = StoredValue::new(format!("Amount to keep on {account}"));
+    let shown = StoredValue::new(shown);
+    let start = StoredValue::new(start);
+    view! {
+        {move || {
+            if editing.get() {
+                view! {
+                    <span class="flex justify-end gap-1">
+                        <Input value=text kind="text" label=label.get_value() class="w-24 text-right" />
+                        <Button
+                            size=Size::Sm
+                            disabled=Signal::derive(move || typed_amount(&text.get()).is_none())
+                            on_click=Callback::new(move |_| {
+                                if let Some(amount) = typed_amount(&text.get_untracked()) {
+                                    editing.set(false);
+                                    on_save.run(Some(amount));
+                                }
+                            })
+                        >
+                            "Save"
+                        </Button>
+                        <Button size=Size::Sm variant=Variant::Ghost on_click=Callback::new(move |_| editing.set(false))>
+                            "Cancel"
+                        </Button>
+                    </span>
+                }
+                .into_any()
+            } else {
+                view! {
+                    <Button
+                        size=Size::Sm
+                        variant=Variant::Ghost
+                        title="Set your own amount"
+                        on_click=Callback::new(move |_| {
+                            text.set(start.get_value());
+                            editing.set(true);
+                        })
+                    >
+                        {shown.get_value()}
+                    </Button>
+                }
+                .into_any()
+            }
+        }}
+        {suggested.map(|suggested| view! {
+            <small class="block font-normal text-fg-muted">
+                "Suggested " {suggested} " "
+                <Button size=Size::Sm variant=Variant::Ghost on_click=Callback::new(move |_| on_save.run(None))>
+                    "Use it"
+                </Button>
+            </small>
+        })}
     }
 }
 
@@ -102,6 +192,9 @@ pub fn MoneyPlanFields(
 ) -> impl IntoView {
     let unit = plan.currency.clone();
     let salary = salary_account(&plan);
+    let app = crate::state();
+    let error = RwSignal::new(String::new());
+    let month = plan.month.clone();
     let cell = cn([TCELL, "text-right tabular-nums whitespace-nowrap"]);
     let rows = plan
         .accounts
@@ -115,6 +208,32 @@ pub fn MoneyPlanFields(
                 .map(|(part, _)| part.to_lowercase())
                 .collect::<Vec<_>>()
                 .join(", ");
+            let (id, month) = (account.account_id.clone(), month.clone());
+            let on_save = Callback::new(move |amount: Option<Decimal>| {
+                let keep = KeepOverride {
+                    account_id: id.clone(),
+                    month: month.clone(),
+                    amount,
+                };
+                error.set(String::new());
+                spawn_local(async move {
+                    match crate::api::invoke::<()>("save_keep_override", &KeepArgs { keep }).await {
+                        Ok(()) => app.refresh(),
+                        Err(e) => error.set(e),
+                    }
+                });
+            });
+            let keep_cell = (account.role == AccountRoleKind::Spending).then(|| {
+                view! {
+                    <KeepAmount
+                        shown=money(account.keep, &unit)
+                        start=account.keep.round_dp(2).to_string()
+                        suggested=account.suggested_keep.map(|v| money(v, &unit))
+                        account=account.name.clone()
+                        on_save=on_save
+                    />
+                }
+            });
             view! {
                 <tr class=TROW>
                     <th scope="row" class=cn([TCELL, "text-left font-medium"])>
@@ -122,7 +241,7 @@ pub fn MoneyPlanFields(
                         {(!keep.is_empty()).then(|| view! { <small class="block font-normal text-fg-muted">{keep}</small> })}
                     </th>
                     <td class=cell.clone()>{money(account.balance, &unit)}</td>
-                    <td class=cell.clone()>{(account.keep > Decimal::ZERO).then(|| money(account.keep, &unit))}</td>
+                    <td class=cell.clone()>{keep_cell}</td>
                     <td class=cn([cell.as_str(), if warn { "text-over-fg" } else { "" }])>
                         {(!label.is_empty()).then(|| view! {
                             <small class="mr-1 font-normal text-fg-muted">{label}</small>
@@ -302,6 +421,10 @@ pub fn MoneyPlanFields(
     view! {
         <div class="grid gap-4">
             {table}
+            {move || {
+                let e = error.get();
+                (!e.is_empty()).then(|| view! { <p role="alert" class="text-sm text-over-fg">{e}</p> })
+            }}
             {why}
             <div class="grid gap-1">{transfer_rows_view}</div>
             {savings}
@@ -344,6 +467,7 @@ mod tests {
             needs: (keep - balance).max(Decimal::ZERO),
             spare: (balance - keep).max(Decimal::ZERO),
             short: (keep - balance).max(Decimal::ZERO),
+            suggested_keep: None,
         }
     }
 
@@ -401,6 +525,15 @@ mod tests {
             transfer_rows(&direct, &names),
             vec![("To Savings".to_owned(), d("50"))]
         );
+    }
+
+    #[test]
+    fn typed_amounts_take_a_comma_and_refuse_negatives() {
+        assert_eq!(typed_amount(" 12,50 "), Some(d("12.50")));
+        assert_eq!(typed_amount("0"), Some(Decimal::ZERO));
+        assert_eq!(typed_amount("-1"), None);
+        assert_eq!(typed_amount("1.234"), None);
+        assert_eq!(typed_amount("a lot"), None);
     }
 
     #[test]

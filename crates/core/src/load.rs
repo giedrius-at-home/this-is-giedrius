@@ -62,6 +62,8 @@ pub struct Snapshot {
     pub declined_bill_matches: HashSet<(String, String)>,
     pub deferred_sources: HashSet<String>,
     pub account_roles: BTreeMap<String, AccountRole>,
+    /// The owner's own "keep" amounts.
+    pub keep_overrides: Vec<this_is_giedrius_types::report::closure::KeepOverride>,
     /// Month closures, oldest month first.
     pub month_periods: Vec<this_is_giedrius_types::report::closure::MonthPeriod>,
     /// When each transaction was first seen (`firefly:<id>` → instant).
@@ -175,6 +177,10 @@ impl Snapshot {
             .into_iter()
             .map(|r| (r.account_id.clone(), r))
             .collect(),
+            keep_overrides: payloads(
+                conn,
+                "SELECT payload_json FROM keep_overrides ORDER BY month, account_id",
+            )?,
             month_periods: payloads(
                 conn,
                 "SELECT payload_json FROM month_periods ORDER BY month",

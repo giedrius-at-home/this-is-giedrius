@@ -13,7 +13,7 @@ use this_is_giedrius_types::gateway::{
 use this_is_giedrius_types::report::Currency;
 use this_is_giedrius_types::report::allocation::CurrencyAllocation;
 use this_is_giedrius_types::report::closure::{
-    AccountRoleKind, MoneyPlan, PlanAccount, PlanMove, PredictedBill, SavingsStanding,
+    AccountRoleKind, KeepOverride, MoneyPlan, PlanAccount, PlanMove, PredictedBill, SavingsStanding,
 };
 use this_is_giedrius_types::report::plans::{PlanStatus, PlannedPaymentView};
 
@@ -44,6 +44,8 @@ pub struct PlanInputs<'a> {
     /// Varying bills predicted from past months; one still to pay this
     /// month is kept on its account.
     pub predicted_bills: &'a [PredictedBill],
+    /// The owner's own "keep" amounts, of any month.
+    pub keep_overrides: &'a [KeepOverride],
 }
 
 /// Σ `saved` of planned one-off wishes in `currency`: money that must stay
@@ -182,7 +184,15 @@ pub fn money_plan(input: &PlanInputs<'_>) -> MoneyPlan {
                 }
             }
         }
-        let keep: Decimal = parts.iter().map(|(_, v)| *v).sum();
+        let suggested: Decimal = parts.iter().map(|(_, v)| *v).sum();
+        let month_text = month.to_string();
+        let own = input
+            .keep_overrides
+            .iter()
+            .find(|o| o.account_id == id && o.month == month_text)
+            .and_then(|o| o.amount)
+            .filter(|_| role == AccountRoleKind::Spending);
+        let keep = own.unwrap_or(suggested);
         let balance = account.balance.amount;
         let salary = input.salary_account_id == Some(id);
         accounts.push(PlanAccount {
@@ -199,6 +209,7 @@ pub fn money_plan(input: &PlanInputs<'_>) -> MoneyPlan {
             },
             spare: (balance - keep).max(Decimal::ZERO),
             short: (keep - balance).max(Decimal::ZERO),
+            suggested_keep: own.map(|_| suggested),
         });
     }
 
@@ -543,6 +554,7 @@ mod tests {
             expected_unplanned: Decimal::ZERO,
             predicted_bills: &[],
             event_needs: &[],
+            keep_overrides: &[],
         })
     }
 
@@ -648,6 +660,7 @@ mod tests {
                 salary_account_id: Some("firefly:1"),
                 expected_unplanned: d("150"),
                 predicted_bills: bills,
+                keep_overrides: &[],
             })
         };
         let unpaid = make(&[bill(false)]);
@@ -677,6 +690,50 @@ mod tests {
         let swedbank = plan.accounts.iter().find(|a| a.name == "Swedbank").unwrap();
         assert_eq!(swedbank.spare, d("7"));
         assert!(plan.moves.iter().all(|m| m.from_account_id == "firefly:1"));
+    }
+
+    #[test]
+    fn the_owners_own_keep_replaces_the_suggestion_for_its_month_only() {
+        let (accounts, roles) = setup();
+        let refs: Vec<&Account> = accounts.iter().collect();
+        let allocation = allocation();
+        let budget = budget();
+        let make = |month: &str| {
+            let overrides = [KeepOverride {
+                account_id: "firefly:415".into(),
+                month: month.into(),
+                amount: Some(d("120")),
+            }];
+            money_plan(&PlanInputs {
+                as_of: date(2026, 11, 1),
+                allocation: &allocation,
+                budget: Some(&budget),
+                payments: &[],
+                accounts: &refs,
+                roles: &roles,
+                wishes: &[],
+                event_needs: &[],
+                salary_account_id: Some("firefly:1"),
+                expected_unplanned: Decimal::ZERO,
+                predicted_bills: &[],
+                keep_overrides: &overrides,
+            })
+        };
+        let groceries = |plan: &MoneyPlan| {
+            plan.accounts
+                .iter()
+                .find(|a| a.account_id == "firefly:415")
+                .cloned()
+                .unwrap()
+        };
+        let own = make("2026-11-01");
+        assert_eq!(groceries(&own).keep, d("120"));
+        assert_eq!(groceries(&own).suggested_keep, Some(d("300")));
+        assert_eq!(groceries(&own).needs, Decimal::ZERO);
+        assert!(own.moves.iter().all(|m| m.to_account_id != "firefly:415"));
+        let other = make("2026-10-01");
+        assert_eq!(groceries(&other).keep, d("300"));
+        assert_eq!(groceries(&other).suggested_keep, None);
     }
 
     #[test]
