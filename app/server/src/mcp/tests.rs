@@ -258,7 +258,11 @@ fn tools_reach_only_their_lists() {
             "csv",
             "settings_",
         ] {
-            assert!(!command.contains(never), "{command} is not the assistant's");
+            // A sync only fetches; linking a bank and its consent stay out.
+            assert!(
+                !command.contains(never) || command == "sync_bank",
+                "{command} is not the assistant's"
+            );
         }
     }
 }

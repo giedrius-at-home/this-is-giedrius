@@ -106,18 +106,19 @@ signed-in app at `/brief/audio/<date>.mp3`. The server calls
 ## Claude: asking questions about all of it
 
 `POST /mcp` is an MCP server (the protocol AI assistants use to read other
-systems): 91 tools over Money, Move, Learn and Calendar, to read and to
+systems): 93 tools over Money, Move, Learn and Calendar, to read and to
 change. The commands it may ask are two fixed lists: `READS` in
 `src/mcp/tools.rs` and `WRITES` in `src/mcp/writes.rs`. Through the writes
 Claude saves what the screens save: budget plans, spending groups, planned
 payments, bills, wishes and events, categories and review decisions, a
-month's closure, account roles; food, gym sessions, measurements, scans and
+month's closure, account roles, amounts to keep; a linked bank's new
+transactions (a sync); food, gym sessions, measurements, scans and
 Move's plan; answers, progress and builds in Learn. Each write tool's
 arguments are those of its command, with a JSON Schema made from the same
 Rust types (`schemars`, the `schema` feature of the types crates), and the
 tools that change something are marked so for the client (`readOnlyHint`,
-`destructiveHint` on deletes). Nothing can be sent, synced or asked of a
-model through it, and secrets, sign-ins, where messages go, the settings
+`destructiveHint` on deletes). Nothing can be sent through it (a sync
+that brings new transactions wakes the assistant, as the app's own does), and secrets, sign-ins, where messages go, the settings
 screen, imports and progress pictures are out of reach. What
 Claude reads to answer is sent to Anthropic. Each call is logged by the
 tool's name, never with what was asked or answered.
