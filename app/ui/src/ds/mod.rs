@@ -2,6 +2,7 @@
 //! the same Tailwind classes so screens look the same as the web finance UI.
 
 pub mod arrange;
+pub mod board;
 pub mod builder;
 pub mod charts;
 mod cn;
@@ -9,16 +10,17 @@ pub mod icons;
 pub mod money_plan;
 pub mod panel;
 pub mod patterns;
+pub mod rail;
 mod select;
 pub mod side;
 pub mod suggest;
 
-pub use arrange::{Confirm, DropTarget, EditBar, Gallery, TabChip};
+pub use arrange::{Confirm, EditBar, Gallery, TabChip};
+pub use board::{Block, Board, BoardArea};
 pub use cn::cn;
 pub use icons::{Icon, Lucide};
-pub use panel::{
-    PanelAction, PanelFrame, PanelList, SWITCHER, SWITCHER_ROW, SectionMenu, menu_beside,
-};
+pub use panel::{PanelAction, PanelFrame, SWITCHER, SWITCHER_ROW, SectionMenu, menu_beside};
+pub use rail::{RailButton, RailMenu};
 pub use select::{Choice, SelectBox};
 pub use side::{Pages, SidePanel, on_screen};
 pub use suggest::{SUGGESTION_GRID, Suggestion};
@@ -342,8 +344,8 @@ pub enum CardTone {
 
 pub fn card_class(tone: CardTone) -> &'static str {
     match tone {
-        // A section of the page itself: a rule above it, no box.
-        CardTone::Default => "flat-section min-w-0 text-fg",
+        // A box on the page; inside another card or a panel it has none of its own.
+        CardTone::Default => "card min-w-0 text-fg",
         // A quiet panel inside a section.
         CardTone::Muted => "rounded-lg bg-card-muted p-5 text-fg sm:p-6",
         CardTone::Contrast => {
@@ -515,7 +517,7 @@ pub fn Metric(
     children: Children,
     #[prop(optional, into)] chip: Option<(Tone, String)>,
     #[prop(optional)] facts: Vec<(String, String)>,
-    /// The headline size (`text-2xl`, `text-xl` on a phone, unless given).
+    /// The headline size (`text-display`, `text-2xl` on a phone, unless given).
     #[prop(optional, into)]
     size: Option<&'static str>,
     #[prop(optional, into)] class: String,
@@ -526,7 +528,7 @@ pub fn Metric(
         <div class=cn(["grid min-w-0 content-start gap-1.5", class.as_str()])>
             <span class="text-eyebrow font-semibold tracking-eyebrow text-fg-muted">{label}</span>
             <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <strong class=cn(["font-semibold tabular-nums tracking-tight", size.unwrap_or("text-xl sm:text-2xl")])>
+                <strong class=cn(["font-light tabular-nums tracking-tight", size.unwrap_or("text-2xl sm:text-display")])>
                     {children()}
                 </strong>
                 {chip.map(|(tone, text)| view! { <Badge tone=tone>{text}</Badge> })}
@@ -1134,8 +1136,9 @@ pub fn SegmentedControl(
     }
 }
 
-pub const TABS_LIST: &str = "inline-flex items-center gap-1 rounded-pill bg-soft p-1";
-pub const TABS_TRIGGER: &str = "inline-flex min-h-10 items-center rounded-pill px-4 text-sm font-semibold text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=active]:bg-contrast data-[state=active]:text-fg-on-contrast";
+/// A row of pills, each standing on the page by itself.
+pub const TABS_LIST: &str = "inline-flex items-center gap-1.5";
+pub const TABS_TRIGGER: &str = "inline-flex min-h-10 items-center gap-2 rounded-pill border border-border bg-card-strong px-4 text-sm font-medium text-fg transition-colors hover:border-fg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=active]:border-contrast data-[state=active]:bg-contrast data-[state=active]:text-fg-on-contrast";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepState {

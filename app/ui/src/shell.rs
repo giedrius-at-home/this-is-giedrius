@@ -6,16 +6,11 @@
 use leptos::prelude::*;
 
 use crate::ds::patterns::PHONE_TAB_BAR;
-use crate::ds::{EmptyState, Eyebrow, Heading, Icon, TABS_LIST, TABS_TRIGGER, cn};
+use crate::ds::{EmptyState, Eyebrow, Heading, Icon, Lucide, TABS_LIST, TABS_TRIGGER, cn};
 use crate::settings::SettingsButton;
-use crate::sidebar::Nav;
 
-/// Room around the sheet: the "desk" it lies on. None on a phone.
-pub const SHEET_WRAP: &str =
-    "min-h-full w-full min-w-0 sm:px-6 sm:pb-10 sm:pt-[calc(3rem+env(safe-area-inset-top))]";
-
-/// The one main element of a screen: a centered sheet (`.sheet` in glass.css).
-pub const SHEET: &str = "sheet mx-auto w-full min-w-0 max-w-[80rem] px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[calc(2rem+env(safe-area-inset-top))] sm:px-10 sm:py-10";
+/// What a page is drawn in: one centred column on the panel.
+const PAGE: &str = "mx-auto w-full min-w-0 max-w-[80rem] px-4 pb-12 pt-[calc(1.5rem+env(safe-area-inset-top))] sm:px-8 sm:pb-14 sm:pt-6";
 
 /// An app's page: its header over its screens.
 #[component]
@@ -32,20 +27,15 @@ pub fn AppFrame(
     actions: Option<Children>,
     children: Children,
 ) -> impl IntoView {
-    let nav = expect_context::<Nav>();
     view! {
         <div class="app-surface h-full overflow-y-auto font-sans text-fg">
             // The window's drag strip: only in the app window, or it would take taps on a phone's tab bar.
             <div class="fixed inset-x-0 top-0 z-40 hidden h-10 [.glass_&]:block" data-tauri-drag-region=""></div>
-            <div class=SHEET_WRAP>
-                <main class=SHEET>
-                <div class="page-head mb-8 flex items-start justify-between gap-4 sm:items-center" data-tauri-drag-region="">
+                <main class=PAGE>
+                <div class="mb-7 flex items-start justify-between gap-4 sm:items-center" data-tauri-drag-region="">
                     <div class="min-w-0" data-tauri-drag-region="">
-                        <Eyebrow level=Heading::P class="page-eyebrow">{name}</Eyebrow>
-                        <h1 class="page-title-app mt-1.5 text-display font-semibold leading-none tracking-tight">{title}</h1>
-                        {move || nav.page_name().map(|page| view! {
-                            <h1 class="page-title-page mt-0.5 hidden text-2xl font-semibold leading-tight tracking-tight">{page}</h1>
-                        })}
+                        <Eyebrow level=Heading::P>{name}</Eyebrow>
+                        <h1 class="mt-1.5 text-display font-medium leading-none tracking-tight">{title}</h1>
                         <div class="mt-2 text-xs text-fg-muted">{note.run()}</div>
                     </div>
                     <div class="flex shrink-0 items-center gap-2">
@@ -55,28 +45,27 @@ pub fn AppFrame(
                 </div>
                 {children()}
                 </main>
-            </div>
         </div>
     }
 }
 
-/// An app's tab bar: one tab per name, the chosen one by its place.
+/// An app's tab bar: an icon and a name per tab, the chosen one by its place.
 #[component]
 pub fn AppTabs(
     /// What the tabs are, for a screen reader ("Move sections").
     #[prop(into)]
     label: String,
-    names: Vec<String>,
+    tabs: Vec<(Icon, String)>,
     #[prop(into)] chosen: Signal<usize>,
     on_choose: Callback<usize>,
 ) -> impl IntoView {
     view! {
-        <div class="tab-row contents sm:mb-8 sm:flex">
+        <div class="tab-row contents sm:mb-6 sm:flex">
             <div role="tablist" aria-label=label class=cn([TABS_LIST, PHONE_TAB_BAR])>
-                {names
+                {tabs
                     .into_iter()
                     .enumerate()
-                    .map(|(i, name)| {
+                    .map(|(i, (icon, name))| {
                         let on = move || chosen.get() == i;
                         view! {
                             <button
@@ -87,6 +76,7 @@ pub fn AppTabs(
                                 class=cn([TABS_TRIGGER, "shrink-0 justify-center px-3 sm:px-4"])
                                 on:click=move |_| on_choose.run(i)
                             >
+                                <Lucide icon=icon size=16 />
                                 {name}
                             </button>
                         }

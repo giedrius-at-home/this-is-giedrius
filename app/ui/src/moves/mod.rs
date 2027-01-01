@@ -159,7 +159,8 @@ pub fn Refusal(error: RwSignal<Option<String>>) -> impl IntoView {
 fn page_panels(tab: Tab) -> impl IntoView {
     let id = tab.id();
     let name = MOVE.tabs.iter().find(|(t, _)| *t == id).map_or(id, |t| t.1);
-    view! { <PageView tab=id tab_name=name page=id /> }
+    // Today is all in sight; the others are long, one section at a time.
+    view! { <PageView tab=id tab_name=name page=id board=tab == Tab::Today /> }
 }
 
 /// The panels of `tab`'s page; while `data`, which they show, cannot be read,

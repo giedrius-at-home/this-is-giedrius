@@ -7,10 +7,10 @@ use leptos::prelude::*;
 
 use crate::browser;
 use crate::ds::patterns::TAB_SCROLL;
-use crate::ds::{HeaderButton, Icon, Pages, SegmentedControl, Skeleton, TextLink, cn};
+use crate::ds::{HeaderButton, Icon, Pages, SegmentedControl, Skeleton, TextLink};
 use crate::layout::{self, LayoutState, PageView, PanelDef};
 use crate::pages::{self, closure, manage};
-use crate::shell::AppFrame;
+use crate::shell::{AppFrame, AppTabs};
 use crate::{AppState, Apps, Which, sidebar};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,8 +195,8 @@ pub fn SettingsLink(
     }
 }
 
-/// The button of every app's header that opens Settings; in Settings, the
-/// one that goes back to the app.
+/// The button that opens Settings, in every app's header on a phone (from
+/// `sm` the rail has it); in Settings, the one that goes back to the app.
 #[component]
 pub fn SettingsButton() -> impl IntoView {
     let which = expect_context::<Apps>().0;
@@ -209,11 +209,13 @@ pub fn SettingsButton() -> impl IntoView {
         (true, app) => format!("Back to {}", sidebar::name_of(app)),
     };
     view! {
+        <div class=if inside { "contents" } else { "contents sm:hidden" }>
         <HeaderButton
             icon=if inside { Icon::ArrowLeft } else { Icon::Settings }
             text=Signal::derive(label)
             on_click=Callback::new(move |()| which.set(if inside { from.get_untracked() } else { Which::Settings }))
         />
+        </div>
     }
 }
 
@@ -247,19 +249,16 @@ pub fn Settings() -> impl IntoView {
     );
     view! {
         <AppFrame name="This is Giedrius" title="Settings" note=|| "Everything that is set up, for every app.">
-            <div class=cn([TAB_SCROLL, "page-tabs"])>
-                <SegmentedControl
-                    label="Settings"
-                    class="w-max"
-                    value=Signal::derive(move || section.get().label().to_owned())
-                    on_change=Callback::new(move |v: String| {
-                        if let Some(s) = Section::named(&v) {
-                            section.set(s);
-                        }
-                    })
-                    items=Section::ALL.iter().map(|s| (s.label().to_owned(), s.label().to_owned())).collect()
-                />
-            </div>
+            <AppTabs
+                label="Settings"
+                tabs=Section::ALL.iter().map(|s| (s.icon(), s.label().to_owned())).collect()
+                chosen=Signal::derive(move || Section::ALL.iter().position(|s| *s == section.get()).unwrap_or(0))
+                on_choose=Callback::new(move |i: usize| {
+                    if let Some(s) = Section::ALL.get(i) {
+                        section.set(*s);
+                    }
+                })
+            />
             <div class="page-stack mt-0 min-w-0">
                 <Pages
                     shown=Signal::derive(move || section.get().label().to_owned())

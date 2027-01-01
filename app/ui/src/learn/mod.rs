@@ -190,7 +190,7 @@ pub fn Learn() -> impl IntoView {
             <Show when=move || !in_lesson()>
                 <AppTabs
                     label="Learn sections"
-                    names=vec!["Map".to_owned(), "Review".to_owned()]
+                    tabs=vec![(Icon::LayoutDashboard, "Map".to_owned()), (Icon::RefreshCw, "Review".to_owned())]
                     chosen
                     on_choose=Callback::new(move |i: usize| {
                         app.go(if i == 1 { Place::Review } else { Place::Map });

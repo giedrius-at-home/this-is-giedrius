@@ -4,7 +4,7 @@
 
 use this_is_giedrius_types::plot::PlotSpec;
 use this_is_giedrius_types::ui::{
-    MAX_NAME, MAX_PLOTS, MAX_TABS, PageLayout, PanelItem, SavedPlot, TabLayout, UiLayout,
+    MAX_NAME, MAX_PLOTS, MAX_TABS, PageLayout, PanelItem, Place, SavedPlot, TabLayout, UiLayout,
 };
 
 use super::{Shipped, page_entry, resolve, write_page};
@@ -150,46 +150,39 @@ pub fn panel_added(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str) {
         folded: false,
         half,
         side,
+        wide: None,
+        narrow: None,
     });
     let page = page_entry(l, app, &at.tab, &at.tab_name, &at.page);
     page.items = items;
     page.removed.retain(|r| r != panel);
 }
 
-/// `panel` moved to index `to` of the list without it (clamped).
-pub fn panel_moved(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str, to: usize) {
-    if !exists(l, app, at) {
-        return;
-    }
-    let mut items = resolve(&app.defs, &l.plots, &at.page, l.page(&at.page));
-    let Some(from) = items.iter().position(|i| i.panel == panel) else {
-        return;
-    };
-    let item = items.remove(from);
-    items.insert(to.min(items.len()), item);
-    page_entry(l, app, &at.tab, &at.tab_name, &at.page).items = items;
-}
-
-pub fn panel_half_set(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str, half: bool) {
+/// Every panel of the page at its place in `blocks`, on a narrow page or a
+/// wide one. A folded panel keeps the height it was set to: it shows none.
+pub fn panels_placed(
+    l: &mut UiLayout,
+    app: &Shipped,
+    at: &PageRef,
+    narrow: bool,
+    blocks: &[(String, Place)],
+) {
     if !exists(l, app, at) {
         return;
     }
     write_page(l, app, (&at.tab, &at.tab_name, &at.page), |i| {
-        if i.panel == panel {
-            i.half = half;
-        }
-    });
-}
-
-/// `panel` put in the page's side column, or back in its main one.
-pub fn panel_side_set(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str, side: bool) {
-    if !exists(l, app, at) {
-        return;
-    }
-    write_page(l, app, (&at.tab, &at.tab_name, &at.page), |i| {
-        if i.panel == panel {
-            i.side = side;
-        }
+        let Some((_, place)) = blocks.iter().find(|(id, _)| *id == i.panel) else {
+            return;
+        };
+        let mine = if narrow { &mut i.narrow } else { &mut i.wide };
+        let height = match mine {
+            Some(was) if i.folded => was.h,
+            _ => place.h,
+        };
+        *mine = Some(Place {
+            h: height,
+            ..*place
+        });
     });
 }
 
@@ -448,6 +441,17 @@ mod tests {
         }
     }
 
+    /// `panel` first on a wide page.
+    fn placed(l: &mut UiLayout, app: &Shipped, at: &PageRef, panel: &str) {
+        let place = Place {
+            at: 0,
+            x: 0,
+            w: 12,
+            h: None,
+        };
+        panels_placed(l, app, at, false, &[(panel.to_owned(), place)]);
+    }
+
     fn p1() -> PageRef {
         at("overview", "p1")
     }
@@ -521,51 +525,6 @@ mod tests {
         assert_eq!(l, once);
         panel_added(&mut l, &d, &p1(), "a");
         assert_eq!(l, once);
-    }
-
-    #[test]
-    fn moving_reorders_and_clamps() {
-        let r = reg();
-        let d = money(&r);
-        let mut l = UiLayout::default();
-        panel_added(&mut l, &d, &p1(), "m");
-        panel_moved(&mut l, &d, &p1(), "m", 0);
-        assert_eq!(ids(&l, "p1"), ["m", "a", "b"]);
-        panel_moved(&mut l, &d, &p1(), "m", 1);
-        assert_eq!(ids(&l, "p1"), ["a", "m", "b"]);
-        panel_moved(&mut l, &d, &p1(), "a", 99);
-        assert_eq!(ids(&l, "p1"), ["m", "b", "a"]);
-    }
-
-    #[test]
-    fn half_is_kept_through_a_move() {
-        let r = reg();
-        let d = money(&r);
-        let mut l = UiLayout::default();
-        panel_half_set(&mut l, &d, &p1(), "b", true);
-        panel_moved(&mut l, &d, &p1(), "b", 0);
-        let items = &l.page("p1").unwrap().items;
-        assert_eq!(items[0].panel, "b");
-        assert!(items[0].half);
-        assert!(!items[1].half);
-    }
-
-    #[test]
-    fn a_side_panel_stays_there_through_a_move_and_leaves_it_with_its_page() {
-        let r = reg();
-        let d = money(&r);
-        let mut l = UiLayout::default();
-        panel_added(&mut l, &d, &p1(), "m");
-        panel_side_set(&mut l, &d, &p1(), "m", true);
-        panel_moved(&mut l, &d, &p1(), "m", 0);
-        let items = &l.page("p1").unwrap().items;
-        assert_eq!(items[0].panel, "m");
-        assert!(items[0].side);
-        assert!(!items[1].side);
-        // Removed and added again, a guest starts in the main column.
-        panel_removed(&mut l, &d, &p1(), "m");
-        panel_added(&mut l, &d, &p1(), "m");
-        assert!(l.page("p1").unwrap().items.iter().all(|i| !i.side));
     }
 
     #[test]
@@ -663,6 +622,8 @@ mod tests {
             folded: false,
             half: false,
             side: false,
+            wide: None,
+            narrow: None,
         });
         assert!(
             !resolve(&d.defs, &l.plots, "p2", l.page("p2"))
@@ -852,6 +813,8 @@ mod tests {
                 folded: true,
                 half: false,
                 side: false,
+                wide: None,
+                narrow: None,
             }],
             removed: vec![],
         }];
@@ -932,7 +895,7 @@ mod tests {
         let mut l = UiLayout::default();
         panel_removed(&mut l, &d, &p1(), "a");
         panel_added(&mut l, &d, &p1(), "m");
-        panel_moved(&mut l, &d, &p1(), "m", 0);
+        placed(&mut l, &d, &p1(), "m");
         panel_added(&mut l, &d, &p2(), "a");
         page_reset(&mut l, &p1());
         assert_eq!(
@@ -1002,6 +965,8 @@ mod tests {
             folded: false,
             half: false,
             side: false,
+            wide: None,
+            narrow: None,
         });
         page.removed.push(plot_panel_id("p2"));
         assert_eq!(plot_saved(&mut l, None, "A", &spec(1)).unwrap(), "p3");
@@ -1143,8 +1108,7 @@ mod tests {
         let gone = at(&own, &own);
         panel_added(&mut l, &d, &gone, "m");
         panel_removed(&mut l, &d, &gone, "m");
-        panel_moved(&mut l, &d, &gone, "m", 0);
-        panel_half_set(&mut l, &d, &gone, "m", true);
+        placed(&mut l, &d, &gone, "m");
         panel_sent(&mut l, &d, &p2(), &gone, "m");
         panel_sent(&mut l, &d, &gone, &p1(), "m");
         assert_eq!(l, before);
@@ -1163,8 +1127,7 @@ mod tests {
             Box::new(|l| panel_added(l, &d, &p1(), "a")),
             Box::new(|l| panel_added(l, &d, &p1(), "m")),
             Box::new(|l| panel_added(l, &d, &own_page, "m")),
-            Box::new(|l| panel_moved(l, &d, &p1(), "m", 0)),
-            Box::new(|l| panel_half_set(l, &d, &p1(), "b", true)),
+            Box::new(|l| placed(l, &d, &p1(), "m")),
             Box::new(|l| panel_sent(l, &d, &p1(), &p2(), "a")),
             Box::new(|l| panel_sent(l, &d, &p2(), &own_page, "a")),
             Box::new(|l| {

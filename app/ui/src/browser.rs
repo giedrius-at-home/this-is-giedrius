@@ -130,7 +130,22 @@ export function clear_input(input) { input.value = ''; }
 // Where this page is served from: the address the phone's health app posts to.
 export function origin() { return location.origin; }
 export function set_accent(name) { document.documentElement.dataset.accent = name; }
-export function set_sidebar(state) { document.documentElement.dataset.sidebar = state; }
+// Light, dark, or as the system is; kept on this device. Every window of the
+// app follows, the second side of a split too.
+const night = matchMedia('(prefers-color-scheme: dark)');
+export function look() { return remembered('look') || 'light'; }
+export function show_look() {
+  const wanted = look();
+  const dark = wanted === 'dark' || (wanted === 'system' && night.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0b0c0e' : '#eff0f3');
+}
+export function set_look(wanted) { remember('look', wanted); show_look(); }
+export function follow_look() {
+  show_look();
+  night.addEventListener('change', show_look);
+  window.addEventListener('storage', (e) => { if (e.key === 'look') show_look(); });
+}
 export function set_title(title) { document.title = title; }
 export function host_name() { return location.hostname; }
 // Leave for `address` in this tab (a sign-in that comes back here).
@@ -167,6 +182,11 @@ export function focus_hit(id, hit) {
 }
 export function watch_width(element, report) {
   const seen = new ResizeObserver((entries) => report(entries[0].contentRect.width));
+  seen.observe(element);
+  return seen;
+}
+export function watch_height(element, report) {
+  const seen = new ResizeObserver(() => report(element.offsetHeight));
   seen.observe(element);
   return seen;
 }
@@ -212,8 +232,11 @@ extern "C" {
     pub fn origin() -> String;
     pub fn copy_text(text: &str);
     pub fn set_accent(name: &str);
-    /// `open` or `folded`: styles read it as `data-sidebar`.
-    pub fn set_sidebar(state: &str);
+    /// `light`, `dark` or `system`: what the owner chose on this device.
+    pub fn look() -> String;
+    pub fn set_look(wanted: &str);
+    /// Show the chosen look, now and whenever it or the system changes.
+    pub fn follow_look();
     pub fn set_title(title: &str);
     pub fn host_name() -> String;
     /// Open `address` in this tab.
@@ -221,6 +244,7 @@ extern "C" {
     pub fn hash() -> String;
     pub fn set_hash(value: &str);
     fn watch_width(element: &web_sys::Element, report: &Closure<dyn FnMut(f64)>) -> JsValue;
+    fn watch_height(element: &web_sys::Element, report: &Closure<dyn FnMut(f64)>) -> JsValue;
     pub fn scroll_to_top();
     pub fn scroll_into_view(id: &str);
     /// The `data-hit` under a click or key press on a drawing; empty for none.
@@ -228,24 +252,32 @@ extern "C" {
     pub fn focus_hit(id: &str, hit: &str);
 }
 
-/// Tells `report` the width of an element now and after every change, until
+/// Tells `report` the width (or height) of an element now and after every change, until
 /// dropped.
-pub struct WidthWatch {
+pub struct SizeWatch {
     observer: JsValue,
     _report: Closure<dyn FnMut(f64)>,
 }
 
-impl WidthWatch {
-    pub fn new(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
+impl SizeWatch {
+    pub fn width(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
         let report = Closure::new(report);
         Self {
             observer: watch_width(element, &report),
             _report: report,
         }
     }
+
+    pub fn height(element: &web_sys::Element, report: impl FnMut(f64) + 'static) -> Self {
+        let report = Closure::new(report);
+        Self {
+            observer: watch_height(element, &report),
+            _report: report,
+        }
+    }
 }
 
-impl Drop for WidthWatch {
+impl Drop for SizeWatch {
     fn drop(&mut self) {
         if let Ok(stop) = js_sys::Reflect::get(&self.observer, &"disconnect".into())
             && let Ok(stop) = wasm_bindgen::JsCast::dyn_into::<js_sys::Function>(stop)
