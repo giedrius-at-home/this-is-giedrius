@@ -1,8 +1,8 @@
-//! The opening: a film of the owner's own year that plays over the home
-//! screen when the app opens, all of it the first time on a device and a
-//! few seconds of it once a day after that. `story` says what it is made
-//! of; `reel` is the film, on the `land` and the `scene` made of it; `player`
-//! plays it. It is drawn with WebGL 2 (`gl`), with the shaders beside it.
+//! The opening: a film of the owner's own year that plays over the app when
+//! it opens or reloads, all of it the first time on a device and a few
+//! seconds of it after that. `story` says what it is made of; `reel` is the
+//! film, on the `land` and the `scene` made of it; `player` plays it. It is
+//! drawn with WebGL 2 (`gl`), with the shaders beside it.
 
 mod gl;
 mod land;
@@ -54,8 +54,8 @@ fn time_zone() -> String {
         .unwrap_or_default()
 }
 
-/// Kept on the device: `off` when it was turned off.
-const OFF: &str = "opening";
+/// Kept on the device: when it plays, as [`Plays::kept`].
+const PLAYS: &str = "opening";
 /// Kept on the device: the day it last played.
 const DAY: &str = "opening.day";
 /// Kept on the device: `yes` once the whole film has played.
@@ -80,29 +80,67 @@ pub enum Film {
 #[derive(Clone, Copy)]
 pub struct Theatre(RwSignal<Option<Film>>);
 
-/// The film for an app that opens on `today`; none when it was turned off
-/// or has played today.
-fn film_for(off: bool, last: &str, seen: bool, today: &str) -> Option<Film> {
-    if off || last == today {
-        None
-    } else if seen {
-        Some(Film::Day)
-    } else {
-        Some(Film::Full)
+/// When the film plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plays {
+    /// Whenever the app opens or reloads, whichever app is on screen.
+    Always,
+    /// The first time in a day that it opens on the home screen.
+    Daily,
+    Never,
+}
+
+impl Plays {
+    const ALL: [Self; 3] = [Self::Always, Self::Daily, Self::Never];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Always => "Every time",
+            Self::Daily => "Once a day",
+            Self::Never => "Never",
+        }
+    }
+
+    /// As it is kept on the device; nothing kept is every time.
+    fn kept(self) -> &'static str {
+        match self {
+            Self::Always => "",
+            Self::Daily => "day",
+            Self::Never => "off",
+        }
+    }
+
+    fn from_kept(kept: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.kept() == kept)
+            .unwrap_or(Self::Always)
     }
 }
 
+/// The film for an app that opens on `today`, on its home screen or not;
+/// none when it is not its time.
+fn film_for(plays: Plays, home: bool, last: &str, seen: bool, today: &str) -> Option<Film> {
+    let now = match plays {
+        Plays::Always => true,
+        Plays::Daily => home && last != today,
+        Plays::Never => false,
+    };
+    now.then_some(if seen { Film::Day } else { Film::Full })
+}
+
 /// Set up once, over every app. `home`: the app opens on the home screen;
-/// a link into an app goes straight there.
-pub fn provide(home: bool) -> Theatre {
+/// `alone`: it is not the second side of a split, which has no film.
+pub fn provide(home: bool, alone: bool) -> Theatre {
     let today = browser::local_today();
     let film = film_for(
-        browser::remembered(OFF) == "off",
+        Plays::from_kept(&browser::remembered(PLAYS)),
+        home,
         &browser::remembered(DAY),
         !browser::remembered(SEEN).is_empty(),
         &today,
     )
-    .filter(|_| home && !calm());
+    .filter(|_| alone && !calm());
     if film.is_some() {
         browser::remember(DAY, &today);
     }
@@ -309,12 +347,32 @@ fn Screen(film: Film, on: RwSignal<Option<Film>>) -> impl IntoView {
 mod tests {
     use super::*;
 
+    const TODAY: &str = "2026-12-10";
+
     #[test]
-    fn the_whole_film_first_then_a_short_one_a_day() {
-        let on = |last, seen| film_for(false, last, seen, "2026-12-10");
-        assert_eq!(on("", false), Some(Film::Full));
-        assert_eq!(on("2026-12-10", true), None);
-        assert_eq!(on("2026-12-09", true), Some(Film::Day));
-        assert_eq!(film_for(true, "", false, "2026-12-10"), None);
+    fn every_time_plays_on_any_screen_the_whole_film_first() {
+        let on = |home, last, seen| film_for(Plays::Always, home, last, seen, TODAY);
+        assert_eq!(on(false, "", false), Some(Film::Full));
+        assert_eq!(on(true, TODAY, true), Some(Film::Day));
+        assert_eq!(on(false, TODAY, true), Some(Film::Day));
+    }
+
+    #[test]
+    fn once_a_day_plays_on_the_home_screen_only() {
+        let on = |home, last, seen| film_for(Plays::Daily, home, last, seen, TODAY);
+        assert_eq!(on(true, "", false), Some(Film::Full));
+        assert_eq!(on(true, TODAY, true), None);
+        assert_eq!(on(true, "2026-12-09", true), Some(Film::Day));
+        assert_eq!(on(false, "2026-12-09", true), None);
+    }
+
+    #[test]
+    fn never_stays_off_and_nothing_kept_is_every_time() {
+        assert_eq!(film_for(Plays::Never, true, "", false, TODAY), None);
+        assert_eq!(Plays::from_kept("off"), Plays::Never);
+        assert_eq!(Plays::from_kept(""), Plays::Always);
+        for p in Plays::ALL {
+            assert_eq!(Plays::from_kept(p.kept()), p);
+        }
     }
 }

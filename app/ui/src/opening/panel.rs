@@ -4,16 +4,16 @@ use calendar_types::Weather;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::{Film, OFF, PLACE, Theatre, story, weather_ask};
-use crate::ds::{Button, Card, CardTitle, Field, Heading, Input, Switch, Variant};
+use super::{Film, PLACE, PLAYS, Plays, Theatre, story, weather_ask};
+use crate::ds::{Button, Card, CardTitle, Field, Heading, Input, SegmentedControl, Variant};
 use crate::{api, browser};
 
-/// Whether the opening plays, the films to look at, and where its weather
+/// When the opening plays, the films to look at, and where its weather
 /// is read.
 #[component]
 pub fn OpeningCard() -> impl IntoView {
     let Theatre(on) = expect_context::<Theatre>();
-    let plays = RwSignal::new(browser::remembered(OFF) != "off");
+    let plays = RwSignal::new(Plays::from_kept(&browser::remembered(PLAYS)));
     let place = RwSignal::new(browser::remembered(PLACE));
     let weather = RwSignal::new(None::<Result<Weather, String>>);
     let asking = RwSignal::new(false);
@@ -37,17 +37,18 @@ pub fn OpeningCard() -> impl IntoView {
                 "Opening"
             </CardTitle>
             <div class="grid gap-5">
-                <div class="flex items-center justify-between gap-4">
-                    <label for="opening-plays" class="text-sm font-medium text-fg">
-                        "Play when the app opens, once a day"
-                    </label>
-                    <Switch
-                        id="opening-plays"
-                        checked=plays.into()
-                        on_change=Callback::new(move |yes: bool| {
-                            browser::remember(OFF, if yes { "" } else { "off" });
-                            plays.set(yes);
+                <div class="flex flex-wrap items-center justify-between gap-4">
+                    <span class="text-sm font-medium text-fg">"Play when the app opens or reloads"</span>
+                    <SegmentedControl
+                        label="Play when the app opens or reloads"
+                        value=Signal::derive(move || plays.get().label().to_owned())
+                        on_change=Callback::new(move |label: String| {
+                            if let Some(p) = Plays::ALL.into_iter().find(|p| p.label() == label) {
+                                browser::remember(PLAYS, p.kept());
+                                plays.set(p);
+                            }
                         })
+                        items=Plays::ALL.iter().map(|p| (p.label().to_owned(), p.label().to_owned())).collect()
                     />
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -61,7 +62,7 @@ pub fn OpeningCard() -> impl IntoView {
                         variant=Variant::Secondary
                         on_click=Callback::new(move |_| on.set(Some(Film::Day)))
                     >
-                        "Play the daily one"
+                        "Play the short one"
                     </Button>
                 </div>
                 <Field

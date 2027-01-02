@@ -30,8 +30,9 @@ The app opens with a film of your own year: a line writes the G of the logo
 across a land made of your days, spending, steps and lessons. It is winter
 there when it is winter here, and it rains when it rains (Open-Meteo; only
 the town's name and position are sent). The whole film plays the first time on a
-device, a few seconds of it once a day after that, and Skip or Escape ends
-it. Settings → App → Opening turns it off, plays it, and sets the town.
+device, a few seconds of it every time the app opens or reloads after that,
+in any app, and Skip or Escape ends it. Settings → App → Opening makes it once
+a day (on the home screen) or never, plays it, and sets the town.
 
 ## Money
 

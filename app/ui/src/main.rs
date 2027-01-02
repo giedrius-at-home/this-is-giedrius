@@ -267,7 +267,7 @@ fn App() -> impl IntoView {
     provide_context(nav);
     provide_context(Apps(which, nav));
     settings::provide(which);
-    opening::provide(which.get_untracked() == Which::Home && !split::embedded());
+    opening::provide(which.get_untracked() == Which::Home, !split::embedded());
     // What is typed in a field outlives a reload, until the app is closed.
     drafts::keep();
     // Back and forward, and a notification's link while the app is open.
