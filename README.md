@@ -26,6 +26,13 @@ several places at hand). That is the only address; the
 app would also open Money or Move straight away on a hostname that starts
 with `money.` or `move.`, but none is set up.
 
+The app opens with a film of your own year: a line writes the G of the logo
+across a land made of your days, spending, steps and lessons. It is winter
+there when it is winter here, and it rains when it rains (Open-Meteo; only
+the town's name and position are sent). The whole film plays the first time on a
+device, a few seconds of it once a day after that, and Skip or Escape ends
+it. Settings → App → Opening turns it off, plays it, and sets the town.
+
 ## Money
 
 Local-first personal finance app for macOS.
@@ -66,12 +73,12 @@ Where to change what, and how: `AGENTS.md` here and in each big folder.
 | `crates/learn-types` | Learn's types: the map, a lesson's steps and questions, a build |
 | `crates/learn-content` | Learn's courses: the lessons' text, their figures (pure Rust that draws SVG), the builds. `README.md` there says how one is written |
 | `crates/learn-core` | Learn: its own SQLite file with what was reached, the answers, the review dates, the builds' milestones and measurements; and the tutor (`src/tutor`): the route and the gaps by rules, the hint ladder, the output filter, the tools' interface |
-| `crates/calendar-types` | Calendar's types: the calendars, their roles, the entries |
+| `crates/calendar-types` | Calendar's types: the calendars, their roles, the entries, the weather |
 | `crates/calendar-core` | Calendar: its own SQLite file (`calendar.sqlite3`) with the calendars, their roles, the entries read and the owner's note of what they can and cannot do |
-| `crates/calendar-commands` | Calendar's Google client, the sign-in, the sync every five minutes and the commands |
+| `crates/calendar-commands` | Calendar's Google client, the sign-in, the sync every five minutes, the weather (Open-Meteo) and the commands |
 | `learn/` | What a course is done with outside the app: the labs' files and each build's starter crate with its tests (not part of the workspace) |
 | `app/src-tauri` | The macOS app ("This is Giedrius"): window, glass, commands, updater |
-| `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, My day in `src/day`, Move in `src/moves` and Learn in `src/learn`; `src/shell.rs` is the frame every app shares |
+| `app/ui` | Leptos screens (compiled to WASM by Trunk; Tailwind 4 through Trunk): the home screen, Money, My day in `src/day`, Move in `src/moves` and Learn in `src/learn`, the opening in `src/opening`; `src/shell.rs` is the frame every app shares |
 | `app/devserver` | Development only: serves the UI and commands over loopback |
 
 ## Setup

@@ -48,15 +48,23 @@ pub fn takes(cmd: &str) -> bool {
 }
 
 /// Answer `invoke` from Calendar's file. The plain commands read it, or
-/// save a short note, quickly: no thread of their own.
-pub fn answer(local: &Local, invoke: Invoke) {
+/// save a short note, quickly: no thread of their own. The weather comes
+/// from the web, so it has one.
+pub fn answer(local: &'static Local, invoke: Invoke) {
     let cmd = invoke.message.command().to_owned();
     let args = match invoke.message.payload() {
         InvokeBody::Json(value) => value.clone(),
         InvokeBody::Raw(_) => Value::Null,
     };
-    match crate::traced(&cmd, local.answer(&cmd, args)) {
-        Ok(value) => invoke.resolver.resolve(value),
-        Err(error) => invoke.resolver.reject(error),
+    let resolver = invoke.resolver;
+    let slow = calendar_commands::ASKS_THE_WEB.contains(&cmd.as_str());
+    let work = move || match crate::traced(&cmd, local.answer(&cmd, args)) {
+        Ok(value) => resolver.resolve(value),
+        Err(error) => resolver.reject(error),
+    };
+    if slow {
+        std::thread::spawn(work);
+    } else {
+        work();
     }
 }

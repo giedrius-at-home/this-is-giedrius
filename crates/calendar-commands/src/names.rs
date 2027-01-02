@@ -12,6 +12,10 @@ pub const PLAIN: [&str; 4] = [
     "calendar_save_note",
 ];
 
+/// Calendar's commands that ask the web (Open-Meteo, for the weather):
+/// answered alike everywhere, but they take a while.
+pub const ASKS_THE_WEB: [&str; 1] = ["calendar_weather"];
+
 /// Calendar's commands only the server answers: they hold the Google
 /// secrets, the sign-in and the sync.
 pub const SERVER_ONLY: [&str; 5] = [

@@ -454,6 +454,29 @@ fn an_empty_period_gives_zeroes_and_no_division() {
     assert!(!data.partial_last);
 }
 
+/// What the app's opening asks for (`app/ui/src/opening`): it cuts the
+/// values into months by their place.
+#[test]
+fn twelve_months_by_day_have_a_value_for_every_day() {
+    let data = query(
+        &snap(ledger()),
+        &PlotSpec {
+            by: Axis::Day,
+            chart: Chart::Table,
+            period: Period::Between {
+                from: "2025-12-01".into(),
+                to: "2026-11-24".into(),
+            },
+            ..PlotSpec::default()
+        },
+    );
+    let days = &data.series[0].values;
+    assert_eq!(days.len(), 365 - 6);
+    assert!(days.iter().all(Option::is_some));
+    // 20 November, four days before the last.
+    assert_eq!(days[days.len() - 5], Some(dec("60")));
+}
+
 #[test]
 fn an_empty_ledger_gives_no_series() {
     let data = query(

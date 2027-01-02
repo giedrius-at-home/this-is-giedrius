@@ -43,6 +43,7 @@ under Keys. What an app plans with stays in the app.
 | `src/settings.rs`, `src/pages/manage` | Settings: its sections, and the panels in them |
 | `src/pages` | Money's pages, one module each |
 | `src/day`, `src/moves`, `src/learn` | My day, Move, Learn |
+| `src/opening` | The film the app opens with: `story.rs` what it shows, `reel.rs` when, `scene.rs` and `shaders` how it is drawn (WebGL 2, all from Rust). Its colours and letters (Alegreya Sans) are its own |
 | `src/layout` | Pages the owner arranges: panels, tabs, Edit layout |
 | `src/plots` | Plots the owner saved |
 | `src/api.rs` | Calls to the backend, in the Mac app and in a browser |

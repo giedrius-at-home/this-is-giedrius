@@ -126,8 +126,8 @@ fn moves() -> Vec<&'static str> {
         .collect()
 }
 
-// Calendar's command names (`PLAIN`, `SERVER_ONLY`), in a module of their
-// own, as Move's.
+// Calendar's command names (`PLAIN`, `ASKS_THE_WEB`, `SERVER_ONLY`), in a
+// module of their own, as Move's.
 mod calendar {
     include!("../../crates/calendar-commands/src/names.rs");
 }
@@ -137,6 +137,7 @@ mod calendar {
 fn calendar() -> Vec<&'static str> {
     calendar::PLAIN
         .iter()
+        .chain(calendar::ASKS_THE_WEB.iter())
         .chain(calendar::SERVER_ONLY.iter())
         .copied()
         .collect()
